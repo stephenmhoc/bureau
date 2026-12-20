@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Deploys bureau-server to docker-server behind its Cloudflare Tunnel.
+#
+#   scripts/deploy.sh up          build the image from this checkout, make secrets if missing, start server + tunnel
+#   scripts/deploy.sh status      containers and the public health check
+#   scripts/deploy.sh logs        recent logs from both containers
+#   scripts/deploy.sh new-token <device>   add a device token; prints it once
+#   scripts/deploy.sh key-config  the server's key config (base64) and fingerprint, read over SSH, for pinning
+#
+# The tunnel token is read once from the Cloudflare API with the `cf` CLI and written straight to the host
+# (0600); it never touches this repo or the terminal. Set BUREAU_TUNNEL_ID to the tunnel's id.
+set -euo pipefail
+
+HOST=${BUREAU_HOST:-docker-server}
+DIR=/opt/bureau
+IMAGE=bureau-server:prod
+URL=${BUREAU_URL:-https://bureau.merimerimeri.com}
+TUNNEL_ID=${BUREAU_TUNNEL_ID:-8396498d-b7ab-4656-b9db-9019b4c7afc0}
+cd "$(dirname "$0")/.."
+
+build() {
+  ssh "$HOST" "mkdir -p '$DIR/src'"
+  rsync -az --delete --exclude .build --exclude .git --exclude design --exclude DerivedData \
+    --exclude build --exclude .dev --exclude .swiftpm --exclude '*.xcodeproj' ./ "$HOST:$DIR/src/"
+  ssh "$HOST" "cd '$DIR/src' && docker build --progress=plain -f Server/Dockerfile -t $IMAGE . > ../build.log 2>&1" || {
+    ssh "$HOST" "grep -E 'error:|ERROR' '$DIR/build.log' | sort -u | head -20" >&2
+    echo "build failed; full log: ssh $HOST cat $DIR/build.log" >&2
+    exit 1
+  }
+}
+
+secrets() {
+  ssh "$HOST" "set -e; cd '$DIR'; mkdir -p data secrets; chmod 700 secrets
+    if [ ! -f secrets/server.key ]; then
+      chown 10001:10001 secrets
+      docker run --rm --user 10001:10001 -v '$DIR/secrets':/secrets $IMAGE keygen /secrets/server.key >/dev/null
+    fi
+    [ -f secrets/devices.json ] || printf '{\"devices\":[]}\n' > secrets/devices.json"
+  if ! ssh "$HOST" "test -s '$DIR/secrets/tunnel.env'"; then
+    command -v cf >/dev/null || { echo "the cf CLI is needed to fetch the tunnel token" >&2; exit 1; }
+    cf tunnels token get "$TUNNEL_ID" 2>/dev/null | python3 -c '
+import sys, json
+t = sys.stdin.read().strip()
+try:
+    v = json.loads(t[t.index("{") if "{" in t else 0:]) if t.startswith("{") else t
+    if isinstance(v, dict): v = v.get("result", v.get("token"))
+except Exception:
+    v = t
+v = str(v).strip().strip("\"")
+assert len(v) > 40, "no tunnel token"
+print("TUNNEL_TOKEN=" + v)' | ssh "$HOST" "umask 077; cat > '$DIR/secrets/tunnel.env'"
+  fi
+  ssh "$HOST" "cd '$DIR' && chown -R 10001:10001 data secrets && chmod 600 secrets/*"
+}
+
+deploy() {
+  scp -q deploy/docker-compose.yml "$HOST:$DIR/docker-compose.yml"
+  ssh "$HOST" "cd '$DIR' && docker compose up -d --force-recreate --quiet-pull"
+}
+
+new_token() {
+  local device=$1
+  [[ $device =~ ^[a-z0-9-]{1,40}$ ]] || { echo "device names are lowercase letters, digits and dashes" >&2; exit 1; }
+  ssh "$HOST" "set -e; cd '$DIR'
+    token=bud_\$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+    hash=\$(printf %s \"\$token\" | sha256sum | cut -d' ' -f1)
+    python3 - \"$device\" \"\$hash\" <<'PY'
+import json, sys
+p = 'secrets/devices.json'
+d = json.load(open(p))
+d['devices'] = [x for x in d['devices'] if x['name'] != sys.argv[1]] + [{'name': sys.argv[1], 'tokenSHA256': sys.argv[2]}]
+json.dump(d, open(p, 'w'))
+PY
+    chown 10001:10001 secrets/devices.json; chmod 600 secrets/devices.json
+    docker restart bureau-server >/dev/null
+    printf '%s\n' \"\$token\""
+}
+
+case "${1:-}" in
+  up) build; secrets; deploy; sleep 3; "$0" status ;;
+  status)
+    ssh "$HOST" "cd '$DIR' && docker compose ps -a --format '{{.Name}} {{.Status}}'"
+    printf 'public /healthz: '; curl -s -m 10 -o /dev/null -w '%{http_code}\n' "$URL/healthz" || true ;;
+  logs) ssh "$HOST" "cd '$DIR' && docker compose logs --tail 50" ;;
+  new-token) new_token "${2:?device name}" ;;
+  key-config) ssh "$HOST" "docker run --rm --user 10001:10001 -e BUREAU_KEY_FILE=/secrets/server.key -v '$DIR/secrets':/secrets:ro $IMAGE key-config" ;;
+  *) sed -n '2,10p' "$0"; exit 1 ;;
+esac

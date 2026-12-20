@@ -11,6 +11,13 @@ This plan builds what [ARCHITECTURE.md](ARCHITECTURE.md) describes. It's revisio
 
 ## M0: Core (about 2 weeks)
 
+**Status: done, 2026-12-20.**
+- `BureauCore`, `BureauEngine`, `BureauClient` and `Server/` pass on the Mac and on Linux.
+- The convergence soak passes 10,000 runs; it found and fixed lost and doubled note lines on the way.
+- An independent review found nine bugs, all fixed with regression tests.
+- The sealed round trip, including a 50-second wait, works through the real tunnel from the Mac and from the iPhone Simulator.
+- The app targets are empty shells that build; real UI starts in M1.
+
 **Deliverables**
 - **Repo layout:** `Packages/BureauCore`, `Packages/BureauEngine`, `Server/`, `CLI/`, `Bureau/`, `BureauMac/`, `BureauWidgets/`, `BureauNotify/`, `agents/`, `scripts/`, `testenv/`.
 - **XcodeGen settings copied from Quill.** Default MainActor isolation is set only on the app targets.

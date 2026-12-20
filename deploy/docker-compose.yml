@@ -1,0 +1,46 @@
+# Production bureau-server on docker-server, reachable only through its own Cloudflare Tunnel.
+# The server publishes no port on the host: cloudflared reaches it over the private `bureau` network.
+# Everything it carries is sealed inside the app (Oblivious HTTP), so Cloudflare sees only ciphertext.
+# Managed by scripts/deploy.sh. Secrets (server key, device tokens, tunnel token) are made on the host
+# and live in /opt/bureau/secrets; nothing secret is in this file or the repo.
+name: bureau
+services:
+  server:
+    image: bureau-server:prod
+    container_name: bureau-server
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp
+    environment:
+      PORT: "8080"
+      BUREAU_DB: /data/bureau.sqlite
+      BUREAU_KEY_FILE: /secrets/server.key
+      BUREAU_DEVICES: /secrets/devices.json
+      BUREAU_WAIT_SECONDS: "50"
+      LOG_LEVEL: info
+    volumes:
+      - ./data:/data
+      - ./secrets:/secrets:ro
+    networks: [bureau]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: bureau-tunnel
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    env_file: ./secrets/tunnel.env   # TUNNEL_TOKEN=...
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on: [server]
+    networks: [bureau]
+
+networks:
+  bureau: {}

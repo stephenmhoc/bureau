@@ -19,5 +19,6 @@ let package = Package(
             name: "BureauClient",
             dependencies: ["BureauWire", .product(name: "BureauCore", package: "BureauCore")]
         ),
+        .testTarget(name: "BureauClientTests", dependencies: ["BureauClient"]),
     ]
 )

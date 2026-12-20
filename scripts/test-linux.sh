@@ -19,7 +19,7 @@ while (($#)); do
   pkgs+=("${1%/}"); shift
 done
 if ((${#pkgs[@]} == 0)); then
-  pkgs=(Packages/BureauCore Packages/BureauEngine)
+  pkgs=(Packages/BureauCore Packages/BureauEngine Packages/BureauClient)
   [[ -f Server/Package.swift ]] && pkgs+=(Server)
 fi
 for p in "${pkgs[@]}"; do

@@ -79,6 +79,15 @@ The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every requ
 
 Apple's APNs servers see only an opaque item id; see [Notifications](#notifications-widgets-and-system-integration).
 
+**Settled by the M0 spike** (`Server/`, `Packages/BureauClient`):
+
+- **Only three paths are reachable from outside:** `GET /healthz` (returns `ok` and nothing else), `GET /key-config` and `POST /x`. Inner paths return 404 from outside.
+- **`/key-config` returns one bare key config**, not the RFC 9540 list. Devices never trust it: they pin the key config shown at setup, which `scripts/deploy.sh key-config` reads over SSH, and compare fingerprints.
+- **A broken, tampered or unknown-key envelope gets an unsealed 400 with no body.** Every other answer, errors included, is sealed: 401 for a bad token, 409 for a replay, 423 for a paused agent, 426 for an old protocol version.
+- **Replay protection** uses the `bureau-time` and `bureau-request-id` inner headers. Seen ids are kept in memory for 10 minutes, so a restart forgets them; operation ids still make pushes idempotent. Persisting them is part of M1.
+- **Tokens** are `bud_` plus 32 random bytes, and the server stores only their SHA-256 hashes.
+- **Proved end to end** on 2026-12-20: from the Mac and from the iPhone Simulator, through the real tunnel, a sealed push, pull and a full 50-second wait (`ClientRemoteSmoke` in `Packages/BureauClient`).
+
 ## Data model
 
 Every record has:
@@ -203,6 +212,11 @@ All three travel as sealed requests:
   Clients apply each page with foreign keys deferred.
 - **Full resync.** Tombstones are purged after 90 days. A device whose cursor is older than the oldest retained tombstone gets `resync_required` and fetches everything again.
 - **Wait.** A long poll that returns when `seq` passes the device's cursor.
+- **Pages never split a sequence number.** Moving a project, heading or note gives every record placed under it the same new `seq`, so scoped devices add or drop them on their next pull.
+
+**What a scoped device can learn about records outside its scope** (a deliberate, small leak to my own devices): `wait` wakes on any change, and an incremental pull names the type and id of changed records it can no longer see, so it can drop them. A pull from zero names none. Neither carries any content.
+
+**How devices send note edits.** A note edit carries the text the person started from (`baseBody`), so the server merges against exactly what they saw, even when it includes their own edits the device hasn't pulled back yet. Quick successive typing collapses into one edit only while the screen still shows exactly that edit's text; once a pull has merged other changes in, the next edit goes separately. Sent edits are never merged into, and acknowledged ones stay on screen until the pull that carries them arrives. The 10,000-run convergence soak caught lost and doubled lines before this rule.
 
 ### Versioning
 
@@ -425,10 +439,11 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 
 ## Deployment and operations
 
-- **Host.** `bureau-server` runs as a Docker image on `docker-server`, behind a Cloudflare Tunnel at `bureau.merimerimeri.com`.
-  - The image is built by GitHub Actions on each tag. There's no CI testing, following Quill.
-  - The container runs with `cap_drop: [ALL]` and a read-only root filesystem.
-  - It has a writable `tmpfs` for SQLite's temporary files.
+- **Host.** `bureau-server` runs as a Docker image on `docker-server`, behind its own Cloudflare Tunnel (`bureau`, remotely managed) at `bureau.merimerimeri.com`.
+  - `scripts/deploy.sh up` builds the image on the host from the checkout, makes missing secrets there and starts `deploy/docker-compose.yml` in `/opt/bureau`. From M1 the image comes from GitHub Actions on each tag instead. There's no CI testing, following Quill.
+  - Two containers on a private network: the server, which publishes no host port, and `cloudflared`. The tunnel is the only way in.
+  - Both run with `cap_drop: [ALL]`, `no-new-privileges` and a read-only root filesystem; the server runs as uid 10001 with a `tmpfs` for SQLite's temporary files.
+  - Secrets live in `/opt/bureau/secrets` (mode 600): the server key, device token hashes and the tunnel token, which `deploy.sh` fetches with the `cf` CLI and writes straight to the host.
 - **Backups never trust the storage provider.**
   1. Every hour the server writes `VACUUM INTO` to a snapshot file.
   2. It encrypts the snapshot with `age` to a recipient key whose private half is kept off the box, in 1Password.
@@ -438,7 +453,7 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 - **Restore drill.** `scripts/restore-drill.sh` restores the latest snapshot into a fresh container each month.
 - **Observability.**
   - Logs contain no note text, titles, search queries or keys.
-  - `/healthz` is reachable only inside the tunnel.
+  - `/healthz` is public but returns only `ok`.
   - Sentry runs only in the apps, under Quill's rules.
 - **Uptime.** A home outage stops sync and Nightly, but devices keep working offline. A small VPS is the fallback if that becomes a problem.
 
