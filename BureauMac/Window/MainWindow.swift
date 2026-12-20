@@ -7,6 +7,10 @@ struct MainWindow: View {
     /// The main window's scene, for File › New Bureau Window.
     static let sceneID = "main"
 
+    /// The list this window was opened to show, by `ListID.storageKey`, from "Open in New Window". Nil for an
+    /// ordinary window, which shows the list it had last time.
+    var opening: String? = nil
+
     @Environment(Library.self) private var library
     @State private var model: WindowModel?
     /// The list shown, kept per window across launches.
@@ -23,7 +27,8 @@ struct MainWindow: View {
         .onAppear {
             guard model == nil else { return }
             let m = WindowModel(library: library)
-            if let id = ListID(storageKey: savedList), id.exists(in: library.snapshot) { m.go(to: id) }
+            let key = savedList.isEmpty ? (opening ?? "") : savedList
+            if let id = ListID(storageKey: key), id.exists(in: library.snapshot) { m.go(to: id) }
             model = m
         }
         .onChange(of: model?.list) { _, list in

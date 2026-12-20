@@ -9,6 +9,7 @@ struct SidebarView: View {
     let model: WindowModel
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.openWindow) private var openWindow
     /// The areas whose projects are hidden, kept per window across launches.
     @SceneStorage("sidebar.collapsedAreas") private var collapsedAreas = ""
 
@@ -55,6 +56,12 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        // As in Things, double-clicking a list opens it in a window of its own.
+        .contextMenu(forSelectionType: ListID.self) { ids in
+            if let id = ids.first { menu(for: id) }
+        } primaryAction: { ids in
+            for id in ids { openInNewWindow(id) }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
     }
 
@@ -117,18 +124,6 @@ struct SidebarView: View {
         // Dragged into another area's projects, it moves there.
         .itemProvider { NSItemProvider(object: (Self.projectDragPrefix + p.id.uuidString) as NSString) }
         .modifier(SidebarDrop(model: model, target: .project(p.id)))
-        .contextMenu {
-            Button("Complete Project") { model.completeProject(p.id) }
-            Menu("Move to Area") {
-                Button("No Area") { library.set(p.ref, ["area": nil], undo: undoManager, action: "Move Project") }
-                Divider()
-                ForEach(library.snapshot.areas) { a in
-                    Button(a.title) { library.set(p.ref, ["area": .ref(a.id)], undo: undoManager, action: "Move Project") }
-                }
-            }
-            Divider()
-            Button("Delete Project", role: .destructive) { model.deleteList(p.ref) }
-        }
     }
 
     private func areaRow(_ a: Area) -> some View {
@@ -142,18 +137,48 @@ struct SidebarView: View {
         }
         .tag(ListID.area(a.id))
         .modifier(SidebarDrop(model: model, target: .area(a.id)))
-        .contextMenu {
-            Button(collapsed.contains(a.id) ? "Show Projects" : "Hide Projects") {
-                expanded(a.id).wrappedValue = collapsed.contains(a.id)
-            }
-            Button("New Project in \(a.title)") {
-                if let id = library.addProject("New Project", area: a.id, undo: undoManager) {
-                    model.go(to: .project(id))
-                    model.renaming = RecordRef(.project, id)
+    }
+
+    // MARK: Menus
+
+    private func openInNewWindow(_ id: ListID) {
+        openWindow(id: MainWindow.sceneID, value: id.storageKey)
+    }
+
+    @ViewBuilder private func menu(for id: ListID) -> some View {
+        Button("Open in New Window") { openInNewWindow(id) }
+        switch id {
+        case .project(let pid):
+            if let p = library.snapshot.project(pid) {
+                Divider()
+                Button("Complete Project") { model.completeProject(p.id) }
+                Menu("Move to Area") {
+                    Button("No Area") { library.set(p.ref, ["area": nil], undo: undoManager, action: "Move Project") }
+                    Divider()
+                    ForEach(library.snapshot.areas) { a in
+                        Button(a.title) { library.set(p.ref, ["area": .ref(a.id)], undo: undoManager, action: "Move Project") }
+                    }
                 }
+                Divider()
+                Button("Delete Project", role: .destructive) { model.deleteList(p.ref) }
             }
-            Divider()
-            Button("Delete Area", role: .destructive) { model.deleteList(a.ref) }
+        case .area(let aid):
+            if let a = library.snapshot.area(aid) {
+                Divider()
+                Button(collapsed.contains(a.id) ? "Show Projects" : "Hide Projects") {
+                    expanded(a.id).wrappedValue = collapsed.contains(a.id)
+                }
+                Button("New Project in \(a.title)") {
+                    if let id = library.addProject("New Project", area: a.id, undo: undoManager) {
+                        model.go(to: .project(id))
+                        model.renaming = RecordRef(.project, id)
+                    }
+                }
+                Divider()
+                Button("Delete Area", role: .destructive) { model.deleteList(a.ref) }
+            }
+        default:
+            EmptyView()
         }
     }
 

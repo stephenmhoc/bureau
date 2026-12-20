@@ -13,11 +13,12 @@ struct BureauMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup(id: MainWindow.sceneID) {
+        // A window can be opened on one list (Open in New Window); the value is its `ListID.storageKey`.
+        WindowGroup(id: MainWindow.sceneID, for: String.self) { $opening in
             Group {
                 switch model.state {
                 case .ready(let library):
-                    MainWindow()
+                    MainWindow(opening: opening)
                         .environment(library)
                 case .notConnected:
                     ConnectPlaceholder()

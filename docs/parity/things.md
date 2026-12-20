@@ -275,3 +275,18 @@ re-check every "gap" below once they merge.
 - [ ] Sidebar: no "Areas" header, bold areas, unindented projects — gap: decide with the user
 - [ ] Notes Markdown menu — deliberate difference for M1: notes formatting lands with the notes
       editor in M4
+
+### Hands-on session 2 (2026-12-20): drag, windows and motion
+
+- [x] Dragging a to-do slides the rows apart to open a gap where it will land, instead of drawing an
+      insertion line — matches (AppKit's `.gap` feedback; `GapDragFeedback` in `TableTuner.swift`
+      stops SwiftUI's assertion when a drag leaves the list)
+- [x] Drag to reorder, into This Evening, onto a sidebar list or project — matches
+- [x] Drag several selected to-dos at once ("2 To-Dos" badge) — matches
+- [x] A cancelled drag puts the rows back — matches
+- [x] Double-click a list in the sidebar opens it in its own window; "Open in New Window" in its
+      context menu; File › New Bureau Window — matches
+- [x] Checking a to-do: the box fills, the row stays about 3 seconds, then leaves for the Logbook —
+      matches
+- [ ] Row, card and section animations seen in motion frame by frame — not yet compared (screenshots
+      only catch still frames)
