@@ -31,14 +31,26 @@ struct BureauCommands: Commands {
             Button("New Bureau Window") { openWindow(id: MainWindow.sceneID) }
         }
 
+        CommandGroup(after: .saveItem) {
+            Divider()
+            Button("Empty Trash…") { model?.askToEmptyTrash() }
+                .disabled(!(model?.canEmptyTrash ?? false))
+        }
+
         CommandGroup(after: .pasteboard) {
             Divider()
             Button("Duplicate") { model?.duplicate() }
                 .keyboardShortcut("d")
                 .disabled(!canAct)
-            Button("Delete To-Do") { model?.delete() }
-                .keyboardShortcut(.delete)
-                .disabled(!canAct || (model?.isEditing ?? true) || model?.list == .trash)
+            if model?.list == .trash {
+                Button("Delete Immediately…") { model.map { $0.askToDeleteImmediately($0.targets) } }
+                    .keyboardShortcut(.delete)
+                    .disabled(!(model?.hasTargets ?? false) || (model?.isEditing ?? true))
+            } else {
+                Button("Delete To-Do") { model?.delete() }
+                    .keyboardShortcut(.delete)
+                    .disabled(!canAct || (model?.isEditing ?? true))
+            }
         }
 
         CommandGroup(after: .textEditing) {

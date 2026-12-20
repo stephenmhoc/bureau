@@ -175,7 +175,7 @@ struct Operation: Codable, Sendable {
   let id: UUID              // idempotency key, made by the client
   let actor: Actor
   let record: RecordRef     // type + id
-  let kind: Kind            // create, set([field: value]), move, delete, restore,
+  let kind: Kind            // create, set([field: value]), move, delete, restore, purge,
                             // noteEdit(baseRevision, body), review(revision, keep|undo), undoSession(session)
   let clock: HLC            // hybrid logical clock from the client
   let protocolVersion: Int
@@ -209,6 +209,42 @@ Because operations carry ids, a retry is safe.
 | Edits to a note that was deleted elsewhere | The note is restored, with the edit applied, and History shows "Restored because it was edited on iPhone". Text never disappears. |
 | Edits to a to-do that was deleted elsewhere | The delete wins, and the to-do can be restored from Trash for 30 days. |
 | Reordering | Fractional sort keys with ties broken by id. Agents can't send `move` operations, which is how "agents never reorder my list" is enforced. |
+
+### Emptying the Trash
+
+Deleting keeps a tombstone with every field, which is what the Trash lists and Put Back restores. **`purge`** deletes
+a record in the Trash for good (Empty Trash, Delete Immediately). It has to survive the per-field last-writer-wins
+merge: an offline device may still hold edits to the record, with clocks older or newer than the purge.
+
+- **What's left.** The reducer replaces the record with a minimal tombstone: no fields, `deleted`, the clock of the
+  delete (so the Trash's order and `_deleted` stay meaningful) and a new pseudo-clock, `_purged`. `created_by` stays,
+  since it isn't content and permission checks read it; so does the record's `seq`.
+- **Purged is absorbing, not last-writer-wins.** Once a record has `_purged`, the reducer changes nothing for any op
+  on it, whatever the op's clock: a `set`, `restore`, `delete`, another `purge`, and a `noteEdit` (which would otherwise
+  bring a deleted note back) all come back `superseded`, and a `create` with that id is refused as before. Clocks can't
+  decide it, because the fields the clocks guard are gone: there's nothing left for an older write to lose to. So a
+  purge and any op commute to the same state, on the server and in every device's replayed view.
+- **Only from the Trash.** A purge of a record that isn't deleted when it's applied changes nothing. A restore that
+  reached the server first wins over a purge sent without seeing it, so nothing I put back disappears.
+- **Who.** Only my devices. `AccessCheck` refuses it for every agent, and the server refuses it from anything but a
+  device principal (agents and server jobs), since it can't be undone or reviewed.
+- **The server** also takes the content out of everything else it keeps: a purged note's revisions and conflict copies
+  are deleted, and the op log entries for the record are redacted in place (every value they wrote and every
+  before-image becomes null, note edits' text empty), keeping who changed which fields and when. Ops that arrive after
+  the purge are logged redacted too. The purge's own before-image is `{_purged: false}`, never content.
+- **Devices** drop the content at once, before syncing: the snapshot row becomes the tombstone, the view and the
+  search index follow, and outbox ops that carry content (`create`, `set`, `noteEdit`) go unless they've been handed to
+  a push the server hasn't answered yet (it may already have them; they leave when acknowledged and pulled). Refused
+  ops for the record go too. A record the server has never seen (made and deleted offline) leaves no trace and sends
+  nothing. A pull that brings a record purged elsewhere drops the same waiting ops. If the server ends up not purging
+  (a restore got there first), the next pull brings the record back with its content.
+- **Repeating to-dos.** A purged next copy keeps its derived id forever, so a later copy for the same occurrence takes
+  an id derived from it (`after-purge`), the same on every device.
+- **Old clients** decode a purged record as a deleted record with no fields; the server must be deployed before any
+  device sends `purge`, since an older server can't decode it.
+- The convergence tests (in memory and on SQLite) include purges racing edits, restores and deletes from partitioned
+  devices, and check that purged records have no fields anywhere, stay purged, and keep no content in the op log,
+  revisions or search index.
 
 ### Push, pull and wait
 

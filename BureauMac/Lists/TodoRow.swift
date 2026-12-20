@@ -314,12 +314,15 @@ struct TodoContextMenu: View {
     var body: some View {
         let todos = ids.compactMap(library.snapshot.todo)
         if model.list == .trash {
+            // Trashed to-dos aren't in the snapshot, so act on the ids.
             Button("Put Back") {
                 undoManager?.beginUndoGrouping()
-                for t in todos { library.restore(t.ref, undo: undoManager) }
+                for id in ids { library.restore(RecordRef(.todo, id), undo: undoManager) }
                 undoManager?.endUndoGrouping()
                 undoManager?.setActionName("Put Back")
             }
+            Divider()
+            Button("Delete Immediately…", role: .destructive) { model.askToDeleteImmediately(ids) }
         } else {
             if ids.count == 1, let id = ids.first {
                 Button("Open") { model.open(id) }

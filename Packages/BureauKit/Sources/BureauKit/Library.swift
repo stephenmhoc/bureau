@@ -369,6 +369,33 @@ public final class Library {
         for r in refs { delete(r, undo: undo) }
     }
 
+    /// Deletes everything in the Trash for good: deleted to-dos, projects, areas and headings, on every device. It
+    /// can't be undone, so it registers no undo; ask first.
+    public func emptyTrash() {
+        let refs = [RecordType.todo, .heading, .project, .area].flatMap { trashedStates($0).map(\.ref) }
+        deleteImmediately(refs)
+    }
+
+    /// How many things `emptyTrash()` would delete for good.
+    /// Counted in SQL, without decoding records, since menus ask often.
+    public var trashCount: Int {
+        _ = snapshot
+        return (try? store.db.read { db in
+            try Int.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM view WHERE deleted = 1 AND type IN ('todo', 'heading', 'project', 'area')
+                AND json_extract(state, '$.clocks._purged') IS NULL AND COALESCE(json_extract(state, '$.fields.discarded'), 0) != 1
+                """)
+        }) ?? 0
+    }
+
+    /// Deletes records in the Trash for good, on every device. Their content is gone at once and can't be brought
+    /// back, so this registers no undo. Records that aren't in the Trash are left alone.
+    public func deleteImmediately(_ refs: [RecordRef]) {
+        let inTrash = refs.filter { ref in (try? store.record(ref)).map { $0.deleted && !$0.purged } ?? false }
+        guard !inTrash.isEmpty else { return }
+        _ = run { for ref in inTrash { try store.perform(.purge, on: ref) } }
+    }
+
     /// Takes a record away without it reaching the Trash: an undone creation, or a repeat's unused next copy. The
     /// server keeps a tombstone of every deletion, so the record is marked `discarded` first and the Trash skips it.
     public func discard(_ ref: RecordRef, undo: UndoManager? = nil) {
@@ -544,7 +571,10 @@ public final class Library {
     /// Makes a repeating to-do's next copy, unless it exists already (made by another device, or kept after being
     /// edited). One discarded when the original was reopened comes back, with every field written afresh.
     private func makeNextCopy(of t: Todo, undo: UndoManager?) {
-        guard let id = Self.nextCopyID(of: t), var fields = nextRepeat(of: t, copy: id) else { return }
+        guard var id = Self.nextCopyID(of: t) else { return }
+        // A copy deleted for good keeps its id forever; the next one takes an id derived from it, the same everywhere.
+        while let s = try? store.record(RecordRef(.todo, id)), s.purged { id = .derived(from: id, "after-purge") }
+        guard var fields = nextRepeat(of: t, copy: id) else { return }
         let ref = RecordRef(.todo, id)
         guard let existing = try? store.record(ref) else {
             if createTodo(ref, t.title, at: placement(of: t), after: t.id, fields: fields) != nil {

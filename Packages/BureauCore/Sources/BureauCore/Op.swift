@@ -13,6 +13,9 @@ public struct Op: Codable, Sendable, Hashable, Identifiable {
         case set(Fields)
         case delete
         case restore
+        /// Deletes a record in the Trash for good: its fields are dropped everywhere, leaving a tombstone that no later
+        /// op can write to. Only user devices may send it. See "Emptying the Trash" in ARCHITECTURE.md.
+        case purge
         /// The note's whole new body and what it was edited from. The server merges it into the current text.
         /// Devices send `baseBody`, the exact text the person started from, which may include their own edits the
         /// server has but the device hasn't pulled yet. Agents send only the revision.
@@ -39,6 +42,28 @@ public struct Op: Codable, Sendable, Hashable, Identifiable {
         self.kind = kind
         self.clock = clock
         self.protocolVersion = protocolVersion
+    }
+}
+
+public extension Op {
+    /// The op with its content taken out: every value it writes becomes null and a note edit's text empty. What's left
+    /// says who changed which fields of which record, and when. Kept in place of ops on a record that was purged.
+    var redacted: Op {
+        let kind: Kind = switch self.kind {
+        case .create(let f): .create(f.mapValues { _ in .null })
+        case .set(let f): .set(f.mapValues { _ in .null })
+        case .noteEdit(let base, _, _): .noteEdit(baseRevision: base, body: "", baseBody: nil)
+        default: self.kind
+        }
+        return Op(id: id, actor: actor, record: record, kind: kind, clock: clock, protocolVersion: protocolVersion)
+    }
+
+    /// Whether it carries content (titles, notes, bodies, any field's value) rather than only deleting or restoring.
+    var carriesContent: Bool {
+        switch kind {
+        case .create, .set, .noteEdit: true
+        default: false
+        }
     }
 }
 
@@ -94,6 +119,8 @@ public enum OpValidator {
             try checkFields(fields, type: op.record.type, allowBody: false)
         case .delete, .restore:
             break
+        case .purge:
+            guard Schema.purgeable.contains(op.record.type) else { throw .invalid("only things that go to the Trash can be deleted for good") }
         case .noteEdit(let base, _, _):
             guard op.record.type == .note else { throw .invalid("only notes have bodies") }
             guard base >= 0 else { throw .invalid("bad base revision") }

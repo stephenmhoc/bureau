@@ -165,6 +165,10 @@ public final class ServerStore: Sendable {
             Placing.placements(of: op.record, fields: fields, lookup: lookup).allSatisfy(scope.contains)
         }
 
+        if case .purge = op.kind {
+            // Deleting for good can't be undone, so only my devices may, never an agent or a server job.
+            guard case .device = principal else { throw OpError.forbidden("only my devices can delete things for good") }
+        }
         if Placing.wholeLibraryTypes.contains(op.record.type), !scope.everything || principal.actor.isAgent {
             throw OpError.forbidden("only a device with the whole library can change this")
         }
@@ -215,15 +219,34 @@ public final class ServerStore: Sendable {
             INSERT INTO oplog (seq, op_id, actor, session, record_type, record_id, op, before, result, at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [seq, op.id.uuidString, op.actor.description, op.actor.sessionID, op.record.type.rawValue,
-                             op.record.id.uuidString, JSON.encode(op), JSON.encode(outcome.before), JSON.encode(result),
+                             // An op that arrives for a purged record changes nothing, and its content isn't kept.
+                             op.record.id.uuidString, JSON.encode(outcome.state.purged ? op.redacted : op), JSON.encode(outcome.before), JSON.encode(result),
                              Int64(now.timeIntervalSince1970 * 1000)])
         try save(outcome.state, db)
+        if outcome.before[Schema.purged] != nil { try forgetContent(of: op.record, db) }
 
         // Moving a project, heading or note can carry other records in or out of a device's scope: send them again.
-        if !Placing.placementKeys.isDisjoint(with: outcome.before.keys) || outcome.before[Schema.deleted] != nil {
+        if !Placing.placementKeys.isDisjoint(with: outcome.before.keys) || outcome.before[Schema.deleted] != nil
+            || outcome.before[Schema.purged] != nil {
             try touchDependents(of: op.record, seq: seq, db)
         }
         return result
+    }
+
+    /// After a purge, takes the record's content out of the rest of the database too: its note revisions and conflict
+    /// copies go, and its op log entries keep who changed which fields and when, but not the values.
+    private func forgetContent(of ref: RecordRef, _ db: Database) throws {
+        if ref.type == .note {
+            try db.execute(sql: "DELETE FROM revision WHERE note_id = ?", arguments: [ref.id.uuidString])
+        }
+        let rows = try Row.fetchAll(db, sql: "SELECT seq, op, before FROM oplog WHERE record_type = ? AND record_id = ?",
+                                    arguments: [ref.type.rawValue, ref.id.uuidString])
+        for row in rows {
+            let op = try JSON.decode(Op.self, row["op"])
+            let before = try JSON.decode(Fields.self, row["before"]).mapValues { _ in Value.null }
+            try db.execute(sql: "UPDATE oplog SET op = ?, before = ? WHERE seq = ?",
+                           arguments: [JSON.encode(op.redacted), JSON.encode(before), row["seq"] as Int64])
+        }
     }
 
     /// Gives every record whose placement follows `ref` the new sequence number, so pulls re-evaluate their scope.
@@ -305,6 +328,19 @@ public final class ServerStore: Sendable {
 
     public func allRecords() throws -> [RecordState] {
         try db.read { db in try Row.fetchAll(db, sql: "SELECT * FROM record ORDER BY seq").map(Self.state) }
+    }
+
+    /// Every note revision and conflict copy kept for a note.
+    public func revisionCount(of note: UUID) throws -> Int {
+        try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM revision WHERE note_id = ?", arguments: [note.uuidString]) ?? 0 }
+    }
+
+    /// The op log's `before` images, oldest first, for one record.
+    public func beforeImages(of ref: RecordRef) throws -> [Fields] {
+        try db.read { db in
+            try String.fetchAll(db, sql: "SELECT before FROM oplog WHERE record_type = ? AND record_id = ? ORDER BY seq",
+                                arguments: [ref.type.rawValue, ref.id.uuidString]).map { try JSON.decode(Fields.self, $0) }
+        }
     }
 
     public func appliedOps() throws -> [Op] {

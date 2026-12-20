@@ -209,3 +209,92 @@ import Testing
         #expect(throws: OpError.notFound) { try AccessCheck.check(edit, agent: agent, existing: deleted, placement: .init()) }
     }
 }
+
+/// Emptying the Trash: a purged record keeps nothing, and nothing writes to it again.
+@Suite struct PurgeTests {
+    let me = Actor.user(device: "mac"), phone = Actor.user(device: "iphone")
+    func hlc(_ ms: UInt64, _ node: String = "mac") -> HLC { HLC(millis: ms, counter: 0, node: node) }
+    func reduce(_ actor: Actor, _ ref: RecordRef, _ kind: Op.Kind, _ ms: UInt64, _ s: RecordState?) throws -> Reducer.Outcome {
+        try Reducer.reduce(Op(actor: actor, record: ref, kind: kind, clock: hlc(ms, actor.description)), s) { _ in nil }
+    }
+
+    func trashed(_ ref: RecordRef) throws -> RecordState {
+        let fields: Fields = ref.type == .note ? ["kind": "note", "body": "secret\n"]
+            : ["title": "Secret", "state": "open", "notes": "private", "checklist": .array([.object(["title": "x"])])]
+        let made = try reduce(me, ref, .create(fields), 10, nil).state
+        return try reduce(me, ref, .delete, 20, made).state
+    }
+
+    @Test func purgeDropsEveryFieldAndRecordsNoContent() throws {
+        let ref = RecordRef(.todo, .v7())
+        let out = try reduce(me, ref, .purge, 30, try trashed(ref))
+        #expect(out.state.fields.isEmpty && out.state.deleted && out.state.purged)
+        #expect(Set(out.state.clocks.keys) == [Schema.deleted, Schema.purged])
+        #expect(out.before == [Schema.purged: false] && out.changed)
+        #expect(out.state.createdBy == me)
+    }
+
+    @Test func nothingWritesToAPurgedRecord() throws {
+        let ref = RecordRef(.todo, .v7())
+        let purged = try reduce(me, ref, .purge, 30, try trashed(ref)).state
+        // Older and newer than the purge alike: an offline device's late edit, a restore, another delete.
+        for kind in [Op.Kind.set(["title": "Back"]), .restore, .delete, .purge] {
+            for ms: UInt64 in [15, 25, 99] {
+                let out = try reduce(phone, ref, kind, ms, purged)
+                #expect(out.state == purged && !out.changed, "\(kind) at \(ms)")
+            }
+        }
+        #expect(throws: OpError.invalid("that record already exists")) {
+            try reduce(phone, ref, .create(["title": "Again", "state": "open"]), 99, purged)
+        }
+    }
+
+    @Test func editingAPurgedNoteDoesntRestoreIt() throws {
+        let ref = RecordRef(.note, .v7())
+        let purged = try reduce(me, ref, .purge, 30, try trashed(ref)).state
+        let out = try reduce(phone, ref, .noteEdit(baseRevision: 0, body: "secret\nmore\n", baseBody: "secret\n"), 99, purged)
+        #expect(out.state == purged && !out.restored && out.conflicts == 0)
+    }
+
+    @Test func onlyWhatsInTheTrashIsPurged() throws {
+        let ref = RecordRef(.todo, .v7())
+        // Restored elsewhere before the purge arrived: the restore wins, and nothing is lost.
+        let restored = try reduce(phone, ref, .restore, 25, try trashed(ref)).state
+        let out = try reduce(me, ref, .purge, 30, restored)
+        #expect(out.state == restored && !out.changed)
+        #expect(throws: OpError.notFound) { try reduce(me, ref, .purge, 30, nil) }
+    }
+
+    @Test func purgeIsOrderIndependentWithLateWrites() throws {
+        // A purge and an older set, in either order, end the same: purged.
+        let ref = RecordRef(.todo, .v7())
+        let start = try trashed(ref)
+        let purge = Op(actor: me, record: ref, kind: .purge, clock: hlc(40))
+        let late = Op(actor: phone, record: ref, kind: .set(["title": "Late"]), clock: hlc(30, "iphone"))
+        let a = try Reducer.reduce(late, Reducer.reduce(purge, start) { _ in nil }.state) { _ in nil }.state
+        let b = try Reducer.reduce(purge, Reducer.reduce(late, start) { _ in nil }.state) { _ in nil }.state
+        #expect(a.fields.isEmpty && b.fields.isEmpty && a.purged && b.purged)
+    }
+
+    @Test func deletionTimeIsTheDeleteOpsClock() throws {
+        let ref = RecordRef(.todo, .v7())
+        let s = try trashed(ref)
+        #expect(s.deletedAt == Date(timeIntervalSince1970: 0.02))
+        #expect(try reduce(me, ref, .restore, 30, s).state.deletedAt == nil)
+    }
+
+    @Test func onlyTrashTypesArePurgedAndAgentsNeverPurge() throws {
+        try OpValidator.validate(Op(actor: me, record: RecordRef(.todo, .v7()), kind: .purge, clock: hlc(1)))
+        #expect(throws: OpError.invalid("only things that go to the Trash can be deleted for good")) {
+            try OpValidator.validate(Op(actor: me, record: RecordRef(.link, .v7()), kind: .purge, clock: hlc(1)))
+        }
+        let agent = AgentPolicy(name: "claude-code", permissions: Set(Permission.allCases), scope: .all)
+        let theirs = ExistingRecord(fields: [:], createdBy: .agent(agent: "claude-code", session: "s"), deleted: true)
+        for type in [RecordType.todo, .note, .project] {
+            #expect(throws: OpError.forbidden("agents can't delete things for good")) {
+                try AccessCheck.check(Op(actor: .agent(agent: "claude-code", session: "s"), record: RecordRef(type, .v7()), kind: .purge, clock: hlc(1)),
+                                      agent: agent, existing: theirs, placement: .init())
+            }
+        }
+    }
+}

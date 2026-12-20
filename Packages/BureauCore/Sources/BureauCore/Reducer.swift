@@ -23,6 +23,27 @@ public struct RecordState: Codable, Sendable, Equatable {
 
     /// The note body revision this record is at.
     public var revision: Int64 { fields[Schema.revision]?.int ?? 0 }
+
+    /// Deleted for good: only a tombstone is left, and no op changes it again.
+    public var purged: Bool { clocks[Schema.purged] != nil }
+
+    /// When it was deleted, from the clock of the op that deleted it. nil when it isn't deleted.
+    public var deletedAt: Date? {
+        guard deleted, let clock = clocks[Schema.deleted] else { return nil }
+        return Date(timeIntervalSince1970: Double(clock.millis) / 1000)
+    }
+
+    /// What's left of a record purged by `clock`: no fields, deleted, and the purge's clock. Who made it stays, since
+    /// it's not content and the server checks it; so do the sequence number and the deletion's clock.
+    public func purging(clock: HLC, by actor: Actor) -> RecordState {
+        var clocks: [String: HLC] = [Schema.purged: max(clock, self.clocks[Schema.purged] ?? .zero)]
+        clocks[Schema.deleted] = self.clocks[Schema.deleted]
+        return RecordState(ref: ref, fields: [:], clocks: clocks, deleted: true, createdBy: createdBy, updatedBy: actor, seq: seq)
+    }
+}
+
+extension Op.Kind {
+    var isCreate: Bool { if case .create = self { true } else { false } }
 }
 
 /// Applies one op to one record. The server and every device run this same function, which is what makes
@@ -41,6 +62,11 @@ public enum Reducer {
 
     /// - Parameter bodyAt: the note body at a server revision, for three-way merges.
     public static func reduce(_ op: Op, _ existing: RecordState?, bodyAt: (Int64) -> String?) throws(OpError) -> Outcome {
+        // A purged record absorbs everything: whatever its clock, no op writes to it again, so a late edit from an
+        // offline device can't bring any of it back. Recreating it is still refused below, like any existing id.
+        if let existing, existing.purged, !op.kind.isCreate {
+            return Outcome(state: existing, before: [:], conflicts: 0, restored: false)
+        }
         switch op.kind {
         case .create(let fields):
             // A retried create is answered from the server's record of results and never gets here. Anything else
@@ -71,6 +97,14 @@ public enum Reducer {
                 }
             }
             return Outcome(state: state, before: before, conflicts: 0, restored: false)
+
+        case .purge:
+            guard let state = existing else { throw .notFound }
+            // Only from the Trash. A restore that reached this replica first wins over a purge sent without seeing it.
+            guard state.deleted else { return Outcome(state: state, before: [:], conflicts: 0, restored: false) }
+            // `before` is kept in the op log, so it records only that the record was purged, never what it held.
+            return Outcome(state: state.purging(clock: op.clock, by: op.actor), before: [Schema.purged: false],
+                           conflicts: 0, restored: false)
 
         case .noteEdit(let base, let incoming, let sentBase):
             guard var state = existing else { throw .notFound }

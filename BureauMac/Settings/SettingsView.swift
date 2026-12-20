@@ -203,6 +203,7 @@ private struct RejectedChangesSection: View {
         case .set: "Change to \(aThing)"
         case .delete: "Deleting \(aThing)"
         case .restore: "Restoring \(aThing)"
+        case .purge: "Deleting \(aThing) for good"
         case .noteEdit: "Edit to a note"
         case .review: "Review of a note's changes"
         case .undoSession: "Undo"

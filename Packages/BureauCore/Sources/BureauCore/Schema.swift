@@ -52,6 +52,10 @@ public enum Schema {
     /// Set just before deleting a record whose creation was undone, or a repeating to-do's next copy that went
     /// unused. A deleted record keeps a tombstone, so this is what keeps it out of the Trash.
     public static let discarded = "discarded"
+    /// The pseudo-clock a purge leaves: once a record has it, its fields are gone and no op writes to it again.
+    public static let purged = "_purged"
+    /// The types that go to the Trash, and so can be purged from it.
+    public static let purgeable: Set<RecordType> = [.area, .project, .heading, .todo, .note]
 
     public static let fields: [RecordType: [FieldSpec]] = [
         .area: [

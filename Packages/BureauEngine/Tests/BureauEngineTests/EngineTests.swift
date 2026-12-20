@@ -52,18 +52,22 @@ struct Device {
         var rng = Rng(state: seed)
         let server = try ServerStore()
         let devices = try (0..<count).map { try Device("d\($0)") }
-        var tokens: [String] = []
+        var tokens: [(token: String, note: RecordRef)] = []
+        /// Lines a device typed into a note before it purged that note. Its unsent edits go with the purge, even when
+        /// another device's edit brought the note back on the server first, so they may be gone.
+        var givenUp: Set<String> = []
         var n = 0
 
         let trace = ProcessInfo.processInfo.environment["BUREAU_TRACE"] != nil
         for step in 0..<steps {
             let d = devices[Int.random(in: 0..<count, using: &rng)]
             d.wall.ms = UInt64(Int64(d.wall.ms) + Int64.random(in: -200...3_000, using: &rng))
-            let todos = try d.store.records(.todo).map(\.ref)
-            let notes = try d.store.records(.note).map(\.ref)
+            let todos = try d.store.records(.todo).filter { !$0.purged }.map(\.ref)
+            let notes = try d.store.records(.note).filter { !$0.purged }.map(\.ref)
+            let trashed = try d.store.records().filter { $0.deleted && !$0.purged }.map(\.ref)
             n += 1
 
-            switch Int.random(in: 0..<14, using: &rng) {
+            switch Int.random(in: 0..<15, using: &rng) {
             case 0:
                 try d.store.perform(.create(["title": .string("t\(n)"), "state": "open"]), on: RecordRef(.todo, .v7()))
             case 1 where !todos.isEmpty:
@@ -82,7 +86,7 @@ struct Device {
             case 4...6 where !notes.isEmpty:
                 let ref = notes.randomElement(using: &rng)!
                 let token = "line \(d.name) \(n)"
-                tokens.append(token)
+                tokens.append((token, ref))
                 var lines = TextMerge.lines(try d.store.record(ref)!.fields["body"]!.string!).map(String.init)
                 lines.insert(token + "\n", at: min(Int.random(in: 0...20, using: &rng), lines.count))
                 let made = try d.store.editNote(ref, body: lines.joined())
@@ -101,6 +105,11 @@ struct Device {
                 #expect(try d.store.records() == before, "\(d.name)'s view changed on push")
             case 10:
                 try d.pull(from: server, pageSize: Int.random(in: 1...20, using: &rng))
+            case 12 where !trashed.isEmpty:
+                // Empty the Trash of one thing, which other devices may still be editing, restoring or deleting.
+                let ref = trashed.randomElement(using: &rng)!
+                try d.store.perform(.purge, on: ref)
+                for (token, note) in tokens where note == ref && token.hasPrefix("line \(d.name) ") { givenUp.insert(token) }
             case 11:
                 // The server applies a push but the reply is lost; the device keeps typing and sends again later.
                 _ = try server.push(d.store.pending(), as: d.principal)
@@ -124,9 +133,26 @@ struct Device {
             }
         }
 
-        // Every to-do field holds the value of the write with the highest clock.
+        // A purged record keeps nothing anywhere: not on the server, its op log or revisions, nor on any device or
+        // in its search index.
+        let purged = Set(truth.filter(\.purged).map(\.ref))
         let ops = try server.appliedOps()
-        for s in truth where s.ref.type == .todo {
+        for ref in purged {
+            let s = truth.first { $0.ref == ref }!
+            #expect(s.fields.isEmpty && s.deleted && s.clocks.keys.allSatisfy { $0.hasPrefix("_") })
+            #expect(try server.revisionCount(of: ref.id) == 0)
+            #expect(try server.beforeImages(of: ref).allSatisfy { $0.values.allSatisfy(\.isNull) })
+            for op in ops where op.record == ref { #expect(op == op.redacted, "op log keeps content of \(ref)") }
+            for d in devices { #expect(try d.store.record(ref)?.purged == true) }
+        }
+        for d in devices {
+            for (token, note) in tokens where purged.contains(note) {
+                #expect(try !d.store.search(token).contains(note), "\(d.name) still finds a purged line")
+            }
+        }
+
+        // Every to-do field holds the value of the write with the highest clock.
+        for s in truth where s.ref.type == .todo && !purged.contains(s.ref) {
             var winners: [String: (HLC, Value)] = [:]
             for op in ops where op.record == s.ref {
                 let writes: Fields = switch op.kind {
@@ -151,7 +177,7 @@ struct Device {
             conflicts += copies.count
             all += copies.joined()
         }
-        for t in tokens { #expect(all.contains(t + "\n"), "seed \(seed): lost \(t)") }
+        for (t, note) in tokens where !purged.contains(note) && !givenUp.contains(t) { #expect(all.contains(t + "\n"), "seed \(seed): lost \(t)") }
         // And no typed line appears twice in a note.
         for s in truth {
             let lines = TextMerge.lines(s.fields["body"]?.string ?? "").filter { $0.hasPrefix("line ") }
@@ -160,8 +186,8 @@ struct Device {
         if trace {
             for op in ops where op.record.type == .note {
                 guard case .noteEdit(let rev, let body, let base) = op.kind else { continue }
-                let has = tokens.filter { !all.contains($0 + "\n") && body.contains($0 + "\n") }
-                let baseHas = tokens.filter { !all.contains($0 + "\n") && (base ?? "").contains($0 + "\n") }
+                let has = tokens.map(\.token).filter { !all.contains($0 + "\n") && body.contains($0 + "\n") }
+                let baseHas = tokens.map(\.token).filter { !all.contains($0 + "\n") && (base ?? "").contains($0 + "\n") }
                 if !has.isEmpty || !baseHas.isEmpty {
                     print("op \(op.id.uuidString.prefix(6)) by \(op.actor) on \(op.record.id.uuidString.prefix(6)) rev \(rev) body-has \(has) base-has \(baseHas)")
                     print("   BASE: \((base ?? "").debugDescription)\n   BODY: \(body.debugDescription)")
@@ -170,7 +196,8 @@ struct Device {
             for s in truth where s.ref.type == .note { print("final \(s.ref.id.uuidString.prefix(6)): \((s.fields["body"]?.string ?? "").debugDescription)") }
         }
         if quiet { return conflicts }
-        print("engine seed \(seed): \(truth.count) records, \(ops.count) ops, \(tokens.count) lines, \(conflicts) conflict copies")
+        print("engine seed \(seed): \(truth.count) records, \(ops.count) ops, \(tokens.count) lines, \(conflicts) conflict copies, \(purged.count) purged")
+        #expect(!purged.isEmpty && truth.contains { $0.deleted && !$0.purged })
         return conflicts
     }
 

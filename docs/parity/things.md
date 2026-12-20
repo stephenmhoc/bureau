@@ -56,7 +56,7 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 - [ ] Anytime: items that are also in Today are marked with a star — not yet compared
 - [ ] Someday: items deferred indefinitely, grouped by area/project; hidden from Anytime — not yet compared
 - [ ] Logbook: completed and cancelled items grouped by completion date, newest first — not yet compared
-- [ ] Trash: deleted items, restorable; "Empty Trash" button — not yet compared
+- [ ] Trash: deleted items, newest deletion first, restorable with Put Back; an "Empty Trash" button in its header — built (Mac), not yet compared side by side
 - [ ] Sidebar count shows number of items in Today (red if deadlines due) (verify) — not yet compared
 - [ ] ⌘1–⌘6 jump to Inbox / Today / Upcoming / Anytime / Someday / Logbook (verify) — not yet compared
 
@@ -187,8 +187,8 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 
 ## 14. Trash and undo
 
-- [ ] Deleted items go to Trash, restorable by drag back or "Put Back" (verify) — not yet compared
-- [ ] Empty Trash permanently deletes with confirmation — not yet compared
+- [ ] Deleted items go to Trash, restorable by drag back or "Put Back" (verify) — Put Back built (it acted on nothing before: trashed to-dos aren't in the snapshot); drag back not yet compared
+- [ ] Empty Trash permanently deletes with confirmation — built (Mac): the header button and File › Empty Trash… ask "Are you sure you want to remove all items in the Trash permanently?" ("You can't undo this action."); the Trash's context menu and ⌘⌫ offer Delete Immediately…, with the same kind of alert. Not undoable. `bureau trash empty --yes` in the CLI. Not yet compared side by side
 - [ ] ⌘Z / ⇧⌘Z undo/redo across moves, edits, completions and deletions — not yet compared
 - [ ] (iOS) Shake to undo — not yet compared
 

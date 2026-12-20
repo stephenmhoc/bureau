@@ -23,6 +23,11 @@ import Testing
         /// Note edits that arrived on an older revision and had to be merged.
         var stale = 0
         var deletedAtEnd = 0
+        /// Purges that took effect, and ops that arrived for a record already purged.
+        var purges = 0
+        /// Conflict copies ever kept, including those of notes purged since.
+        var conflictsMade = 0
+        var lateForPurged = 0
 
         func push(_ ops: [Op]) -> [UUID: OpResult] {
             var out: [UUID: OpResult] = [:]
@@ -35,6 +40,16 @@ import Testing
             do {
                 let existed = records[op.record] != nil
                 var outcome = try Reducer.reduce(op, records[op.record]) { self.bodies[op.record]?[$0] }
+                if let old = records[op.record], old.purged {
+                    // Nothing writes to a purged record again, whatever its clock.
+                    lateForPurged += 1
+                    #expect(outcome.state == old && !outcome.changed, "\(op.record) changed after it was purged")
+                }
+                if case .purge = op.kind, outcome.changed {
+                    purges += 1
+                    bodies[op.record] = nil
+                    conflictCopies[op.record] = nil
+                }
                 seq += 1
                 if case .create(let f) = op.kind, !existed, op.record.type == .note {
                     bodies[op.record, default: [:]][0] = f[Schema.body]?.string ?? ""
@@ -46,7 +61,10 @@ import Testing
                         outcome.state.fields[Schema.revision] = .int(rev)
                         bodies[op.record, default: [:]][rev] = outcome.state.fields[Schema.body]?.string ?? ""
                     }
-                    if outcome.conflicts > 0 { conflictCopies[op.record, default: []].append(incoming) }
+                    if outcome.conflicts > 0 {
+                        conflictCopies[op.record, default: []].append(incoming)
+                        conflictsMade += 1
+                    }
                 }
                 outcome.state.seq = seq
                 records[op.record] = outcome.state
@@ -124,7 +142,7 @@ import Testing
         let time = Time(ms: Array(repeating: 1_700_000_000_000, count: count))
         let server = Server()
         let devices = (0..<count).map { i in Device("d\(i)", time: { time.ms[i] }) }
-        var tokens: [String] = []
+        var tokens: [(token: String, note: RecordRef)] = []
         var tokenCount = 0
 
         for _ in 0..<steps {
@@ -132,10 +150,12 @@ import Testing
             let d = devices[i]
             time.ms[i] = UInt64(Int64(time.ms[i]) + Int64.random(in: -200...3_000, using: &rng))
             let view = d.view
-            let todos = view.keys.filter { $0.type == .todo }.sorted { $0.id.uuidString < $1.id.uuidString }
-            let notes = view.keys.filter { $0.type == .note }.sorted { $0.id.uuidString < $1.id.uuidString }
+            let todos = view.keys.filter { $0.type == .todo && view[$0]?.purged == false }.sorted { $0.id.uuidString < $1.id.uuidString }
+            let notes = view.keys.filter { $0.type == .note && view[$0]?.purged == false }.sorted { $0.id.uuidString < $1.id.uuidString }
 
-            switch Int.random(in: 0..<11, using: &rng) {
+            let trashed = view.values.filter { $0.deleted && !$0.purged }.map(\.ref).sorted { $0.id.uuidString < $1.id.uuidString }
+
+            switch Int.random(in: 0..<12, using: &rng) {
             case 0:
                 d.make(RecordRef(.todo, .v7()), .create(["title": .string("t\(tokenCount)"), "state": "open"]))
                 tokenCount += 1
@@ -157,7 +177,7 @@ import Testing
                 let ref = notes.randomElement(using: &rng)!
                 let token = "line \(d.name) \(tokenCount)"
                 tokenCount += 1
-                tokens.append(token)
+                tokens.append((token, ref))
                 let at = Int.random(in: 0...20, using: &rng)
                 d.editBody(ref) { body in
                     var lines = TextMerge.lines(body).map(String.init)
@@ -173,6 +193,11 @@ import Testing
                 d.editBody(notes.randomElement(using: &rng)!) { body in
                     TextMerge.lines(body).map { $0.hasPrefix("first line") ? stamp : String($0) }.joined()
                 }
+            case 9 where !trashed.isEmpty:
+                // Empty the Trash of one thing, which other devices may still be editing or restoring. Mostly to-dos:
+                // notes are purged a quarter of the time, so enough of them live on to be edited in two places at once.
+                let pool = Int.random(in: 0..<4, using: &rng) == 0 ? trashed : trashed.filter { $0.type == .todo }
+                if let ref = pool.randomElement(using: &rng) { d.make(ref, .purge) }
             default:
                 d.sync(with: server)
             }
@@ -190,8 +215,17 @@ import Testing
             }
         }
 
+        // A purged record keeps nothing, everywhere, and stays purged.
+        let purged = Set(server.records.values.filter(\.purged).map(\.ref))
+        for ref in purged {
+            let s = server.records[ref]!
+            #expect(s.fields.isEmpty && s.deleted && s.clocks.keys.allSatisfy { $0.hasPrefix("_") }, "\(ref) kept content")
+            #expect(server.bodies[ref] == nil && server.conflictCopies[ref] == nil)
+            for d in devices { #expect(d.view[ref]?.purged == true, "\(d.name) brought back \(ref)") }
+        }
+
         // Every to-do field holds the value of the write with the highest clock.
-        for (ref, state) in server.records where ref.type == .todo {
+        for (ref, state) in server.records where ref.type == .todo && !purged.contains(ref) {
             var winners: [String: (HLC, Value)] = [:]
             for op in server.applied where op.record == ref {
                 let writes: Fields = switch op.kind {
@@ -212,11 +246,15 @@ import Testing
         // No line anyone typed is lost: it is in the note, or in a kept conflict copy.
         let allText = server.records.values.compactMap { $0.fields[Schema.body]?.string }.joined()
             + server.conflictCopies.values.flatMap { $0 }.joined()
-        for token in tokens { #expect(allText.contains(token + "\n"), "lost \(token)") }
+        for (token, note) in tokens where !purged.contains(note) { #expect(allText.contains(token + "\n"), "lost \(token)") }
 
         // The run must actually have exercised concurrent edits.
-        #expect(server.stale > 0 && !server.conflictCopies.isEmpty && tokens.count > 20 && server.records.values.contains { $0.deleted })
-        print("seed \(seed): \(server.records.count) records, \(tokens.count) lines typed, \(server.stale) stale edits merged, \(server.conflictCopies.values.map(\.count).reduce(0, +)) conflict copies")
+        #expect(server.stale > 0)
+        #expect(server.conflictsMade > 0)
+        #expect(tokens.count > 20)
+        #expect(server.purges > 0)
+        #expect(server.records.values.contains { $0.deleted && !$0.purged })
+        print("seed \(seed): \(server.records.count) records, \(tokens.count) lines typed, \(server.stale) stale edits merged, \(server.conflictCopies.values.map(\.count).reduce(0, +)) conflict copies, \(server.purges) purged, \(server.lateForPurged) late ops on purged records")
     }
 
     @Test(arguments: [UInt64(1), 2, 3, 4, 5, 6, 7, 8])
