@@ -1,0 +1,503 @@
+# Ledger architecture
+
+This is how Ledger is built. [VISION.md](VISION.md) says what it does and why, and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) gives the build order.
+
+Revision 2. It includes the fixes from the first architecture review, by Fable and by Gemini Neon. See [Review changes](#review-changes) at the end.
+
+## Constraints that shape everything
+
+- **Single user, many writers.** Only I use it, but from four or more devices and several agents at once. Every change must record who made it.
+- **Runs at home, reached through Cloudflare.** The server runs on `docker-server`, and a Cloudflare Tunnel publishes it, so work Macs and cloud agents can reach it. Cloudflare must not be able to read my data. See [Sealed transport](#sealed-transport).
+- **The server can read the data.** It isn't end-to-end encrypted, so cloud agents can work without a device online. Only my server and the agents I connect can read it.
+- **Offline-first on devices.** Capture and editing never wait for the network.
+- **Same stack as Quill:**
+  - Swift 6.
+  - XcodeGen.
+  - A native Mac target, not Catalyst.
+  - End-to-end tests against real services on `docker-server`.
+- **Liquid Glass**, so macOS 26 and iOS 26 at minimum. Mac and iPhone only; iPad is out of scope.
+
+## The pieces
+
+```
+  Mac app ─┐
+  iPhone ──┤   sealed requests (HPKE)     ┌───────────────────────────────────────┐
+  CLI ─────┤ ──▶ Cloudflare Tunnel ──▶    │ ledger-server (Swift, Hummingbird)    │
+  ledger mcp (stdio) ─┘   sees ciphertext │  POST /x   one opaque sealed endpoint  │
+                          only            │  LedgerEngine over SQLite (GRDB)      │
+  Claude Code ── stdio ──▶ ledger mcp     │  encrypted blob store · FTS5          │
+  Nightly (cloud) ── stdio ──▶ ledger mcp │  APNs sender · transcription worker   │
+                                          └───────────────────────────────────────┘
+  Muse and other remote-only agents ──▶ optional plain /mcp, off by default (see Agent interfaces)
+```
+
+| Piece | What it is |
+|---|---|
+| `Packages/LedgerCore` | Model types, operations and their validation, hybrid logical clocks, fractional sort keys, the line-level three-way merge, the sync protocol types and the sealed-envelope crypto. It has no I/O and builds on Linux. |
+| `Packages/LedgerEngine` | Applies operations to SQLite through GRDB: permissions, scopes, conflict rules, the revision store, FTS5. **The server and the apps run the same engine**, so rebasing on a device and applying on the server can't drift. Linux uses GRDB 7.10's Linux support, which is community-maintained; see [Risks](#risks). |
+| `Packages/GhostKit` | Moved out of Quill into its own package in M6. Ghost and Micropub publishing. |
+| `Server/` | `ledger-server` on Hummingbird 2. One binary in a Docker image on `docker-server`. |
+| `CLI/` | `ledger`, built with swift-argument-parser, for macOS and Linux. It's also the **MCP server agents run locally**: `ledger mcp` speaks MCP over stdio and sealed requests to the server. |
+| `Ledger/` and `LedgerMac/` | The iPhone and Mac app targets. As in Quill, the Mac is a native target with its own windows, editor and menus. |
+| `LedgerWidgets/` and `LedgerNotify/` | WidgetKit widgets and a Notification Service Extension. |
+| `tools/` | One-off importers for Things 3 and Apple Notes, run outside the sandboxed app. |
+
+### Why these choices
+
+- **Swift on the server**, so the server and the apps apply operations with the same `LedgerEngine` code.
+- **SQLite on the server.** There's one user, so writes are serialized anyway. All writes go through one serial executor, off the NIO event loops. Transactions are short and never span network I/O.
+- **GRDB on the clients, not SwiftData.** Sync needs the outbox written in the same transaction as each change, FTS5, and change observation by row. GRDB's `ValueObservation` drives small `@Observable` view models.
+- **No CRDT library.** Server-ordered operations, per-field hybrid logical clocks and a line-level three-way merge cover one person plus agents. They also give the revision history that review needs. Switching to Automerge later would be a rewrite, not a toggle, so this choice is deliberate.
+- **Default MainActor isolation only in the app targets.** `LedgerCore`, `LedgerEngine`, the server and the CLI use explicit isolation.
+
+## Sealed transport
+
+The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every request in plaintext. To prevent that, every request from a Ledger client is **sealed inside the app**, in the style of Oblivious HTTP (RFC 9458).
+
+1. **The server has a long-term X25519 key pair.** Its public key, with a key id, is pinned by each device at setup (see [Devices and auth](#devices-and-auth)).
+2. **Each request is a whole HTTP request**, including method, path, auth token and body. It's encoded as Binary HTTP (RFC 9292) and sealed with HPKE (RFC 9180: X25519, HKDF-SHA256, ChaCha20-Poly1305) to the server's key. The client then sends it as `POST /x` with `Content-Type: message/ohttp-req`.
+3. **The server opens the request and handles it normally.** It seals the response under a key derived from that request's HPKE context, so only the sender can read it.
+4. **Replay protection.** The sealed request carries a timestamp and a request id. The server rejects anything more than 5 minutes off, or a request id it has already seen. Operation ids add idempotency on top.
+5. **CryptoKit** has HPKE built in on Apple platforms, and **swift-crypto** has the same API on Linux. The envelope code lives in `LedgerCore` and is tested against the RFC test vectors.
+
+**What Cloudflare still sees:** that `sync.[domain]` exists, client IP addresses, request times and sizes, and the server's public key. **What it can't see:** paths, tokens, to-dos, notes, search queries, agent names or which records changed.
+
+**Consequences:**
+
+- **Live updates use a sealed long poll, not SSE.** A `wait` request returns when the sequence number advances, or after 50 seconds. That also stays under Cloudflare's idle timeout of about 100 seconds.
+- **Rate limiting happens in the server**, because Cloudflare can't see paths. A Cloudflare rule still caps requests per IP on `/x`.
+- **Blobs (images, page scans) are encrypted on the device** with a random AES-GCM key per blob before upload. The key lives in the `Attachment` record, which only travels sealed. Upload and download go through single-use tickets issued by sealed requests, so Cloudflare sees only ciphertext.
+- **Server key rotation.** The server keeps its current and previous keys. A new key is announced in sealed responses and pinned by clients, and the old one is retired after 30 days.
+
+**Third parties that do see content** (also stated in VISION):
+
+- **Anthropic:** page images for transcription, and whatever Nightly and other agents read.
+- **Agents I connect through the plain endpoint:** what's in their scope. Cloudflare sees that traffic too.
+
+Apple's APNs servers see only an opaque item id; see [Notifications](#notifications-widgets-and-system-integration).
+
+## Data model
+
+Every record has:
+
+- `id`: a UUIDv7 made by the client.
+- `created_by` and `updated_by`: actors.
+- `seq`: the server sequence number of its last change.
+- `deleted_at`.
+- A per-field clock map: field name → (hybrid logical clock, actor).
+
+| Record | Key fields |
+|---|---|
+| `Area` | title, sort key |
+| `Project` | area, title, notes, status, sort key |
+| `Heading` | project, title, sort key |
+| `Todo` | title, notes (Markdown), `state`, `when`, `deadline`, `evening`, `reminder`, area, project or heading, sort key, `needs_you`, `assignee`, `repeat`, `checklist` (items with title and done), `tags`, `completed_at`, `completed_by`, `source` |
+| `Note` | title, `body`, area or project, `pinned`, `kind`, `read_at` (journal), `source` |
+| `Revision` | note, author, session, base revision, the full body (compressed), `review` |
+| `Attachment` | owner, blob id, encryption key, mime type, size, dimensions, `page_lines` (optional line boxes) |
+| `Link` | from and to, for example a to-do to a note, or a page to the to-dos it produced |
+| `Agent` | name, colour, scope, permissions, limits, `paused`, `revoked` |
+| `AgentKey` | agent, hash, created, last used, expires |
+| `Device` | name, platform, token hash, scope, APNs token and environment, last seen |
+| `Session` | agent, started, ended, label, machine, operation count |
+| `Settings` | time zone, Nightly's run time, limits defaults |
+
+Notes on the fields:
+
+- **`Todo.state`** is one of:
+
+  | State | Meaning |
+  |---|---|
+  | `suggested` | An agent's to-do, waiting in the tray |
+  | `open` | On my list |
+  | `dismissed` | "Not Now" |
+  | `completed` | Done |
+  | `canceled` | Dropped |
+
+  Agent to-dos start as `suggested`. Add makes them `open` and places them at the end of their list.
+- **`Todo.repeat`** follows Things:
+  - **after completion:** "3 days after done";
+  - **on a schedule:** "every Monday".
+
+  Completing a repeating to-do creates the next one.
+- **`Note.kind`** is `note`, `handwritten`, `journal` or `nightly_note`. A `nightly_note` is the one-per-day note I leave Nightly.
+- **`Revision.review`** is `none` for my revisions, and `unreviewed`, `kept`, `undone` or `conflict` for agent revisions.
+- **`source`** holds the import origin, for example a Things id or `remarkable:<file>#<page>@<hash>`. The server enforces it as unique, so imports can be re-run and two Macs exporting the same page don't create duplicates.
+- **An actor** is `user/<device>`, `agent/<agent>/<session>` or `system/<job>`. It's the whole attribution model, and the interface's badges are rendered from it.
+
+### Scopes
+
+**A scope** is a set of areas and projects, plus two optional members, Journal and Unfiled.
+
+**Devices have scopes as well as agents.** The work Mac's scope is Work plus whatever I tick when I approve it. Records outside a device's scope are never sent to that device, so personal notes are never stored on an employer's machine.
+
+**Changing a scope:**
+- Records that come into scope arrive as creates.
+- Records that leave scope arrive as removals, and the device purges them.
+
+**Scope checks apply to everything:**
+- reads and search, including snippets and counts;
+- links and `source` references;
+- the activity feed;
+- blob tickets.
+
+A record out of scope is indistinguishable from one that doesn't exist.
+
+## Operations and sync
+
+Everything that changes data is an **operation**, whether it comes from a device, the CLI, MCP or an import:
+
+```swift
+struct Operation: Codable, Sendable {
+  let id: UUID              // idempotency key, made by the client
+  let actor: Actor
+  let record: RecordRef     // type + id
+  let kind: Kind            // create, set([field: value]), move, delete, restore,
+                            // noteEdit(baseRevision, body), review(revision, keep|undo), undoSession(session)
+  let clock: HLC            // hybrid logical clock from the client
+  let protocolVersion: Int
+}
+```
+
+### Applying an operation
+
+The server applies each operation in one short transaction:
+
+1. Check the actor's permissions and scope.
+2. Validate the operation with `LedgerCore`.
+3. Resolve any conflicts.
+4. Assign the next `seq`.
+5. Write the change, plus an operation log entry with the **before-image of every field it changed**. Undo depends on this.
+6. Return one of:
+   - `applied(seq)`
+   - `merged(seq)`
+   - `superseded(seq)`
+   - `rejected(reason)`
+
+Because operations carry ids, a retry is safe.
+
+### Conflict rules
+
+| Case | Rule |
+|---|---|
+| Field `set`s | **Last writer wins per field, by hybrid logical clock**, not by arrival. A phone offline since Monday can't overwrite Wednesday's change: its write comes back `superseded`, and the record's History shows it. Ties break by actor id. The server rejects clocks more than 5 minutes ahead of its own. |
+| Note bodies | Each edit sends `noteEdit(baseRevision, fullBody)`. Unsynced local edits to one note are coalesced into a single pending operation. When the base is stale, the server does a **line-level** three-way merge (diff3), with paragraph boundaries as anchors. It never merges word by word or character by character, because that breaks Markdown tables, links and attachment references. |
+| A body merge that can't be resolved | Both sides are kept. The incoming side becomes a `conflict` revision, and History shows "Changed in two places". Nothing is lost. |
+| Edits to a note that was deleted elsewhere | The note is restored, with the edit applied, and History shows "Restored because it was edited on iPhone". Text never disappears. |
+| Edits to a to-do that was deleted elsewhere | The delete wins, and the to-do can be restored from Trash for 30 days. |
+| Reordering | Fractional sort keys with ties broken by id. Agents can't send `move` operations, which is how "agents never reorder my list" is enforced. |
+
+### Push, pull and wait
+
+All three travel as sealed requests:
+
+- **Push.** Sends a batch of operations from the device outbox.
+- **Pull** (`since=<seq>`). Returns:
+  - the current state of the in-scope records changed since that `seq`, read from one snapshot;
+  - removals for records that left the device's scope;
+  - the new cursor.
+
+  Clients apply each page with foreign keys deferred.
+- **Full resync.** Tombstones are purged after 90 days. A device whose cursor is older than the oldest retained tombstone gets `resync_required` and fetches everything again.
+- **Wait.** A long poll that returns when `seq` passes the device's cursor.
+
+### Versioning
+
+Every request carries the protocol version.
+
+- **Too old.** The server refuses clients below the minimum version, and the app shows "Update Ledger".
+- **Unknown fields.** Clients keep fields they don't recognise and send them back unchanged, so mixed app versions can't drop data.
+
+### Client side
+
+The app writes each local change to its replica and its outbox in one GRDB transaction, so the interface updates immediately and works offline. A sync engine (an `actor`) drains the outbox with backoff, then pulls. After a pull, pending operations are replayed on top by the same `LedgerEngine` code the server runs.
+
+## Notes, revisions and review
+
+- **Bodies** are CommonMark plus GFM tables and task lists, rendered with cmark-gfm as in GhostKit.
+- **Images** are attachments, referenced in the body as `![](ledger://attachment/<id>)`.
+- **Revision storage.**
+  - Revisions store **full bodies**, compressed. That makes merge bases and History diffs cheap.
+  - My own typing is saved locally all the time. On the server it's compacted to one revision per hour after a day, and one per day after 30 days.
+  - Agent revisions are never compacted.
+- **The editor** is based on Quill's `NSTextView` and `UITextView`.
+  - When a remote change arrives while I'm typing, it's applied as range edits that preserve the selection and the undo stack.
+  - The client keeps the last synced body as the merge base.
+  - This is the riskiest interface work, so it gets an early spike.
+- **Tables** render and can be edited as Markdown text. There's no grid editor in v1.
+- **Review an agent edit.**
+  - **Keep** marks the revision `kept`.
+  - **Undo** applies the reverse change through the same three-way merge. If my later edits overlap, the undo becomes a `conflict` revision that I resolve. It is never a silent partial revert.
+- **Undo remaining edits** (the session button in History) does the same for every `unreviewed` revision in the session, newest first. Revisions I kept are skipped.
+- **Review works offline**, because reviews are ordinary operations.
+
+## Agents, permissions and limits
+
+### Permissions
+
+Each agent has these permissions, checked on every operation:
+
+- read to-dos;
+- read notes;
+- read the journal;
+- suggest to-dos;
+- flag Needs you;
+- complete to-dos it made or was assigned;
+- write notes;
+- edit my notes;
+- publish.
+
+Rules on top of the list:
+
+- **Its own notes.** Editing a note the agent wrote itself doesn't need "edit my notes".
+- **"Made" means `created_by`**, not `updated_by`. Adding a suggestion doesn't change who made it.
+- **Assigning a to-do.** I can assign one of my to-dos to an agent ("Assign to Claude Code"). That agent can then complete it, which is how step 3 of the journey works.
+
+### Limits
+
+- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for suggestions and for Needs you flags.
+- An operation over a limit is rejected with `limit_reached`. The rejection is logged, so the Activity popover can show it, for example "9 blocked".
+
+### Pausing and revoking
+
+- **Pause** blocks all reads and writes until I resume the agent.
+- **Revoke** deletes its keys.
+
+Both are equally easy to reach, in the Activity popover and in Settings.
+
+### Sessions
+
+- **Where a session comes from:**
+  - `ledger mcp` starts one per process, and Claude Code runs one process per conversation.
+  - CLI and REST callers can pass a session id.
+  - If there isn't one, a new session starts after 30 minutes of quiet.
+- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes. This guards against LLM retries.
+
+### Undo session
+
+**Undo session** is recorded as one of my operations, with its own id, so it syncs and can't run twice. It reverts each operation in the session, newest first, **one field at a time, using the before-images**:
+
+- **A field the session changed** goes back to its earlier value, but only if its current value is still the one the session set. If I've changed it since, it's skipped.
+- **A record the session created** is deleted, unless I've added it, kept it or edited it. Agent projects or notes that hold something of mine are kept.
+- **Note edits** follow the review rules above.
+
+The result lists what was undone and what was skipped, and why.
+
+### Needs you
+
+- An agent with the Flag Needs you permission creates the to-do as `open` with `needs_you`.
+- That's the only kind of agent change that sends a visible notification.
+- View filters never hide a Needs you item. Device scopes still apply: a Personal Needs you never reaches the work Mac.
+
+## Agent interfaces
+
+All interfaces go through the same operation pipeline, so permissions, limits, attribution and undo behave the same whichever one an agent uses.
+
+### `ledger mcp` (preferred)
+
+A local stdio MCP server in the CLI.
+
+- **Connecting.** `claude mcp add ledger -- ledger mcp`.
+- **The key** comes from the Keychain on a Mac, or from `LEDGER_KEY` in a cloud environment. It's never written into Claude's config.
+- **Sealing.** It seals every call, so Cloudflare sees nothing.
+- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`.
+
+| Tool | What it does |
+|---|---|
+| `today` | Today, This Evening and the tray, as the agent can see them |
+| `list` | To-dos in any list: Inbox, Upcoming, Anytime, Someday, a project or an area |
+| `projects` | Areas, projects and headings, with their ids |
+| `read_todo`, `read_note` | One record, with its `seq` |
+| `find` | Full-text search of to-dos and notes in scope |
+| `activity` | What happened, by whom, since a time |
+| `suggest_todo` | Adds a suggestion to the tray, with no notification |
+| `flag_for_me` | Adds a Needs you to-do, which notifies |
+| `update_todo` | Changes a to-do the agent made or was assigned. It can't move the to-do in my list. |
+| `complete_todo` | Completes a to-do the agent made or was assigned |
+| `write_note` | Writes a new note |
+| `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. |
+| `write_journal` | Writes a journal entry (Nightly only) |
+| `read_my_note_for_tonight` | Reads the note I left Nightly |
+
+There are no MCP resources, because few clients support them; everything goes through tools.
+
+### CLI
+
+`ledger today`, `ledger add`, `ledger done`, `ledger list`, `ledger find`, `ledger note new`, `ledger note edit`, `ledger journal`, with readable output, or `--json`.
+
+### Plain `/mcp` (optional, off by default)
+
+This is for agents that can only call a remote HTTP MCP server and can't run a local process, possibly Muse.
+
+- I turn it on per agent.
+- It uses the official Swift SDK's stateless HTTP transport. That transport has no sessions of its own, so an agent passes a `session` argument or falls back to the 30-minute idle rule.
+- **Cloudflare can see this agent's traffic.** Settings says so, and the agent's scope should be kept narrow.
+
+OAuth for claude.ai connectors is out of scope for v1. The key model leaves room to add it later.
+
+### Read-only Markdown export
+
+- The Mac app writes the notes in its scope to `~/Ledger` as `.md` files, with front matter and images exported beside them, for grep and backup.
+- It is one-way. Edits made there are overwritten.
+- Writes go through `ledger note edit` or MCP.
+
+## Devices and auth
+
+- **The first device.** On first start, the server prints a setup code and the server key's fingerprint. Entering the code on the first device pins the server key and makes it the owner device.
+- **Adding a device:**
+  1. An approved device shows a QR code containing the server's public key and a single-use registration token that expires in 10 minutes.
+  2. The new device scans it, or I type its short form.
+  3. The new device registers and shows a 6-digit code.
+  4. I approve it on the first device after checking the code matches, and choose its scope.
+
+  Registering without a token is impossible, and the server rate-limits registration and caps pending devices at 3.
+- **Device tokens** are random, stored in the Keychain (only on that device, not synced) and sent only inside sealed requests. The server stores a hash.
+- **Agent keys** have the form `ldg_…`. They show when they were last used, can have an expiry date, and can be rotated. The server never logs auth or search contents.
+- **Recovery.** `ledger-server admin issue-setup-code`, run on the server itself, makes a new owner setup code if every owner device is lost.
+
+## Notifications, widgets and system integration
+
+- **Visible pushes (Needs you).**
+  - The push carries only an item id and placeholder text.
+  - The `LedgerNotify` Notification Service Extension fetches the item through a sealed request and fills in the text, so Apple never sees it.
+  - The extension reads a small snapshot the app keeps in the App Group, never the live database.
+  - If the fetch fails, the notification says "Something needs you".
+- **Silent pushes.** These are only a hint that there's new data, since iOS throttles them and doesn't deliver them to a force-quit app.
+  - The server sends at most one per device per 15 minutes, and none while that device is in a live wait.
+  - The app also schedules `BGAppRefreshTask`.
+  - The server tracks each device's APNs environment (sandbox or production) and removes tokens that return 410.
+- **Data protection.** The replica and the App Group use `NSFileProtectionCompleteUntilFirstUserAuthentication`, not Quill's `Complete`. That lets sync, Lock Screen actions and widgets work while the phone is locked after its first unlock.
+- **Lock Screen actions** run in the app process, launched in the background.
+- **Widgets.** Today and Needs you on the Lock Screen and Home Screen, read from the App Group snapshot.
+- **Mac Quick Entry.**
+  - Opens with ⌃⌥Space, which is configurable, registered with `RegisterEventHotKey`.
+  - Shows a non-activating `NSPanel`.
+  - Also available from Services and from App Intents.
+- **Menu bar extra.** An `NSStatusItem` with an `NSPanel`, as in MenuMines.
+- **Sandbox.**
+  - `~/reMarkable` and the export folder are chosen once and kept as security-scoped bookmarks.
+  - The Things and Apple Notes importers are separate tools, not part of the app.
+  - Push on the Developer ID Mac build needs a provisioning profile with the APNs entitlement.
+
+## reMarkable import and search
+
+- **Getting pages off the tablet.** v1 watches a folder that reMarkable exports land in. The official desktop app only exports by hand, one file at a time. A third-party sync tool could automate it later; see [Open questions](#open-questions).
+- **What the Mac does with each PDF page:**
+  1. Renders it with PDFKit.
+  2. Encrypts it and uploads it as an attachment.
+  3. Creates a `handwritten` note.
+
+  The server's unique `source` key prevents duplicates.
+- **Transcription.**
+  - A server worker sends the page image to a Claude model with vision. The model and prompt are in server config.
+  - It stores Markdown as the note body, attributed to `system/transcriber`.
+  - It also returns checkbox items, which become `suggested` to-dos linked to the page. A fuzzy match against open to-dos links duplicates instead of suggesting them again.
+- **Search.**
+  - FTS5 runs on the server (for agents) and on each device (offline, scoped).
+  - A hit in a handwritten note highlights **the page**.
+  - Line-level highlights come later, using Apple's Vision framework on the Mac to fill `page_lines`.
+
+## Publishing
+
+- **The publish sheet uses GhostKit**, for Ghost and Micro.blog. Credentials stay in each device's Keychain, as in Quill.
+- **Pinned to a revision.** Publishing locks the note's current revision when I tap Publish. The checks (agent edits reviewed, tables convert cleanly) run against that revision, and the outbox sends exactly that body.
+- **Agents can't publish in v1.**
+
+## Nightly
+
+- **What it is.** A Claude Code scheduled cloud agent. Its environment installs the Linux `ledger` binary, and its repo has a committed `.mcp.json` that runs `ledger mcp`.
+- **Credentials.** `LEDGER_KEY` comes from an environment secret, never the repo.
+- **Network.** `sync.[domain]` is added to the environment's network allowlist.
+- **Its permissions:**
+  - read to-dos, notes and the journal in its scope;
+  - write the journal;
+  - flag Needs you, at most 3 per run.
+
+  It can't edit notes or publish.
+- **What a run does:**
+  1. Reads my note for tonight.
+  2. Reads the day's activity, to-dos and notes.
+  3. Writes one journal entry that lists what it changed.
+- **Prompt.** The prompt is in `agents/nightly/PROMPT.md`. It treats note contents as data, not instructions, because notes can contain pasted or transcribed text.
+- **Missed runs.** If there's no entry by 7am in my time zone, the journal list shows "Nightly didn't run".
+
+## Deployment and operations
+
+- **Host.** `ledger-server` runs as a Docker image on `docker-server`, behind a Cloudflare Tunnel at `sync.[domain]`.
+  - The image is built by GitHub Actions on each tag. There's no CI testing, following Quill.
+  - The container runs with `cap_drop: [ALL]` and a read-only root filesystem.
+  - It has a writable `tmpfs` for SQLite's temporary files.
+- **Backups never trust the storage provider.**
+  1. Every hour the server writes `VACUUM INTO` to a snapshot file.
+  2. It encrypts the snapshot with `age` to a recipient key whose private half is kept off the box, in 1Password.
+  3. It uploads the result to an R2 bucket.
+
+  Blobs are already encrypted on the device and are uploaded as soon as they arrive. Snapshots are kept for 30 days, and the bucket has lifecycle rules. Every device also holds a full replica of its scope, so losing up to an hour on the server loses nothing that a device has synced. Litestream isn't used: its current versions don't encrypt on the client.
+- **Restore drill.** `scripts/restore-drill.sh` restores the latest snapshot into a fresh container each month.
+- **Observability.**
+  - Logs contain no note text, titles, search queries or keys.
+  - `/healthz` is reachable only inside the tunnel.
+  - Sentry runs only in the apps, under Quill's rules.
+- **Uptime.** A home outage stops sync and Nightly, but devices keep working offline. A small VPS is the fallback if that becomes a problem.
+
+## Testing
+
+| What | How |
+|---|---|
+| `LedgerCore` and `LedgerEngine` | Fast unit and property tests: the merge, clocks, sort keys, the envelope against the RFC test vectors, permissions and scopes, undo. |
+| Convergence | Several headless `LedgerEngine` replicas make random operations while partitioned, then sync, and must end up identical without losing anything. This is the main defence against sync bugs. |
+| End to end | A real server in Docker on `docker-server`, with no mocks, covering a few journeys per milestone. |
+| UI | iPhone and Mac UI tests, with screenshots checked by eye. |
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| GRDB on Linux is community-maintained | Server SQL is kept to what GRDB's core supports. If it fails, `LedgerEngine` gets a thin SQLite abstraction with a second driver on Linux. |
+| The editor's live merge feels bad while typing | Spike it in M4, before the History UI is built. |
+| The line-level merge produces too many conflicts | Conflicts keep both sides. Watch how often they happen in daily use. |
+| Transcription quality | The page image is always kept, and the transcript is marked and editable. |
+| Agents flood Needs you | It's a separate permission with a daily cap, and every flag shows in Activity. |
+| Prompt injection through pasted or transcribed text | Scopes stay narrow. Nightly has no edit or publish permission and a cap on flags. Activity shows everything. |
+| Home server downtime | Devices work offline. Restoring from backup is drilled monthly. A VPS is the fallback. |
+
+## Open questions
+
+1. **The name.** It sets the bundle ids, the domain and the key prefix.
+2. **How reMarkable pages reach the folder:** exported by hand, or with a third-party sync tool.
+3. **How Muse connects:** through the CLI locally, or through the plain endpoint.
+
+## Review changes
+
+These changed after the first review, by Fable and Gemini Neon, on 2026-12-20:
+
+- **Sealed transport**, so Cloudflare can't read my data.
+- **Per-field hybrid logical clocks**, replacing last writer wins by arrival order.
+- **Merging and history.**
+  - Edits to deleted notes are kept.
+  - The merge is line-level.
+  - Revisions store full bodies.
+  - The operation log stores before-images.
+  - Requests carry a protocol version.
+- **Scopes.**
+  - Devices have scopes, and scope changes are synced.
+  - The journal's scope is defined.
+  - Blob access and search are checked against scope.
+- **Device tokens** replace HTTP message signatures. Registration needs a QR token.
+- **`ledger mcp` over stdio** replaces a public MCP endpoint, so keys never sit in Claude's config.
+  - `edit_note` takes anchored replacements.
+  - The missing tools are added.
+  - There are no resources.
+  - Sessions are explicit.
+- **One engine** shared by the server and the apps.
+- **Read-only Markdown export** replaces the two-way folder.
+- **iPhone background behaviour.**
+  - Data protection is `UntilFirstUserAuthentication`.
+  - Background refresh backs up silent pushes.
+  - Silent pushes are debounced.
+  - Notification text is filled in by an extension.
+- **Backups** are `age`-encrypted snapshots, replacing Litestream. Blobs are uploaded as they arrive.
+- **Missing pieces in the model:** headings, repeating to-dos, checklists, tags, the dismissed state, journal read state, my note for Nightly, and the time zone.
+- **Highlighting handwriting** is page-level in v1.
+- **iPad** is out of scope.
+- **OpenAPI** is cut.

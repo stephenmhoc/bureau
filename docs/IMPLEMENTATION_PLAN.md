@@ -1,0 +1,272 @@
+# Ledger implementation plan
+
+This plan builds what [ARCHITECTURE.md](ARCHITECTURE.md) describes. It's revision 2, reordered after the architecture review.
+
+**The order:** the risky core first (merging, sync, sealing), then **one thin slice that goes from the server to the Mac**, then the iPhone, then agents, then notes. Each milestone ends with a week of me using it every day, not just with code that compiles.
+
+**Testing follows Quill's approach, plus the convergence test:**
+- `LedgerCore` and `LedgerEngine` get fast unit and property tests.
+- Several replicas run random operations and must converge.
+- End-to-end tests are a few journeys against a real server on `docker-server`.
+
+## M0: Core (about 2 weeks)
+
+**Deliverables**
+- **Repo layout:** `Packages/LedgerCore`, `Packages/LedgerEngine`, `Server/`, `CLI/`, `Ledger/`, `LedgerMac/`, `LedgerWidgets/`, `LedgerNotify/`, `tools/`, `agents/`, `scripts/`, `testenv/`.
+- **XcodeGen settings copied from Quill.** Default MainActor isolation is set only on the app targets.
+- **`LedgerCore`:**
+  - model types and `Actor`;
+  - `Operation` and its validators;
+  - hybrid logical clocks;
+  - fractional sort keys with id tie-breaks;
+  - the line-level three-way merge, with conflicts kept;
+  - protocol version types;
+  - the sealed envelope (HPKE plus Binary HTTP), tested against the RFC 9180, 9292 and 9458 test vectors.
+- **`LedgerEngine`** on GRDB:
+  - applying operations, including scope checks;
+  - the operation log with before-images;
+  - the outbox and replaying it.
+  - It builds on macOS and on Linux, using GRDB 7.10.
+- **The convergence harness:** N in-memory replicas and a server engine run random operations, with partitions, then sync and are checked to be identical.
+- **A spike** that proves the sealed `POST /x` round trip from iOS to Hummingbird on Linux through a real Cloudflare Tunnel, including a 50-second long poll.
+- **`CLAUDE.md`** for the repo, and **`testenv/`** with `scripts/testenv.sh`.
+
+**Done when:**
+- Property tests and 10,000 convergence runs pass on the Mac and on Linux.
+- The sealed request works end to end through the tunnel.
+- The app's name is decided.
+
+## M1: Server and Mac, to-dos (about 4 weeks)
+
+The first slice that goes from the server all the way to the Mac.
+
+**Server**
+- **Hummingbird** with the sealed endpoint, and SQLite on a serial executor.
+- **Sync:** push, pull, wait, full resync, and the minimum-version gate.
+- **Devices:**
+  - setup code;
+  - QR registration;
+  - approval with scope;
+  - device tokens;
+  - recovery command.
+- **Server-side rate limiting.**
+- **Backups:** hourly `age`-encrypted snapshots to R2, and `scripts/restore-drill.sh`.
+- **Deployment:** a Docker image built by a GitHub Actions workflow on each tag, deployed to `docker-server` behind the Cloudflare Tunnel.
+
+**Mac app**
+- **The local replica** and a sync engine (an `actor`).
+- **The sidebar:** Inbox, Today, Upcoming, Anytime, Someday, Logbook, Areas, Projects and Headings.
+- **Today**, including This Evening.
+- **To-do rows** with checklists, tags, repeating to-dos, deadlines and reminders.
+- **Drag to reorder.**
+- **Keyboard shortcuts in the Things style.**
+- **Liquid Glass on controls**, with opaque content.
+- **Quick Entry** (⌃⌥Space), with natural-language dates and `#project`.
+- **To-do search** using FTS5.
+- **Settings:** General, Sync and Devices.
+
+**Other deliverables**
+- **CLI:** `today`, `add`, `done`, `list` and `find`, with `--json`.
+- **`tools/import-things`:** reads Things' database read-only. It can be re-run, keyed on each item's Things id. Imported records are attributed to `system/import-things`.
+
+**Done when:** Ledger has replaced Things on my personal Mac for a week, with my real data imported, and I've run one restore drill.
+
+**Journeys:**
+- Offline edits on two Macs sync and converge.
+- A stale offline write is superseded and shows in History.
+- A repeating to-do rolls over.
+- Search works offline.
+- Re-running the Things import doesn't create duplicates.
+
+## M2: Thin iPhone (about 2 weeks)
+
+**Deliverables**
+- **The iPhone target, with:**
+  - the Lists home;
+  - Today and the other lists;
+  - the floating add and search buttons;
+  - capture with the input accessory bar;
+  - working offline.
+- **Device approval:**
+  - scan the QR code;
+  - the Approve sheet on the phone, with a scope choice;
+  - the approved device's code to compare.
+- **Data protection** set to `UntilFirstUserAuthentication`, and **`BGAppRefreshTask`**.
+
+**Done when:** the iPhone and the Mac replace Things completely for a week, and Things is retired.
+
+**Journeys:**
+- Capture in Airplane Mode, then sync.
+- Approve a new device with a Work-only scope, and check that Personal records never arrive.
+- Change a device's scope, and check that records leaving scope are purged.
+
+## M3: Agents (about 3 weeks)
+
+**Server**
+- **Agents:** permissions, keys (with last used, expiry and rotation) and assignees.
+- **Limits** per local day, with rejected operations logged.
+- **Sessions:** explicit ones, plus the idle fallback. Duplicate suggestions are dropped.
+- **Undo session**, field by field, with the skip report.
+- **Pause and revoke.**
+- **Needs you:** APNs with item ids only, plus the `LedgerNotify` extension. Silent pushes are debounced.
+
+**Agent access**
+- **`ledger mcp`** with all the tools in the architecture, and `tools/list` filtered by permission.
+- **The optional plain `/mcp` endpoint**, off by default.
+
+**Mac**
+- **The "From agents" tray:** dashed checkboxes, Add, Not Now, Add All, and grouping by session.
+- **Attribution badges and marks.**
+- **The Activity popover:** Undo Session, Pause and Revoke.
+- **Settings › Agents:** scope, permissions, limits and the Connect command (`claude mcp add ledger -- ledger mcp`).
+- **The Agents menu.**
+
+**iPhone**
+- **The tray and badges.**
+- **Needs you notifications**, with Mark Done.
+- **Widgets:** Today and Needs you.
+
+**Done when:** Claude Code has worked in my real projects for a week, and nothing it did landed in my list without my say-so.
+
+**Journeys:**
+- An agent suggests a to-do, I add it, and the agent completes it.
+- An assigned to-do is completed by its agent.
+- The limit blocks an agent, and Undo Session reverts it, skipping what I've changed.
+- A paused agent is refused.
+- An agent with a scope never sees what's outside it, in search, links or blobs.
+- A Needs you notification shows the real text on the Lock Screen.
+
+## M4: Notes (about 3 weeks)
+
+**Deliverables**
+- **Note bodies and revisions:** full bodies, compaction of my revisions, and merging on the server with conflict revisions.
+- **The live editor merge**, built as a spike first: remote changes applied as range edits that keep the selection and the undo stack.
+- **The editor, based on Quill's:**
+  - live Markdown styling;
+  - task lists;
+  - tables as Markdown text;
+  - images (paste, drop, camera), encrypted on the device and uploaded with tickets.
+- **All Notes**, pinned notes on Today, and note links on to-dos.
+- **Note search.**
+- **`tools/import-notes`** for Apple Notes: AppleScript, HTML to Markdown, attributed to `system/import-notes`.
+
+**Done when:** I write in Ledger instead of Apple Notes for a week, and editing the same note on two offline devices never loses text.
+
+**Journeys:**
+- Concurrent offline edits merge.
+- Edits that conflict keep both sides.
+- An edit to a note that was deleted elsewhere restores the note.
+- Images sync between devices.
+
+## M5: Agent note edits and review (about 2 weeks)
+
+**Deliverables**
+- **`write_note`, `read_note` and `edit_note`**, the last with anchored replacements and `base_seq`.
+- **The History inspector:**
+  - unreviewed agent edits;
+  - Keep and Undo;
+  - "Undo remaining edits";
+  - "Changed in two places".
+- **Undo session extended to note edits.**
+- **The "Edited by" marks.**
+
+**Done when:** Claude Code edits my drafts for a week, and I review everything it changed from History.
+
+**Journeys:**
+- An agent edits while I type.
+- Keep one edit and undo another.
+- Undoing an edit under my later edit becomes a conflict.
+- Undo session skips edits I kept.
+
+## M6: Publishing (about 1 week)
+
+**Deliverables**
+- **GhostKit moved out of Quill into its own repo.** Update Quill's `project.yml`, `scripts/test-ghostkit.sh` and its release workflow's access to the repo.
+- **The publish sheet** on the Mac and the iPhone, for Ghost and Micro.blog, pinned to a revision.
+- **Checks before publishing:** agent edits reviewed, and tables convert cleanly.
+- **The publish outbox.**
+
+**Done when:** I publish a post from Ledger instead of Quill.
+
+**Journeys:**
+- Publish to a throwaway Ghost.
+- Publish to Micro.blog drafts, following Quill's rules.
+- An agent edit that arrives after I tap Publish is not published.
+
+## M7: reMarkable and search (about 2 weeks)
+
+**Deliverables**
+- **Decide how pages get off the tablet:** exported by hand, or a sync tool.
+- **The Mac folder watcher,** using a security-scoped bookmark:
+  - renders each page with PDFKit;
+  - encrypts and uploads it;
+  - creates a `handwritten` note with a unique source.
+- **The transcription worker on the server:**
+  - Claude vision;
+  - Markdown, attributed to `system/transcriber`;
+  - suggested to-dos from checkbox items, matched against existing to-dos.
+- **Search across everything**, on the Mac and the iPhone, with page-level highlights.
+
+**Done when:** a meeting page turns into a searchable note on both devices within a minute of the PDF landing in the folder.
+
+**Journeys:**
+- A test PDF can be searched.
+- Exporting it again updates the note instead of duplicating it.
+- Two Macs ingesting the same page produce one note.
+
+## M8: Nightly, journal and the menu bar (about 2 weeks)
+
+**Deliverables**
+- **The journal reader** on the iPhone and the Mac, with its read state, and Needs you items shown on Today.
+- **`write_journal` and `read_my_note_for_tonight`.**
+- **Nightly:**
+  - `agents/nightly/PROMPT.md`, written to resist prompt injection;
+  - the cloud environment, which installs the Linux `ledger` binary;
+  - a committed `.mcp.json`;
+  - `LEDGER_KEY` stored as an environment secret;
+  - the domain added to the network allowlist;
+  - a cap of 3 flags per run;
+  - the server's 7am check for a missed run.
+- **The menu bar extra on the Mac**, and **the "Leave Nightly a note" row on the iPhone.**
+
+**Done when:** Nightly has written a useful entry 7 nights in a row, and my evening notes changed what it wrote.
+
+**Journeys:**
+- Leave a note, run Nightly by hand, then check the entry and its flags.
+- A note containing injected instructions doesn't change what Nightly does.
+
+## M9: Read-only Markdown export (2 days)
+
+**Deliverables:** the Mac app writes the notes in its scope to `~/Ledger` as `.md` files with front matter, exporting images beside them.
+
+**Done when:** I can grep my notes.
+
+## After M9
+
+- Line-level highlights on handwriting, using Vision on the Mac.
+- OAuth, for claude.ai connectors.
+- Agent publishing.
+- A grid editor for tables.
+- Moving to a VPS, if home uptime becomes a problem.
+
+## Running order
+
+| Weeks | Milestone | Checkpoint |
+|---|---|---|
+| 1–2 | M0 Core | Merging, sync and sealing are proven. The name is decided. |
+| 3–6 | M1 Server and Mac | Things is replaced on the Mac. Backups are drilled. |
+| 7–8 | M2 iPhone | Things is retired. |
+| 9–11 | M3 Agents | Claude Code is connected. |
+| 12–14 | M4 Notes | Apple Notes is replaced. |
+| 15–16 | M5 Agent edits | Review works. |
+| 17 | M6 Publishing | Quill is replaced for blogging. |
+| 18–19 | M7 reMarkable | Handwriting is searchable. |
+| 20–21 | M8 Nightly | The journal runs every night. |
+| 22 | M9 Export | Done. |
+
+The estimates assume Claude Code does most of the implementation and I review and use each milestone. They're for ordering, not deadlines.
+
+## Decisions needed before M0
+
+1. **The app's name.**
+2. **The domain** for `sync.[domain]`, and an R2 bucket for backups.

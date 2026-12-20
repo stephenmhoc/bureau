@@ -2,6 +2,8 @@
 
 "Ledger" is a placeholder name.
 
+**Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md). **Build order:** [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
+
 **Mockups:** [design canvas, with a user journey and Mac + iPhone screens](https://claude.ai/artifact/SAbdjVskkikWz7Kfk9Q1tm). It's private, so you have to sign in to see it. Renders of each screen are in [`design/mockups/png/`](../design/mockups/png/).
 
 ## The problem
@@ -28,15 +30,20 @@ There's one space, with Work and Personal as Areas. The look is Things' layout w
 
 ## Sync and access
 
-- **My own sync server**, so work Macs get everything.
-- **The server can read the data.** It's encrypted in transit and at rest, but not end-to-end, so cloud agents work directly.
+- **My own sync server.** It runs at home and is reached through a Cloudflare Tunnel, so work Macs and cloud agents can get to it.
+- **Cloudflare can't read anything.** Every request is sealed inside the app before it leaves the device, so Cloudflare only carries ciphertext. Images and page scans are encrypted on the device too.
+- **The server itself can read the data.** It isn't end-to-end encrypted, so cloud agents work without a device online. Backups are encrypted with a key that's kept off the server.
 - **Agents connect through:**
-  - MCP
-  - a REST API
-  - a CLI
-  - a two-way Markdown folder
-- **Each agent has its own key**, limited to particular Areas or Projects. Keys are stored in the Keychain.
-- **New devices must be approved** from a device that's already signed in.
+  - `ledger mcp`, a local MCP server in the CLI that does the sealing;
+  - the CLI;
+  - an optional plain endpoint for agents that can't run anything locally. It's off by default, and Cloudflare can see that agent's traffic.
+- **Each agent has its own key**, limited to particular areas, projects and the journal. On Macs the key lives in the Keychain.
+- **Each device also has a scope.** Personal notes never get stored on a work Mac.
+- **New devices are approved** by scanning a QR code on a device that's already approved.
+- **Notes can be exported** as a read-only folder of Markdown files, for grep and backup.
+- **Who else sees content:**
+  - Anthropic sees page images sent for transcription, and whatever Nightly and my agents read.
+  - Apple sees only an item id in notifications.
 
 ## Agents and attribution
 
@@ -51,7 +58,7 @@ Rules:
 
 1. **Every item shows who made it.** A small badge gives the agent's name, plus marks like "Edited by", "Completed by" and "Transcribed by". Each change is linked to a session.
 2. **Agent to-dos are suggestions.** They wait in a "From agents" tray at the bottom of Today. They have dashed checkboxes, a quiet **Add** button and a dismiss button. They never reorder my list.
-3. **Only "Needs you" goes straight onto Today and sends a notification.** This is a separate permission for each agent. A filter never hides a "Needs you" item.
+3. **Only "Needs you" goes straight onto Today and sends a notification.** This is a separate permission for each agent. A view filter never hides a "Needs you" item.
 4. **Each agent has its own permission switches:** read to-dos, suggest to-dos, flag Needs you, complete to-dos it made, write notes, edit my notes, and publish (off by default). Each also has a daily limit on suggestions.
 5. **Agents can edit my notes.** Their edits stay marked as unreviewed until I keep or undo them in the History inspector. "Undo remaining edits" leaves alone any edit I kept. Publishing checks that every agent edit was reviewed.
 6. **Everything an agent does in a session can be undone at once.** An agent can be paused.
@@ -72,14 +79,7 @@ The canvas walks through these steps, each with a Mac screen and an iPhone scree
 
 ## Plan
 
-1. **Name the app.** Ledger is a placeholder.
-2. **Data model and sync server.** Items (to-dos and notes) with author, session and edit history. Areas and Projects. Server-side storage the server can read, plus device approval.
-3. **Agent API.** Per-agent keys and permissions, REST plus MCP, daily limits, undo for a whole session, and an audit log. Then the CLI and the Markdown folder.
-4. **Mac app.** Today with the "From agents" tray, the sidebar, Quick Entry, notes and the History inspector, Settings › Agents, and the menu bar extra.
-5. **iPhone app.** Lists, Today, capture that works offline, the journal reader, notifications and widgets.
-6. **Publishing.** Bring over Quill's Ghost and Micro.blog code, with a check that agent edits were reviewed.
-7. **reMarkable import.** Watch the folder, transcribe each page and store the page image, and match to-dos on the page against existing ones.
-8. **Nightly.** A cloud agent that writes the journal and reads my evening note.
+See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). In short: the core comes first (merging, sync, sealing), then the server and the Mac app for to-dos, then the iPhone, agents, notes, agent edits and review, publishing, reMarkable, Nightly, and the export.
 
 ## Design sources
 
