@@ -16,6 +16,9 @@ final class ScriptedTransport: SyncTransport {
         var slowWaitMillis: Int?
         var waitStarted = false
         var failNextCall = false
+        /// The next this many calls are refused with 429 and this `Retry-After`.
+        var rateLimited = 0
+        var retryAfter: Int?
     }
 
     let base: LocalTransport
@@ -26,6 +29,12 @@ final class ScriptedTransport: SyncTransport {
     }
 
     private func failIfArmed() throws {
+        let limited: Int?? = state.withLock { s in
+            guard s.rateLimited > 0 else { return nil }
+            s.rateLimited -= 1
+            return .some(s.retryAfter)
+        }
+        if let limited { throw SealedClient.Failure.rateLimited(retryAfter: limited) }
         let fail = state.withLock { s in defer { s.failNextCall = false }; return s.failNextCall }
         if fail { throw SealedClient.Failure.server(status: 500, error: nil) }
     }
@@ -108,6 +117,28 @@ func scriptedEngine(_ store: ReplicaStore, _ transport: ScriptedTransport,
         #expect(errors.withLock { $0.contains("The server answered with an error (500).") })
         try await syncEventually("recovery") { engine.currentStatus.phase == .idle && engine.currentStatus.lastError == nil }
         await engine.stop()
+    }
+
+    /// A 429 waits at least as long as the server's `Retry-After`, longer than the usual first backoff, then recovers.
+    @Test func rateLimitingBacksOffForRetryAfter() async throws {
+        let server = try ServerStore()
+        let store = try ReplicaStore(actor: .user(device: "mac"), node: "mac")
+        let transport = ScriptedTransport(server: server, device: "mac")
+        transport.state.withLock { $0.rateLimited = 2; $0.retryAfter = 42 }
+        let recorder = SleepRecorder()
+        let engine = scriptedEngine(store, transport) { c in
+            c.sleep = { recorder.record($0); try await Task.sleep(for: .milliseconds(5)) }
+        }
+        try store.perform(.create(["title": "x", "state": "open"]), on: RecordRef(.todo, .v7()))
+        await engine.syncNow()
+        #expect(engine.currentStatus.phase == .offline)
+        #expect(engine.currentStatus.lastError == "The server asked Bureau to slow down; it will try again shortly.")
+
+        await engine.start()
+        try await syncEventually("recovery") { engine.currentStatus.phase == .idle && engine.currentStatus.lastError == nil }
+        await engine.stop()
+        #expect(recorder.all.first == .seconds(42))
+        #expect(try store.unconfirmedCount() == 0)
     }
 
     @Test func stopWaitsForThePassInProgress() async throws {
