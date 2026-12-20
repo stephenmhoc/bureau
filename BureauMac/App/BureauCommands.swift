@@ -4,6 +4,7 @@ import SwiftUI
 /// The menus, in Things' shortcuts. Each item acts on the key window and is disabled when it doesn't apply.
 struct BureauCommands: Commands {
     @FocusedValue(\.windowModel) private var model
+    @FocusedValue(\.quickFind) private var quickFind
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
@@ -14,19 +15,25 @@ struct BureauCommands: Commands {
             Button("New To-Do") { model?.newTodo() }
                 .keyboardShortcut("n")
                 .disabled(!(model?.canCreateTodo ?? false))
+            Button("New Repeating To-Do") { model?.newRepeatingTodo() }
+                .disabled(!(model?.canCreateTodo ?? false))
             Button("New Heading") { model?.newHeading() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!(model?.canAddHeading ?? false))
+            Button("New Heading with Selection") { model?.newHeadingWithSelection() }
+                .disabled(!(model?.canAddHeadingWithSelection ?? false))
             Button("New Project") { model?.newProject() }
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(model == nil)
             Button("New Area") { model?.newArea() }
                 .disabled(model == nil)
+            Divider()
+            Button("New Bureau Window") { openWindow(id: MainWindow.sceneID) }
         }
 
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("Duplicate To-Do") { model?.duplicate() }
+            Button("Duplicate") { model?.duplicate() }
                 .keyboardShortcut("d")
                 .disabled(!canAct)
             Button("Delete To-Do") { model?.delete() }
@@ -35,56 +42,73 @@ struct BureauCommands: Commands {
         }
 
         CommandGroup(after: .textEditing) {
-            Button("Find") { model?.searchPresented = true }
+            Button("Quick Find") { quickFind?.show() }
                 .keyboardShortcut("f")
+                .disabled(quickFind == nil)
+            Button("Search") { model?.searchPresented = true }
+                .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(model == nil)
         }
 
         CommandMenu("Items") {
-            Button(allDone ? "Mark as Open" : "Complete") { model?.complete() }
-                .keyboardShortcut("k")
-                .disabled(!canAct)
-            Button("Cancel") { model?.complete(canceled: true) }
-                .keyboardShortcut("k", modifiers: [.command, .option])
-                .disabled(!canAct)
-            Divider()
             Button("When…") { model?.show(.when) }
                 .keyboardShortcut("s")
-                .disabled(!canAct)
-            Button("Start Today") { model?.setWhen(.day(Day.today())) }
-                .keyboardShortcut("t")
-                .disabled(!canAct)
-            Button("Start This Evening") { model?.setWhen(.day(Day.today(), evening: true)) }
-                .keyboardShortcut("e")
-                .disabled(!canAct)
-            Button("Start Anytime") { model?.setWhen(nil) }
-                .keyboardShortcut("r")
-                .disabled(!canAct)
-            Button("Start Someday") { model?.setWhen(.someday) }
-                .keyboardShortcut("o")
-                .disabled(!canAct)
-            Button("Start a Day Later") { model?.shiftWhen(by: 1) }
-                .keyboardShortcut("]", modifiers: .control)
-                .disabled(!canAct)
-            Button("Start a Day Earlier") { model?.shiftWhen(by: -1) }
-                .keyboardShortcut("[", modifiers: .control)
-                .disabled(!canAct)
-            Divider()
-            Button("Deadline…") { model?.show(.deadline) }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(!canAct)
-            Button("Tags…") { model?.request(.tags) }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
-                .disabled(!canAct)
-            Button("Add Checklist") { model?.request(.checklist) }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(!canAct || (model?.targets.count ?? 0) != 1)
-            Button("Repeat…") { model?.show(.repeatRule) }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!canAct)
             Button("Move…") { model?.show(.move) }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
                 .disabled(!canAct)
+            Button("Tags…") { model?.request(.tags) }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(!canAct)
+            Button("Deadline…") { model?.show(.deadline) }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(!canAct)
+            Button("Repeat…") { model?.show(.repeatRule) }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!canAct)
+            Button("Add Checklist") { model?.request(.checklist) }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!canAct || (model?.targets.count ?? 0) != 1)
+            Divider()
+            Menu("Complete") {
+                Button(allDone ? "Mark as Open" : "Mark as Completed") { model?.complete() }
+                    .keyboardShortcut("k")
+                    .disabled(!canAct)
+                Button("Mark as Canceled") { model?.complete(canceled: true) }
+                    .keyboardShortcut("k", modifiers: [.command, .option])
+                    .disabled(!canAct)
+            }
+            Menu("Shortcuts") {
+                Button("When…") { model?.show(.when) }
+                    .disabled(!canAct)
+                Button("Today") { model?.setWhen(.day(Day.today())) }
+                    .keyboardShortcut("t")
+                    .disabled(!canAct)
+                Button("This Evening") { model?.setWhen(.day(Day.today(), evening: true)) }
+                    .keyboardShortcut("e")
+                    .disabled(!canAct)
+                Button("Someday") { model?.setWhen(.someday) }
+                    .keyboardShortcut("o")
+                    .disabled(!canAct)
+                Button("Clear") { model?.setWhen(nil) }
+                    .keyboardShortcut("r")
+                    .disabled(!canAct)
+                Divider()
+                Button("Start a Day Later") { model?.shiftWhen(by: 1) }
+                    .keyboardShortcut("]", modifiers: .control)
+                    .disabled(!canAct)
+                Button("Start a Day Earlier") { model?.shiftWhen(by: -1) }
+                    .keyboardShortcut("[", modifiers: .control)
+                    .disabled(!canAct)
+            }
+            Divider()
+            Button("Get Info") { model?.getInfo() }
+                .keyboardShortcut("i")
+                .disabled(!canAct || (model?.isEditing ?? true))
+            Button("Convert to Project…") { model?.convertToProject() }
+                .disabled(!(model?.canConvertToProject ?? false))
+            Button("Remove From Project/Area") { model?.removeFromList() }
+                .disabled(!(model?.canRemoveFromList ?? false))
             Divider()
             Button("Move Up") { model?.moveSelection(up: true) }
                 .keyboardShortcut(.upArrow)
@@ -94,15 +118,19 @@ struct BureauCommands: Commands {
                 .disabled(!canReorder)
         }
 
-        CommandMenu("Go") {
-            ForEach(Array(ListID.builtIn.enumerated()), id: \.offset) { i, id in
-                let button = Button(id.title(in: LibrarySnapshot())) { model?.go(to: id) }.disabled(model == nil)
-                if i < 6 {
-                    button.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
-                } else {
-                    button
+        // Things has no Go menu: its lists are under View › Go To.
+        CommandGroup(before: .sidebar) {
+            Menu("Go To") {
+                ForEach(Array(ListID.builtIn.enumerated()), id: \.offset) { i, id in
+                    let button = Button(id.title(in: LibrarySnapshot())) { model?.go(to: id) }.disabled(model == nil)
+                    if i < 6 {
+                        button.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                    } else {
+                        button
+                    }
                 }
             }
+            Divider()
         }
 
         CommandGroup(replacing: .help) {

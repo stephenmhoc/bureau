@@ -21,6 +21,16 @@ enum DayText {
         }
     }
 
+    /// A deadline on a row, as Things writes it: "today", "2 days left", "1 day ago".
+    static func deadlineRelative(_ day: Day, today: Day, calendar: Calendar) -> String {
+        let n = today.days(until: day, calendar: calendar)
+        switch n {
+        case 0: return "today"
+        case 1...: return n == 1 ? "1 day left" : "\(n) days left"
+        default: return n == -1 ? "1 day ago" : "\(-n) days ago"
+        }
+    }
+
     private static func format(_ day: Day, _ template: String, _ calendar: Calendar) -> String {
         let f = DateFormatter()
         f.calendar = calendar

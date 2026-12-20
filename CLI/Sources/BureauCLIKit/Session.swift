@@ -2,6 +2,7 @@ import BureauCore
 import BureauEngine
 import BureauKit
 import Foundation
+import Security
 import Synchronization
 
 /// Where the CLI keeps things. The environment overrides them for tests.
@@ -85,11 +86,21 @@ public final class Session {
     /// Opens the saved connection's replica. Throws `CLIError.notConnected` when there's none.
     public static func open(_ environment: CLIEnvironment) throws -> Session {
         let saved: Connection?
-        do { saved = try environment.keychain.load() } catch {
+        do { saved = try environment.keychain.load() } catch ConnectionKeychain.Failure.keychain(errSecInteractionNotAllowed) {
+            throw CLIError.failure(Self.keychainNeedsApproval(environment))
+        } catch {
             throw CLIError.failure("Couldn't read the connection from the Keychain (\(error)).")
         }
         guard let connection = saved else { throw CLIError.notConnected }
         return try Session(connection, environment: environment)
+    }
+
+    /// The Keychain item trusts the build that saved it, and reads never wait on macOS's dialog, so another build
+    /// is refused at once.
+    public static func keychainNeedsApproval(_ environment: CLIEnvironment) -> String {
+        "This build of bureau isn't allowed to read its Keychain item without asking: another build saved it. In Keychain "
+            + "Access, open \"\(environment.keychainService)\" and allow this build under Access Control, or delete the item "
+            + "and run `bureau connect` again."
     }
 
     public init(_ connection: Connection, environment: CLIEnvironment) throws {

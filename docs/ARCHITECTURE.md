@@ -92,7 +92,9 @@ Apple's APNs servers see only an opaque item id; see [Notifications](#notificati
 
 Every record has:
 
-- `id`: a UUIDv7 made by the client.
+- `id`: a UUIDv7 made by the client. A repeating to-do's next copy is the exception: its id is a name-based
+  (version 5 style) UUID derived from the to-do it follows and its occurrence, so two devices completing the same
+  instance while apart make the same record, and sync leaves one.
 - `created_by` and `updated_by`: actors.
 - `seq`: the server sequence number of its last change.
 - `deleted_at`.
@@ -100,10 +102,10 @@ Every record has:
 
 | Record | Key fields |
 |---|---|
-| `Area` | title, sort key |
-| `Project` | area, title, notes, status, sort key |
-| `Heading` | project, title, sort key |
-| `Todo` | title, notes (Markdown), `state`, `when`, `deadline`, `evening`, `reminder`, area, project or heading, sort key, `needs_you`, `assignee`, `repeat`, `checklist` (items with title and done), `tags`, `completed_at`, `completed_by`, `source` |
+| `Area` | title, sort key, `discarded` |
+| `Project` | area, title, notes, status, `when`, `deadline`, sort key, `discarded` |
+| `Heading` | project, title, sort key, `discarded` |
+| `Todo` | title, notes (Markdown), `state`, `when`, `deadline`, `evening`, `reminder`, area, project or heading, sort key, Today's own sort key, `needs_you`, `assignee`, `repeat`, `checklist` (items with id, title and done), `tags`, `completed_at`, `completed_by`, `source`, `discarded` |
 | `Note` | title, `body`, area or project, `pinned`, `kind`, `read_at` (journal), `source` |
 | `Revision` | note, author, session, base revision, the full body (compressed), `review` |
 | `Attachment` | owner, blob id, encryption key, mime type, size, dimensions, `page_lines` (optional line boxes) |
@@ -127,11 +129,20 @@ Notes on the fields:
   | `canceled` | Dropped |
 
   Agent to-dos start as `suggested`. Add makes them `open` and places them at the end of their list.
+- **`Todo.when`** is a day, `someday`, `anytime` or null. A to-do with no list (area, project or heading) and a
+  null `when` is in the **Inbox**. `anytime` says a to-do has been sorted out of the Inbox without a date: Start
+  Anytime, dropping on Anytime, making one in Anytime and moving one out of the Inbox into a list all set it. With a
+  list, null and `anytime` mean the same. Today's rules don't look at it: a day on or before today, or a deadline,
+  brings a to-do into Today.
+- **`discarded`** marks a record taken away without reaching the Trash: a creation that was undone, or a repeating
+  to-do's next copy, untouched, when the one before it is reopened. Deletion keeps a tombstone on the server, so the
+  record is marked and then deleted, and the Trash skips it.
 - **`Todo.repeat`** follows Things:
   - **after completion:** "3 days after done";
   - **on a schedule:** "every Monday".
 
-  Completing a repeating to-do creates the next one.
+  Completing or canceling a repeating to-do creates the next one (Things continues the series either way), unless
+  it's completed along with its project. Reopening it takes the next copy back if nobody has touched it since.
 - **`Note.kind`** is `note`, `handwritten`, `journal` or `nightly_note`. A `nightly_note` is the one-per-day note I leave Nightly.
 - **`Revision.review`** is `none` for my revisions, and `unreviewed`, `kept`, `undone` or `conflict` for agent revisions.
 - **`source`** holds where a record came from, for example `remarkable:<file>#<page>@<hash>`. The server enforces it as unique, so two Macs ingesting the same page don't create duplicates.

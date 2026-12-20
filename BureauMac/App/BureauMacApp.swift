@@ -13,7 +13,7 @@ struct BureauMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: MainWindow.sceneID) {
             Group {
                 switch model.state {
                 case .ready(let library):

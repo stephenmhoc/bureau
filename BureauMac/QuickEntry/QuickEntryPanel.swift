@@ -15,8 +15,14 @@ final class QuickEntryController {
 
     static let comboKey = "quickEntryShortcut"
 
+    /// What was typed and not saved, kept for the next time the panel opens, in memory only: a to-do's title is
+    /// content, and doesn't belong in a preferences file.
+    @ObservationIgnored let draft = QuickEntryDraft()
+
     init(library: @escaping () -> Library?) {
         self.library = library
+        // Earlier builds kept the draft in UserDefaults.
+        UserDefaults.standard.removeObject(forKey: "quickEntryDraft")
         register()
     }
 
@@ -46,7 +52,7 @@ final class QuickEntryController {
         guard let library = library() else { NSApp.activate(); return }
         let panel = self.panel ?? QuickEntryPanel()
         self.panel = panel
-        panel.contentView = NSHostingView(rootView: QuickEntryView(library: library) { [weak panel] in panel?.close() })
+        panel.contentView = NSHostingView(rootView: QuickEntryView(library: library, draft: draft) { [weak panel] in panel?.close() })
         panel.place()
         panel.makeKeyAndOrderFront(nil)
     }
@@ -87,17 +93,25 @@ final class QuickEntryPanel: NSPanel {
 
     override func resignKey() {
         super.resignKey()
-        // Clicking elsewhere dismisses it, as Spotlight and Things do. Typed text is kept for next time by the view.
+        // Clicking elsewhere dismisses it, as Spotlight and Things do. Typed text is kept for next time, in memory.
         close()
     }
 }
 
+/// Quick Entry's unsaved title and notes, which outlive the panel's view but not the app.
+@MainActor
+@Observable
+final class QuickEntryDraft {
+    var text = ""
+    var notes = ""
+}
+
 struct QuickEntryView: View {
     let library: Library
+    @Bindable var draft: QuickEntryDraft
     let dismiss: () -> Void
 
-    @AppStorage("quickEntryDraft") private var text = ""
-    @State private var notes = ""
+    private var text: String { draft.text }
     @FocusState private var focused: Bool
 
     private var parsed: QuickEntry {
@@ -114,13 +128,13 @@ struct QuickEntryView: View {
                 Image(systemName: "square")
                     .font(.title3)
                     .foregroundStyle(.secondary)
-                TextField("New To-Do", text: $text)
+                TextField("New To-Do", text: $draft.text)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)
                     .onSubmit(save)
             }
-            TextField("Notes", text: $notes, axis: .vertical)
+            TextField("Notes", text: $draft.notes, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -171,6 +185,7 @@ struct QuickEntryView: View {
             }
         }
         var fields: Fields = [:]
+        let notes = draft.notes
         if !notes.isEmpty { fields["notes"] = .string(notes) }
         if !p.tags.isEmpty { fields["tags"] = .array(p.tags.map { .string($0) }) }
         if let d = p.deadline { fields["deadline"] = .string(d.description) }
@@ -188,8 +203,8 @@ struct QuickEntryView: View {
         }
         // Without a Today order of its own, it sorts after the to-dos I've arranged: the end of Today.
         guard library.addTodo(title, at: placement, fields: fields) != nil else { return }
-        text = ""
-        notes = ""
+        draft.text = ""
+        draft.notes = ""
         dismiss()
     }
 }

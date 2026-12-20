@@ -9,7 +9,8 @@ public enum FieldKind: Sendable, Hashable {
     case int
     /// A calendar day, `YYYY-MM-DD`.
     case day
-    /// A calendar day or the word `someday`.
+    /// A calendar day, or the word `someday` or `anytime`. Null means no date: a to-do with no list and no `when` is
+    /// in the Inbox, and `anytime` is how a to-do with no list says it has been sorted out of it.
     case when
     /// An ISO 8601 instant.
     case timestamp
@@ -48,11 +49,15 @@ public enum Schema {
     public static let body = "body"
     /// The server revision the note's body is at.
     public static let revision = "revision"
+    /// Set just before deleting a record whose creation was undone, or a repeating to-do's next copy that went
+    /// unused. A deleted record keeps a tombstone, so this is what keeps it out of the Trash.
+    public static let discarded = "discarded"
 
     public static let fields: [RecordType: [FieldSpec]] = [
         .area: [
             FieldSpec("title", .string, required: true),
             FieldSpec("sortKey", .sortKey),
+            FieldSpec(discarded, .bool),
         ],
         .project: [
             FieldSpec("title", .string, required: true),
@@ -62,12 +67,14 @@ public enum Schema {
             FieldSpec("when", .when),
             FieldSpec("deadline", .day),
             FieldSpec("sortKey", .sortKey),
+            FieldSpec(discarded, .bool),
         ],
         .heading: [
             FieldSpec("title", .string, required: true),
             FieldSpec("project", .ref(.project), required: true),
             FieldSpec("archived", .bool),
             FieldSpec("sortKey", .sortKey),
+            FieldSpec(discarded, .bool),
         ],
         .todo: [
             FieldSpec("title", .string, required: true),
@@ -90,6 +97,7 @@ public enum Schema {
             FieldSpec("completedAt", .timestamp),
             FieldSpec("completedBy", .string),
             FieldSpec("source", .string),
+            FieldSpec(discarded, .bool),
         ],
         .note: [
             FieldSpec("title", .string),
@@ -162,7 +170,7 @@ public enum Schema {
         case (.day, .string(let s)):
             return isDay(s) ? nil : "\(spec.name) must be a day like 2026-12-21"
         case (.when, .string(let s)):
-            return s == "someday" || isDay(s) ? nil : "\(spec.name) must be a day or someday"
+            return s == "someday" || s == "anytime" || isDay(s) ? nil : "\(spec.name) must be a day, someday or anytime"
         case (.timestamp, .string(let s)):
             return isTimestamp(s) ? nil : "\(spec.name) must be an ISO 8601 time"
         case (.ref, .string(let s)):

@@ -2,50 +2,56 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// The sidebar, as in the mockups: a floating glass panel with the built-in lists and their counts, then Areas with
-/// their projects. Rows take dropped to-dos; areas and projects reorder by drag, and a project dragged under another
-/// area moves there. The sync status and a New List button sit at the bottom.
+/// The sidebar: the system's, with the built-in lists and their counts, then Areas with their projects, each area
+/// collapsing under its disclosure triangle. Rows take dropped to-dos; areas and projects reorder by drag, and a
+/// project dragged into another area moves there. The sync status and a New List button sit at the bottom.
 struct SidebarView: View {
     let model: WindowModel
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
-    @State private var collapsed: Set<UUID> = []
+    /// The areas whose projects are hidden, kept per window across launches.
+    @SceneStorage("sidebar.collapsedAreas") private var collapsedAreas = ""
 
     private var selection: Binding<ListID?> {
         Binding(get: { model.isSearching ? nil : model.list },
                 set: { if let id = $0 { model.go(to: id) } })
     }
 
-    /// Areas and projects in sidebar order, flattened so one drag can move a project into another area.
-    private enum Item: Identifiable, Hashable {
-        case area(Area), project(Project)
-        var id: UUID { switch self { case .area(let a): a.id; case .project(let p): p.id } }
-    }
+    private var collapsed: Set<UUID> { Set(collapsedAreas.split(separator: ",").compactMap { UUID(uuidString: String($0)) }) }
 
-    private var items: [Item] {
-        let s = library.snapshot
-        var out = s.projects.filter { $0.area == nil && $0.isOpen }.map(Item.project)
-        for a in s.areas {
-            out.append(.area(a))
-            if !collapsed.contains(a.id) { out += s.projects.filter { $0.area == a.id && $0.isOpen }.map(Item.project) }
-        }
-        return out
+    private func expanded(_ area: UUID) -> Binding<Bool> {
+        Binding(get: { !collapsed.contains(area) },
+                set: { open in
+                    var c = collapsed
+                    if open { c.remove(area) } else { c.insert(area) }
+                    // Forget areas that no longer exist.
+                    let areas = Set(library.snapshot.areas.map(\.id))
+                    collapsedAreas = c.filter(areas.contains).map(\.uuidString).sorted().joined(separator: ",")
+                })
     }
 
     var body: some View {
-        let items = items
+        let s = library.snapshot
+        let loose = s.projects.filter { $0.area == nil && $0.isOpen }
         List(selection: selection) {
             Section {
-                ForEach([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook], id: \.self) { id in row(id) }
+                ForEach([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook, .trash], id: \.self) { id in row(id) }
             }
             Section("Areas") {
-                ForEach(items) { item in
-                    switch item {
-                    case .area(let a): areaRow(a)
-                    case .project(let p): projectRow(p)
+                ForEach(loose) { p in projectRow(p) }
+                    .onMove { from, to in moveProjects(loose, from: from, to: to, area: nil) }
+                    .onInsert(of: [.plainText]) { _, providers in insertProjects(providers, area: nil) }
+                ForEach(s.areas) { a in
+                    let mine = s.projects.filter { $0.area == a.id && $0.isOpen }
+                    DisclosureGroup(isExpanded: expanded(a.id)) {
+                        ForEach(mine) { p in projectRow(p) }
+                            .onMove { from, to in moveProjects(mine, from: from, to: to, area: a.id) }
+                            .onInsert(of: [.plainText]) { _, providers in insertProjects(providers, area: a.id) }
+                    } label: {
+                        areaRow(a)
                     }
                 }
-                .onMove { from, to in move(items, from: from, to: to) }
+                .onMove { from, to in moveAreas(s.areas, from: from, to: to) }
             }
         }
         .listStyle(.sidebar)
@@ -99,8 +105,7 @@ struct SidebarView: View {
 
     private func projectRow(_ p: Project) -> some View {
         let progress = library.progress(of: p.id)
-        return SidebarRow(title: p.title.isEmpty ? "New Project" : p.title, selected: selection.wrappedValue == .project(p.id),
-                          leading: p.area == nil ? 0 : 14) {
+        return SidebarRow(title: p.title.isEmpty ? "New Project" : p.title, selected: selection.wrappedValue == .project(p.id)) {
             ProgressPie(done: progress.done, total: progress.total, lineWidth: 1.6)
                 .frame(width: 13, height: 13)
         } trailing: {
@@ -109,6 +114,8 @@ struct SidebarView: View {
         // Someday projects are dimmed, as in Things.
         .opacity(p.isSomeday ? 0.5 : 1)
         .tag(ListID.project(p.id))
+        // Dragged into another area's projects, it moves there.
+        .itemProvider { NSItemProvider(object: (Self.projectDragPrefix + p.id.uuidString) as NSString) }
         .modifier(SidebarDrop(model: model, target: .project(p.id)))
         .contextMenu {
             Button("Complete Project") { model.completeProject(p.id) }
@@ -131,15 +138,13 @@ struct SidebarView: View {
                 .foregroundStyle(Palette.metaIcon)
                 .frame(width: 16)
         } trailing: {
-            if collapsed.contains(a.id) {
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.muted)
-            }
+            EmptyView()
         }
         .tag(ListID.area(a.id))
         .modifier(SidebarDrop(model: model, target: .area(a.id)))
         .contextMenu {
             Button(collapsed.contains(a.id) ? "Show Projects" : "Hide Projects") {
-                if collapsed.contains(a.id) { collapsed.remove(a.id) } else { collapsed.insert(a.id) }
+                expanded(a.id).wrappedValue = collapsed.contains(a.id)
             }
             Button("New Project in \(a.title)") {
                 if let id = library.addProject("New Project", area: a.id, undo: undoManager) {
@@ -179,28 +184,49 @@ struct SidebarView: View {
 
     // MARK: Reordering
 
-    /// A drag in the areas and projects: an area moves among areas; a project moves among the projects of the area
-    /// it lands under, changing area if need be.
-    private func move(_ items: [Item], from: IndexSet, to destination: Int) {
+    nonisolated static let projectDragPrefix = "bureau-project:"
+
+    private func moveAreas(_ areas: [Area], from: IndexSet, to destination: Int) {
         guard let i = from.first else { return }
-        let before = items[..<destination].enumerated().filter { $0.offset != i }.map(\.element)
-        let after = items[destination...].enumerated().filter { $0.offset + destination != i }.map(\.element)
-        switch items[i] {
-        case .area(let a):
-            let prev = before.reversed().compactMap { if case .area(let x) = $0 { x } else { nil } }.first
-            let next = after.compactMap { if case .area(let x) = $0 { x } else { nil } }.first
-            library.reorderRecord(a.ref, after: prev?.sortKey, before: next?.sortKey, undo: undoManager)
-        case .project(let p):
-            // The area it lands under is the nearest area row above.
-            let area: UUID? = before.reversed().compactMap { if case .area(let x) = $0 { x.id } else { nil } }.first
-            let prev: Project? = { if case .project(let x)? = before.last, x.area == area { x } else { nil } }()
-            let next: Project? = { if case .project(let x)? = after.first, x.area == area { x } else { nil } }()
-            undoManager?.beginUndoGrouping()
-            if p.area != area { library.set(p.ref, ["area": area.map { .ref($0) } ?? nil], undo: undoManager) }
-            library.reorderRecord(p.ref, after: prev?.sortKey, before: next?.sortKey, undo: undoManager)
-            undoManager?.endUndoGrouping()
-            undoManager?.setActionName("Move Project")
+        let others = areas.enumerated().filter { $0.offset != i }.map(\.element)
+        let slot = areas[..<destination].enumerated().filter { $0.offset != i }.count
+        let prev = slot > 0 ? others[slot - 1] : nil
+        let next = slot < others.count ? others[slot] : nil
+        library.reorderRecord(areas[i].ref, after: prev?.sortKey, before: next?.sortKey, undo: undoManager)
+    }
+
+    /// A drag among one area's projects (or the projects with no area).
+    private func moveProjects(_ projects: [Project], from: IndexSet, to destination: Int, area: UUID?) {
+        guard let i = from.first else { return }
+        let others = projects.enumerated().filter { $0.offset != i }.map(\.element)
+        let slot = projects[..<destination].enumerated().filter { $0.offset != i }.count
+        place(projects[i], at: slot, among: others, area: area)
+    }
+
+    /// Projects dragged in from another area: they join this one, at the end.
+    private func insertProjects(_ providers: [NSItemProvider], area: UUID?) {
+        for provider in providers {
+            _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                guard let text = object as? String, text.hasPrefix(Self.projectDragPrefix),
+                      let id = UUID(uuidString: String(text.dropFirst(Self.projectDragPrefix.count))) else { return }
+                Task { @MainActor in
+                    let s = library.snapshot
+                    guard let p = s.project(id), p.area != area else { return }
+                    let others = s.projects.filter { $0.area == area && $0.isOpen && $0.id != id }
+                    place(p, at: others.count, among: others, area: area)
+                }
+            }
         }
+    }
+
+    private func place(_ p: Project, at slot: Int, among others: [Project], area: UUID?) {
+        let prev = slot > 0 ? others[slot - 1] : nil
+        let next = slot < others.count ? others[slot] : nil
+        undoManager?.beginUndoGrouping()
+        if p.area != area { library.set(p.ref, ["area": area.map { .ref($0) } ?? nil], undo: undoManager) }
+        library.reorderRecord(p.ref, after: prev?.sortKey, before: next?.sortKey, undo: undoManager)
+        undoManager?.endUndoGrouping()
+        undoManager?.setActionName("Move Project")
     }
 }
 

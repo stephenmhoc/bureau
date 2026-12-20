@@ -1,0 +1,153 @@
+import BureauClient
+import BureauCore
+import BureauEngine
+import Foundation
+import Synchronization
+import Testing
+@testable import BureauKit
+
+/// A transport around a `LocalTransport` with the misbehaviours the recovery tests need.
+final class ScriptedTransport: SyncTransport {
+    struct State {
+        /// Each push is answered for at most this many ops; the rest the server never sees.
+        var answerAtMost: Int?
+        var pushes = 0
+        /// The next wait runs this long without noticing cancellation, then answers, and arms `failNextCall`.
+        var slowWaitMillis: Int?
+        var waitStarted = false
+        var failNextCall = false
+    }
+
+    let base: LocalTransport
+    let state = Mutex(State())
+
+    init(server: ServerStore, device: String) {
+        base = LocalTransport(server: server, principal: .device(name: device, scope: .all), control: TransportControl())
+    }
+
+    private func failIfArmed() throws {
+        let fail = state.withLock { s in defer { s.failNextCall = false }; return s.failNextCall }
+        if fail { throw SealedClient.Failure.server(status: 500, error: nil) }
+    }
+
+    func push(_ request: PushRequest) async throws -> PushResponse {
+        try failIfArmed()
+        let limit = state.withLock { s in s.pushes += 1; return s.answerAtMost }
+        guard let limit else { return try await base.push(request) }
+        return try await base.push(PushRequest(ops: Array(request.ops.prefix(limit))))
+    }
+
+    func pull(_ request: PullRequest) async throws -> PullResponse {
+        try failIfArmed()
+        return try await base.pull(request)
+    }
+
+    func wait(since: Int64) async throws -> WaitResponse {
+        let slow = state.withLock { s in defer { s.slowWaitMillis = nil }; s.waitStarted = true; return s.slowWaitMillis }
+        guard let slow else { return try await base.wait(since: since) }
+        // Finishes even if cancelled meanwhile, like a response already on its way back.
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(slow)) { c.resume() }
+        }
+        state.withLock { $0.failNextCall = true }
+        return WaitResponse(changed: true, seq: since)
+    }
+}
+
+func scriptedEngine(_ store: ReplicaStore, _ transport: ScriptedTransport,
+                    configure: (inout SyncEngine.Configuration) -> Void = { _ in }) -> SyncEngine {
+    var configuration = SyncEngine.Configuration()
+    configuration.watchesNetwork = false
+    configuration.debounce = .milliseconds(1)
+    configuration.sleep = { _ in try await Task.sleep(for: .milliseconds(5)) }
+    configure(&configuration)
+    return SyncEngine(store: store, transport: transport, configuration: configuration)
+}
+
+@Suite struct SyncEngineRecovery {
+    /// A server that answers only part of a batch gets the rest straight away, in the same pass.
+    @Test func aPartlyAnsweredPushKeepsPushing() async throws {
+        let server = try ServerStore()
+        let store = try ReplicaStore(actor: .user(device: "mac"), node: "mac")
+        let transport = ScriptedTransport(server: server, device: "mac")
+        transport.state.withLock { $0.answerAtMost = 3 }
+        let engine = scriptedEngine(store, transport) { $0.pushBatch = 5 }
+        for i in 0..<7 { try store.perform(.create(["title": .string("todo \(i)"), "state": "open"]), on: RecordRef(.todo, .v7())) }
+
+        await engine.syncNow()
+        // 5 sent, 3 answered; then 4 sent, a short batch, 3 answered; then the last one.
+        #expect(try server.allRecords().count == 7)
+        #expect(try store.unconfirmedCount() == 0)
+        #expect(transport.state.withLock { $0.pushes } == 3)
+        #expect(engine.currentStatus.phase == .idle && engine.currentStatus.unconfirmed == 0)
+    }
+
+    /// A kick that lands after the long poll has already answered must not excuse the next real failure: it's reported
+    /// and backed off like any other.
+    @Test func aLateInterruptDoesntSwallowTheNextFailure() async throws {
+        let server = try ServerStore()
+        let store = try ReplicaStore(actor: .user(device: "mac"), node: "mac")
+        let transport = ScriptedTransport(server: server, device: "mac")
+        let recorder = SleepRecorder()
+        let engine = scriptedEngine(store, transport) { c in
+            c.sleep = { recorder.record($0); try await Task.sleep(for: .milliseconds(5)) }
+        }
+        await engine.syncNow()
+        transport.state.withLock { $0.slowWaitMillis = 150; $0.waitStarted = false }
+        let errors = Mutex<[String]>([])
+        let watcher = Task {
+            for await status in engine.statusUpdates { if let e = status.lastError { errors.withLock { $0.append(e) } } }
+        }
+        defer { watcher.cancel() }
+
+        await engine.start()
+        try await syncEventually("the slow wait") { transport.state.withLock { $0.waitStarted } }
+        try await Task.sleep(for: .milliseconds(20))
+        await engine.kick()
+        try await syncEventually("the failure to back off") { recorder.count >= 1 }
+        #expect(errors.withLock { $0.contains("The server answered with an error (500).") })
+        try await syncEventually("recovery") { engine.currentStatus.phase == .idle && engine.currentStatus.lastError == nil }
+        await engine.stop()
+    }
+
+    @Test func stopWaitsForThePassInProgress() async throws {
+        let server = try ServerStore()
+        let mac = try SyncDevice("mac", server: server)
+        try mac.store.perform(.create(["title": "x", "state": "open"]), on: RecordRef(.todo, .v7()))
+        await mac.engine.start()
+        await mac.engine.stop()
+        let calls = mac.control.calls
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(mac.control.calls == calls, "nothing is still syncing after stop returns")
+        #expect(await !mac.engine.isRunning)
+    }
+
+    @Test func refusedChangesCanBeListedDismissedAndRetried() async throws {
+        let server = try ServerStore()
+        let mac = try SyncDevice("mac", server: server)
+        let todo = RecordRef(.todo, .v7())
+        try mac.store.perform(.create(["title": "Private title", "state": "open"]), on: todo)
+        await mac.engine.syncNow()
+
+        // Refused twice by hand: once for good, once because the clock was ahead.
+        let bad = try mac.store.perform(.set(["notes": "one"]), on: todo)
+        let skewed = try mac.store.perform(.set(["notes": "two"]), on: todo)
+        _ = try mac.store.pending()
+        try mac.store.acknowledge([bad.id: .rejected(code: "forbidden", reason: "forbidden: Private title"),
+                                   skewed.id: .rejected(code: "invalid", reason: "invalid: clock is too far ahead; check this device's time")])
+        await mac.engine.kick()
+        #expect(mac.engine.currentStatus.rejectedCount == 2)
+        let changes = try mac.engine.rejectedChanges()
+        #expect(changes.map(\.id) == [bad.id, skewed.id])
+        #expect(changes.map(\.canRetry) == [false, true])
+        #expect(changes.allSatisfy { $0.record == todo && $0.kind == .set && !$0.reason.contains("Private") })
+
+        try await mac.engine.dismissRejected([bad.id])
+        #expect(mac.engine.currentStatus.rejectedCount == 1)
+        try await mac.engine.retryRejected(skewed.id)
+        #expect(mac.engine.currentStatus.rejectedCount == 0 && mac.engine.currentStatus.unconfirmed == 1)
+        await mac.engine.syncNow()
+        #expect(try server.record(todo)?.fields["notes"] == "two")
+        #expect(try mac.engine.rejectedChanges().isEmpty)
+    }
+}

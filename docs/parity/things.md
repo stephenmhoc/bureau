@@ -209,3 +209,69 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 - [ ] Hide/show sidebar; resizable sidebar — not yet compared
 - [ ] Open lists/projects in separate windows (verify) — not yet compared
 - [ ] Generous whitespace, smooth animations on complete, expand, reorder — not yet compared
+
+---
+
+## Hands-on session 1 (2026-12-20, Things 3 on macOS 27.3)
+
+Compared with computer use, the same sample library loaded in both apps (Bureau's `-BureauSampleData`
+recreated in a temporary Things library). Bureau build: before the Fable-review fixes landed, so
+re-check every "gap" below once they merge.
+
+### Verified in Things
+
+- **Menus.** No Go menu: lists are under View › Go To (Inbox, Today, Upcoming, Anytime, Someday,
+  Logbook, All Projects, Deadlines, Repeating). Items: When…, Move…, Tags…, Deadline…, Complete ›
+  (Mark as Completed / Mark as Canceled), Shortcuts › (When, Today, This Evening, Someday, Clear),
+  Get Info, Convert to Project…, Remove From Project/Area, Show in Area, Share…, Log Completed.
+  File: New To-Do, New Repeating To-Do, New Heading, New Heading with Selection, New Project, New
+  Area, New Things Window. Edit: Duplicate, Quick Find…, Find in Text…, Markdown › (Bold, Italic,
+  Strikethrough, Highlight, Heading, List, Numbered List, Task List, Link, Code, Code Block, indent).
+- **Bottom toolbar** under the list: New To-Do, When, Move, Quick Find; with a card open it becomes
+  Move, Delete, More. In a project it adds New Heading.
+- **Space** on a selected row opens a new to-do directly below it.
+- **Empty new to-dos** are discarded when the card closes (Things kept one in an edge case when its
+  window lost focus).
+- **Today** has a tag filter bar (All, Errand, …) under the title when items have tags.
+- **Rows** are one 38 pt line pair: 14 pt square checkbox, title, then the project or area as plain
+  grey text. Tags sit inline after the title; note and checklist glyphs follow the title; a reminder
+  shows a bell. Deadlines are right-aligned: grey "2 days left", red only for "today" and
+  "1 day ago".
+- **Upcoming**: big day number plus weekday; a to-do with only a deadline appears on its deadline
+  day; offers to show calendar events.
+- **Project**: progress pie, "…" menu, notes under the title, blue headings with a rule and their own
+  "…" menu, a "Sat" chip before titles scheduled later, "Hide later items" and "Show N logged items"
+  at the end.
+- **Sidebar**: Inbox alone, then Today–Someday, then Logbook; areas with no "Areas" header, area
+  names bold, projects with progress pies, not indented.
+- **Card**: title caret at the end (not selected); checklist rows with hairline dividers; only the
+  fields not yet set show as icons; a "Blog ›" link to the parent under the card.
+
+### Results
+
+- [x] Space on a selected row creates a to-do below it — matches
+- [x] Card layout: title, notes, checklist, When chip, field icons — matches
+- [x] This Evening section at the bottom of Today — matches
+- [x] Upcoming grouped by day with big day numbers — matches
+- [x] Project headings — matches
+- [x] Upcoming shows deadline-only to-dos on their deadline day — matches
+- [x] Project notes appear under the project title — matches
+- [x] ⌘↓ / ⌘↑ reorder in Today — matches
+- [x] Typing on a list starts Quick Find — matches (⌘F too; full search moved to ⌥⌘F)
+- [x] Deadline text: relative ("2 days left"), right-aligned, red only when due or overdue — matches
+- [x] Project shows "Show N logged items" and "Hide later items"; later to-dos stay under their heading — matches
+- [x] Today tag filter bar — matches
+- [x] Opening a card puts the caret at the end of the title — matches
+- [x] Card shows a link to the parent project or area — matches
+- [x] Menus: View › Go To, Items › Complete › Mark as Canceled, Shortcuts submenu, Get Info,
+      Convert to Project, Remove From Project/Area, Duplicate, New Repeating To-Do,
+      New Heading with Selection, File › New Bureau Window — matches
+- [x] Trash in the sidebar; areas collapse with a disclosure triangle — matches
+- [ ] Bottom toolbar (New To-Do, When, Move, Quick Find) — gap: decide with the user (the J1 mockup
+      put + and Search in the title bar)
+- [ ] Row density (38 pt, plain grey parent text; a "Sat" chip before the title of a later to-do) —
+      gap: decide with the user (J1 uses 51 pt rows with icons and agent chips, and puts the date in
+      the second line)
+- [ ] Sidebar: no "Areas" header, bold areas, unindented projects — gap: decide with the user
+- [ ] Notes Markdown menu — deliberate difference for M1: notes formatting lands with the notes
+      editor in M4

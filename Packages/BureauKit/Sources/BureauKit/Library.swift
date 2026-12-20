@@ -17,13 +17,15 @@ public enum TodoPlacement: Hashable, Sendable {
 
 /// The to-do library the views observe: a decoded snapshot of the replica, kept current as it changes, and every
 /// change I can make, each turned into an op on the replica's outbox. Changes register their own undo.
+///
+/// What a window shows on top of this (completed rows kept for a moment, its own errors, drops and the other commands
+/// on a list) is `ListSession`, one per window, so windows don't disturb each other.
 @MainActor
 @Observable
 public final class Library {
     public private(set) var snapshot = LibrarySnapshot()
-    /// To-dos completed while their list is on screen. They stay put until the list is left, as in Things.
-    public var keepVisible: Set<UUID> = []
-    /// The last change that couldn't be made, for an alert. Never contains content.
+    /// The last change that couldn't be made, for callers outside a `ListSession` (such as the CLI), or for changes
+    /// made outside `reportingErrors(to:_:)`. Never contains content.
     public var lastError: String?
 
     public let store: ReplicaStore
@@ -32,33 +34,64 @@ public final class Library {
     @ObservationIgnored public var calendar: Calendar = .current
     @ObservationIgnored public var now: () -> Date = Date.init
     @ObservationIgnored private var observation: AnyDatabaseCancellable?
+    /// The database's change counters when the snapshot was last read, to skip reading again when nothing changed.
+    @ObservationIgnored private var loadedVersion: String?
+    /// Each record's state as last decoded, by its JSON, so a reload decodes only the records that changed.
+    @ObservationIgnored private var decoded: [String: (json: String, state: RecordState)] = [:]
+    @ObservationIgnored private var errorSinks: [@MainActor (String) -> Void] = []
 
     public init(store: ReplicaStore) {
         self.store = store
-        // Sync changes the replica behind our back; this picks them up. Local changes reload at once instead, so
-        // the view never lags a keystroke.
-        self.observation = ValueObservation.tracking(Self.fetch).start(in: store.db, scheduling: .immediate) { [weak self] error in
-            self?.lastError = "Couldn't read the library: \(error.localizedDescription)"
-        } onChange: { [weak self] rows in
-            MainActor.assumeIsolated { self?.show(rows) }
+        reload()
+        // One way in: every change to what the device shows, made here, by sync or by another process, ends in
+        // `reload()`, which reads the replica as it is now. Changes made here reload at once, so the view never lags a
+        // keystroke; the rest arrive through this observation, which only says that something changed. Because the
+        // reload reads the latest state rather than carrying a value from the time of the change, a late
+        // notification can never put an older state back on screen.
+        // The whole database is tracked: SQLite reports no row changes for WITHOUT ROWID tables such as `view`, so
+        // observing that table alone would miss them. A write that leaves `view` alone costs one cheap read.
+        observation = DatabaseRegionObservation(tracking: .fullDatabase).start(in: store.db) { _ in
+        } onChange: { [weak self] _ in
+            Task { @MainActor in self?.reload() }
         }
         dayObserver = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshDay() }
         }
     }
 
-    private nonisolated static func fetch(_ db: Database) throws -> [String] {
-        try String.fetchAll(db, sql: "SELECT state FROM view WHERE type IN ('area', 'project', 'heading', 'todo') AND deleted = 0")
-    }
-
-    private func show(_ rows: [String]) {
-        let next = LibrarySnapshot(rows.compactMap { try? JSONDecoder().decode(RecordState.self, from: Data($0.utf8)) })
-        if next != snapshot { snapshot = next }
-    }
-
-    /// Reads the replica now.
+    /// Reads the replica, if it changed since the last read. Cheap when nothing did.
     public func reload() {
-        if let rows = try? store.db.read(Self.fetch) { show(rows) }
+        let known = loadedVersion
+        let read: (version: String, rows: [Row]?)
+        do {
+            read = try store.db.read { db in
+                // `total_changes` counts this connection's writes, `data_version` other processes' (the CLI's).
+                let version = "\(try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0)/\(try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0)"
+                guard version != known else { return (version, nil) }
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT type, id, state FROM view WHERE type IN ('area', 'project', 'heading', 'todo') AND deleted = 0
+                    """)
+                return (version, rows)
+            }
+        } catch {
+            report("Couldn't read the library: \(error.localizedDescription)")
+            return
+        }
+        guard let rows = read.rows else { return }
+        loadedVersion = read.version
+        var next: [String: (json: String, state: RecordState)] = [:]
+        next.reserveCapacity(rows.count)
+        for row in rows {
+            let key = "\(row["type"] as String)/\(row["id"] as String)", json: String = row["state"]
+            if let old = decoded[key], old.json == json {
+                next[key] = old
+            } else if let state = try? JSONDecoder().decode(RecordState.self, from: Data(json.utf8)) {
+                next[key] = (json, state)
+            }
+        }
+        decoded = next
+        let shown = LibrarySnapshot(next.values.map(\.state))
+        if shown != snapshot { snapshot = shown }
     }
 
     /// Bumped at midnight and on waking, so Today, Upcoming and deadlines roll over while the app stays open.
@@ -73,19 +106,38 @@ public final class Library {
     /// Call when the day may have changed, such as after the Mac wakes.
     public func refreshDay() { dayTick += 1 }
 
-    public func list(_ id: ListID) -> ListContent { snapshot.list(id, today: today, calendar: calendar, keep: keepVisible) }
+    /// A list as Things shows it. `keep` and `completedSince` keep done to-dos in place; see `LibrarySnapshot.list`.
+    public func list(_ id: ListID, keep: Set<UUID> = [], completedSince: Date? = nil) -> ListContent {
+        snapshot.list(id, today: today, calendar: calendar, keep: keep, completedSince: completedSince)
+    }
 
     public func badge(_ id: ListID) -> Int { snapshot.badge(id, today: today) }
 
     public func progress(of project: UUID) -> (done: Int, total: Int) { snapshot.progress(of: project) }
 
+    /// A project's completed and canceled to-dos, most recent first: what "Show N logged items" shows at its end.
+    public func logged(inProject id: UUID) -> [Todo] { snapshot.logged(inProject: id) }
+
+    /// How many to-dos `logged(inProject:)` has, for "Show N logged items".
+    public func loggedCount(inProject id: UUID) -> Int { snapshot.todos.count { $0.isDone && snapshot.projectID(of: $0) == id } }
+
+    /// A project's open to-dos with a When after today, by date, for "Hide later items". `list(.project(id))` shows
+    /// them in place under their headings.
+    public func later(inProject id: UUID) -> [Todo] { snapshot.later(inProject: id, today: today) }
+
     /// To-dos matching every word as a prefix, best first, from the replica's full-text index. Works offline.
     public func search(_ query: String, limit: Int = 100) -> [Todo] {
         guard let refs = try? store.search(query, types: [.todo], limit: limit) else { return [] }
-        let byID = Dictionary(snapshot.todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let found = refs.compactMap { byID[$0.id] }
+        let found = refs.compactMap { snapshot.todo($0.id) }
         // Open to-dos first, keeping the index's ranking within each group.
         return found.filter { !$0.isDone } + found.filter(\.isDone)
+    }
+
+    /// Sends errors from changes made in `body` to `sink` rather than `lastError`, so each window shows only its own.
+    public func reportingErrors<T>(to sink: @escaping @MainActor (String) -> Void, _ body: () throws -> T) rethrows -> T {
+        errorSinks.append(sink)
+        defer { errorSinks.removeLast() }
+        return try body()
     }
 
     // MARK: To-dos
@@ -94,9 +146,17 @@ public final class Library {
     @discardableResult
     public func addTodo(_ title: String, at placement: TodoPlacement, after: UUID? = nil, fields extra: Fields = [:],
                         undo: UndoManager? = nil) -> UUID? {
+        guard let ref = createTodo(RecordRef(.todo, .v7()), title, at: placement, after: after, fields: extra) else { return nil }
+        registerCreation(ref, undo: undo, action: "New To-Do")
+        return ref.id
+    }
+
+    /// The fields of a new to-do at `placement`, then `extra`, made as `ref`.
+    private func createTodo(_ ref: RecordRef, _ title: String, at placement: TodoPlacement, after: UUID?, fields extra: Fields) -> RecordRef? {
         var fields: Fields = ["title": .string(title), "state": "open"]
         switch placement {
-        case .inbox, .anytime: break
+        case .inbox: break
+        case .anytime: fields["when"] = "anytime"
         case .today(let evening):
             fields["when"] = .string(today.description)
             if evening { fields["evening"] = true }
@@ -114,12 +174,9 @@ public final class Library {
             let todays = list(.today).allTodos
             fields["todayKey"] = .string(key(after: after, in: todays.map { $0.todayKey ?? "" }.filter { !$0.isEmpty }, ids: []))
         }
-        let id = UUID.v7()
-        let ref = RecordRef(.todo, id)
-        guard run({ try store.perform(.create(fields.filter { !$0.value.isNull }), on: ref) }) else { return nil }
-        undo?.registerUndo(withTarget: self) { lib in lib.delete(ref, undo: undo) }
-        undo?.setActionName("New To-Do")
-        return id
+        let create = fields.filter { !$0.value.isNull }
+        guard run({ _ = try store.perform(.create(create), on: ref) }) else { return nil }
+        return ref
     }
 
     /// Changes fields of any record, registering the reverse with `undo`.
@@ -128,25 +185,32 @@ public final class Library {
         var previous: Fields = [:]
         for key in fields.keys { previous[key] = before.fields[key] ?? .null }
         guard previous != fields else { return }
-        guard run({ try store.perform(.set(fields), on: ref) }) else { return }
+        guard run({ _ = try store.perform(.set(fields), on: ref) }) else { return }
         undo?.registerUndo(withTarget: self) { lib in lib.set(ref, previous, undo: undo, action: action) }
         if let action { undo?.setActionName(action) }
     }
 
-    public func complete(_ id: UUID, canceled: Bool = false, undo: UndoManager? = nil) {
+    /// Completes or cancels a to-do. A repeating one makes its next copy either way, as Things continues the series
+    /// when an instance is canceled, unless `repeats` is false (completing its project ends it there).
+    public func complete(_ id: UUID, canceled: Bool = false, repeats: Bool = true, undo: UndoManager? = nil) {
         guard let t = snapshot.todo(id) else { return }
-        keepVisible.insert(id)
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName(canceled ? "Cancel To-Do" : "Complete To-Do") }
         set(t.ref, ["state": .string(canceled ? "canceled" : "completed"), "completedAt": .string(ISO.string(now())),
-                    "completedBy": .string(store.actor.description)],
-            undo: undo, action: canceled ? "Cancel To-Do" : "Complete To-Do")
-        if !canceled, t.isRepeating, let next = nextRepeat(of: t) {
-            addTodo(t.title, at: placement(of: t), after: t.id, fields: next, undo: undo)
-        }
+                    "completedBy": .string(store.actor.description)], undo: undo)
+        if repeats, t.isRepeating { makeNextCopy(of: t, undo: undo) }
     }
 
+    /// Reopens a done to-do. A repeating one takes back the next copy it made, if nobody has touched that copy since.
     public func reopen(_ id: UUID, undo: UndoManager? = nil) {
         guard let t = snapshot.todo(id) else { return }
-        set(t.ref, ["state": "open", "completedAt": nil, "completedBy": nil], undo: undo, action: "Reopen To-Do")
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName("Reopen To-Do") }
+        set(t.ref, ["state": "open", "completedAt": nil, "completedBy": nil], undo: undo)
+        if t.isRepeating, let copy = Self.nextCopyID(of: t), let s = try? store.record(RecordRef(.todo, copy)),
+           !s.deleted, s.fields["state"]?.string == TodoState.open.rawValue, Self.untouched(s) {
+            discard(s.ref, undo: undo)
+        }
     }
 
     public func toggleDone(_ id: UUID, undo: UndoManager? = nil) {
@@ -154,7 +218,9 @@ public final class Library {
         t.isDone ? reopen(id, undo: undo) : complete(id, undo: undo)
     }
 
-    /// Sets When. nil clears it (Anytime, or Inbox when the to-do has no list).
+    /// Sets When. nil clears the date: a to-do with a list, or still in the Inbox, then has no `when` (Anytime, or
+    /// the Inbox); one with no list that had been sorted out of the Inbox becomes `anytime`, so clearing its date
+    /// doesn't drop it back in. `.anytime` is Start Anytime, which always takes a to-do out of the Inbox.
     public func setWhen(_ ids: [UUID], _ when: WhenChoice?, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Change When") }
@@ -162,7 +228,10 @@ public final class Library {
             guard let t = snapshot.todo(id) else { continue }
             var f: Fields = ["evening": false]
             switch when {
-            case nil: f["when"] = nil
+            case nil:
+                let hasList = t.area != nil || t.project != nil || t.heading != nil
+                f["when"] = hasList || t.inInbox ? .null : "anytime"
+            case .anytime: f["when"] = "anytime"
             case .someday: f["when"] = "someday"
             case .day(let d, let evening):
                 f["when"] = .string(d.description)
@@ -179,7 +248,7 @@ public final class Library {
 
     public func setDeadline(_ id: UUID, _ day: Day?, undo: UndoManager? = nil) {
         guard let t = snapshot.todo(id) else { return }
-        set(t.ref, ["deadline": day.map { .string($0.description) } ?? nil], undo: undo, action: "Change Deadline")
+        set(t.ref, ["deadline": day.map { .string($0.description) } ?? .null], undo: undo, action: "Change Deadline")
     }
 
     /// Moves to-dos to another list. Clears the old place so a to-do is only ever in one.
@@ -194,14 +263,18 @@ public final class Library {
             case .today(let evening): f = ["when": .string(today.description), "evening": .bool(evening)]
             case .day(let d): f = ["when": .string(d.description), "evening": false]
             case .someday: f = ["when": "someday", "evening": false]
-            case .anytime: f = ["when": nil, "evening": false]
+            case .anytime: f = ["when": "anytime", "evening": false]
             // A list replaces the old one. The Inbox is no list and no date.
-            case .inbox: f = ["area": nil, "project": nil, "heading": nil, "when": nil, "evening": false]
-            case .area(let a): f = ["area": .ref(a), "project": nil, "heading": nil]
-            case .project(let p, let h): f = ["area": nil, "project": .ref(p), "heading": h.map { .ref($0) } ?? nil]
+            case .inbox: f = ["area": .null, "project": .null, "heading": .null, "when": .null, "evening": false]
+            case .area(let a): f = ["area": .ref(a), "project": .null, "heading": .null]
+            case .project(let p, let h): f = ["area": .null, "project": .ref(p), "heading": h.map { .ref($0) } ?? .null]
             }
             switch placement {
-            case .inbox, .area, .project:
+            case .area, .project:
+                // Out of the Inbox for good, even if the list goes away later.
+                if t.inInbox { f["when"] = "anytime" }
+                fallthrough
+            case .inbox:
                 let siblings = snapshot.todos.filter { placementMatches($0, placement) && $0.id != id }
                 f["sortKey"] = .string(key(after: nil, in: siblings.map(\.sortKey), ids: []))
             default: break
@@ -211,8 +284,16 @@ public final class Library {
     }
 
     /// Reorders to-dos, keeping them in the order given, between two neighbours as shown on screen.
-    /// - Parameter today: reorder Today's own order rather than the to-dos' list order.
-    public func reorder(_ ids: [UUID], after previous: UUID?, before next: UUID?, today: Bool, undo: UndoManager? = nil) {
+    /// - Parameters:
+    ///   - today: reorder Today's (and Upcoming's) own order rather than the to-dos' list order.
+    ///   - section: the rows of the section as shown, top to bottom. For `today`, rows there without a key of their
+    ///     own (from Quick Entry, the CLI, a repeat or a deadline) get one first, in the order shown, so the moved
+    ///     to-dos land where they were dropped. When nil, the section is found in Today or Upcoming.
+    public func reorder(_ ids: [UUID], after previous: UUID?, before next: UUID?, today: Bool, section: [UUID]? = nil,
+                        undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName("Reorder") }
+        if today { keyTodayOrder(section ?? daySection(containing: [previous, next].compactMap { $0 }), except: Set(ids), undo: undo) }
         let field = today ? "todayKey" : "sortKey"
         func k(_ id: UUID?) -> String? {
             guard let id, let t = snapshot.todo(id) else { return nil }
@@ -221,24 +302,89 @@ public final class Library {
         var lo = k(previous), hi = k(next)
         if let l = lo, let h = hi, l >= h { hi = nil }   // ties or missing keys: place after the previous one
         if lo == "" { lo = nil }
+        if hi == "" { hi = nil }
         guard let keys = try? SortKey.keys(ids.count, after: lo, before: hi) else { return }
-        undo?.beginUndoGrouping()
-        defer { undo?.endUndoGrouping(); undo?.setActionName("Reorder") }
         for (id, key) in zip(ids, keys) {
             guard let t = snapshot.todo(id) else { continue }
             set(t.ref, [field: .string(key)], undo: undo)
         }
     }
 
+    /// The section of Today or Upcoming that holds any of these to-dos, as shown.
+    private func daySection(containing ids: [UUID]) -> [UUID] {
+        guard !ids.isEmpty else { return [] }
+        for list in [list(.today), list(.upcoming)] {
+            if let s = list.sections.first(where: { $0.todos.contains { ids.contains($0.id) } }) { return s.todos.map(\.id) }
+        }
+        return []
+    }
+
+    /// Makes Today's keys of a section's rows increase down the section as shown, writing only from the first row
+    /// that breaks the order. Rows with no key sort after those with one, so usually only they get keys.
+    private func keyTodayOrder(_ rows: [UUID], except moving: Set<UUID>, undo: UndoManager?) {
+        let todos = rows.filter { !moving.contains($0) }.compactMap(snapshot.todo)
+        var last: String?
+        for (i, t) in todos.enumerated() {
+            if let k = t.todayKey, !k.isEmpty, last.map({ k > $0 }) ?? true { last = k; continue }
+            let rest = todos[i...]
+            guard let keys = try? SortKey.keys(rest.count, after: last, before: nil) else { return }
+            for (t, k) in zip(rest, keys) { set(t.ref, ["todayKey": .string(k)], undo: undo) }
+            return
+        }
+    }
+
+    /// Deletes a record to the Trash.
     public func delete(_ ref: RecordRef, undo: UndoManager? = nil) {
-        guard run({ try store.perform(.delete, on: ref) }) else { return }
+        guard run({ _ = try store.perform(.delete, on: ref) }) else { return }
         undo?.registerUndo(withTarget: self) { lib in lib.restore(ref, undo: undo) }
         undo?.setActionName("Delete")
     }
 
     public func restore(_ ref: RecordRef, undo: UndoManager? = nil) {
-        guard run({ try store.perform(.restore, on: ref) }) else { return }
+        guard run({ _ = try store.perform(.restore, on: ref) }) else { return }
         undo?.registerUndo(withTarget: self) { lib in lib.delete(ref, undo: undo) }
+    }
+
+    /// Deletes an area or project with everything in it, to the Trash, as Things does: an area's projects and
+    /// to-dos, a project's headings and to-dos, done ones included. One undo brings them all back.
+    public func deleteList(_ ref: RecordRef, undo: UndoManager? = nil) {
+        let s = snapshot
+        var refs: [RecordRef] = []
+        var projects: Set<UUID> = []
+        switch ref.type {
+        case .area:
+            projects = Set(s.projects.filter { $0.area == ref.id }.map(\.id))
+            refs += s.todos.filter { $0.area == ref.id && s.projectID(of: $0) == nil }.map(\.ref)
+        case .project:
+            projects = [ref.id]
+        default:
+            break
+        }
+        refs += s.todos.filter { s.projectID(of: $0).map(projects.contains) ?? false }.map(\.ref)
+        refs += s.headings.filter { projects.contains($0.project) }.map(\.ref)
+        refs += s.projects.filter { projects.contains($0.id) && $0.id != ref.id }.map(\.ref)
+        refs.append(ref)
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName(ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : "Delete") }
+        for r in refs { delete(r, undo: undo) }
+    }
+
+    /// Takes a record away without it reaching the Trash: an undone creation, or a repeat's unused next copy. The
+    /// server keeps a tombstone of every deletion, so the record is marked `discarded` first and the Trash skips it.
+    public func discard(_ ref: RecordRef, undo: UndoManager? = nil) {
+        guard run({
+            try store.perform(.set([Schema.discarded: true]), on: ref)
+            try store.perform(.delete, on: ref)
+        }) else { return }
+        undo?.registerUndo(withTarget: self) { lib in lib.undiscard(ref, undo: undo) }
+    }
+
+    private func undiscard(_ ref: RecordRef, undo: UndoManager?) {
+        guard run({
+            try store.perform(.restore, on: ref)
+            try store.perform(.set([Schema.discarded: .null]), on: ref)
+        }) else { return }
+        undo?.registerUndo(withTarget: self) { lib in lib.discard(ref, undo: undo) }
     }
 
     /// Accepts an agent's suggested to-do onto my list, at the end, as the design says agents can't reorder my lists.
@@ -265,7 +411,7 @@ public final class Library {
 
     public func setTags(_ id: UUID, _ tags: [String], undo: UndoManager? = nil) {
         guard let t = snapshot.todo(id) else { return }
-        set(t.ref, ["tags": tags.isEmpty ? nil : .array(tags.map { .string($0) })], undo: undo, action: "Change Tags")
+        set(t.ref, ["tags": tags.isEmpty ? .null : .array(tags.map { .string($0) })], undo: undo, action: "Change Tags")
     }
 
     /// Every tag in use, for completion.
@@ -298,10 +444,17 @@ public final class Library {
         set(ref, ["title": .string(title)], undo: undo, action: "Rename")
     }
 
-    public func completeProject(_ id: UUID, undo: UndoManager? = nil) {
+    /// The project's open to-dos, which completing it would have to deal with.
+    public func openTodos(inProject id: UUID) -> [Todo] {
+        snapshot.todos.filter { snapshot.projectID(of: $0) == id && $0.isOpen }
+    }
+
+    /// Marks a project completed, and its open to-dos completed with it, or canceled with `cancelRemaining`, as
+    /// Things asks. Repeating to-dos in it make no next copy: the project is finished.
+    public func completeProject(_ id: UUID, cancelRemaining: Bool = false, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Complete Project") }
-        for t in snapshot.todos where snapshot.projectID(of: t) == id && t.isOpen { complete(t.id, undo: undo) }
+        for t in openTodos(inProject: id) { complete(t.id, canceled: cancelRemaining, repeats: false, undo: undo) }
         set(RecordRef(.project, id), ["status": "completed"], undo: undo)
     }
 
@@ -318,22 +471,32 @@ public final class Library {
     @discardableResult
     private func create(_ type: RecordType, _ fields: Fields, undo: UndoManager?, action: String) -> UUID? {
         let ref = RecordRef(type, .v7())
-        guard run({ try store.perform(.create(fields), on: ref) }) else { return nil }
-        undo?.registerUndo(withTarget: self) { lib in lib.delete(ref, undo: undo) }
-        undo?.setActionName(action)
+        guard run({ _ = try store.perform(.create(fields), on: ref) }) else { return nil }
+        registerCreation(ref, undo: undo, action: action)
         return ref.id
     }
 
-    private func run(_ body: () throws -> Op) -> Bool {
+    /// Undoing a creation discards the record rather than sending it to the Trash.
+    private func registerCreation(_ ref: RecordRef, undo: UndoManager?, action: String) {
+        undo?.registerUndo(withTarget: self) { lib in lib.discard(ref, undo: undo) }
+        undo?.setActionName(action)
+    }
+
+    private func run(_ body: () throws -> Void) -> Bool {
         do {
-            _ = try body()
+            try body()
             reload()
             onLocalChange()
             return true
         } catch {
-            lastError = "That change couldn't be made (\(error))."
+            reload()
+            report("That change couldn't be made (\(error)).")
             return false
         }
+    }
+
+    private func report(_ message: String) {
+        if let sink = errorSinks.last { sink(message) } else { lastError = message }
     }
 
     /// A sort key at the end, or just after one id.
@@ -355,15 +518,61 @@ public final class Library {
         }
     }
 
-    private func placement(of t: Todo) -> TodoPlacement {
+    /// The list a to-do is in, as a placement for another like it.
+    func placement(of t: Todo) -> TodoPlacement {
         if let h = t.heading, let p = snapshot.heading(h)?.project { return .project(p, heading: h) }
         if let p = t.project { return .project(p) }
         if let a = t.area { return .area(a) }
-        return .anytime
+        return t.inInbox ? .inbox : .anytime
+    }
+
+    // MARK: Repeating to-dos
+
+    /// The id of a repeating to-do's next copy: derived from the to-do and the copy's occurrence, so devices that
+    /// complete the same instance while apart make the same record, which sync turns into one. nil when the rule
+    /// can't be read.
+    nonisolated static func nextCopyID(of t: Todo) -> UUID? {
+        guard let raw = t.repeatRule, let rule = RepeatRule(raw) else { return nil }
+        return .derived(from: t.id, "repeat/\(rule.occurrence + 1)")
+    }
+
+    /// A record nobody has changed since it was made: every field was written by the one op that made it.
+    nonisolated static func untouched(_ s: RecordState) -> Bool {
+        Set(s.clocks.filter { $0.key != Schema.deleted }.values).count <= 1
+    }
+
+    /// Makes a repeating to-do's next copy, unless it exists already (made by another device, or kept after being
+    /// edited). One discarded when the original was reopened comes back, with every field written afresh.
+    private func makeNextCopy(of t: Todo, undo: UndoManager?) {
+        guard let id = Self.nextCopyID(of: t), var fields = nextRepeat(of: t, copy: id) else { return }
+        let ref = RecordRef(.todo, id)
+        guard let existing = try? store.record(ref) else {
+            if createTodo(ref, t.title, at: placement(of: t), after: t.id, fields: fields) != nil {
+                registerCreation(ref, undo: undo, action: "Complete To-Do")
+            }
+            return
+        }
+        guard existing.deleted else { return }
+        // Write every field the record has ever had, so it reads as untouched again.
+        fields["title"] = .string(t.title)
+        fields["state"] = "open"
+        switch placement(of: t) {
+        case .project(let p, let h): fields["project"] = .ref(p); fields["heading"] = h.map { .ref($0) } ?? .null
+        case .area(let a): fields["area"] = .ref(a)
+        default: break
+        }
+        let siblings = snapshot.todos.filter { placementMatches($0, placement(of: t)) }
+        fields["sortKey"] = .string(key(after: t.id, in: siblings.map(\.sortKey), ids: siblings.map(\.id)))
+        for key in existing.clocks.keys where key != Schema.deleted && fields[key] == nil { fields[key] = .null }
+        guard run({
+            try store.perform(.restore, on: ref)
+            try store.perform(.set(fields), on: ref)
+        }) else { return }
+        registerCreation(ref, undo: undo, action: "Complete To-Do")
     }
 
     /// The fields of a repeating to-do's next copy, or nil when the rule has ended.
-    private func nextRepeat(of t: Todo) -> Fields? {
+    private func nextRepeat(of t: Todo, copy: UUID) -> Fields? {
         guard let raw = t.repeatRule, var rule = RepeatRule(raw) else { return nil }
         // Rules made before deadlines were tracked keep the gap the to-do had.
         if rule.deadlineOffset == nil, let d = t.deadline, let w = t.when { rule.deadlineOffset = w.days(until: d, calendar: calendar) }
@@ -376,7 +585,12 @@ public final class Library {
         }
         if !t.notes.isEmpty { f["notes"] = .string(t.notes) }
         if !t.tags.isEmpty { f["tags"] = .array(t.tags.map { .string($0) }) }
-        if !t.checklist.isEmpty { f["checklist"] = ChecklistItem.value(t.checklist.map { ChecklistItem(title: $0.title) }) }
+        if !t.checklist.isEmpty {
+            // Derived ids, like the copy's own, so both devices' copies are the same.
+            f["checklist"] = ChecklistItem.value(t.checklist.enumerated().map { i, item in
+                ChecklistItem(id: .derived(from: copy, "checklist/\(i)"), title: item.title)
+            })
+        }
         if t.evening { f["evening"] = true }
         return f
     }
@@ -386,4 +600,6 @@ public final class Library {
 public enum WhenChoice: Hashable, Sendable {
     case day(Day, evening: Bool = false)
     case someday
+    /// Start Anytime: no date, and out of the Inbox.
+    case anytime
 }

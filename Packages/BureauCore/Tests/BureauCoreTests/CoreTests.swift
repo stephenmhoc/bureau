@@ -68,9 +68,15 @@ import Testing
         #expect(throws: OpError.invalid("state must be one of suggested, open, dismissed, completed, canceled")) {
             try OpValidator.validate(op(.todo, .create(["title": "x", "state": "maybe"])))
         }
-        #expect(throws: OpError.invalid("when must be a day or someday")) {
+        #expect(throws: OpError.invalid("when must be a day, someday or anytime")) {
             try OpValidator.validate(op(.todo, .create(["title": "x", "state": "open", "when": "tomorrow"])))
         }
+        for when: Value in ["someday", "anytime", "2026-12-23", .null] {
+            #expect(throws: Never.self) { try OpValidator.validate(op(.todo, .create(["title": "x", "state": "open", "when": when]))) }
+            #expect(throws: Never.self) { try OpValidator.validate(op(.project, .set(["when": when]))) }
+        }
+        #expect(throws: Never.self) { try OpValidator.validate(op(.todo, .set(["discarded": true]))) }
+        #expect(throws: OpError.invalid("discarded has the wrong type")) { try OpValidator.validate(op(.area, .set(["discarded": "yes"]))) }
         #expect(throws: Never.self) {
             try OpValidator.validate(op(.todo, .create(["title": "x", "state": "open", "when": "2026-12-23", "tags": .array(["work"])])))
         }

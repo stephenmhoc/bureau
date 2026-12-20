@@ -1,3 +1,5 @@
+import BureauCore
+import BureauEngine
 import BureauKit
 import SwiftUI
 
@@ -54,11 +56,11 @@ private struct SyncSettings: View {
                     if model.syncStatus.unconfirmed > 0 {
                         LabeledContent("Waiting to send", value: "\(model.syncStatus.unconfirmed) changes")
                     }
-                    if model.syncStatus.rejectedCount > 0 {
-                        LabeledContent("Refused by the server", value: "\(model.syncStatus.rejectedCount) changes")
-                    }
                 } footer: {
                     Text("Every request is sealed to this server's key before it leaves the Mac, so the network in between sees only ciphertext.")
+                }
+                if model.syncStatus.rejectedCount > 0 {
+                    RejectedChangesSection()
                 }
                 Section {
                     HStack {
@@ -85,7 +87,7 @@ private struct SyncSettings: View {
                 } header: {
                     Text("Connect to your Bureau server")
                 } footer: {
-                    Text("On the server's machine, run scripts/deploy.sh new-token <name-for-this-mac> and paste the bureau:// link it prints. The link holds this Mac's token: it's kept in the Keychain and nowhere else.")
+                    Text("On the server's machine, run scripts/deploy.sh new-token <name-for-this-mac>, which copies a bureau:// setup link to the clipboard, and paste it here. The link holds this Mac's token: it's kept in the Keychain and nowhere else.")
                 }
             }
         }
@@ -109,6 +111,89 @@ private struct SyncSettings: View {
             error = nil
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? "That isn't a valid setup link."
+        }
+    }
+}
+
+/// Changes the server refused: what each was and why, with a way to send it again where that could work, and to
+/// dismiss it once seen.
+private struct RejectedChangesSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var changes: [RejectedChange] = []
+    @State private var retryError: String?
+
+    var body: some View {
+        Section {
+            ForEach(changes) { change in
+                LabeledContent {
+                    HStack {
+                        if change.canRetry {
+                            Button("Try Again") { retry(change) }
+                        }
+                        Button("Dismiss") { model.dismissRejected([change.id]) }
+                    }
+                    .controlSize(.small)
+                } label: {
+                    Text(Self.title(change))
+                    Text(change.reason + " " + change.made.formatted(.relative(presentation: .named)))
+                }
+            }
+            if let retryError {
+                Text(retryError).foregroundStyle(.red).font(.callout)
+            }
+        } header: {
+            HStack {
+                Text("Refused by the server")
+                Spacer()
+                if changes.count > 1 {
+                    Button("Dismiss All") { model.dismissRejected(changes.map(\.id)) }
+                        .controlSize(.small)
+                }
+            }
+        } footer: {
+            Text("These changes made on this Mac didn't reach the server, so they're not on your other devices.")
+        }
+        .onAppear(perform: reload)
+        .onChange(of: model.syncStatus.rejectedCount) { reload() }
+    }
+
+    private func reload() { changes = model.rejectedChanges() }
+
+    private func retry(_ change: RejectedChange) {
+        Task {
+            do {
+                try await model.retryRejected(change.id)
+                retryError = nil
+            } catch {
+                retryError = "This change can't be sent again."
+            }
+            reload()
+        }
+    }
+
+    private static func title(_ change: RejectedChange) -> String {
+        let thing = switch change.record.type {
+        case .todo: "to-do"
+        case .note: "note"
+        case .project: "project"
+        case .area: "area"
+        case .heading: "heading"
+        case .attachment: "attachment"
+        case .link: "link"
+        case .agent: "agent"
+        case .device: "device"
+        case .session: "session"
+        case .settings: "settings"
+        }
+        let aThing = ("aeiou".contains(thing.first!) ? "an " : "a ") + thing
+        return switch change.kind {
+        case .create: "New \(thing)"
+        case .set: "Change to \(aThing)"
+        case .delete: "Deleting \(aThing)"
+        case .restore: "Restoring \(aThing)"
+        case .noteEdit: "Edit to a note"
+        case .review: "Review of a note's changes"
+        case .undoSession: "Undo"
         }
     }
 }

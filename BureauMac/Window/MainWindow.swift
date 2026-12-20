@@ -4,8 +4,13 @@ import SwiftUI
 
 /// The main window: the glass sidebar of lists, and the chosen list (or search results) on an opaque page.
 struct MainWindow: View {
+    /// The main window's scene, for File › New Bureau Window.
+    static let sceneID = "main"
+
     @Environment(Library.self) private var library
     @State private var model: WindowModel?
+    /// The list shown, kept per window across launches.
+    @SceneStorage("window.list") private var savedList = ""
 
     var body: some View {
         Group {
@@ -16,7 +21,50 @@ struct MainWindow: View {
             }
         }
         .onAppear {
-            if model == nil { model = WindowModel(library: library) }
+            guard model == nil else { return }
+            let m = WindowModel(library: library)
+            if let id = ListID(storageKey: savedList), id.exists(in: library.snapshot) { m.go(to: id) }
+            model = m
+        }
+        .onChange(of: model?.list) { _, list in
+            if let list { savedList = list.storageKey }
+        }
+    }
+}
+
+extension ListID {
+    /// How a window remembers its list: "today", "project:<id>", "area:<id>".
+    var storageKey: String {
+        switch self {
+        case .inbox: "inbox"
+        case .today: "today"
+        case .upcoming: "upcoming"
+        case .anytime: "anytime"
+        case .someday: "someday"
+        case .logbook: "logbook"
+        case .trash: "trash"
+        case .area(let id): "area:" + id.uuidString
+        case .project(let id): "project:" + id.uuidString
+        }
+    }
+
+    init?(storageKey key: String) {
+        if let id = ListID.builtIn.first(where: { $0.storageKey == key }) { self = id; return }
+        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let id = UUID(uuidString: parts[1]) else { return nil }
+        switch parts[0] {
+        case "area": self = .area(id)
+        case "project": self = .project(id)
+        default: return nil
+        }
+    }
+
+    /// Built-in lists always exist; an area or project may have been deleted, or finished, since.
+    func exists(in s: LibrarySnapshot) -> Bool {
+        switch self {
+        case .area(let id): s.area(id) != nil
+        case .project(let id): s.project(id) != nil
+        default: true
         }
     }
 }
@@ -25,8 +73,12 @@ private struct MainWindowContent: View {
     @Bindable var model: WindowModel
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var quickFind = QuickFind()
+    /// Whether the sidebar is hidden, kept per window across launches.
+    @SceneStorage("window.sidebarHidden") private var sidebarHidden = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
@@ -51,8 +103,14 @@ private struct MainWindowContent: View {
         .onChange(of: model.searchPresented) { _, presented in
             if presented { searchFocused = true; model.searchPresented = false }
         }
+        .overlay(alignment: .top) { quickFindOverlay }
+        .animation(Motion.popover(reduce: reduceMotion), value: quickFind.isPresented)
+        .onAppear { columns = sidebarHidden ? .detailOnly : .all }
+        .onChange(of: columns) { _, c in sidebarHidden = c == .detailOnly }
+        .onChange(of: model.list) { quickFind.dismiss() }
         .focusedSceneValue(\.windowModel, model)
-        .modifier(WindowEvents(model: model))
+        .focusedSceneValue(\.quickFind, quickFind)
+        .modifier(WindowEvents(model: model, quickFind: quickFind))
         .onAppear { model.undo = undoManager }
         .onChange(of: undoManager) { _, new in model.undo = new }
         .sheet(item: $model.pasted) { pasted in
@@ -67,15 +125,35 @@ private struct MainWindowContent: View {
             let n = model.completingProject.map { id in library.snapshot.todos.filter { library.snapshot.projectID(of: $0) == id && $0.isOpen }.count } ?? 0
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
-        .alert("Something went wrong", isPresented: Binding(get: { library.lastError != nil },
-                                                           set: { if !$0 { library.lastError = nil } })) {
-            Button("OK") { library.lastError = nil }
+        .alert("Something went wrong", isPresented: Binding(get: { (model.lastError ?? library.lastError) != nil },
+                                                           set: { if !$0 { model.lastError = nil; library.lastError = nil } })) {
+            Button("OK") { model.lastError = nil; library.lastError = nil }
         } message: {
-            Text(library.lastError ?? "")
+            Text(model.lastError ?? library.lastError ?? "")
         }
         #if DEBUG
-        .onAppear { SampleLaunchOptions.apply(to: model) }
+        .onAppear {
+            SampleLaunchOptions.apply(to: model)
+            // `-BureauSampleQuickFind "ro"`: Quick Find open with that typed.
+            if UserDefaults.standard.bool(forKey: "BureauSampleData"), let q = UserDefaults.standard.string(forKey: "BureauSampleQuickFind") {
+                quickFind.show(q)
+            }
+        }
         #endif
+    }
+
+    /// Quick Find floats near the top of the window; a click anywhere else closes it.
+    @ViewBuilder private var quickFindOverlay: some View {
+        if quickFind.isPresented {
+            ZStack(alignment: .top) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { quickFind.dismiss() }
+                QuickFindPanel(quickFind: quickFind, model: model)
+                    .padding(.top, 84)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+            }
+        }
     }
 
     /// Right-aligned glass capsules, as in the mockups: New To-Do, then a 180pt search field. When and Move live in

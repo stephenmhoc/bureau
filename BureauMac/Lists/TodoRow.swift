@@ -23,6 +23,10 @@ struct TodoRow: View {
                         .font(.system(size: 14))
                         .foregroundStyle(todo.isDone || todo.title.isEmpty ? Palette.muted : Palette.ink)
                         .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let d = todo.deadline, list != .logbook, todo.isOpen {
+                        DeadlineText(deadline: d)
+                    }
                 }
                 .frame(minHeight: 20)
                 TodoMeta(todo: todo, list: list)
@@ -121,14 +125,30 @@ struct TodoMeta: View {
         if !todo.notes.isEmpty {
             out.append(Part("notes", Image(systemName: "note.text").help("Has notes")))
         }
-        if let d = todo.deadline, list != .logbook {
-            // The mockups' deadline: a red flag and a short date ("Fri", "Today", "Jan 9").
+        // A done to-do's deadline no longer matters; an open one's is at the end of the title line (`DeadlineText`).
+        if let d = todo.deadline, list != .logbook, !todo.isOpen {
             out.append(Part("deadline", Label(DayText.deadline(d, today: today, calendar: cal), systemImage: "flag")
-                .labelStyle(.tightIcon(Palette.due))
-                .foregroundStyle(Palette.due)
-                .fontWeight(.semibold)))
+                .labelStyle(.tightIcon)))
         }
         return out
+    }
+}
+
+/// A to-do's deadline at the right of its row, as Things shows it: a flag and "2 days left" in grey, red once it's due
+/// ("today", "1 day ago").
+struct DeadlineText: View {
+    let deadline: Day
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let due = deadline <= library.today
+        Label(DayText.deadlineRelative(deadline, today: library.today, calendar: library.calendar), systemImage: "flag.fill")
+            .labelStyle(.tightIcon(due ? Palette.due : Palette.metaIcon))
+            .font(.system(size: 12, weight: due ? .semibold : .regular))
+            .foregroundStyle(due ? Palette.due : Palette.muted)
+            .lineLimit(1)
+            .fixedSize()
+            .help("Deadline: " + DayText.when(deadline, today: library.today, calendar: library.calendar))
     }
 }
 
@@ -196,6 +216,7 @@ struct TodoCheckbox: View {
     let state: TodoState
     var tint: Color = .blue
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -204,9 +225,11 @@ struct TodoCheckbox: View {
                 case .completed:
                     RoundedRectangle(cornerRadius: 5).fill(Palette.blue)
                     Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
                 case .canceled:
                     RoundedRectangle(cornerRadius: 5).fill(Palette.checkBorder)
                     Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
                 case .suggested:
                     Circle().strokeBorder(tint, style: StrokeStyle(lineWidth: 1.5, dash: [2.6, 2]))
                 default:
@@ -216,6 +239,8 @@ struct TodoCheckbox: View {
             }
             .frame(width: 18, height: 18)
             .contentShape(Rectangle().inset(by: -4))
+            // The box fills when checked; the row stays where it is until the to-do goes to the Logbook.
+            .animation(Motion.check(reduce: reduceMotion), value: state)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(state == .completed ? "Completed" : state == .canceled ? "Canceled" : "Complete")

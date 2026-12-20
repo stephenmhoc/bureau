@@ -347,13 +347,20 @@ struct Status: ParsableCommand, Runnable {
 struct Connect: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(
         abstract: "Connect this Mac's CLI to a server as a device of its own.",
-        discussion: "The setup link comes from `scripts/deploy.sh new-token <device>`, for example `new-token cli-macbook`.")
+        discussion: """
+            Paste the setup link at the prompt (it isn't shown), or pipe it in: `pbpaste | bureau connect`. It comes \
+            from `scripts/deploy.sh new-token <device>`, for example `new-token cli-macbook`, which copies it to the \
+            clipboard. It's never taken as an argument, which would keep the token in your shell history.
+            """)
     @OptionGroup var common: Common
 
-    @Argument(help: "bureau://connect?…")
-    var setupLink: String
+    /// Only to refuse it: a link given here would already be in the shell history and `ps`.
+    @Argument(help: .hidden)
+    var refusedLink: String?
 
     @MainActor func execute() async throws {
+        if refusedLink != nil { throw CLIError.usage(SetupLinkInput.argumentRefused) }
+        let setupLink = try SetupLinkInput.read()
         let connection: Connection
         do { connection = try Connection.parse(setupLink: setupLink) } catch let e as Connection.SetupLinkError {
             throw CLIError.usage(e.description)

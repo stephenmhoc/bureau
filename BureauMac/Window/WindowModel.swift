@@ -30,14 +30,35 @@ struct PastedLines: Identifiable, Equatable {
 
 /// One window's state: which list is shown, what's selected or open, and every command the menus and views share.
 /// The menus find the key window's model through `FocusedValues.windowModel`.
+///
+/// The rules behind the commands (where a new to-do goes, what a drop means, completing a project, keeping checked
+/// rows for a moment) live in BureauKit's `ListSession`, which the iPhone shares. This is the Mac's glue around it:
+/// selection, the open card, the draft row, popovers and focus.
 @MainActor
 @Observable
 final class WindowModel {
     let library: Library
-    @ObservationIgnored weak var undo: UndoManager?
+    /// This window's list, kept done rows and errors.
+    let session: ListSession
 
-    var list: ListID = .today {
-        didSet { if list != oldValue { leaveList() } }
+    var undo: UndoManager? {
+        get { session.undo }
+        set { session.undo = newValue }
+    }
+
+    var list: ListID {
+        get { session.list }
+        set {
+            let old = session.list
+            if newValue != old, draft != nil { commitDraft() }
+            session.list = newValue
+            if newValue != old { leaveList() }
+        }
+    }
+    /// The last change from this window that couldn't be made, for its alert.
+    var lastError: String? {
+        get { session.lastError }
+        set { session.lastError = newValue }
     }
     var selection: Set<UUID> = []
     /// The to-do open as a card.
@@ -79,11 +100,12 @@ final class WindowModel {
 
     init(library: Library) {
         self.library = library
+        session = ListSession(library: library)
     }
 
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    var content: ListContent { list == .trash ? library.trash() : library.list(list) }
+    var content: ListContent { session.content }
 
     /// The to-dos on screen, top to bottom.
     var visibleTodos: [Todo] {
@@ -112,27 +134,16 @@ final class WindowModel {
         list = id
     }
 
-    /// Leaving a list lets to-dos checked there go to the Logbook, as in Things.
+    /// Leaving a list lets to-dos checked there go to the Logbook (the session logs them), as in Things.
     private func leaveList() {
-        if draft != nil { commitDraft() }
         selection = []
         expanded = nil
         popover = nil
-        library.keepVisible = []
     }
 
     /// Shows a to-do in its own list, open, as search's Return does.
     func reveal(_ id: UUID) {
-        guard let t = library.snapshot.todo(id) else { return }
-        let s = library.snapshot
-        let home: ListID
-        if t.isDone { home = .logbook }
-        else if let p = s.projectID(of: t) { home = .project(p) }
-        else if let a = t.area { home = .area(a) }
-        else if let w = t.when, w <= library.today { home = .today }
-        else if t.when != nil { home = .upcoming }
-        else if t.isSomeday { home = .someday }
-        else { home = .inbox }
+        guard let home = session.home(of: id) else { return }
         go(to: home)
         open(id)
     }
@@ -162,46 +173,13 @@ final class WindowModel {
         return defaultPlacement != nil
     }
 
-    /// Where ⌘N puts a to-do in the current list, and the section it shows in: Today gives it today, a project gives
-    /// it that project.
-    var defaultPlacement: (placement: TodoPlacement, section: ListSection.Kind)? {
-        switch list {
-        case .inbox: (.inbox, .plain)
-        case .today: (.today(evening: false), .plain)
-        case .upcoming:
-            { let d = library.today.adding(days: 1, calendar: library.calendar); return (.day(d), .day(d)) }()
-        case .anytime: (.anytime, .plain)
-        case .someday: (.someday, .plain)
-        case .area(let a): (.area(a), .plain)
-        case .project(let p): (.project(p), .plain)
-        case .logbook, .trash: nil
-        }
-    }
+    /// Where ⌘N puts a to-do in the current list, and the section it shows in.
+    var defaultPlacement: (placement: TodoPlacement, section: ListSection.Kind)? { session.defaultPlacement }
 
     /// Where a to-do made just below `t` goes, so it joins the same group: This Evening, the same heading, the same day.
-    func placement(beside t: Todo) -> (placement: TodoPlacement, section: ListSection.Kind) {
-        let s = library.snapshot
-        switch list {
-        case .today: return (.today(evening: t.evening), t.evening ? .evening : .plain)
-        case .upcoming:
-            if let w = t.when, let section = content.sections.first(where: { $0.todos.contains { $0.id == t.id } }) {
-                return (.day(w), section.kind)
-            }
-        case .project(let p):
-            return (.project(p, heading: t.heading), t.heading.map { .heading($0) } ?? .plain)
-        case .someday: return (.someday, section(of: t.id) ?? .plain)
-        default: break
-        }
-        if let h = t.heading, let p = s.heading(h)?.project { return (.project(p, heading: h), section(of: t.id) ?? .plain) }
-        if let p = t.project { return (.project(p), section(of: t.id) ?? .plain) }
-        if let a = t.area { return (.area(a), section(of: t.id) ?? .plain) }
-        if t.when == nil && !t.isSomeday { return (.inbox, .plain) }
-        return (.anytime, section(of: t.id) ?? .plain)
-    }
+    func placement(beside t: Todo) -> (placement: TodoPlacement, section: ListSection.Kind) { session.placement(beside: t) }
 
-    func section(of id: UUID) -> ListSection.Kind? {
-        content.sections.first { $0.todos.contains { $0.id == id } }?.kind
-    }
+    func section(of id: UUID) -> ListSection.Kind? { session.section(of: id) }
 
     /// ⌘N: a new to-do in the current list. With a selection it goes just below it, as Things does.
     func newTodo() {
@@ -240,28 +218,7 @@ final class WindowModel {
     /// Makes a to-do per title where the draft was, in order, as one undo step.
     @discardableResult
     func add(_ titles: [String], like d: TodoDraft, notes: String = "", keepOpen: Bool = false) -> [UUID] {
-        undo?.beginUndoGrouping()
-        defer {
-            undo?.endUndoGrouping()
-            undo?.setActionName(titles.count == 1 ? "New To-Do" : "New To-Dos")
-        }
-        var ids: [UUID] = []
-        var after = d.after
-        let nextInSection = d.after.flatMap { a in
-            content.sections.first { $0.kind == d.section }.flatMap { s in
-                s.todos.firstIndex { $0.id == a }.flatMap { i in i + 1 < s.todos.count ? s.todos[i + 1].id : nil }
-            }
-        }
-        for title in titles {
-            let extra: Fields = notes.isEmpty ? [:] : ["notes": .string(notes)]
-            guard let id = library.addTodo(title, at: d.placement, after: after, fields: extra, undo: undo) else { continue }
-            // Today keeps its own order; put the new to-do where it was typed rather than at the end.
-            if after != nil, list.usesTodayOrder {
-                library.reorder([id], after: after, before: nextInSection, today: true, undo: undo)
-            }
-            ids.append(id)
-            after = id
-        }
+        let ids = session.add(titles, at: d.placement, after: d.after, section: d.section, notes: notes)
         if keepOpen, let first = ids.first {
             expanded = first
         } else {
@@ -310,21 +267,17 @@ final class WindowModel {
 
     /// ⌘K: completes, or reopens when everything targeted is already done.
     func complete(canceled: Bool = false) {
-        let ids = targets
-        guard !ids.isEmpty else { return }
-        let todos = ids.compactMap(library.snapshot.todo)
-        let reopen = todos.allSatisfy(\.isDone)
-        group(canceled ? "Cancel" : reopen ? "Reopen" : "Complete") {
-            for t in todos {
-                if reopen { library.reopen(t.id, undo: undo) }
-                else if !t.isDone { library.complete(t.id, canceled: canceled, undo: undo) }
-            }
-        }
+        session.complete(targets, canceled: canceled)
+    }
+
+    /// A row's or card's checkbox.
+    func toggleDone(_ id: UUID) {
+        session.toggleDone(id)
     }
 
     func setWhen(_ choice: WhenChoice?) {
         guard hasTargets else { return }
-        library.setWhen(targets, choice, undo: undo)
+        session.perform { library.setWhen(targets, choice, undo: undo) }
     }
 
     /// ⌃] / ⌃[: the start date one day later or earlier.
@@ -345,9 +298,7 @@ final class WindowModel {
         let ids = targets
         guard !ids.isEmpty else { return }
         let next = neighbour(after: ids)
-        group("Delete") {
-            for id in ids { library.delete(RecordRef(.todo, id), undo: undo) }
-        }
+        session.delete(ids)
         expanded = nil
         selection = next.map { [$0] } ?? []
     }
@@ -360,71 +311,20 @@ final class WindowModel {
     }
 
     func duplicate() {
-        let todos = targets.compactMap(library.snapshot.todo)
-        guard !todos.isEmpty else { return }
-        var made: [UUID] = []
-        group("Duplicate") {
-            for t in todos {
-                var f: Fields = [:]
-                if !t.notes.isEmpty { f["notes"] = .string(t.notes) }
-                if !t.tags.isEmpty { f["tags"] = .array(t.tags.map { .string($0) }) }
-                if !t.checklist.isEmpty {
-                    f["checklist"] = .array(t.checklist.map { .object(["id": .ref(.v7()), "title": .string($0.title), "done": .bool($0.done)]) })
-                }
-                if let w = t.when { f["when"] = .string(w.description) }
-                if t.isSomeday { f["when"] = "someday" }
-                if t.evening { f["evening"] = true }
-                if let d = t.deadline { f["deadline"] = .string(d.description) }
-                if let r = t.repeatRule { f["repeat"] = r }
-                let place: TodoPlacement = {
-                    if let h = t.heading, let p = library.snapshot.heading(h)?.project { return .project(p, heading: h) }
-                    if let p = t.project { return .project(p) }
-                    if let a = t.area { return .area(a) }
-                    return .inbox
-                }()
-                if let id = library.addTodo(t.title, at: place, after: t.id, fields: f, undo: undo) {
-                    if list.usesTodayOrder {
-                        let next = nextID(after: t.id)
-                        library.reorder([id], after: t.id, before: next, today: true, undo: undo)
-                    }
-                    made.append(id)
-                }
-            }
-        }
+        let ids = targets
+        guard !ids.isEmpty else { return }
+        let made = session.duplicate(ids)
         expanded = nil
         selection = Set(made)
     }
 
-    private func nextID(after id: UUID) -> UUID? {
-        guard let s = content.sections.first(where: { $0.todos.contains { $0.id == id } }),
-              let i = s.todos.firstIndex(where: { $0.id == id }), i + 1 < s.todos.count else { return nil }
-        return s.todos[i + 1].id
-    }
-
     /// ⌘↑ / ⌘↓: moves the selection one place within its section.
     func moveSelection(up: Bool) {
-        let ids = orderedSelection
-        guard !ids.isEmpty, canReorder, let kind = section(of: ids[0]),
-              let s = content.sections.first(where: { $0.kind == kind }) else { return }
-        let others = s.todos.map(\.id).filter { !ids.contains($0) }
-        guard let first = s.todos.firstIndex(where: { $0.id == ids[0] }) else { return }
-        // Where the block sits among the others now.
-        let slot = s.todos[..<first].filter { !ids.contains($0.id) }.count
-        let target = up ? slot - 1 : slot + 1
-        guard target >= 0, target <= others.count else { return }
-        let before = target < others.count ? others[target] : nil
-        let after = target > 0 ? others[target - 1] : nil
-        library.reorder(ids.filter { id in s.todos.contains { $0.id == id } }, after: after, before: before,
-                        today: list.usesTodayOrder, undo: undo)
+        guard canReorder else { return }
+        session.move(orderedSelection, up: up)
     }
 
-    var canReorder: Bool {
-        guard !isSearching else { return false }
-        switch list {
-        case .logbook, .trash: return false
-        default: return true
-        }
-    }
+    var canReorder: Bool { !isSearching && session.canReorder }
 
     func show(_ kind: EditorPopover.Kind) {
         guard let anchor = targets.first else { return }
@@ -454,7 +354,7 @@ final class WindowModel {
     func move(to placement: TodoPlacement) {
         let ids = targets
         guard !ids.isEmpty else { return }
-        library.move(ids, to: placement, undo: undo)
+        session.perform { library.move(ids, to: placement, undo: undo) }
     }
 
     // MARK: Suggestions
@@ -468,74 +368,18 @@ final class WindowModel {
 
     // MARK: Drag and drop
 
-    /// To-dos dropped into a section at `index` (counted among the section's rows as shown). Changing section changes
-    /// what it means: This Evening sets evening, a heading moves into it, an Upcoming day reschedules.
+    /// To-dos dropped into a section at `index` (counted among the section's rows as shown). See `ListSession.drop`.
     @discardableResult
     func drop(_ ids: [UUID], into kind: ListSection.Kind, at index: Int?) -> Bool {
-        guard canReorder, !ids.isEmpty, let section = content.sections.first(where: { $0.kind == kind }) else { return false }
-        let moving = ids.compactMap(library.snapshot.todo)
-        guard !moving.isEmpty else { return false }
-        let rows = section.todos
-        let i = min(index ?? rows.count, rows.count)
-        let before = rows[i...].first { !ids.contains($0.id) }?.id
-        let after = rows[..<i].last { !ids.contains($0.id) }?.id
-        group("Move") {
-            regroup(moving, into: kind)
-            library.reorder(moving.map(\.id), after: after, before: before, today: list.usesTodayOrder, undo: undo)
-        }
-        selection = Set(moving.map(\.id))
+        guard !isSearching, session.drop(ids, into: kind, at: index) else { return false }
+        selection = Set(ids.filter { library.snapshot.todo($0) != nil })
         return true
-    }
-
-    /// Changes what has to change for to-dos to belong in a section of this list.
-    private func regroup(_ todos: [Todo], into kind: ListSection.Kind) {
-        let s = library.snapshot
-        let today = library.today
-        switch (list, kind) {
-        case (.today, .evening):
-            let ids = todos.filter { !$0.evening || ($0.when.map { $0 > today } ?? true) }.map(\.id)
-            if !ids.isEmpty { library.setWhen(ids, .day(today, evening: true), undo: undo) }
-        case (.today, .plain):
-            let ids = todos.filter { $0.evening || ($0.when.map { $0 > today } ?? true) }.map(\.id)
-            if !ids.isEmpty { library.setWhen(ids, .day(today), undo: undo) }
-        case (.project(let p), .heading(let h)):
-            let ids = todos.filter { $0.heading != h }.map(\.id)
-            if !ids.isEmpty { library.move(ids, to: .project(p, heading: h), undo: undo) }
-        case (.project(let p), .plain):
-            let ids = todos.filter { $0.heading != nil || s.projectID(of: $0) != p }.map(\.id)
-            if !ids.isEmpty { library.move(ids, to: .project(p), undo: undo) }
-        case (.upcoming, .day(let d)):
-            let ids = todos.filter { $0.when != d }.map(\.id)
-            if !ids.isEmpty { library.setWhen(ids, .day(d), undo: undo) }
-        case (_, .project(let p)):
-            let ids = todos.filter { s.projectID(of: $0) != p }.map(\.id)
-            if !ids.isEmpty { library.move(ids, to: .project(p), undo: undo) }
-        case (_, .area(let a)):
-            let ids = todos.filter { $0.area != a || $0.project != nil || $0.heading != nil }.map(\.id)
-            if !ids.isEmpty { library.move(ids, to: .area(a), undo: undo) }
-        default:
-            break
-        }
     }
 
     /// To-dos dropped on a sidebar list: Today schedules them, a project moves them there, the Logbook completes them.
     @discardableResult
     func drop(_ ids: [UUID], onSidebar target: ListID) -> Bool {
-        let todos = ids.compactMap(library.snapshot.todo)
-        guard !todos.isEmpty else { return false }
-        let ids = todos.map(\.id)
-        switch target {
-        case .inbox: library.move(ids, to: .inbox, undo: undo)
-        case .today: library.setWhen(ids, .day(library.today), undo: undo)
-        case .upcoming: library.setWhen(ids, .day(library.today.adding(days: 1, calendar: library.calendar)), undo: undo)
-        case .anytime: library.setWhen(ids, nil, undo: undo)
-        case .someday: library.setWhen(ids, .someday, undo: undo)
-        case .logbook: group("Complete") { for t in todos where t.isOpen { library.complete(t.id, undo: undo) } }
-        case .trash: group("Delete") { for t in todos { library.delete(t.ref, undo: undo) } }
-        case .area(let a): library.move(ids, to: .area(a), undo: undo)
-        case .project(let p): library.move(ids, to: .project(p), undo: undo)
-        }
-        return true
+        session.drop(ids, onSidebar: target)
     }
 
     func dragPayload(for id: UUID) -> TodoDrag {
@@ -556,13 +400,13 @@ final class WindowModel {
     }
 
     func newProject() {
-        guard let id = library.addProject("New Project", area: currentArea, undo: undo) else { return }
+        guard let id = session.perform({ library.addProject("New Project", area: currentArea, undo: undo) }) else { return }
         go(to: .project(id))
         renaming = RecordRef(.project, id)
     }
 
     func newArea() {
-        guard let id = library.addArea("New Area", undo: undo) else { return }
+        guard let id = session.perform({ library.addArea("New Area", undo: undo) }) else { return }
         go(to: .area(id))
         renaming = RecordRef(.area, id)
     }
@@ -570,51 +414,44 @@ final class WindowModel {
     var canAddHeading: Bool { if case .project = list, !isSearching { true } else { false } }
 
     func newHeading() {
-        guard case .project(let p) = list, let id = library.addHeading("New Heading", project: p, undo: undo) else { return }
+        guard case .project(let p) = list,
+              let id = session.perform({ library.addHeading("New Heading", project: p, undo: undo) }) else { return }
         renaming = RecordRef(.heading, id)
     }
 
     /// Completing a project: straight away when nothing's left, otherwise ask what to do with the rest.
     func completeProject(_ id: UUID) {
-        let open = library.snapshot.todos.filter { library.snapshot.projectID(of: $0) == id && $0.isOpen }
-        if open.isEmpty {
-            library.completeProject(id, undo: undo)
-            leaveProject(id)
-        } else {
-            completingProject = id
-        }
+        followingSession { if !session.completeProject(id) { completingProject = id } }
     }
 
     func finishCompletingProject(cancelRemaining: Bool) {
         guard let id = completingProject else { return }
         completingProject = nil
-        if cancelRemaining {
-            group("Complete Project") {
-                for t in library.snapshot.todos where library.snapshot.projectID(of: t) == id && t.isOpen {
-                    library.complete(t.id, canceled: true, undo: undo)
-                }
-                library.completeProject(id, undo: undo)
-            }
-        } else {
-            library.completeProject(id, undo: undo)
-        }
-        leaveProject(id)
+        followingSession { session.completeProject(id, cancelRemaining: cancelRemaining) }
     }
 
-    private func leaveProject(_ id: UUID) {
-        if list == .project(id) { go(to: library.snapshot.project(id)?.area.map { .area($0) } ?? .anytime) }
-    }
-
+    /// Deletes an area or project and everything in it, to the Trash.
     func deleteList(_ ref: RecordRef) {
-        library.delete(ref, undo: undo)
-        if list == .project(ref.id) || list == .area(ref.id) { go(to: .today) }
+        followingSession { session.deleteList(ref) }
+    }
+
+    /// Runs a session command that may leave the list shown (a completed or deleted project), and clears what
+    /// belonged to the old list if it did.
+    private func followingSession(_ body: () -> Void) {
+        let old = list
+        if draft != nil { commitDraft() }
+        body()
+        if list != old {
+            searchText = ""
+            leaveList()
+        }
     }
 
     // MARK: Helpers
 
     private func group(_ action: String, _ body: () -> Void) {
         undo?.beginUndoGrouping()
-        body()
+        session.perform(body)
         undo?.endUndoGrouping()
         undo?.setActionName(action)
     }

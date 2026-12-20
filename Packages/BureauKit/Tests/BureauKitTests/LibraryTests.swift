@@ -57,11 +57,14 @@ struct LibraryTests {
     }
 
     @Test func completedStaysUntilListIsLeft() throws {
+        let session = ListSession(library: library)
         let id = try #require(library.addTodo("a", at: .today(evening: false)))
         library.complete(id)
-        #expect(titles(.today) == ["a"])
-        library.keepVisible = []
-        #expect(titles(.today).isEmpty)
+        #expect(session.content.allTodos.map(\.title) == ["a"])
+        #expect(titles(.today).isEmpty, "without a session, done to-dos aren't kept")
+        session.list = .inbox
+        session.list = .today
+        #expect(session.content.allTodos.isEmpty)
         #expect(titles(.logbook) == ["a"])
         library.reopen(id)
         #expect(titles(.today) == ["a"])

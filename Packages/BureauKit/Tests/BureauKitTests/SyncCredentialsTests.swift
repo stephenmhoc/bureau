@@ -87,4 +87,12 @@ import Testing
         #expect(try keychain.load() == nil)
         try keychain.delete()
     }
+
+    #if os(macOS)
+    /// `swift test` has no keychain access group, so the probe must say so; otherwise every read above would look only
+    /// in the data protection keychain and find nothing.
+    @Test func anUnsignedProcessHasNoDataProtectionKeychain() {
+        #expect(!ConnectionKeychain.hasDataProtectionKeychain)
+    }
+    #endif
 }

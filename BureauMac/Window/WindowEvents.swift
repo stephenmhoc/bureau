@@ -3,9 +3,10 @@ import SwiftUI
 
 /// The few keys and clicks Things handles that SwiftUI can't see reliably, because a text field or the table has them
 /// first: Esc closes the open card, Space with a selection starts a to-do below it, Return opens the selected to-do,
-/// and a click outside the open card closes it.
+/// typing with no text field focused starts Quick Find, and a click outside the open card closes it.
 struct WindowEvents: ViewModifier {
     let model: WindowModel
+    let quickFind: QuickFind
     @State private var monitor: Any?
 
     func body(content: Content) -> some View {
@@ -13,8 +14,11 @@ struct WindowEvents: ViewModifier {
             .background(ViewProbe { [model] in model.window = $0.window })
             .onAppear {
                 guard monitor == nil else { return }
-                monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [model] event in
-                    model.handle(event) ? nil : event
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [model, quickFind] event in
+                    if quickFind.handle(event, in: model) { return nil }
+                    // Quick Find's field has the keys while it's open.
+                    if quickFind.isPresented, event.type == .keyDown { return event }
+                    return model.handle(event) ? nil : event
                 }
             }
             .onDisappear {
@@ -39,6 +43,8 @@ extension WindowModel {
         let tableHasFocus = window.firstResponder is NSTableView
         switch event.keyCode {
         case 53 where isEditing && popover == nil:          // Esc
+            // While an input method is composing (Japanese, Chinese, …), Esc cancels the composition, not the card.
+            if let client = window.firstResponder as? NSTextInputClient, client.hasMarkedText() { return false }
             collapse()
             return true
         case 49 where mods.isEmpty && !isEditing && tableHasFocus && !isSearching:   // Space

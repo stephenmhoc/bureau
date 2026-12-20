@@ -144,7 +144,7 @@ import Testing
                 let field = ["title", "when", "state", "evening"].randomElement(using: &rng)!
                 let value: Value = switch field {
                 case "title": .string("t\(Int.random(in: 0..<1000, using: &rng))")
-                case "when": ["2026-12-21", "someday", .null].randomElement(using: &rng)!
+                case "when": ["2026-12-21", "someday", "anytime", .null].randomElement(using: &rng)!
                 case "state": ["open", "completed", "canceled"].randomElement(using: &rng)!
                 default: .bool(Bool.random(using: &rng))
                 }

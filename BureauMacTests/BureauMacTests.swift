@@ -109,9 +109,48 @@ struct WindowModelTests {
         model.selection = [a]
         model.complete()
         #expect(library.snapshot.todo(a)?.state == .completed)
-        #expect(titles(.inbox) == ["a"], "stays visible while the list is shown")
+        #expect(model.content.allTodos.map(\.title) == ["a"], "stays visible while the list is shown")
         model.go(to: .today)
+        model.go(to: .inbox)
+        #expect(model.content.allTodos.isEmpty)
+    }
+
+    @Test func eachWindowKeepsItsOwnCheckedRowsAndErrors() throws {
+        let other = WindowModel(library: library)
+        let a = try #require(library.addTodo("a", at: .inbox))
+        model.go(to: .inbox)
+        other.go(to: .inbox)
+        model.selection = [a]
+        model.complete()
+        model.go(to: .today)
+        model.go(to: .inbox)
+        #expect(model.content.allTodos.isEmpty)
+        #expect(other.content.allTodos.map(\.title) == ["a"], "the other window still shows its checked row")
+        model.session.perform { _ = library.addTodo("x", at: .inbox, fields: ["when": "bogus"]) }
+        #expect(model.lastError != nil)
+        #expect(other.lastError == nil)
+    }
+
+    @Test func deletingAProjectTakesItsToDosAndLeavesIt() throws {
+        let p = try #require(library.addProject("P", area: nil))
+        let a = try #require(library.addTodo("a", at: .project(p)))
+        model.go(to: .project(p))
+        model.selection = [a]
+        model.deleteList(RecordRef(.project, p))
+        #expect(model.list == .today)
+        #expect(model.selection.isEmpty)
+        #expect(library.snapshot.todos.isEmpty)
+        #expect(library.trash().allTodos.map(\.title) == ["a"])
+    }
+
+    @Test func newToDoInAnytimeStaysInAnytime() throws {
+        model.go(to: .anytime)
+        model.newTodo()
+        model.draftTitleChanged("whenever")
+        let id = try #require(model.commitDraft())
+        #expect(library.snapshot.todo(id)?.isAnytime == true)
         #expect(titles(.inbox).isEmpty)
+        #expect(titles(.anytime) == ["whenever"])
     }
 
     @Test func searchGroupsByHome() throws {

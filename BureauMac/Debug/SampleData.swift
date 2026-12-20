@@ -90,6 +90,18 @@ enum SampleData {
             }
         }
 
+        // A finished project, for the Logbook, and scheduled ones, for Upcoming.
+        if let cards = lib.addProject("Holiday Cards", area: personal) {
+            lib.addTodo("Order the cards", at: .project(cards))
+            lib.completeProject(cards)
+        }
+        if let offsite = lib.addProject("Offsite Planning", area: work) {
+            lib.set(RecordRef(.project, offsite), ["when": .string(day(3).description)])
+        }
+        if let garden = lib.addProject("Spring Garden", area: personal) {
+            lib.set(RecordRef(.project, garden), ["when": .string(day(40).description)])
+        }
+
         // From agents, as a pull from the server would bring them.
         let agents: [(String, Fields)] = [
             ("Nightly", ["title": "Rotate the staging API token", "state": "open", "needsYou": true,
@@ -146,6 +158,23 @@ enum SampleLaunchOptions {
             }
         }
         if d.bool(forKey: "BureauSampleNew") { model.newTodo() }
+        if let typed = d.string(forKey: "BureauSampleType") {
+            // Keys typed into the window as if from the keyboard, through the same event path (Type Travel).
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(900))
+                guard let w = model.window else { return }
+                for ch in typed {
+                    let s = String(ch)
+                    for type in [NSEvent.EventType.keyDown, .keyUp] {
+                        if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: w.windowNumber, context: nil, characters: s,
+                                                    charactersIgnoringModifiers: s, isARepeat: false, keyCode: 0) {
+                            NSApp.postEvent(e, atStart: false)
+                        }
+                    }
+                }
+            }
+        }
         if d.bool(forKey: "BureauSampleDark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
         if let size = d.string(forKey: "BureauSampleSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             // For screenshots beside the mockups: the window at an exact size.

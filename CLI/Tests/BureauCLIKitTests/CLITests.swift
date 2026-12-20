@@ -249,6 +249,14 @@ struct CLITests {
         #expect(json.contains("\"area\" : null"))
     }
 
+    @Test func setupLinkComesFromTheFirstNonEmptyLine() throws {
+        #expect(try SetupLinkInput.link(in: "bureau://connect?u=x&t=y\n") == "bureau://connect?u=x&t=y")
+        #expect(try SetupLinkInput.link(in: "\n   \n  bureau://connect?a=1  \r\nignored\n") == "bureau://connect?a=1")
+        #expect(throws: CLIError.self) { try SetupLinkInput.link(in: " \n\t\n") }
+        #expect(throws: CLIError.self) { try SetupLinkInput.link(in: "") }
+        #expect(!SetupLinkInput.argumentRefused.contains("bud_"))
+    }
+
     @Test func environment() {
         let e = CLIEnvironment(environment: ["BUREAU_CLI_DATA_DIR": "/tmp/x", "BUREAU_CLI_KEYCHAIN_SERVICE": "test.service"])
         #expect(e.keychainService == "test.service")

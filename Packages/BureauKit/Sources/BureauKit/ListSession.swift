@@ -1,0 +1,446 @@
+import BureauCore
+import Foundation
+import Observation
+
+/// One window's (or one iPhone screen's) view of the library: the list shown, the done to-dos it keeps in place for
+/// now, its own errors, and the commands that act on to-dos in a list, with Things' rules for each. Several sessions
+/// share one `Library` without disturbing each other. The Mac's `WindowModel` and the iPhone's screens are the UI
+/// glue around one of these.
+///
+/// **Completed rows.** A to-do checked while its list is shown stays there, checked, so it doesn't vanish under the
+/// pointer and can be unchecked. Things moves completed items to the Logbook after a moment, and also as the day
+/// changes; this does the same: done rows go once `logDelay` passes with no further checks (so a run of checks goes
+/// together), when the list is left, and at midnight. A row checked on another device while the list is shown stays
+/// for the same time. Kept rows are those completed at or after `completedSince`, so nothing has to route checks
+/// through here: a checkbox that calls `Library.toggleDone` directly is kept just the same.
+@MainActor
+@Observable
+public final class ListSession {
+    public let library: Library
+    @ObservationIgnored public weak var undo: UndoManager?
+
+    public var list: ListID {
+        didSet { if list != oldValue { logCompleted() } }
+    }
+    /// Done to-dos completed at or after this stay where they were. Moves on as rows are logged.
+    public private(set) var completedSince: Date
+    /// The last change made here that couldn't be made, for this window's alert. Never contains content.
+    public var lastError: String?
+    /// How long checked rows stay after the last check.
+    @ObservationIgnored public var logDelay: Duration = .seconds(3)
+
+    @ObservationIgnored private var logTask: Task<Void, Never>?
+    /// The kept rows the pending log was armed for.
+    @ObservationIgnored private var keptRows: Set<UUID> = []
+    @ObservationIgnored private var shownDay: Day
+
+    public init(library: Library, list: ListID = .today) {
+        self.library = library
+        self.list = list
+        completedSince = .distantFuture
+        shownDay = library.today
+        logCompleted()
+        watch()
+    }
+
+    /// The list as shown, with done rows kept.
+    public var content: ListContent {
+        list == .trash ? library.trash() : library.list(list, completedSince: completedSince)
+    }
+
+    /// Logs the done rows now: they leave the list for the Logbook.
+    public func logCompleted() {
+        logTask?.cancel()
+        logTask = nil
+        keptRows = []
+        // completedAt has whole seconds. Start after every completion so far, and from the next whole second.
+        var since = Date(timeIntervalSince1970: (library.now().timeIntervalSince1970).rounded(.down))
+        if let latest = library.snapshot.todos.compactMap({ $0.isDone ? $0.completedAt : nil }).max(), latest >= since {
+            since = latest.addingTimeInterval(1)
+        }
+        completedSince = since
+    }
+
+    /// Re-arms after every change to the library, to log kept rows `logDelay` after the latest check, and at midnight.
+    private func watch() {
+        withObservationTracking {
+            _ = library.snapshot
+            _ = library.today
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.libraryChanged()
+                self?.watch()
+            }
+        }
+    }
+
+    private func libraryChanged() {
+        if library.today != shownDay {
+            shownDay = library.today
+            logCompleted()
+            return
+        }
+        let kept = Set(library.snapshot.todos.filter { t in t.isDone && (t.completedAt.map { $0 >= completedSince } ?? false) }.map(\.id))
+        guard !kept.isEmpty else {
+            logTask?.cancel()
+            logTask = nil
+            keptRows = []
+            return
+        }
+        // Wait again from each new check, so a run of checks is logged together.
+        guard !kept.isSubset(of: keptRows) || logTask == nil else { return }
+        keptRows = kept
+        logTask?.cancel()
+        let delay = logDelay
+        logTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.logCompleted()
+        }
+    }
+
+    /// Runs library changes with their errors sent to this session.
+    @discardableResult
+    public func perform<T>(_ body: () -> T) -> T {
+        library.reportingErrors(to: { [weak self] in self?.lastError = $0 }, body)
+    }
+
+    private func group(_ action: String, _ body: () -> Void) {
+        undo?.beginUndoGrouping()
+        perform(body)
+        undo?.endUndoGrouping()
+        undo?.setActionName(action)
+    }
+
+    // MARK: Where things go
+
+    /// Where a new to-do goes in the list shown, and the section it shows in: Today gives it today, a project gives it
+    /// that project, Anytime takes it out of the Inbox. nil where nothing can be made (Logbook, Trash).
+    public var defaultPlacement: (placement: TodoPlacement, section: ListSection.Kind)? {
+        switch list {
+        case .inbox: (.inbox, .plain)
+        case .today: (.today(evening: false), .plain)
+        case .upcoming:
+            { let d = library.today.adding(days: 1, calendar: library.calendar); return (.day(d), .day(d)) }()
+        case .anytime: (.anytime, .plain)
+        case .someday: (.someday, .plain)
+        case .area(let a): (.area(a), .plain)
+        case .project(let p): (.project(p), .plain)
+        case .logbook, .trash: nil
+        }
+    }
+
+    /// Where a to-do made just below `t` goes, so it joins the same group: This Evening, the same heading, the same day.
+    public func placement(beside t: Todo) -> (placement: TodoPlacement, section: ListSection.Kind) {
+        let s = library.snapshot
+        let shown = content
+        let sectionKind = shown.sections.first { $0.todos.contains { $0.id == t.id } }?.kind
+        switch list {
+        case .today: return (.today(evening: t.evening), t.evening ? .evening : .plain)
+        case .upcoming:
+            if let w = t.when, let sectionKind { return (.day(w), sectionKind) }
+        case .project(let p):
+            if t.isSomeday { return (.someday, sectionKind ?? .plain) }
+            if let w = t.when, w > library.today { return (.day(w), sectionKind ?? .plain) }
+            return (.project(p, heading: t.heading), t.heading.map { .heading($0) } ?? .plain)
+        case .someday: return (.someday, sectionKind ?? .plain)
+        default: break
+        }
+        if let h = t.heading, let p = s.heading(h)?.project { return (.project(p, heading: h), sectionKind ?? .plain) }
+        if let p = t.project { return (.project(p), sectionKind ?? .plain) }
+        if let a = t.area { return (.area(a), sectionKind ?? .plain) }
+        if t.inInbox { return (.inbox, .plain) }
+        return (.anytime, sectionKind ?? .plain)
+    }
+
+    /// The section a to-do shows in.
+    public func section(of id: UUID) -> ListSection.Kind? {
+        content.sections.first { $0.todos.contains { $0.id == id } }?.kind
+    }
+
+    /// The list a to-do lives in, to show it there (search's Return).
+    public func home(of id: UUID) -> ListID? {
+        let s = library.snapshot
+        guard let t = s.todo(id) else { return nil }
+        if t.isDone { return .logbook }
+        if let p = s.projectID(of: t) { return .project(p) }
+        if let a = t.area { return .area(a) }
+        if let w = t.when { return w <= library.today ? .today : .upcoming }
+        if t.isSomeday { return .someday }
+        if t.isAnytime { return .anytime }
+        return .inbox
+    }
+
+    // MARK: Making to-dos
+
+    /// Makes a to-do per title, in order, below `after` (or at the end of `section`), as one undo step. A project's
+    /// Upcoming or Someday section, or a day, also gives the to-do that date.
+    @discardableResult
+    public func add(_ titles: [String], at placement: TodoPlacement, after: UUID? = nil, section: ListSection.Kind,
+                    notes: String = "") -> [UUID] {
+        var ids: [UUID] = []
+        group(titles.count == 1 ? "New To-Do" : "New To-Dos") {
+            var after = after
+            let nextInSection = after.flatMap { a in
+                content.sections.first { $0.kind == section }.flatMap { s in
+                    s.todos.firstIndex { $0.id == a }.flatMap { i in i + 1 < s.todos.count ? s.todos[i + 1].id : nil }
+                }
+            }
+            // A date inside a project keeps the project, as in Things.
+            var place = placement
+            var extra: Fields = notes.isEmpty ? [:] : ["notes": .string(notes)]
+            if case .project(let p) = list {
+                switch placement {
+                case .someday: place = .project(p); extra["when"] = "someday"
+                case .day(let d): place = .project(p); extra["when"] = .string(d.description)
+                default: break
+                }
+            }
+            for title in titles {
+                guard let id = library.addTodo(title, at: place, after: after, fields: extra, undo: undo) else { continue }
+                // Today keeps its own order; put the new to-do where it was typed rather than at the end.
+                if after != nil, list.ordersByDay {
+                    library.reorder([id], after: after, before: nextInSection, today: true, section: rows(of: section), undo: undo)
+                }
+                ids.append(id)
+                after = id
+            }
+        }
+        return ids
+    }
+
+    /// Copies to-dos just below each, in the same list and group, as Duplicate To-Do does. Returns the copies.
+    @discardableResult
+    public func duplicate(_ ids: [UUID]) -> [UUID] {
+        let todos = ids.compactMap(library.snapshot.todo)
+        var made: [UUID] = []
+        group("Duplicate") {
+            for t in todos {
+                let copy = UUID.v7()
+                var f: Fields = ["when": t.whenValue]
+                if !t.notes.isEmpty { f["notes"] = .string(t.notes) }
+                if !t.tags.isEmpty { f["tags"] = .array(t.tags.map { .string($0) }) }
+                if !t.checklist.isEmpty {
+                    f["checklist"] = ChecklistItem.value(t.checklist.enumerated().map { i, item in
+                        ChecklistItem(id: .derived(from: copy, "checklist/\(i)"), title: item.title, done: item.done)
+                    })
+                }
+                if t.evening { f["evening"] = true }
+                if let d = t.deadline { f["deadline"] = .string(d.description) }
+                if let r = t.repeatRule { f["repeat"] = r }
+                if let k = t.todayKey { f["todayKey"] = .string(k) }
+                guard let id = library.addTodo(t.title, at: library.placement(of: t), after: t.id, fields: f, undo: undo) else { continue }
+                if list.ordersByDay, let kind = section(of: t.id) {
+                    library.reorder([id], after: t.id, before: next(after: t.id), today: true, section: rows(of: kind), undo: undo)
+                }
+                made.append(id)
+            }
+        }
+        return made
+    }
+
+    // MARK: Changing to-dos
+
+    /// ⌘K: completes (or cancels) to-dos, or reopens them when every one is already done.
+    public func complete(_ ids: [UUID], canceled: Bool = false) {
+        let todos = ids.compactMap(library.snapshot.todo)
+        guard !todos.isEmpty else { return }
+        let reopen = todos.allSatisfy(\.isDone)
+        group(canceled ? "Cancel" : reopen ? "Reopen" : "Complete") {
+            for t in todos {
+                if reopen { library.reopen(t.id, undo: undo) }
+                else if !t.isDone { library.complete(t.id, canceled: canceled, undo: undo) }
+            }
+        }
+    }
+
+    public func toggleDone(_ id: UUID) {
+        perform { library.toggleDone(id, undo: undo) }
+    }
+
+    public func delete(_ ids: [UUID]) {
+        group("Delete") {
+            for id in ids { library.delete(RecordRef(.todo, id), undo: undo) }
+        }
+    }
+
+    /// Moves to-dos one place up or down within their section (⌘↑, ⌘↓).
+    public func move(_ ids: [UUID], up: Bool) {
+        guard !ids.isEmpty, canReorder, let kind = section(of: ids[0]),
+              let s = content.sections.first(where: { $0.kind == kind }) else { return }
+        let others = s.todos.map(\.id).filter { !ids.contains($0) }
+        guard let first = s.todos.firstIndex(where: { $0.id == ids[0] }) else { return }
+        // Where the block sits among the others now.
+        let slot = s.todos[..<first].filter { !ids.contains($0.id) }.count
+        let target = up ? slot - 1 : slot + 1
+        guard target >= 0, target <= others.count else { return }
+        let before = target < others.count ? others[target] : nil
+        let after = target > 0 ? others[target - 1] : nil
+        let moving = ids.filter { id in s.todos.contains { $0.id == id } }
+        group("Reorder") {
+            regroup(moving.compactMap(library.snapshot.todo), into: kind, after: after, before: before)
+            library.reorder(moving, after: after, before: before, today: list.ordersByDay, section: s.todos.map(\.id), undo: undo)
+        }
+    }
+
+    /// Whether to-dos in this list can be dragged into an order.
+    public var canReorder: Bool {
+        switch list {
+        case .logbook, .trash: false
+        default: true
+        }
+    }
+
+    // MARK: Drag and drop
+
+    /// To-dos dropped into a section at `index` (counted among the section's rows as shown). Changing section changes
+    /// what it means: This Evening sets evening, a heading moves into it, an Upcoming day or month reschedules, a
+    /// project's Someday section makes them Someday.
+    @discardableResult
+    public func drop(_ ids: [UUID], into kind: ListSection.Kind, at index: Int?) -> Bool {
+        guard canReorder, !ids.isEmpty, let section = content.sections.first(where: { $0.kind == kind }) else { return false }
+        let moving = ids.compactMap(library.snapshot.todo)
+        guard !moving.isEmpty else { return false }
+        let rows = section.todos
+        let i = min(index ?? rows.count, rows.count)
+        let before = rows[i...].first { !ids.contains($0.id) }?.id
+        let after = rows[..<i].last { !ids.contains($0.id) }?.id
+        group("Move") {
+            regroup(moving, into: kind, after: after, before: before)
+            library.reorder(moving.map(\.id), after: after, before: before, today: list.ordersByDay, section: rows.map(\.id), undo: undo)
+        }
+        return true
+    }
+
+    /// Changes what has to change for to-dos to belong in a section of this list.
+    private func regroup(_ todos: [Todo], into kind: ListSection.Kind, after: UUID?, before: UUID?) {
+        let s = library.snapshot
+        let today = library.today
+        switch (list, kind) {
+        case (.today, .evening):
+            let ids = todos.filter { !$0.evening || ($0.when.map { $0 > today } ?? true) }.map(\.id)
+            if !ids.isEmpty { library.setWhen(ids, .day(today, evening: true), undo: undo) }
+        case (.today, .plain):
+            let ids = todos.filter { $0.evening || ($0.when.map { $0 > today } ?? true) }.map(\.id)
+            if !ids.isEmpty { library.setWhen(ids, .day(today), undo: undo) }
+        case (.project(let p), ListSection.projectSomeday):
+            let ids = todos.filter { !$0.isSomeday || s.projectID(of: $0) != p }.map(\.id)
+            moveInto(project: p, heading: nil, ids)
+            if !ids.isEmpty { library.setWhen(ids, .someday, undo: undo) }
+        case (.project(let p), ListSection.projectUpcoming):
+            // Takes the date of the to-do it lands beside.
+            moveInto(project: p, heading: nil, todos.map(\.id))
+            if let day = (after ?? before).flatMap({ s.todo($0) }).flatMap({ s.upcomingDay($0, today: today) }) {
+                let ids = todos.filter { $0.when != day }.map(\.id)
+                if !ids.isEmpty { library.setWhen(ids, .day(day), undo: undo) }
+            }
+        case (.project(let p), .heading(let h)):
+            moveInto(project: p, heading: h, todos.map(\.id))
+            activate(todos)
+        case (.project(let p), .plain):
+            moveInto(project: p, heading: nil, todos.map(\.id))
+            activate(todos)
+        case (.upcoming, .day(let d)):
+            let ids = todos.filter { $0.when != d }.map(\.id)
+            if !ids.isEmpty { library.setWhen(ids, .day(d), undo: undo) }
+        case (.upcoming, .later):
+            // A month holds several days: take the day of the to-do it lands beside.
+            if let day = (after ?? before).flatMap({ s.todo($0) }).flatMap({ s.upcomingDay($0, today: today) }) {
+                let ids = todos.filter { $0.when != day }.map(\.id)
+                if !ids.isEmpty { library.setWhen(ids, .day(day), undo: undo) }
+            }
+        case (_, .project(let p)):
+            let ids = todos.filter { s.projectID(of: $0) != p }.map(\.id)
+            if !ids.isEmpty { library.move(ids, to: .project(p), undo: undo) }
+        case (_, .area(let a)):
+            let ids = todos.filter { $0.area != a || $0.project != nil || $0.heading != nil }.map(\.id)
+            if !ids.isEmpty { library.move(ids, to: .area(a), undo: undo) }
+        default:
+            break
+        }
+    }
+
+    /// Puts to-dos in a project (under a heading, or none) if they aren't there already.
+    private func moveInto(project p: UUID, heading h: UUID?, _ ids: [UUID]) {
+        let s = library.snapshot
+        let moving = ids.compactMap(s.todo).filter { s.projectID(of: $0) != p || $0.heading != h }.map(\.id)
+        if !moving.isEmpty { library.move(moving, to: .project(p, heading: h), undo: undo) }
+    }
+
+    /// Dropped among a project's active to-dos: no longer for later.
+    private func activate(_ todos: [Todo]) {
+        let ids = todos.filter { $0.isSomeday || ($0.when.map { $0 > library.today } ?? false) }.map(\.id)
+        if !ids.isEmpty { library.setWhen(ids, nil, undo: undo) }
+    }
+
+    /// To-dos dropped on a sidebar list: Today schedules them, Anytime starts them anytime, a project moves them there,
+    /// the Logbook completes them, the Trash deletes them.
+    @discardableResult
+    public func drop(_ ids: [UUID], onSidebar target: ListID) -> Bool {
+        let todos = ids.compactMap(library.snapshot.todo)
+        guard !todos.isEmpty else { return false }
+        let ids = todos.map(\.id)
+        perform {
+            switch target {
+            case .inbox: library.move(ids, to: .inbox, undo: undo)
+            case .today: library.setWhen(ids, .day(library.today), undo: undo)
+            case .upcoming: library.setWhen(ids, .day(library.today.adding(days: 1, calendar: library.calendar)), undo: undo)
+            case .anytime: library.setWhen(ids, .anytime, undo: undo)
+            case .someday: library.setWhen(ids, .someday, undo: undo)
+            case .logbook: group("Complete") { for t in todos where t.isOpen { library.complete(t.id, undo: undo) } }
+            case .trash: group("Delete") { for t in todos { library.delete(t.ref, undo: undo) } }
+            case .area(let a): library.move(ids, to: .area(a), undo: undo)
+            case .project(let p): library.move(ids, to: .project(p), undo: undo)
+            }
+        }
+        return true
+    }
+
+    // MARK: Projects and areas
+
+    /// Completes a project straight away when nothing in it is open, and returns true. Otherwise returns false and
+    /// does nothing: ask whether to complete or cancel the rest, then call `completeProject(_:cancelRemaining:)`.
+    public func completeProject(_ id: UUID) -> Bool {
+        guard library.openTodos(inProject: id).isEmpty else { return false }
+        completeProject(id, cancelRemaining: false)
+        return true
+    }
+
+    /// Completes a project with its open to-dos, completed or canceled, then leaves it if it's shown.
+    public func completeProject(_ id: UUID, cancelRemaining: Bool) {
+        perform { library.completeProject(id, cancelRemaining: cancelRemaining, undo: undo) }
+        leave(project: id)
+    }
+
+    /// Deletes an area or project with what's in it, leaving it if it's shown.
+    public func deleteList(_ ref: RecordRef) {
+        perform { library.deleteList(ref, undo: undo) }
+        // The list shown may have gone with it: the area or project itself, or a project in the area.
+        switch list {
+        case .project(let p) where library.snapshot.project(p) == nil: list = .today
+        case .area(let a) where library.snapshot.area(a) == nil: list = .today
+        default: break
+        }
+    }
+
+    private func leave(project id: UUID) {
+        if list == .project(id) { list = library.snapshot.project(id)?.area.map { .area($0) } ?? .anytime }
+    }
+
+    // MARK: Helpers
+
+    private func rows(of kind: ListSection.Kind) -> [UUID] {
+        content.sections.first { $0.kind == kind }?.todos.map(\.id) ?? []
+    }
+
+    private func next(after id: UUID) -> UUID? {
+        guard let s = content.sections.first(where: { $0.todos.contains { $0.id == id } }),
+              let i = s.todos.firstIndex(where: { $0.id == id }), i + 1 < s.todos.count else { return nil }
+        return s.todos[i + 1].id
+    }
+}
+
+extension ListID {
+    /// Today and Upcoming have their own order (`todayKey`), apart from each to-do's order in its list.
+    var ordersByDay: Bool { self == .today || self == .upcoming }
+}

@@ -1,6 +1,9 @@
 import BureauClient
 import BureauCore
 import Foundation
+#if os(macOS)
+import LocalAuthentication
+#endif
 import Security
 
 /// Everything a device needs to talk to its server. Kept whole in one Keychain item, never in a file or a log.
@@ -59,7 +62,7 @@ public struct Connection: Codable, Sendable, Equatable {
         }
     }
 
-    /// Reads `bureau://connect?u=<server url>&k=<key config, base64url>&t=<token>&d=<device name>`, as printed by
+    /// Reads `bureau://connect?u=<server url>&k=<key config, base64url>&t=<token>&d=<device name>`, as copied by
     /// `scripts/deploy.sh new-token`. Makes a fresh node id.
     public static func parse(setupLink: String) throws -> Connection {
         guard let parts = URLComponents(string: setupLink.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -132,8 +135,11 @@ public struct ConnectionKeychain: Sendable {
     }
 
     /// The item's identity. On the Mac, the data protection keychain (the iOS-style one) when the process is signed with
-    /// a keychain access group; an unsigned or ad-hoc signed build gets `errSecMissingEntitlement` there and falls
-    /// back to the login keychain, still on this Mac only.
+    /// a keychain access group. An unsigned or ad-hoc signed process (a dev build, the `bureau` CLI) gets
+    /// `errSecMissingEntitlement` there and uses the login keychain instead, still on this Mac only.
+    ///
+    /// Login-keychain queries never show UI: a read that would need the person's approval fails with
+    /// `errSecInteractionNotAllowed` at once instead of waiting on a dialog, which would hang the CLI.
     private func query(dataProtection: Bool) -> [String: Any] {
         var q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -142,20 +148,45 @@ public struct ConnectionKeychain: Sendable {
             kSecAttrSynchronizable as String: false,
         ]
         #if os(macOS)
-        if dataProtection { q[kSecUseDataProtectionKeychain as String] = true }
+        if dataProtection {
+            q[kSecUseDataProtectionKeychain as String] = true
+        } else {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            q[kSecUseAuthenticationContext as String] = context
+        }
         #endif
         return q
     }
 
-    /// Runs `body` against the data protection keychain, or the login keychain where that's not available.
+    /// Runs `body` against the data protection keychain, or the login keychain where this process isn't entitled to
+    /// it. Never on any other failure: a signed build must not trust a login-keychain item that any process of this
+    /// user could have planted.
     private func withKeychain(_ body: ([String: Any]) -> OSStatus) -> OSStatus {
         let status = body(query(dataProtection: true))
         #if os(macOS)
-        // Reads in an unentitled process find nothing rather than failing, so look in the login keychain then too.
-        if status == errSecMissingEntitlement || status == errSecItemNotFound { return body(query(dataProtection: false)) }
+        // Writes and deletes in an unentitled process fail with errSecMissingEntitlement, but reads only find nothing,
+        // so a miss asks the probe whether this process has the data protection keychain at all.
+        if status == errSecMissingEntitlement || (status == errSecItemNotFound && !Self.hasDataProtectionKeychain) {
+            return body(query(dataProtection: false))
+        }
         #endif
         return status
     }
+
+    #if os(macOS)
+    /// Whether this process may use the data protection keychain. Deleting an item that can't exist answers
+    /// `errSecItemNotFound` when it may, and `errSecMissingEntitlement` when it isn't entitled. Asked once per process.
+    static let hasDataProtectionKeychain: Bool = {
+        let probe: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.merimerimeri.bureau.keychain-probe",
+            kSecAttrAccount as String: UUID().uuidString,
+            kSecUseDataProtectionKeychain as String: true,
+        ]
+        return SecItemDelete(probe as CFDictionary) != errSecMissingEntitlement
+    }()
+    #endif
 
     public func load() throws -> Connection? {
         var out: CFTypeRef?
@@ -186,8 +217,15 @@ public struct ConnectionKeychain: Sendable {
         guard status == errSecSuccess else { throw Failure.keychain(status) }
     }
 
+    /// Removes the item from both keychains on the Mac, so a copy left in the login keychain (by a dev build, or a
+    /// stale one) can't connect again later.
     public func delete() throws {
-        let status = withKeychain { SecItemDelete($0 as CFDictionary) }
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.keychain(status) }
+        var statuses = [SecItemDelete(query(dataProtection: true) as CFDictionary)]
+        #if os(macOS)
+        statuses.append(SecItemDelete(query(dataProtection: false) as CFDictionary))
+        #endif
+        if let failure = statuses.first(where: { ![errSecSuccess, errSecItemNotFound, errSecMissingEntitlement].contains($0) }) {
+            throw Failure.keychain(failure)
+        }
     }
 }

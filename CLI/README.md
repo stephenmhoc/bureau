@@ -24,7 +24,7 @@ cd CLI && swift build && swift test
 
 | Command | What it does |
 |---|---|
-| `bureau connect <setup-link>` | Connects as a device. The link comes from `scripts/deploy.sh new-token <device>`, e.g. `new-token cli-macbook`. Checks it with a sync; a refused token saves nothing. |
+| `bureau connect` | Connects as a device. Paste the setup link at the prompt, which doesn't echo it, or pipe it in: `pbpaste \| bureau connect`. The link comes from `scripts/deploy.sh new-token <device>`, e.g. `new-token cli-macbook`, which copies it to the clipboard. It's never taken as an argument, where the token would land in your shell history and `ps`; passing one is refused (exit 2). Checks it with a sync; a refused token saves nothing. |
 | `bureau status` | Server host, device name, sync result, last sync, unsent changes. Never prints the token. |
 | `bureau today` | Today, then This Evening, then agents' suggestions waiting. Also what `bureau` alone does. |
 | `bureau list [name]` | `inbox` (default), `today`, `upcoming`, `anytime`, `someday`, `logbook`, or a project or area by name (case-insensitive, or a unique prefix) or id. Several matches print the candidates and exit 1. `--limit N`; the Logbook shows 50 unless given. |
@@ -46,9 +46,10 @@ never contain to-do content; matches and lists go only to stdout.
 
 **For tests.** `BUREAU_CLI_KEYCHAIN_SERVICE` (or the hidden `--keychain-service`) picks another Keychain item,
 `BUREAU_CLI_DATA_DIR` another data directory, and `BUREAU_CLI_SYNC_TIMEOUT` the sync timeout in seconds. To try it
-against the test server, build a setup link from `.dev/testenv.env`:
-`bureau://connect?u=$BUREAU_TEST_URL&k=<BUREAU_TEST_KEY_CONFIG as base64url>&t=$BUREAU_TEST_DEVICE_TOKEN&d=testenv`.
+against the test server, build a setup link from `.dev/testenv.env` and pipe it in:
+`printf 'bureau://connect?u=%s&k=%s&t=%s&d=testenv' "$BUREAU_TEST_URL" <BUREAU_TEST_KEY_CONFIG as base64url> "$BUREAU_TEST_DEVICE_TOKEN" | bureau connect`.
 
-**Keychain prompts.** A debug build is ad-hoc signed, and the Keychain item trusts the exact binary that made it, so
-after a rebuild macOS asks to allow access (the command waits on that dialog). Choose Always Allow, or run
-`bureau connect` again with the new build.
+**Keychain.** The CLI isn't signed with a keychain access group, so its item lives in the login keychain. Reads never
+show a dialog: a debug build is ad-hoc signed and the item trusts the exact binary that made it, so if macOS would
+have to ask after a rebuild, the command fails at once, saying so, instead of waiting on a dialog nobody may see. Allow
+the new build on the item in Keychain Access, or delete the item there and run `bureau connect` again.

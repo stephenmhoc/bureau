@@ -34,7 +34,7 @@ scripts/test-app.sh                       # iPhone app tests in the simulator (S
 scripts/test-mac.sh                       # Mac app tests, ad-hoc signed on the .dev identity
 scripts/testenv.sh up|status|logs|down|destroy   # the test bureau-server on docker-server
 (cd CLI && swift build && swift test)     # the `bureau` CLI (Mac only for now); .build/debug/bureau --help
-scripts/deploy.sh up|status|logs|new-token <device>|key-config   # production server + tunnel on docker-server
+scripts/deploy.sh up|status|logs|new-token <device> [--print]|key-config   # production server + tunnel; new-token copies the setup link
 ```
 
 Run one app test script at a time: each regenerates the project. `test-linux.sh` rsyncs the repo

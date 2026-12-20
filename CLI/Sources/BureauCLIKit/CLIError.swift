@@ -26,7 +26,7 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
 
     public static func failure(_ m: String) -> CLIError { CLIError(.failure, m) }
     public static func usage(_ m: String) -> CLIError { CLIError(.usage, m) }
-    public static let notConnected = CLIError(.notConnected, "Not connected. Run `bureau connect <setup-link>` first.")
+    public static let notConnected = CLIError(.notConnected, "Not connected. Run `bureau connect` first.")
 
     public var exitCode: Int32 {
         switch code {

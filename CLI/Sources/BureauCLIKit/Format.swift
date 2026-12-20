@@ -39,7 +39,7 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         title = t.title
         notes = t.notes
         state = t.state.rawValue
-        when = t.isSomeday ? "someday" : t.when?.description
+        when = t.isSomeday ? "someday" : t.isAnytime ? "anytime" : t.when?.description
         evening = t.evening
         deadline = t.deadline?.description
         reminder = t.reminder.map { ISO8601DateFormatter().string(from: $0) }

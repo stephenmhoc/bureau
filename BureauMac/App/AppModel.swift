@@ -24,6 +24,10 @@ final class AppModel {
     private(set) var syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
 
     @ObservationIgnored private var engine: SyncEngine?
+    /// The replica the current library and engine use. Reconnecting to the same server as the same device keeps it.
+    @ObservationIgnored private var store: ReplicaStore?
+    /// Stops the engines being replaced, then starts the new one, so two never sync one replica at once.
+    @ObservationIgnored private var engineHandoff: Task<Void, Never>?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private let keychain = ConnectionKeychain()
@@ -52,14 +56,25 @@ final class AppModel {
 
     // MARK: Connecting
 
-    /// Connects with a link from `scripts/deploy.sh new-token <device>`.
+    /// Connects with a link from `scripts/deploy.sh new-token <device>`. A new link for the server and device already
+    /// connected (a new token) keeps this replica's clock node, its database and the windows' library, and swaps only
+    /// the sync engine.
     func connect(setupLink: String) throws {
-        let connection = try Connection.parse(setupLink: setupLink.trimmingCharacters(in: .whitespacesAndNewlines))
-        if let current = self.connection, current.deviceName != connection.deviceName || current.serverURL != connection.serverURL {
-            throw ConnectError.alreadyConnected
+        var connection = try Connection.parse(setupLink: setupLink.trimmingCharacters(in: .whitespacesAndNewlines))
+        if let current = self.connection {
+            guard current.deviceName == connection.deviceName, current.serverURL == connection.serverURL else {
+                throw ConnectError.alreadyConnected
+            }
+            connection.nodeID = current.nodeID
         }
         try keychain.save(connection)
-        open(connection)
+        if self.connection != nil, let store, let library {
+            let engine = SyncEngine(store: store, transport: try connection.client())
+            self.connection = connection
+            attach(engine, to: library)
+        } else {
+            open(connection)
+        }
     }
 
     enum ConnectError: LocalizedError {
@@ -70,9 +85,10 @@ final class AppModel {
     /// Forgets the server and the token. The replica is deleted too when `eraseLocalData`, so another device name can
     /// start clean; changes not yet sent are lost.
     func disconnect(eraseLocalData: Bool) {
-        let old = engine
-        Task { await old?.stop() }
+        let old = engine, previous = engineHandoff
+        engineHandoff = Task { await previous?.value; await old?.stop() }
         engine = nil
+        store = nil
         statusTask?.cancel()
         try? keychain.delete()
         if eraseLocalData, let connection { try? FileManager.default.removeItem(at: Self.replicaURL(connection)) }
@@ -100,22 +116,56 @@ final class AppModel {
             let store = try ReplicaStore(path: url.path, actor: connection.actor, node: connection.nodeID)
             let engine = SyncEngine(store: store, transport: try connection.client())
             let library = Library(store: store)
-            library.onLocalChange = { Task { await engine.kick() } }
             self.connection = connection
-            self.engine = engine
+            self.store = store
             state = .ready(library)
-            statusTask?.cancel()
-            statusTask = Task { [weak self] in
-                for await status in engine.statusUpdates {
-                    self?.syncStatus = status
-                    if status.phase == .idle, status.lastSynced != nil { self?.library?.reload() }
-                }
-            }
-            Task { await engine.start() }
+            attach(engine, to: library)
         } catch {
             Self.log.error("Couldn't open the replica: \(String(describing: error), privacy: .private)")
             state = .failed("Bureau couldn't open its database: \(error.localizedDescription)")
         }
+    }
+
+    /// Makes `engine` the one that syncs `library`'s replica. The engine it replaces is stopped, and its push or pull
+    /// in progress finished, before the new one starts.
+    private func attach(_ engine: SyncEngine, to library: Library) {
+        let old = self.engine, previous = engineHandoff
+        self.engine = engine
+        library.onLocalChange = { Task { await engine.kick() } }
+        statusTask?.cancel()
+        statusTask = Task { [weak self] in
+            for await status in engine.statusUpdates {
+                self?.syncStatus = status
+                if status.phase == .idle, status.lastSynced != nil { self?.library?.reload() }
+            }
+        }
+        engineHandoff = Task {
+            await previous?.value
+            await old?.stop()
+            await engine.start()
+        }
+    }
+
+    // MARK: Refused changes
+
+    /// Changes the server refused, for Settings. Read again when `syncStatus.rejectedCount` changes.
+    func rejectedChanges() -> [RejectedChange] {
+        (try? engine?.rejectedChanges()) ?? []
+    }
+
+    func dismissRejected(_ ids: [UUID]) {
+        guard let engine else { return }
+        Task {
+            do { try await engine.dismissRejected(ids) } catch {
+                Self.log.error("Couldn't dismiss refused changes: \(String(describing: error), privacy: .private)")
+            }
+        }
+    }
+
+    /// Sends a refused change again. Throws when it can't be, for instance because the record is gone.
+    func retryRejected(_ id: UUID) async throws {
+        guard let engine else { return }
+        try await engine.retryRejected(id)
     }
 
     /// One database per server and device name, in the app's container.

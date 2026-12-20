@@ -4,7 +4,8 @@
 #   scripts/deploy.sh up          build the image from this checkout, make secrets if missing, start server + tunnel
 #   scripts/deploy.sh status      containers and the public health check
 #   scripts/deploy.sh logs        recent logs from both containers
-#   scripts/deploy.sh new-token <device>   add a device token; prints it once, then the device's setup link
+#   scripts/deploy.sh new-token <device> [--print]   add a device token (restarts the server) and copy the device's
+#                                 setup link to the clipboard; --print writes it to stdout instead
 #   scripts/deploy.sh key-config  the server's key config (base64) and fingerprint, read over SSH, for pinning
 #
 # The tunnel token is read once from the Cloudflare API with the `cf` CLI and written straight to the host
@@ -62,10 +63,26 @@ key_config() {
   ssh "$HOST" "docker run --rm --user 10001:10001 -e BUREAU_KEY_FILE=/secrets/server.key -v '$DIR/secrets':/secrets:ro $IMAGE key-config"
 }
 
-# The token and the setup link (which contains it) go to stdout only, never to a file or a log.
+# The token and the setup link (which contains it) go to the clipboard only, never to the terminal, a file or a log,
+# where scrollback and agent transcripts would keep them. --print is the explicit fallback where there's no clipboard.
 new_token() {
-  local device=$1 token key
+  local device="" print=0 token key link
+  for arg in "$@"; do
+    case $arg in
+      --print) print=1 ;;
+      -*) echo "unknown option $arg" >&2; exit 1 ;;
+      *) [[ -z $device ]] || { echo "one device name only" >&2; exit 1; }; device=$arg ;;
+    esac
+  done
+  [[ -n $device ]] || { echo "usage: $0 new-token <device> [--print]" >&2; exit 1; }
   [[ $device =~ ^[a-z0-9-]{1,40}$ ]] || { echo "device names are lowercase letters, digits and dashes" >&2; exit 1; }
+  if (( ! print )) && ! command -v pbcopy >/dev/null; then
+    echo "no clipboard here (pbcopy); run again with --print to write the setup link to stdout" >&2; exit 1
+  fi
+  # Read the key config first, so a failure there doesn't leave a new token nobody has.
+  # bureau://connect?u=<server url>&k=<key config, base64url>&t=<token>&d=<device name>: one paste sets up the device.
+  key=$(key_config | sed -n 's/^key config: *//p' | tr '+/' '-_' | tr -d '=\n')
+  [[ -n $key ]] || { echo "couldn't read the key config for the setup link; run: $0 key-config" >&2; exit 1; }
   token=$(ssh "$HOST" "set -e; cd '$DIR'
     token=bud_\$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
     hash=\$(printf %s \"\$token\" | sha256sum | cut -d' ' -f1)
@@ -79,12 +96,15 @@ PY
     chown 10001:10001 secrets/devices.json; chmod 600 secrets/devices.json
     docker restart bureau-server >/dev/null
     printf '%s\n' \"\$token\"")
-  printf '%s\n' "$token"
-  # bureau://connect?u=<server url>&k=<key config, base64url>&t=<token>&d=<device name>: one paste sets up the device.
-  key=$(key_config | sed -n 's/^key config: *//p' | tr '+/' '-_' | tr -d '=\n')
-  [[ -n $key ]] || { echo "couldn't read the key config for the setup link; run: $0 key-config" >&2; exit 1; }
-  echo "setup link (contains the token; paste it into Bureau on $device, then forget it):" >&2
-  printf 'bureau://connect?u=%s&k=%s&t=%s&d=%s\n' "$URL" "$key" "$token" "$device"
+  link=$(printf 'bureau://connect?u=%s&k=%s&t=%s&d=%s' "$URL" "$key" "$token" "$device")
+  unset token
+  if (( print )); then
+    echo "warning: the setup link below contains $device's token; it stays in this terminal's scrollback" >&2
+    printf '%s\n' "$link"
+  else
+    printf '%s' "$link" | pbcopy
+    echo "setup link for $device copied to the clipboard"
+  fi
 }
 
 case "${1:-}" in
@@ -93,7 +113,7 @@ case "${1:-}" in
     ssh "$HOST" "cd '$DIR' && docker compose ps -a --format '{{.Name}} {{.Status}}'"
     printf 'public /healthz: '; curl -s -m 10 -o /dev/null -w '%{http_code}\n' "$URL/healthz" || true ;;
   logs) ssh "$HOST" "cd '$DIR' && docker compose logs --tail 50" ;;
-  new-token) new_token "${2:?device name}" ;;
+  new-token) shift; new_token "$@" ;;
   key-config) key_config ;;
-  *) sed -n '2,10p' "$0"; exit 1 ;;
+  *) sed -n '2,12p' "$0"; exit 1 ;;
 esac

@@ -116,9 +116,13 @@ public actor SyncEngine {
         loop = Task { await self.run(generation) }
     }
 
-    public func stop() {
+    /// Stops the loop and waits for a push or pull in progress to finish, so another engine can take over the
+    /// replica without two of them syncing it at once.
+    public func stop() async {
         halt()
-        if status.phase == .syncing || status.phase == .offline { status.phase = .idle }
+        pass?.task.cancel()
+        while let current = pass { _ = await current.task.result; if pass?.id == current.id { pass = nil } }
+        if status.phase == .syncing || status.phase == .offline { status.phase = .idle; status.lastError = nil }
         publish()
     }
 
@@ -146,6 +150,27 @@ public actor SyncEngine {
         }
     }
 
+    // MARK: Refused changes
+
+    /// Changes the server refused, oldest first: which record, what kind of change and why, never their content.
+    /// `currentStatus.rejectedCount` says when to read this again.
+    public nonisolated func rejectedChanges() throws -> [RejectedChange] {
+        try store.rejectedChanges()
+    }
+
+    /// Forgets refused changes the person has seen.
+    public func dismissRejected(_ ids: [UUID]) throws {
+        try store.dismissRejected(ids)
+        refreshCounts()
+        publish()
+    }
+
+    /// Sends a refused change again, as a new change, when its `canRetry` says that could work.
+    public func retryRejected(_ id: UUID) throws {
+        try store.retryRejected(id)
+        kick()
+    }
+
     // MARK: Loop
 
     private func run(_ generation: Int) async {
@@ -157,21 +182,34 @@ public actor SyncEngine {
                 failures = 0
                 guard running, self.generation == generation else { break }
                 if dirty { continue }
-                interrupted = false
-                let cursor = try store.cursor()
-                let transport = transport
-                let wait = Task { try await transport.wait(since: cursor) }
-                waiting = wait
-                defer { if waiting == wait { waiting = nil } }
-                _ = try await wait.value
+                try await waitForChange()
             } catch {
                 guard running, self.generation == generation, !Task.isCancelled else { break }
-                if interrupted { interrupted = false; continue }
                 guard handle(error) else { break }
                 await backOff()
             }
         }
         log.info("sync loop ended")
+    }
+
+    /// Long-polls until the server passes the cursor. Returns early, without an error, when `wake()` or the network
+    /// coming back cancels the wait on purpose. The flag that says so belongs to this one wait: it's cleared before
+    /// the wait starts and when it ends, so it can never excuse a later failure.
+    private func waitForChange() async throws {
+        let cursor = try store.cursor()
+        let transport = transport
+        let wait = Task { try await transport.wait(since: cursor) }
+        interrupted = false
+        waiting = wait
+        defer {
+            if waiting == wait { waiting = nil; interrupted = false }
+        }
+        do {
+            _ = try await wait.value
+        } catch {
+            if waiting == wait, interrupted { return }
+            throw error
+        }
     }
 
     /// Wakes the loop out of its long poll, so it pushes now. Not out of a backoff: kicking each keystroke while the
@@ -233,7 +271,8 @@ public actor SyncEngine {
         publish()
     }
 
-    /// Sends the outbox in batches until nothing in it is unacknowledged.
+    /// Sends the outbox in batches until nothing in it is unacknowledged. A server that answers only some of a batch
+    /// gets the rest again at once; one that answers none of it is a failure, so this can't spin.
     private func pushAll() async throws {
         while true {
             let ops = try store.pending(limit: configuration.pushBatch)
@@ -243,7 +282,6 @@ public actor SyncEngine {
             refreshCounts()
             publish()
             guard ops.contains(where: { response.results[$0.id] != nil }) else { throw SyncFailure.unanswered }
-            if ops.count < configuration.pushBatch { return }
         }
     }
 

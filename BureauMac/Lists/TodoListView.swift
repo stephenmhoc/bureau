@@ -7,10 +7,21 @@ import SwiftUI
 struct TodoListView: View {
     @Bindable var model: WindowModel
     @Environment(Library.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var listFocused: Bool
+    /// Today's tag filter: nil shows everything.
+    @State private var tagFilter: String?
+    /// A project's end: its logged to-dos shown, its later ones hidden.
+    @State private var showLogged = false
+    @State private var hideLater = false
 
     var body: some View {
-        let content = model.content
+        // The Logbook's finished projects and Upcoming's scheduled ones are rows among the days, as in Things.
+        let dated = library.addingDatedProjects(to: model.content, of: model.list)
+        let tags = model.list == .today ? TodoListView.tags(in: dated.content) : []
+        let filter = tagFilter.flatMap { tags.contains($0) ? $0 : nil }
+        let content = shown(dated.content, tag: filter)
+        let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
         GeometryReader { geo in
             // The mockups' column: 44pt in from the pane, checkboxes 8pt further, at most ~620pt wide.
             let inset = TodoListView.leading
@@ -22,11 +33,18 @@ struct TodoListView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
                     .plainRow()
 
+                if !tags.isEmpty {
+                    TagFilterBar(tags: tags, selection: $tagFilter)
+                        .padding(.bottom, 8)
+                        .listRowInsets(EdgeInsets(top: 0, leading: inset - 2, bottom: 0, trailing: trail))
+                        .plainRow()
+                }
+
                 if !content.projects.isEmpty {
                     ForEach(content.projects) { p in
                         ProjectLinkRow(project: p, model: model)
                             .padding(.top, 2).padding(.bottom, p.id == content.projects.last?.id ? 14 : 2)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                             .plainRow()
                     }
                 }
@@ -35,14 +53,19 @@ struct TodoListView: View {
                     if let header = SectionHeader.make(section, list: model.list) {
                         SectionHeaderRow(header: header, section: section, model: model)
                             .padding(.top, header.topPadding).padding(.bottom, header.divided ? 4 : 2)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                            .plainRow()
+                    }
+                    ForEach(dated.projects[section.kind] ?? []) { p in
+                        DatedProjectRow(project: p, list: model.list, model: model)
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
                             .plainRow()
                     }
                     ForEach(section.todos) { todo in
                         TodoRowContainer(todo: todo, model: model, inset: inset, trail: trail)
                     }
                     .dropDestination(for: TodoDrag.self) { items, index in
-                        model.drop(items.flatMap(\.ids), into: section.kind, at: index)
+                        model.drop(items.flatMap(\.ids), into: section.kind, at: todoIndex(forRow: index, in: section))
                     }
                     if let draft = model.draft, draft.section == section.kind {
                         // The new to-do shows below the one it follows, or at the end of its section.
@@ -56,7 +79,11 @@ struct TodoListView: View {
                     draftRow(inset: inset, trail: trail)
                 }
 
-                if isEmpty(content) {
+                if let projectID {
+                    projectEnd(projectID, inset: inset, trail: trail)
+                }
+
+                if isEmpty(content) && dated.projects.isEmpty {
                     EmptyListView(list: model.list)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 70)
@@ -66,7 +93,7 @@ struct TodoListView: View {
                 if model.list == .today, !content.suggested.isEmpty {
                     SuggestionsTray(todos: content.suggested, model: model)
                         .padding(.top, 12).padding(.bottom, 30)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
+                        .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
                         .plainRow()
                 }
 
@@ -90,8 +117,83 @@ struct TodoListView: View {
             }
             .onChange(of: model.listFocusRequest) { listFocused = true }
             .onAppear { listFocused = true }
+            // Rows moving, arriving and leaving, sections coming and going, and cards opening, all animate; the list
+            // itself appearing doesn't.
+            .animation(Motion.rows(reduce: reduceMotion),
+                       value: ListLayoutKey(content, projects: dated.projects.values.flatMap { $0.map(\.id) }.sorted { $0.uuidString < $1.uuidString }))
+            .animation(Motion.card(reduce: reduceMotion), value: model.expanded)
+            .animation(Motion.card(reduce: reduceMotion), value: model.draft.map { DraftSpot(section: $0.section, after: $0.after) })
         }
         .modifier(RowPopoverHost(model: model))
+    }
+
+    /// The list as filtered here: Today by tag, a project without its later to-dos when they're hidden.
+    private func shown(_ content: ListContent, tag: String?) -> ListContent {
+        var c = content
+        if let tag {
+            c.sections = c.sections.map { s in
+                var s = s
+                s.todos = s.todos.filter { $0.tags.contains(tag) }
+                return s
+            }
+            c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty }
+        }
+        if hideLater, case .project = model.list {
+            let today = library.today
+            c.sections.removeAll { $0.kind == ListSection.projectSomeday }
+            for i in c.sections.indices { c.sections[i].todos.removeAll { $0.isOpen && ($0.when.map { $0 > today } ?? false) } }
+        }
+        return c
+    }
+
+    /// The tags on Today's rows, in the order they first appear.
+    static func tags(in content: ListContent) -> [String] {
+        var seen: [String] = []
+        for t in content.allTodos { for tag in t.tags where !seen.contains(tag) { seen.append(tag) } }
+        return seen
+    }
+
+    /// The end of a project, as in Things: its logged to-dos when shown, then small grey buttons to show or hide
+    /// them and to hide the to-dos for later.
+    @ViewBuilder
+    private func projectEnd(_ id: UUID, inset: CGFloat, trail: CGFloat) -> some View {
+        let logged = showLogged ? library.logged(inProject: id) : []
+        let loggedCount = library.loggedCount(inProject: id)
+        let hasLater = !library.later(inProject: id).isEmpty || model.content.sections.contains { $0.kind == ListSection.projectSomeday }
+        if !logged.isEmpty {
+            ForEach(logged) { t in
+                TodoRow(todo: t, list: .logbook, model: model)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
+                    .listRowSeparator(.hidden)
+            }
+        }
+        if loggedCount > 0 || hasLater {
+            HStack(spacing: 14) {
+                if loggedCount > 0 {
+                    Button(showLogged ? "Hide logged items" : "Show \(loggedCount) logged item\(loggedCount == 1 ? "" : "s")") {
+                        showLogged.toggle()
+                    }
+                }
+                if hasLater {
+                    Button(hideLater ? "Show later items" : "Hide later items") { hideLater.toggle() }
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Palette.muted)
+            .padding(.top, 14)
+            .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+            .plainRow()
+        }
+    }
+
+    /// A drop's index counts the rows the section's `ForEach` made, which include a new to-do's card when it's typed
+    /// below one of them; the model wants the index among the to-dos alone.
+    private func todoIndex(forRow index: Int, in section: ListSection) -> Int {
+        guard let d = model.draft, d.section == section.kind, let after = d.after,
+              let a = section.todos.firstIndex(where: { $0.id == after }) else { return index }
+        // The draft is the row at a + 1; rows below it are one further down than their to-dos.
+        return index > a + 1 ? index - 1 : index
     }
 
     private func draftRow(inset: CGFloat, trail: CGFloat) -> some View {
@@ -245,20 +347,29 @@ private struct DragPreview: View {
 
 /// The page title: the list's icon and name. Projects and areas edit their name in place; projects show their pie,
 /// a menu, and their notes.
+///
+/// The title and notes are written to the record they were loaded from, never to whichever list is shown when they're
+/// saved, and only when they were typed in: a change from another device updates a field I haven't touched, and never
+/// replaces one I'm typing in.
 struct ListHeader: View {
     let model: WindowModel
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
+    /// The project or area the fields were loaded from.
+    @State private var loaded: RecordRef?
     @State private var title = ""
     @State private var notes = ""
+    @State private var titleEdited = false
+    @State private var notesEdited = false
     @FocusState private var titleFocused: Bool
+    @FocusState private var notesFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
                 icon
                 if editableRef != nil {
-                    TextField("Title", text: $title)
+                    TextField("Title", text: Binding(get: { title }, set: { title = $0; titleEdited = true }))
                         .textFieldStyle(.plain)
                         .font(.system(size: 26, weight: .bold))
                         .focused($titleFocused)
@@ -271,21 +382,23 @@ struct ListHeader: View {
                 }
                 Spacer()
                 if case .project(let p) = model.list { projectMenu(p) }
-                if model.list == .logbook || model.list == .trash { EmptyView() }
             }
             if case .project = model.list {
-                TextField("Notes", text: $notes, axis: .vertical)
+                TextField("Notes", text: Binding(get: { notes }, set: { notes = $0; notesEdited = true }), axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .lineLimit(1...12)
                     .padding(.leading, 32)
+                    .focused($notesFocused)
                     .onSubmit(commitNotes)
-                    .onDisappear(perform: commitNotes)
+                    .onChange(of: notesFocused) { _, focused in if !focused { commitNotes() } }
             }
         }
         .onAppear(perform: load)
-        .onChange(of: library.snapshot) { if !titleFocused { load() } }
+        .onDisappear { commitTitle(); commitNotes() }
+        .onChange(of: library.snapshot) { load() }
+        .onChange(of: model.list) { load() }
         .onChange(of: model.renaming) { focusIfRenaming() }
         .task { focusIfRenaming() }
     }
@@ -331,14 +444,26 @@ struct ListHeader: View {
         .help("Project Actions")
     }
 
+    /// Fills the fields I haven't typed in from the record. Showing another list saves what was typed for the one
+    /// before, then starts afresh.
     private func load() {
-        switch model.list {
-        case .project(let id):
-            let p = library.snapshot.project(id)
-            title = p?.title ?? ""
-            notes = p?.notes ?? ""
-        case .area(let id):
-            title = library.snapshot.area(id)?.title ?? ""
+        if loaded != editableRef {
+            commitTitle()
+            commitNotes()
+            loaded = editableRef
+            titleEdited = false
+            notesEdited = false
+        }
+        guard let ref = loaded else { return }
+        let s = library.snapshot
+        switch ref.type {
+        case .project:
+            guard let p = s.project(ref.id) else { return }
+            if !titleEdited { title = p.title }
+            if !notesEdited { notes = p.notes }
+        case .area:
+            guard let a = s.area(ref.id) else { return }
+            if !titleEdited { title = a.title }
         default: break
         }
     }
@@ -350,15 +475,24 @@ struct ListHeader: View {
     }
 
     private func commitTitle() {
-        guard let ref = editableRef else { return }
+        guard titleEdited, let ref = loaded else { return }
+        titleEdited = false
+        let s = library.snapshot
+        let current = ref.type == .project ? s.project(ref.id)?.title : s.area(ref.id)?.title
+        guard let current else { return }
         let t = title.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty else { load(); return }
-        library.rename(ref, t, undo: undoManager)
+        if t.isEmpty {
+            if loaded == editableRef { title = current }
+            return
+        }
+        if t != current { library.rename(ref, t, undo: undoManager) }
     }
 
     private func commitNotes() {
-        guard case .project(let id) = model.list, let p = library.snapshot.project(id), p.notes != notes else { return }
-        library.set(p.ref, ["notes": notes.isEmpty ? nil : .string(notes)], undo: undoManager, action: "Change Notes")
+        guard notesEdited, let ref = loaded, ref.type == .project else { return }
+        notesEdited = false
+        guard let p = library.snapshot.project(ref.id), p.notes != notes else { return }
+        library.set(ref, ["notes": notes.isEmpty ? .null : .string(notes)], undo: undoManager, action: "Change Notes")
     }
 }
 
@@ -539,6 +673,86 @@ private struct ProjectLinkRow: View {
         }
         .buttonStyle(.plain)
         .dropDestination(for: TodoDrag.self) { items, _ in model.drop(items.flatMap(\.ids), onSidebar: .project(project.id)) }
+    }
+}
+
+/// A project among the Logbook's or Upcoming's days: finished ones checked off, scheduled ones with their pie, each
+/// with its area. Clicking opens it.
+private struct DatedProjectRow: View {
+    let project: Project
+    let list: ListID
+    let model: WindowModel
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let progress = library.progress(of: project.id)
+        Button {
+            model.go(to: .project(project.id))
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Group {
+                    switch project.status {
+                    case .completed:
+                        Circle().fill(Palette.blue)
+                            .overlay(Image(systemName: "checkmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(.white))
+                    case .canceled:
+                        Circle().strokeBorder(Palette.checkBorder, lineWidth: 1.5)
+                            .overlay(Image(systemName: "xmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(Palette.checkBorder))
+                    case .open: ProgressPie(done: progress.done, total: progress.total)
+                    }
+                }
+                .frame(width: 16, height: 16)
+                .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(project.title.isEmpty ? "New Project" : project.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(project.isOpen ? Palette.ink : Palette.muted)
+                        .lineLimit(1)
+                        .frame(minHeight: 20)
+                    if let a = library.snapshot.area(project.area) {
+                        Label(a.title, systemImage: areaSymbol(a.title))
+                            .labelStyle(.tightIcon)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 7)
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Project \(project.title)")
+    }
+}
+
+/// Today's tag filter, as in Things: All, then a chip per tag on the list's rows.
+private struct TagFilterBar: View {
+    let tags: [String]
+    @Binding var selection: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            chip("All", on: selection == nil) { selection = nil }
+            ForEach(tags, id: \.self) { tag in
+                chip(tag, on: selection == tag) { selection = selection == tag ? nil : tag }
+            }
+        }
+    }
+
+    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(on ? Color.white : Palette.muted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(on ? Palette.metaIcon : Palette.pill))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

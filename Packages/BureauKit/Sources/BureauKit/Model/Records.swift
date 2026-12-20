@@ -14,18 +14,20 @@ public struct ChecklistItem: Hashable, Sendable, Identifiable, Codable {
         self.done = done
     }
 
-    init?(_ value: Value) {
+    /// - Parameter fallback: the id for an item stored without one, as an agent or an older client may write it. It's
+    ///   derived from the to-do and the item's place, so the item compares equal from one read to the next.
+    init?(_ value: Value, fallback: @autoclosure () -> UUID) {
         guard case .object(let o) = value, let title = o["title"]?.string else { return nil }
-        id = o["id"]?.string.flatMap(UUID.init(uuidString:)) ?? UUID()
+        id = o["id"]?.string.flatMap(UUID.init(uuidString:)) ?? fallback()
         self.title = title
         done = o["done"]?.bool ?? false
     }
 
     var value: Value { .object(["id": .ref(id), "title": .string(title), "done": .bool(done)]) }
 
-    static func list(_ value: Value?) -> [ChecklistItem] {
+    static func list(_ value: Value?, of todo: UUID) -> [ChecklistItem] {
         guard case .array(let items)? = value else { return [] }
-        return items.compactMap(ChecklistItem.init)
+        return items.enumerated().compactMap { i, item in ChecklistItem(item, fallback: .derived(from: todo, "checklist/\(i)")) }
     }
 
     static func value(_ items: [ChecklistItem]) -> Value { items.isEmpty ? .null : .array(items.map(\.value)) }
@@ -36,9 +38,11 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var title: String
     public var notes: String
     public var state: TodoState
-    /// `when`: a day, or nil for no date. Someday is `isSomeday`.
+    /// `when`: a day, or nil for no date. Someday is `isSomeday`, and Anytime chosen on purpose is `isAnytime`.
     public var when: Day?
     public var isSomeday: Bool
+    /// Stored as `when: "anytime"`: no date, but sorted out of the Inbox. Only matters for a to-do with no list.
+    public var isAnytime: Bool
     public var evening: Bool
     public var deadline: Day?
     public var reminder: Date?
@@ -61,6 +65,13 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var isOpen: Bool { state == .open }
     public var isDone: Bool { state == .completed || state == .canceled }
     public var isRepeating: Bool { repeatRule.map { !$0.isNull } ?? false }
+    /// In the Inbox: no list and no `when` at all, not even Someday or Anytime.
+    public var inInbox: Bool { area == nil && project == nil && heading == nil && when == nil && !isSomeday && !isAnytime }
+    /// `when` as stored.
+    public var whenValue: Value {
+        if let when { return .string(when.description) }
+        return isSomeday ? "someday" : isAnytime ? "anytime" : .null
+    }
     /// Made by an agent rather than me.
     public var agentName: String? { createdBy.agentName }
 
@@ -73,6 +84,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
         state = f["state"]?.string.flatMap(TodoState.init(rawValue:)) ?? .open
         let w = f["when"]?.string
         isSomeday = w == "someday"
+        isAnytime = w == "anytime"
         when = w.flatMap(Day.init)
         evening = f["evening"]?.bool ?? false
         deadline = f["deadline"]?.string.flatMap(Day.init)
@@ -85,7 +97,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
         needsYou = f["needsYou"]?.bool ?? false
         assignee = f["assignee"]?.string
         repeatRule = f["repeat"].flatMap { $0.isNull ? nil : $0 }
-        checklist = ChecklistItem.list(f["checklist"])
+        checklist = ChecklistItem.list(f["checklist"], of: s.ref.id)
         tags = (f["tags"].flatMap { if case .array(let a) = $0 { a.compactMap(\.string) } else { nil } }) ?? []
         completedAt = f["completedAt"]?.string.flatMap(ISO.date)
         completedBy = f["completedBy"]?.string.flatMap(Actor.init)

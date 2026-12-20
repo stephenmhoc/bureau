@@ -8,6 +8,10 @@ enum CardField: Hashable {
 
 /// A to-do opened in place, Things' signature: title, notes, checklist and tags, with When, Deadline, Repeat and Move
 /// along the bottom. Text is saved when a field loses focus and when the card closes, so each edit is one undo step.
+///
+/// Only the fields I typed in are saved, and only when they differ from what the card loaded: a change made elsewhere
+/// while the card is open (on another device, by an agent) survives, and shows straight away in any field I haven't
+/// touched.
 struct TodoCard: View {
     let todo: Todo
     let model: WindowModel
@@ -16,15 +20,80 @@ struct TodoCard: View {
     @State private var title = ""
     @State private var notes = ""
     @State private var checklist: [ChecklistItem] = []
+    /// The values each field had when it was loaded or last saved, to tell my edits from the record's.
+    @State private var base = Baseline()
+    @State private var edited: Set<Field> = []
     @State private var loaded = false
+    @State private var caret = CaretPlacer()
     @FocusState private var focus: CardField?
 
+    private enum Field { case title, notes, checklist }
+
+    private struct Baseline {
+        var title = ""
+        var notes = ""
+        var checklist: [ChecklistItem] = []
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            card
+            parentLink
+        }
+        .onAppear {
+            load()
+            // Focusing a field selects all its text; Things puts the cursor at the end of the title instead.
+            caret.placeAtEnd(whenTextFocusesIn: model.window)
+            focus = .title
+        }
+        .onDisappear(perform: commitAll)
+        .onChange(of: focus) { old, _ in
+            switch old {
+            case .title: commitTitle()
+            case .notes: commitNotes()
+            case .checklist: commitChecklist()
+            case nil: break
+            }
+        }
+        .onChange(of: todo) { _, new in merge(new) }
+        .onChange(of: model.cardRequest) { _, request in
+            guard let request, model.expanded == todo.id else { return }
+            switch request.kind {
+            case .checklist: addChecklistItem()
+            case .tags: model.popover = EditorPopover(kind: .tags, anchor: todo.id)
+            }
+        }
+    }
+
+    /// Under the card, the project or area it's in ("Blog ›"), which goes there, as in Things. Not shown in that list.
+    @ViewBuilder private var parentLink: some View {
+        let s = library.snapshot
+        let parent: (ListID, String)? = {
+            if let p = s.project(s.projectID(of: todo)) { return (.project(p.id), p.title) }
+            if let a = s.area(todo.area) { return (.area(a.id), a.title) }
+            return nil
+        }()
+        if let (list, title) = parent, list != model.list {
+            Button { model.go(to: list) } label: {
+                HStack(spacing: 2) {
+                    Text(title.isEmpty ? "Untitled" : title)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Palette.muted)
+            .padding(.leading, 14)
+            .help("Show \(title)")
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 TodoCheckbox(state: todo.state) { library.toggleDone(todo.id, undo: undoManager) }
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-                TextField("New To-Do", text: $title, axis: .vertical)
+                TextField("New To-Do", text: titleText, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 15, weight: .medium))
                     .focused($focus, equals: .title)
@@ -38,12 +107,12 @@ struct TodoCard: View {
                         }
                     }
             }
-            GrowingTextEditor(text: $notes, placeholder: "Notes")
+            GrowingTextEditor(text: notesText, placeholder: "Notes")
                 .focused($focus, equals: .notes)
                 .padding(.leading, 21)
 
             if !checklist.isEmpty {
-                ChecklistEditor(items: $checklist, focus: $focus, commit: commitChecklist)
+                ChecklistEditor(items: checklistItems, focus: $focus, commit: commitChecklist)
                     .padding(.leading, 25)
                     .padding(.top, 2)
             }
@@ -62,43 +131,35 @@ struct TodoCard: View {
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
         }
         .background(ViewProbe { [model] in model.cardView = WeakView($0) })
-        .onAppear {
-            load()
-            focus = .title
-            // Focusing selects the whole title; Things puts the cursor at its end instead.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                NSApp.sendAction(#selector(NSResponder.moveToEndOfDocument(_:)), to: nil, from: nil)
-            }
-        }
-        .onDisappear(perform: commitAll)
-        .onChange(of: focus) { old, _ in
-            switch old {
-            case .title: commitTitle()
-            case .notes: commitNotes()
-            case .checklist: commitChecklist()
-            case nil: break
-            }
-        }
-        .onChange(of: todo) { if focus == nil { load() } }
-        .onChange(of: model.cardRequest) { _, request in
-            guard let request, model.expanded == todo.id else { return }
-            switch request.kind {
-            case .checklist: addChecklistItem()
-            case .tags: model.popover = EditorPopover(kind: .tags, anchor: todo.id)
-            }
-        }
+    }
+
+    /// The fields' bindings, which note that I changed them.
+    private var titleText: Binding<String> { Binding(get: { title }, set: { title = $0; edited.insert(.title) }) }
+    private var notesText: Binding<String> { Binding(get: { notes }, set: { notes = $0; edited.insert(.notes) }) }
+    private var checklistItems: Binding<[ChecklistItem]> {
+        Binding(get: { checklist }, set: { checklist = $0; edited.insert(.checklist) })
     }
 
     private func load() {
         title = todo.title
         notes = todo.notes
         checklist = todo.checklist
+        base = Baseline(title: todo.title, notes: todo.notes, checklist: todo.checklist)
+        edited = []
         loaded = true
+    }
+
+    /// The record changed while the card is open: fields I haven't typed in follow it; the ones I have keep my text.
+    private func merge(_ t: Todo) {
+        if !edited.contains(.title), title != t.title { title = t.title; base.title = t.title }
+        if !edited.contains(.notes), notes != t.notes { notes = t.notes; base.notes = t.notes }
+        if !edited.contains(.checklist), checklist != t.checklist { checklist = t.checklist; base.checklist = t.checklist }
     }
 
     private func addChecklistItem() {
         let item = ChecklistItem(title: "")
         checklist.append(item)
+        edited.insert(.checklist)
         Task { focus = .checklist(item.id) }
     }
 
@@ -109,23 +170,58 @@ struct TodoCard: View {
     }
 
     private func commitTitle() {
-        guard loaded, let current = library.snapshot.todo(todo.id) else { return }
+        guard loaded, edited.contains(.title) else { return }
+        edited.remove(.title)
         let t = title.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        if t.isEmpty { title = current.title; return }
-        if t != current.title { library.rename(todo.ref, t, undo: undoManager) }
+        if t.isEmpty {
+            title = library.snapshot.todo(todo.id)?.title ?? base.title
+            base.title = title
+            return
+        }
+        guard t != base.title, library.snapshot.todo(todo.id) != nil else { return }
+        library.rename(todo.ref, t, undo: undoManager)
+        base.title = t
     }
 
     private func commitNotes() {
-        guard loaded, let current = library.snapshot.todo(todo.id), notes != current.notes else { return }
+        guard loaded, edited.contains(.notes) else { return }
+        edited.remove(.notes)
+        guard notes != base.notes, library.snapshot.todo(todo.id) != nil else { return }
         library.set(todo.ref, ["notes": notes.isEmpty ? nil : .string(notes)], undo: undoManager, action: "Change Notes")
+        base.notes = notes
     }
 
     private func commitChecklist() {
-        guard loaded, let current = library.snapshot.todo(todo.id) else { return }
+        guard loaded, edited.contains(.checklist) else { return }
         let kept = checklist.filter { !$0.title.trimmingCharacters(in: .whitespaces).isEmpty || focus == .checklist($0.id) }
         let saved = kept.filter { !$0.title.trimmingCharacters(in: .whitespaces).isEmpty }
-        if saved != current.checklist { library.setChecklist(todo.id, saved, undo: undoManager) }
+        if saved != base.checklist, library.snapshot.todo(todo.id) != nil {
+            library.setChecklist(todo.id, saved, undo: undoManager)
+            base.checklist = saved
+        }
         if kept != checklist { checklist = kept }
+        // An empty item still being typed in isn't saved yet, so the checklist stays mine until it is.
+        if kept == saved { edited.remove(.checklist) }
+    }
+}
+
+/// Puts the cursor at the end of the next text that takes focus in a window, rather than selecting all of it as AppKit
+/// does: it watches the window's first responder and acts on the text view the moment it gets there.
+@MainActor
+final class CaretPlacer {
+    private var observation: NSKeyValueObservation?
+
+    func placeAtEnd(whenTextFocusesIn window: NSWindow?) {
+        guard let window else { return }
+        observation = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+            MainActor.assumeIsolated {
+                guard let tv = window.firstResponder as? NSTextView else { return }
+                self?.observation = nil
+                // The field selects all its text as it finishes taking focus, after this change is announced; the
+                // cursor moves as soon as that's done.
+                Task { @MainActor in tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)) }
+            }
+        }
     }
 }
 

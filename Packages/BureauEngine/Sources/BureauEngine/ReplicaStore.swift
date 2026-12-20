@@ -9,14 +9,20 @@ public final class ReplicaStore: @unchecked Sendable {
     public let actor: Actor
     private let lock = NSLock()
     private var clock: HybridClock
+    private let wallClock: @Sendable () -> UInt64
 
-    public init(path: String? = nil, actor: Actor, node: String,
+    /// Several processes may open the same file at once (the app, `bureau` commands, `bureau mcp`). Each write waits
+    /// up to `busyTimeout` for another's to finish, and reads the clock the others left before making a new one.
+    public init(path: String? = nil, actor: Actor, node: String, busyTimeout: TimeInterval = 5,
                 wallClock: @escaping @Sendable () -> UInt64 = HybridClock.systemMillis) throws {
-        db = if let path { try DatabaseQueue(path: path) } else { try DatabaseQueue() }
+        var configuration = Configuration()
+        configuration.busyMode = .timeout(busyTimeout)
+        db = if let path { try DatabaseQueue(path: path, configuration: configuration) } else { try DatabaseQueue(configuration: configuration) }
         self.actor = actor
         try Self.migrator.migrate(db)
-        let last = try db.read { try String.fetchOne($0, sql: "SELECT value FROM meta WHERE key = 'clock'") }.flatMap(HLC.init) ?? .zero
+        let last = try db.read { try Self.storedClock($0) } ?? .zero
         clock = HybridClock(node: node, last: last, wallClock: wallClock)
+        self.wallClock = wallClock
     }
 
     static var migrator: DatabaseMigrator {
@@ -144,6 +150,13 @@ public final class ReplicaStore: @unchecked Sendable {
                     try db.execute(sql: "UPDATE outbox SET acked_seq = ? WHERE op_id = ?", arguments: [seq, id.uuidString])
                 } else if case .rejected(let code, let reason) = result {
                     let op = try JSON.decode(Op.self, text)
+                    // Two devices that both complete a repeating to-do offline create its next copy with the same
+                    // derived id. The server keeps the first; the second create is a duplicate, not a lost change.
+                    if case .create = op.kind, reason == "that record already exists" {
+                        try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id.uuidString])
+                        try rebuild(op.record, db)
+                        continue
+                    }
                     try db.execute(sql: "INSERT OR REPLACE INTO rejected (op_id, op, code, reason) VALUES (?, ?, ?, ?)",
                                    arguments: [id.uuidString, text, code, reason])
                     try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id.uuidString])
@@ -176,6 +189,7 @@ public final class ReplicaStore: @unchecked Sendable {
 
     public func apply(_ pull: PullResponse) throws {
         try db.write { db in
+            try catchUpClock(db)
             var touched = Set<RecordRef>()
             let resyncing = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'resync'") != nil
             for state in pull.records {
@@ -199,9 +213,9 @@ public final class ReplicaStore: @unchecked Sendable {
                 // Changes made here that never reached the server are kept to show the person, not dropped.
                 try db.execute(sql: """
                     INSERT OR REPLACE INTO rejected (op_id, op, code, reason)
-                    SELECT op_id, op, 'not_found', 'moved out of this device''s areas' FROM outbox
+                    SELECT op_id, op, 'not_found', ? FROM outbox
                     WHERE type = ? AND id = ? AND acked_seq IS NULL
-                    """, arguments: [ref.type.rawValue, ref.id.uuidString])
+                    """, arguments: [Self.movedOutOfScope, ref.type.rawValue, ref.id.uuidString])
                 try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
                 touched.insert(ref)
             }
@@ -287,12 +301,72 @@ public final class ReplicaStore: @unchecked Sendable {
         }
     }
 
+    /// Changes the server refused, oldest first, described without their content, to show the person.
+    public func rejectedChanges() throws -> [RejectedChange] {
+        try db.read { db in
+            try Row.fetchAll(db, sql: "SELECT op, code, reason FROM rejected")
+                .map { (op: try JSON.decode(Op.self, $0["op"]), code: $0["code"] as String, reason: $0["reason"] as String) }
+                .sorted { $0.op.clock < $1.op.clock }
+                .map { RejectedChange(op: $0.op, code: $0.code, serverReason: $0.reason) }
+        }
+    }
+
+    /// Forgets refused changes once the person has seen them. Unknown ids are ignored.
+    public func dismissRejected(_ ids: some Sequence<UUID>) throws {
+        try db.write { db in
+            for id in ids { try db.execute(sql: "DELETE FROM rejected WHERE op_id = ?", arguments: [id.uuidString]) }
+        }
+    }
+
+    /// Makes a refused change again, as a new op with a new clock, and forgets the refusal. Only for changes whose
+    /// `canRetry` is true. Returns the new op, which the next push sends.
+    @discardableResult
+    public func retryRejected(_ id: UUID) throws -> Op {
+        try db.write { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT op, code, reason FROM rejected WHERE op_id = ?", arguments: [id.uuidString])
+            else { throw OpError.notFound }
+            let old = try JSON.decode(Op.self, row["op"])
+            guard RejectedChange(op: old, code: row["code"], serverReason: row["reason"]).canRetry else {
+                throw OpError.invalid("this change can't be sent again")
+            }
+            let ref = old.record
+            if case .create = old.kind {} else if try viewState(ref, db) == nil { throw OpError.notFound }
+            let op = Op(actor: actor, record: ref, kind: old.kind, clock: try tick(db))
+            try OpValidator.validate(op)
+            let isNoteEdit = if case .noteEdit = op.kind { true } else { false }
+            try db.execute(sql: "INSERT INTO outbox (op_id, type, id, op, is_note_edit, sent) VALUES (?, ?, ?, ?, ?, ?)",
+                           arguments: [op.id.uuidString, ref.type.rawValue, ref.id.uuidString, JSON.encode(op), isNoteEdit, isNoteEdit])
+            try db.execute(sql: "DELETE FROM rejected WHERE op_id = ?", arguments: [id.uuidString])
+            try rebuild(ref, db)
+            return op
+        }
+    }
+
+    /// The reason stored for local changes to a record that left this device's scope before they were sent.
+    static let movedOutOfScope = "moved out of this device's areas"
+
     // MARK: Internals
 
+    /// The next clock for a change made here. Called inside the write transaction, which holds the database's write
+    /// lock, so the clock another process stored is read and passed before ticking: no two processes on this replica
+    /// ever issue the same clock, or one older than a clock already issued.
     private func tick(_ db: Database) throws -> HLC {
+        try catchUpClock(db)
         let now = withLock { clock.now() }
         try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('clock', ?)", arguments: [now.description])
         return now
+    }
+
+    /// Moves the in-memory clock up to the stored one, if another process on this replica has moved it on.
+    private func catchUpClock(_ db: Database) throws {
+        guard let stored = try Self.storedClock(db) else { return }
+        withLock {
+            if stored > clock.last { clock = HybridClock(node: clock.node, last: stored, wallClock: wallClock) }
+        }
+    }
+
+    private static func storedClock(_ db: Database) throws -> HLC? {
+        try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'clock'").flatMap(HLC.init)
     }
 
     private func observe(_ clocks: some Sequence<HLC>) {
@@ -365,6 +439,57 @@ public final class ReplicaStore: @unchecked Sendable {
             return (title, "")
         default:
             return nil
+        }
+    }
+}
+
+/// A change the server refused, as the interface shows it: which record, what kind of change and why, never the
+/// change's content (titles, notes, bodies).
+public struct RejectedChange: Sendable, Hashable, Identifiable {
+    public enum Kind: String, Sendable, Hashable {
+        case create, set, delete, restore, noteEdit, review, undoSession
+    }
+
+    /// The refused op's id. Pass it to `dismissRejected` or `retryRejected`.
+    public let id: UUID
+    public let record: RecordRef
+    public let kind: Kind
+    /// The server's code, such as `invalid`, `forbidden` or `not_found`.
+    public let code: String
+    /// A short sentence for the person. Fixed text chosen by the code, never the server's wording, which may quote fields.
+    public let reason: String
+    /// When the change was made on this device.
+    public let made: Date
+    /// Whether sending it again could succeed: the refusal was temporary, or this device's clock was ahead.
+    public let canRetry: Bool
+
+    init(op: Op, code: String, serverReason: String) {
+        id = op.id
+        record = op.record
+        kind = switch op.kind {
+        case .create: .create
+        case .set: .set
+        case .delete: .delete
+        case .restore: .restore
+        case .noteEdit: .noteEdit
+        case .review: .review
+        case .undoSession: .undoSession
+        }
+        self.code = code
+        made = Date(timeIntervalSince1970: Double(op.clock.millis) / 1000)
+        let clockAhead = code == "invalid" && serverReason.contains("clock is too far ahead")
+        let movedAway = serverReason == ReplicaStore.movedOutOfScope
+        canRetry = clockAhead || ["agent_paused", "limit_reached"].contains(code)
+        reason = switch code {
+        case _ where clockAhead: "This device's clock was ahead of the server's."
+        case _ where movedAway: "The item moved out of the areas this device syncs."
+        case "invalid": "The server found the change invalid."
+        case "forbidden": "This device isn't allowed to make this change."
+        case "not_found": "The item no longer exists on the server."
+        case "agent_paused": "The agent was paused."
+        case "limit_reached": "A server limit was reached."
+        case "unsupported_version": "The change was made by an older version of Bureau."
+        default: "The server refused the change."
         }
     }
 }
