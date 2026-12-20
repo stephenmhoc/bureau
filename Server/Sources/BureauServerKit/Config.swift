@@ -1,0 +1,71 @@
+import Foundation
+
+/// Everything the server reads from its environment.
+///
+/// - `BUREAU_KEY_FILE`: raw 32-byte X25519 private key (make one with `BureauServer keygen`). Required.
+/// - `BUREAU_KEY_ID`: its key id, 0–255. Default 1.
+/// - `BUREAU_PREVIOUS_KEY_FILE`, `BUREAU_PREVIOUS_KEY_ID`: an older key still accepted during rotation. Optional.
+/// - `BUREAU_DEVICES`: path to a JSON file `{"devices":[{"name":…,"tokenSHA256":…}]}`, or
+///   `BUREAU_DEVICES_JSON` with the same JSON inline.
+/// - `BUREAU_DB`: SQLite path. Default `bureau.sqlite`.
+/// - `PORT` (default 8080), `BUREAU_HOST` (default 0.0.0.0), `BUREAU_WAIT_SECONDS` (default 50).
+public struct ServerConfig: Sendable {
+    public var keys: KeyRing
+    public var devices: DeviceRegistry
+    public var databasePath: String?
+    public var host: String
+    public var port: Int
+    public var waitTimeout: Duration
+    public var replayWindow: TimeInterval
+    public var maxBodyBytes: Int
+
+    public init(keys: KeyRing, devices: DeviceRegistry, databasePath: String? = nil, host: String = "0.0.0.0", port: Int = 8080,
+                waitTimeout: Duration = .seconds(50), replayWindow: TimeInterval = 300, maxBodyBytes: Int = 8 << 20) {
+        self.keys = keys
+        self.devices = devices
+        self.databasePath = databasePath
+        self.host = host
+        self.port = port
+        self.waitTimeout = waitTimeout
+        self.replayWindow = replayWindow
+        self.maxBodyBytes = maxBodyBytes
+    }
+
+    public static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) throws -> ServerConfig {
+        func keyID(_ name: String, default d: UInt8) throws -> UInt8 {
+            guard let s = env[name] else { return d }
+            guard let v = UInt8(s) else { throw ConfigError("\(name) must be 0–255") }
+            return v
+        }
+        guard let keyFile = env["BUREAU_KEY_FILE"] else { throw ConfigError("BUREAU_KEY_FILE is not set (make a key with `BureauServer keygen <path>`)") }
+        let current = (id: try keyID("BUREAU_KEY_ID", default: 1), privateKey: try KeyRing.readKey(at: keyFile))
+        var previous: (id: UInt8, privateKey: Data)?
+        if let prev = env["BUREAU_PREVIOUS_KEY_FILE"] {
+            previous = (try keyID("BUREAU_PREVIOUS_KEY_ID", default: current.id &- 1), try KeyRing.readKey(at: prev))
+        }
+
+        let devices: DeviceRegistry
+        if let path = env["BUREAU_DEVICES"] {
+            guard let data = FileManager.default.contents(atPath: path) else { throw ConfigError("can't read BUREAU_DEVICES at \(path)") }
+            devices = try DeviceRegistry(json: data)
+        } else if let json = env["BUREAU_DEVICES_JSON"] {
+            devices = try DeviceRegistry(json: Data(json.utf8))
+        } else {
+            throw ConfigError("set BUREAU_DEVICES (a file) or BUREAU_DEVICES_JSON")
+        }
+
+        var port = 8080
+        if let p = env["PORT"] {
+            guard let v = Int(p), (1...65535).contains(v) else { throw ConfigError("PORT must be 1–65535") }
+            port = v
+        }
+        var wait = Duration.seconds(50)
+        if let w = env["BUREAU_WAIT_SECONDS"] {
+            guard let v = Double(w), v > 0, v <= 90 else { throw ConfigError("BUREAU_WAIT_SECONDS must be between 0 and 90") }
+            wait = .milliseconds(Int(v * 1000))
+        }
+        return ServerConfig(keys: try KeyRing(current: current, previous: previous), devices: devices,
+                            databasePath: env["BUREAU_DB"] ?? "bureau.sqlite", host: env["BUREAU_HOST"] ?? "0.0.0.0",
+                            port: port, waitTimeout: wait)
+    }
+}

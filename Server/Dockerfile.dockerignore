@@ -1,0 +1,12 @@
+# Used by BuildKit for `docker build -f Server/Dockerfile .` (context is the repo root).
+**
+!Packages/BureauCore/Package.swift
+!Packages/BureauCore/Sources/**
+!Packages/BureauEngine/Package.swift
+!Packages/BureauEngine/Sources/**
+!Packages/BureauClient/Package.swift
+!Packages/BureauClient/Sources/**
+!Server/Package.swift
+!Server/Package.resolved
+!Server/Sources/**
+!Server/Tests/**

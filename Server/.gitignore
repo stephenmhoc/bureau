@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+# Local secrets for running the server: never commit these.
+*.key
+devices.json
+/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
