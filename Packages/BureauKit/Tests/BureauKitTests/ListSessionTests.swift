@@ -32,7 +32,8 @@ struct ListSessionTests {
 
     @Test func checkedRowsAreLoggedAfterAMoment() async throws {
         let s = ListSession(library: library, list: .inbox)
-        s.logDelay = .milliseconds(100)
+        // Long enough that a loaded machine can't log the rows between the two checks below.
+        s.logDelay = .milliseconds(500)
         let first = try #require(library.addTodo("a", at: .inbox))
         let second = try #require(library.addTodo("b", at: .inbox))
         library.complete(first)   // straight through the library, as a row's checkbox may
@@ -40,7 +41,7 @@ struct ListSessionTests {
         s.toggleDone(second)
         try await Task.sleep(for: .milliseconds(60))
         #expect(titles(s) == ["a", "b"], "a run of checks goes together")
-        for _ in 0..<50 where !titles(s).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<100 where !titles(s).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         #expect(titles(s).isEmpty)
         #expect(library.list(.logbook).allTodos.count == 2)
     }
