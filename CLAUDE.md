@@ -35,6 +35,7 @@ scripts/test-mac.sh                       # Mac app tests, ad-hoc signed on the 
 scripts/testenv.sh up|status|logs|down|destroy   # the test bureau-server on docker-server
 (cd CLI && swift build && swift test)     # the `bureau` CLI (Mac only for now); .build/debug/bureau --help
 scripts/deploy.sh up|status|logs|new-token <device> [--print]|key-config   # production server + tunnel; new-token copies the setup link
+scripts/release-mac.sh check|<version>|publish <version>   # Developer ID DMG + Sparkle feed, CLI inside; docs/RELEASING.md
 ```
 
 Run one app test script at a time: each regenerates the project. `test-linux.sh` rsyncs the repo

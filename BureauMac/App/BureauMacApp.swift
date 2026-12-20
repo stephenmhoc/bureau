@@ -10,6 +10,7 @@ struct BureauMacApp: App {
         let model = AppModel(library: Self.sampleLibrary())
         _model = State(initialValue: model)
         _quickEntry = State(initialValue: QuickEntryController { model.library })
+        Updates.start()
     }
 
     var body: some Scene {
@@ -34,6 +35,10 @@ struct BureauMacApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             BureauCommands()
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…", action: Updates.check)
+                    .disabled(!Updates.canCheck)
+            }
             CommandGroup(after: .newItem) {
                 Button("Quick Entry") { quickEntry.show() }
                     .keyboardShortcut(.space, modifiers: [.control, .option])

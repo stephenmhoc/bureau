@@ -47,7 +47,7 @@ This plan builds what [ARCHITECTURE.md](ARCHITECTURE.md) describes. It's revisio
 > **Status, 2026-12-20: Mac app and CLI built; hands-on Things comparison and server items still to do.**
 > - Done: `BureauKit` (library, Things-style lists, When/repeat/Quick Entry parsers, `SyncEngine`, Keychain connection and `bureau://connect` setup link from `deploy.sh new-token`, FTS5 search, resync); the Mac main window (sidebar, every list, inline to-do cards, checklists, tags, When/Deadline/Repeat/Move pickers, drag to reorder and onto the sidebar, Things shortcuts and menus, search, undo); Quick Entry (⌃⌥Space, configurable); Settings (General, Sync); the CLI (`connect`, `today`, `list`, `add`, `done`, `find`, `--json`).
 > - Still to do: the computer-use comparison with Things (`docs/parity/things.md`); device setup codes, QR registration and scopes; rate limiting; R2 backups and the restore drill; the GitHub Actions image build; the Devices settings pane; Empty Trash (needs a purge op); Trash sorted by deletion time.
-> - Known issue: an ad-hoc signed CLI keeps its token in the login keychain, and macOS asks again after each rebuild. A signed CLI with a keychain access group fixes it.
+> - Known issue: an ad-hoc signed CLI keeps its token in the login keychain, and macOS asks again after each rebuild. The released CLI fixes it: `scripts/release-mac.sh` ships it inside Bureau.app as a Developer ID signed `bureau.app` wrapper with its own profile and keychain access group (see `docs/RELEASING.md`, "The CLI and the Keychain"). `swift build` CLIs still prompt.
 
 The first slice that goes from the server all the way to the Mac.
 
