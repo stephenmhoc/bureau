@@ -1,20 +1,20 @@
-# Ledger implementation plan
+# Bureau implementation plan
 
 This plan builds what [ARCHITECTURE.md](ARCHITECTURE.md) describes. It's revision 2, reordered after the architecture review.
 
 **The order:** the risky core first (merging, sync, sealing), then **one thin slice that goes from the server to the Mac**, then the iPhone, then agents, then notes. Each milestone ends with a week of me using it every day, not just with code that compiles.
 
 **Testing follows Quill's approach, plus the convergence test:**
-- `LedgerCore` and `LedgerEngine` get fast unit and property tests.
+- `BureauCore` and `BureauEngine` get fast unit and property tests.
 - Several replicas run random operations and must converge.
 - End-to-end tests are a few journeys against a real server on `docker-server`.
 
 ## M0: Core (about 2 weeks)
 
 **Deliverables**
-- **Repo layout:** `Packages/LedgerCore`, `Packages/LedgerEngine`, `Server/`, `CLI/`, `Ledger/`, `LedgerMac/`, `LedgerWidgets/`, `LedgerNotify/`, `tools/`, `agents/`, `scripts/`, `testenv/`.
+- **Repo layout:** `Packages/BureauCore`, `Packages/BureauEngine`, `Server/`, `CLI/`, `Bureau/`, `BureauMac/`, `BureauWidgets/`, `BureauNotify/`, `tools/`, `agents/`, `scripts/`, `testenv/`.
 - **XcodeGen settings copied from Quill.** Default MainActor isolation is set only on the app targets.
-- **`LedgerCore`:**
+- **`BureauCore`:**
   - model types and `Actor`;
   - `Operation` and its validators;
   - hybrid logical clocks;
@@ -22,7 +22,7 @@ This plan builds what [ARCHITECTURE.md](ARCHITECTURE.md) describes. It's revisio
   - the line-level three-way merge, with conflicts kept;
   - protocol version types;
   - the sealed envelope (HPKE plus Binary HTTP), tested against the RFC 9180, 9292 and 9458 test vectors.
-- **`LedgerEngine`** on GRDB:
+- **`BureauEngine`** on GRDB:
   - applying operations, including scope checks;
   - the operation log with before-images;
   - the outbox and replaying it.
@@ -34,7 +34,6 @@ This plan builds what [ARCHITECTURE.md](ARCHITECTURE.md) describes. It's revisio
 **Done when:**
 - Property tests and 10,000 convergence runs pass on the Mac and on Linux.
 - The sealed request works end to end through the tunnel.
-- The app's name is decided.
 
 ## M1: Server and Mac, to-dos (about 4 weeks)
 
@@ -69,7 +68,7 @@ The first slice that goes from the server all the way to the Mac.
 - **CLI:** `today`, `add`, `done`, `list` and `find`, with `--json`.
 - **`tools/import-things`:** reads Things' database read-only. It can be re-run, keyed on each item's Things id. Imported records are attributed to `system/import-things`.
 
-**Done when:** Ledger has replaced Things on my personal Mac for a week, with my real data imported, and I've run one restore drill.
+**Done when:** Bureau has replaced Things on my personal Mac for a week, with my real data imported, and I've run one restore drill.
 
 **Journeys:**
 - Offline edits on two Macs sync and converge.
@@ -108,17 +107,17 @@ The first slice that goes from the server all the way to the Mac.
 - **Sessions:** explicit ones, plus the idle fallback. Duplicate suggestions are dropped.
 - **Undo session**, field by field, with the skip report.
 - **Pause and revoke.**
-- **Needs you:** APNs with item ids only, plus the `LedgerNotify` extension. Silent pushes are debounced.
+- **Needs you:** APNs with item ids only, plus the `BureauNotify` extension. Silent pushes are debounced.
 
 **Agent access**
-- **`ledger mcp`** with all the tools in the architecture, and `tools/list` filtered by permission.
+- **`bureau mcp`** with all the tools in the architecture, and `tools/list` filtered by permission.
 - **The optional plain `/mcp` endpoint**, off by default.
 
 **Mac**
 - **The "From agents" tray:** dashed checkboxes, Add, Not Now, Add All, and grouping by session.
 - **Attribution badges and marks.**
 - **The Activity popover:** Undo Session, Pause and Revoke.
-- **Settings › Agents:** scope, permissions, limits and the Connect command (`claude mcp add ledger -- ledger mcp`).
+- **Settings › Agents:** scope, permissions, limits and the Connect command (`claude mcp add bureau -- bureau mcp`).
 - **The Agents menu.**
 
 **iPhone**
@@ -150,7 +149,7 @@ The first slice that goes from the server all the way to the Mac.
 - **Note search.**
 - **`tools/import-notes`** for Apple Notes: AppleScript, HTML to Markdown, attributed to `system/import-notes`.
 
-**Done when:** I write in Ledger instead of Apple Notes for a week, and editing the same note on two offline devices never loses text.
+**Done when:** I write in Bureau instead of Apple Notes for a week, and editing the same note on two offline devices never loses text.
 
 **Journeys:**
 - Concurrent offline edits merge.
@@ -186,7 +185,7 @@ The first slice that goes from the server all the way to the Mac.
 - **Checks before publishing:** agent edits reviewed, and tables convert cleanly.
 - **The publish outbox.**
 
-**Done when:** I publish a post from Ledger instead of Quill.
+**Done when:** I publish a post from Bureau instead of Quill.
 
 **Journeys:**
 - Publish to a throwaway Ghost.
@@ -221,9 +220,9 @@ The first slice that goes from the server all the way to the Mac.
 - **`write_journal` and `read_my_note_for_tonight`.**
 - **Nightly:**
   - `agents/nightly/PROMPT.md`, written to resist prompt injection;
-  - the cloud environment, which installs the Linux `ledger` binary;
+  - the cloud environment, which installs the Linux `bureau` binary;
   - a committed `.mcp.json`;
-  - `LEDGER_KEY` stored as an environment secret;
+  - `BUREAU_KEY` stored as an environment secret;
   - the domain added to the network allowlist;
   - a cap of 3 flags per run;
   - the server's 7am check for a missed run.
@@ -237,7 +236,7 @@ The first slice that goes from the server all the way to the Mac.
 
 ## M9: Read-only Markdown export (2 days)
 
-**Deliverables:** the Mac app writes the notes in its scope to `~/Ledger` as `.md` files with front matter, exporting images beside them.
+**Deliverables:** the Mac app writes the notes in its scope to `~/Bureau` as `.md` files with front matter, exporting images beside them.
 
 **Done when:** I can grep my notes.
 
@@ -253,7 +252,7 @@ The first slice that goes from the server all the way to the Mac.
 
 | Weeks | Milestone | Checkpoint |
 |---|---|---|
-| 1–2 | M0 Core | Merging, sync and sealing are proven. The name is decided. |
+| 1–2 | M0 Core | Merging, sync and sealing are proven. |
 | 3–6 | M1 Server and Mac | Things is replaced on the Mac. Backups are drilled. |
 | 7–8 | M2 iPhone | Things is retired. |
 | 9–11 | M3 Agents | Claude Code is connected. |
@@ -266,7 +265,8 @@ The first slice that goes from the server all the way to the Mac.
 
 The estimates assume Claude Code does most of the implementation and I review and use each milestone. They're for ordering, not deadlines.
 
-## Decisions needed before M0
+## Decided before M0
 
-1. **The app's name.**
-2. **The domain** for `sync.[domain]`, and an R2 bucket for backups.
+- **Name:** Bureau, at `bureau.merimerimeri.com`. Bundle ids use `com.merimerimeri.bureau`, and agent keys start with `bur_`.
+- **Distribution:** TestFlight for the iPhone, and a notarized DMG with Sparkle for the Mac, like Quill. It's never in the App Store.
+- **Still to set up in M1:** the Cloudflare Tunnel and its DNS record, which takes priority over the `*.merimerimeri.com` wildcard, plus an R2 bucket for encrypted backups.

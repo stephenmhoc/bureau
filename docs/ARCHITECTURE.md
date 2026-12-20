@@ -1,6 +1,6 @@
-# Ledger architecture
+# Bureau architecture
 
-This is how Ledger is built. [VISION.md](VISION.md) says what it does and why, and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) gives the build order.
+This is how Bureau is built. [VISION.md](VISION.md) says what it does and why, and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) gives the build order.
 
 Revision 2. It includes the fixes from the first architecture review, by Fable and by Gemini Neon. See [Review changes](#review-changes) at the end.
 
@@ -16,51 +16,55 @@ Revision 2. It includes the fixes from the first architecture review, by Fable a
   - A native Mac target, not Catalyst.
   - End-to-end tests against real services on `docker-server`.
 - **Liquid Glass**, so macOS 26 and iOS 26 at minimum. Mac and iPhone only; iPad is out of scope.
+- **Just for me, never in the App Store.**
+  - The iPhone app ships through TestFlight internal testing.
+  - The Mac app ships as a Developer ID-signed, notarized DMG that updates itself with Sparkle, like Quill.
+  - So there's no App Review to satisfy. Entitlements (push, App Groups, the Keychain group) still need provisioning profiles, including the Mac's Developer ID profile for APNs.
 
 ## The pieces
 
 ```
   Mac app ─┐
   iPhone ──┤   sealed requests (HPKE)     ┌───────────────────────────────────────┐
-  CLI ─────┤ ──▶ Cloudflare Tunnel ──▶    │ ledger-server (Swift, Hummingbird)    │
-  ledger mcp (stdio) ─┘   sees ciphertext │  POST /x   one opaque sealed endpoint  │
-                          only            │  LedgerEngine over SQLite (GRDB)      │
-  Claude Code ── stdio ──▶ ledger mcp     │  encrypted blob store · FTS5          │
-  Nightly (cloud) ── stdio ──▶ ledger mcp │  APNs sender · transcription worker   │
+  CLI ─────┤ ──▶ Cloudflare Tunnel ──▶    │ bureau-server (Swift, Hummingbird)    │
+  bureau mcp (stdio) ─┘   sees ciphertext │  POST /x   one opaque sealed endpoint  │
+                          only            │  BureauEngine over SQLite (GRDB)      │
+  Claude Code ── stdio ──▶ bureau mcp     │  encrypted blob store · FTS5          │
+  Nightly (cloud) ── stdio ──▶ bureau mcp │  APNs sender · transcription worker   │
                                           └───────────────────────────────────────┘
   Muse and other remote-only agents ──▶ optional plain /mcp, off by default (see Agent interfaces)
 ```
 
 | Piece | What it is |
 |---|---|
-| `Packages/LedgerCore` | Model types, operations and their validation, hybrid logical clocks, fractional sort keys, the line-level three-way merge, the sync protocol types and the sealed-envelope crypto. It has no I/O and builds on Linux. |
-| `Packages/LedgerEngine` | Applies operations to SQLite through GRDB: permissions, scopes, conflict rules, the revision store, FTS5. **The server and the apps run the same engine**, so rebasing on a device and applying on the server can't drift. Linux uses GRDB 7.10's Linux support, which is community-maintained; see [Risks](#risks). |
+| `Packages/BureauCore` | Model types, operations and their validation, hybrid logical clocks, fractional sort keys, the line-level three-way merge, the sync protocol types and the sealed-envelope crypto. It has no I/O and builds on Linux. |
+| `Packages/BureauEngine` | Applies operations to SQLite through GRDB: permissions, scopes, conflict rules, the revision store, FTS5. **The server and the apps run the same engine**, so rebasing on a device and applying on the server can't drift. Linux uses GRDB 7.10's Linux support, which is community-maintained; see [Risks](#risks). |
 | `Packages/GhostKit` | Moved out of Quill into its own package in M6. Ghost and Micropub publishing. |
-| `Server/` | `ledger-server` on Hummingbird 2. One binary in a Docker image on `docker-server`. |
-| `CLI/` | `ledger`, built with swift-argument-parser, for macOS and Linux. It's also the **MCP server agents run locally**: `ledger mcp` speaks MCP over stdio and sealed requests to the server. |
-| `Ledger/` and `LedgerMac/` | The iPhone and Mac app targets. As in Quill, the Mac is a native target with its own windows, editor and menus. |
-| `LedgerWidgets/` and `LedgerNotify/` | WidgetKit widgets and a Notification Service Extension. |
+| `Server/` | `bureau-server` on Hummingbird 2. One binary in a Docker image on `docker-server`. |
+| `CLI/` | `bureau`, built with swift-argument-parser, for macOS and Linux. It's also the **MCP server agents run locally**: `bureau mcp` speaks MCP over stdio and sealed requests to the server. |
+| `Bureau/` and `BureauMac/` | The iPhone and Mac app targets. As in Quill, the Mac is a native target with its own windows, editor and menus. |
+| `BureauWidgets/` and `BureauNotify/` | WidgetKit widgets and a Notification Service Extension. |
 | `tools/` | One-off importers for Things 3 and Apple Notes, run outside the sandboxed app. |
 
 ### Why these choices
 
-- **Swift on the server**, so the server and the apps apply operations with the same `LedgerEngine` code.
+- **Swift on the server**, so the server and the apps apply operations with the same `BureauEngine` code.
 - **SQLite on the server.** There's one user, so writes are serialized anyway. All writes go through one serial executor, off the NIO event loops. Transactions are short and never span network I/O.
 - **GRDB on the clients, not SwiftData.** Sync needs the outbox written in the same transaction as each change, FTS5, and change observation by row. GRDB's `ValueObservation` drives small `@Observable` view models.
 - **No CRDT library.** Server-ordered operations, per-field hybrid logical clocks and a line-level three-way merge cover one person plus agents. They also give the revision history that review needs. Switching to Automerge later would be a rewrite, not a toggle, so this choice is deliberate.
-- **Default MainActor isolation only in the app targets.** `LedgerCore`, `LedgerEngine`, the server and the CLI use explicit isolation.
+- **Default MainActor isolation only in the app targets.** `BureauCore`, `BureauEngine`, the server and the CLI use explicit isolation.
 
 ## Sealed transport
 
-The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every request in plaintext. To prevent that, every request from a Ledger client is **sealed inside the app**, in the style of Oblivious HTTP (RFC 9458).
+The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every request in plaintext. To prevent that, every request from a Bureau client is **sealed inside the app**, in the style of Oblivious HTTP (RFC 9458).
 
 1. **The server has a long-term X25519 key pair.** Its public key, with a key id, is pinned by each device at setup (see [Devices and auth](#devices-and-auth)).
 2. **Each request is a whole HTTP request**, including method, path, auth token and body. It's encoded as Binary HTTP (RFC 9292) and sealed with HPKE (RFC 9180: X25519, HKDF-SHA256, ChaCha20-Poly1305) to the server's key. The client then sends it as `POST /x` with `Content-Type: message/ohttp-req`.
 3. **The server opens the request and handles it normally.** It seals the response under a key derived from that request's HPKE context, so only the sender can read it.
 4. **Replay protection.** The sealed request carries a timestamp and a request id. The server rejects anything more than 5 minutes off, or a request id it has already seen. Operation ids add idempotency on top.
-5. **CryptoKit** has HPKE built in on Apple platforms, and **swift-crypto** has the same API on Linux. The envelope code lives in `LedgerCore` and is tested against the RFC test vectors.
+5. **CryptoKit** has HPKE built in on Apple platforms, and **swift-crypto** has the same API on Linux. The envelope code lives in `BureauCore` and is tested against the RFC test vectors.
 
-**What Cloudflare still sees:** that `sync.[domain]` exists, client IP addresses, request times and sizes, and the server's public key. **What it can't see:** paths, tokens, to-dos, notes, search queries, agent names or which records changed.
+**What Cloudflare still sees:** that `bureau.merimerimeri.com` exists, client IP addresses, request times and sizes, and the server's public key. **What it can't see:** paths, tokens, to-dos, notes, search queries, agent names or which records changed.
 
 **Consequences:**
 
@@ -164,7 +168,7 @@ struct Operation: Codable, Sendable {
 The server applies each operation in one short transaction:
 
 1. Check the actor's permissions and scope.
-2. Validate the operation with `LedgerCore`.
+2. Validate the operation with `BureauCore`.
 3. Resolve any conflicts.
 4. Assign the next `seq`.
 5. Write the change, plus an operation log entry with the **before-image of every field it changed**. Undo depends on this.
@@ -205,17 +209,17 @@ All three travel as sealed requests:
 
 Every request carries the protocol version.
 
-- **Too old.** The server refuses clients below the minimum version, and the app shows "Update Ledger".
+- **Too old.** The server refuses clients below the minimum version, and the app shows "Update Bureau".
 - **Unknown fields.** Clients keep fields they don't recognise and send them back unchanged, so mixed app versions can't drop data.
 
 ### Client side
 
-The app writes each local change to its replica and its outbox in one GRDB transaction, so the interface updates immediately and works offline. A sync engine (an `actor`) drains the outbox with backoff, then pulls. After a pull, pending operations are replayed on top by the same `LedgerEngine` code the server runs.
+The app writes each local change to its replica and its outbox in one GRDB transaction, so the interface updates immediately and works offline. A sync engine (an `actor`) drains the outbox with backoff, then pulls. After a pull, pending operations are replayed on top by the same `BureauEngine` code the server runs.
 
 ## Notes, revisions and review
 
 - **Bodies** are CommonMark plus GFM tables and task lists, rendered with cmark-gfm as in GhostKit.
-- **Images** are attachments, referenced in the body as `![](ledger://attachment/<id>)`.
+- **Images** are attachments, referenced in the body as `![](bureau://attachment/<id>)`.
 - **Revision storage.**
   - Revisions store **full bodies**, compressed. That makes merge bases and History diffs cheap.
   - My own typing is saved locally all the time. On the server it's compacted to one revision per hour after a day, and one per day after 30 days.
@@ -268,7 +272,7 @@ Both are equally easy to reach, in the Activity popover and in Settings.
 ### Sessions
 
 - **Where a session comes from:**
-  - `ledger mcp` starts one per process, and Claude Code runs one process per conversation.
+  - `bureau mcp` starts one per process, and Claude Code runs one process per conversation.
   - CLI and REST callers can pass a session id.
   - If there isn't one, a new session starts after 30 minutes of quiet.
 - **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes. This guards against LLM retries.
@@ -293,12 +297,12 @@ The result lists what was undone and what was skipped, and why.
 
 All interfaces go through the same operation pipeline, so permissions, limits, attribution and undo behave the same whichever one an agent uses.
 
-### `ledger mcp` (preferred)
+### `bureau mcp` (preferred)
 
 A local stdio MCP server in the CLI.
 
-- **Connecting.** `claude mcp add ledger -- ledger mcp`.
-- **The key** comes from the Keychain on a Mac, or from `LEDGER_KEY` in a cloud environment. It's never written into Claude's config.
+- **Connecting.** `claude mcp add bureau -- bureau mcp`.
+- **The key** comes from the Keychain on a Mac, or from `BUREAU_KEY` in a cloud environment. It's never written into Claude's config.
 - **Sealing.** It seals every call, so Cloudflare sees nothing.
 - **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`.
 
@@ -323,7 +327,7 @@ There are no MCP resources, because few clients support them; everything goes th
 
 ### CLI
 
-`ledger today`, `ledger add`, `ledger done`, `ledger list`, `ledger find`, `ledger note new`, `ledger note edit`, `ledger journal`, with readable output, or `--json`.
+`bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note new`, `bureau note edit`, `bureau journal`, with readable output, or `--json`.
 
 ### Plain `/mcp` (optional, off by default)
 
@@ -337,9 +341,9 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 
 ### Read-only Markdown export
 
-- The Mac app writes the notes in its scope to `~/Ledger` as `.md` files, with front matter and images exported beside them, for grep and backup.
+- The Mac app writes the notes in its scope to `~/Bureau` as `.md` files, with front matter and images exported beside them, for grep and backup.
 - It is one-way. Edits made there are overwritten.
-- Writes go through `ledger note edit` or MCP.
+- Writes go through `bureau note edit` or MCP.
 
 ## Devices and auth
 
@@ -352,14 +356,14 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 
   Registering without a token is impossible, and the server rate-limits registration and caps pending devices at 3.
 - **Device tokens** are random, stored in the Keychain (only on that device, not synced) and sent only inside sealed requests. The server stores a hash.
-- **Agent keys** have the form `ldg_…`. They show when they were last used, can have an expiry date, and can be rotated. The server never logs auth or search contents.
-- **Recovery.** `ledger-server admin issue-setup-code`, run on the server itself, makes a new owner setup code if every owner device is lost.
+- **Agent keys** have the form `bur_…`. They show when they were last used, can have an expiry date, and can be rotated. The server never logs auth or search contents.
+- **Recovery.** `bureau-server admin issue-setup-code`, run on the server itself, makes a new owner setup code if every owner device is lost.
 
 ## Notifications, widgets and system integration
 
 - **Visible pushes (Needs you).**
   - The push carries only an item id and placeholder text.
-  - The `LedgerNotify` Notification Service Extension fetches the item through a sealed request and fills in the text, so Apple never sees it.
+  - The `BureauNotify` Notification Service Extension fetches the item through a sealed request and fills in the text, so Apple never sees it.
   - The extension reads a small snapshot the app keeps in the App Group, never the live database.
   - If the fetch fails, the notification says "Something needs you".
 - **Silent pushes.** These are only a hint that there's new data, since iOS throttles them and doesn't deliver them to a force-quit app.
@@ -405,9 +409,9 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 
 ## Nightly
 
-- **What it is.** A Claude Code scheduled cloud agent. Its environment installs the Linux `ledger` binary, and its repo has a committed `.mcp.json` that runs `ledger mcp`.
-- **Credentials.** `LEDGER_KEY` comes from an environment secret, never the repo.
-- **Network.** `sync.[domain]` is added to the environment's network allowlist.
+- **What it is.** A Claude Code scheduled cloud agent. Its environment installs the Linux `bureau` binary, and its repo has a committed `.mcp.json` that runs `bureau mcp`.
+- **Credentials.** `BUREAU_KEY` comes from an environment secret, never the repo.
+- **Network.** `bureau.merimerimeri.com` is added to the environment's network allowlist.
 - **Its permissions:**
   - read to-dos, notes and the journal in its scope;
   - write the journal;
@@ -423,7 +427,7 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 
 ## Deployment and operations
 
-- **Host.** `ledger-server` runs as a Docker image on `docker-server`, behind a Cloudflare Tunnel at `sync.[domain]`.
+- **Host.** `bureau-server` runs as a Docker image on `docker-server`, behind a Cloudflare Tunnel at `bureau.merimerimeri.com`.
   - The image is built by GitHub Actions on each tag. There's no CI testing, following Quill.
   - The container runs with `cap_drop: [ALL]` and a read-only root filesystem.
   - It has a writable `tmpfs` for SQLite's temporary files.
@@ -444,8 +448,8 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 
 | What | How |
 |---|---|
-| `LedgerCore` and `LedgerEngine` | Fast unit and property tests: the merge, clocks, sort keys, the envelope against the RFC test vectors, permissions and scopes, undo. |
-| Convergence | Several headless `LedgerEngine` replicas make random operations while partitioned, then sync, and must end up identical without losing anything. This is the main defence against sync bugs. |
+| `BureauCore` and `BureauEngine` | Fast unit and property tests: the merge, clocks, sort keys, the envelope against the RFC test vectors, permissions and scopes, undo. |
+| Convergence | Several headless `BureauEngine` replicas make random operations while partitioned, then sync, and must end up identical without losing anything. This is the main defence against sync bugs. |
 | End to end | A real server in Docker on `docker-server`, with no mocks, covering a few journeys per milestone. |
 | UI | iPhone and Mac UI tests, with screenshots checked by eye. |
 
@@ -453,7 +457,7 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 
 | Risk | Mitigation |
 |---|---|
-| GRDB on Linux is community-maintained | Server SQL is kept to what GRDB's core supports. If it fails, `LedgerEngine` gets a thin SQLite abstraction with a second driver on Linux. |
+| GRDB on Linux is community-maintained | Server SQL is kept to what GRDB's core supports. If it fails, `BureauEngine` gets a thin SQLite abstraction with a second driver on Linux. |
 | The editor's live merge feels bad while typing | Spike it in M4, before the History UI is built. |
 | The line-level merge produces too many conflicts | Conflicts keep both sides. Watch how often they happen in daily use. |
 | Transcription quality | The page image is always kept, and the transcript is marked and editable. |
@@ -463,9 +467,8 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 
 ## Open questions
 
-1. **The name.** It sets the bundle ids, the domain and the key prefix.
-2. **How reMarkable pages reach the folder:** exported by hand, or with a third-party sync tool.
-3. **How Muse connects:** through the CLI locally, or through the plain endpoint.
+1. **How reMarkable pages reach the folder:** exported by hand, or with a third-party sync tool.
+2. **How Muse connects:** through the CLI locally, or through the plain endpoint.
 
 ## Review changes
 
@@ -484,7 +487,7 @@ These changed after the first review, by Fable and Gemini Neon, on 2026-12-20:
   - The journal's scope is defined.
   - Blob access and search are checked against scope.
 - **Device tokens** replace HTTP message signatures. Registration needs a QR token.
-- **`ledger mcp` over stdio** replaces a public MCP endpoint, so keys never sit in Claude's config.
+- **`bureau mcp` over stdio** replaces a public MCP endpoint, so keys never sit in Claude's config.
   - `edit_note` takes anchored replacements.
   - The missing tools are added.
   - There are no resources.

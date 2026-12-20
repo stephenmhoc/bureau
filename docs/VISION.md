@@ -1,6 +1,6 @@
-# Ledger: vision and plan
+# Bureau: vision and plan
 
-"Ledger" is a placeholder name.
+Bureau is a writing desk with drawers for notes, to-dos and letters. It is also an office whose staff (the agents) work for you. The mockups still say "Bureau", the working name.
 
 **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md). **Build order:** [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
@@ -34,7 +34,7 @@ There's one space, with Work and Personal as Areas. The look is Things' layout w
 - **Cloudflare can't read anything.** Every request is sealed inside the app before it leaves the device, so Cloudflare only carries ciphertext. Images and page scans are encrypted on the device too.
 - **The server itself can read the data.** It isn't end-to-end encrypted, so cloud agents work without a device online. Backups are encrypted with a key that's kept off the server.
 - **Agents connect through:**
-  - `ledger mcp`, a local MCP server in the CLI that does the sealing;
+  - `bureau mcp`, a local MCP server in the CLI that does the sealing;
   - the CLI;
   - an optional plain endpoint for agents that can't run anything locally. It's off by default, and Cloudflare can see that agent's traffic.
 - **Each agent has its own key**, limited to particular areas, projects and the journal. On Macs the key lives in the Keychain.
