@@ -106,3 +106,27 @@ import Testing
         }
     }
 }
+
+/// Cases from the code review.
+@Suite struct MergeRegressions {
+    @Test func aLineAddedAfterAnUnterminatedLastLineStaysSeparate() {
+        let r = TextMerge.merge(base: "a\n", current: "a\nb", incoming: "a\nc")
+        #expect(r.text.contains("b\n") && r.text.contains("c"))
+        #expect(!r.text.contains("bc"))
+        let r2 = TextMerge.merge(base: "x\nc\n", current: "x\nc", incoming: "x\nc\nA89\n")
+        #expect(!r2.text.contains("cA89"))
+    }
+
+    @Test func windowsLineEndingsSplitIntoLines() {
+        #expect(TextMerge.lines("a\r\nb\r\n").count == 2)
+        let r = TextMerge.merge(base: "a\r\nb\r\nc\r\n", current: "A\r\nb\r\nc\r\n", incoming: "a\r\nb\r\nC\r\n")
+        #expect(r.isClean && r.text == "A\r\nb\r\nC\r\n")
+    }
+
+    @Test func hugeRewritesOnBothSidesKeepCurrent() {
+        let base = (0..<3000).map { "b\($0)\n" }.joined()
+        let a = (0..<3000).map { "a\($0)\n" }.joined(), b = (0..<3000).map { "c\($0)\n" }.joined()
+        let r = TextMerge.merge(base: base, current: a, incoming: b)
+        #expect(r.conflicts == 1 && r.text == a)
+    }
+}

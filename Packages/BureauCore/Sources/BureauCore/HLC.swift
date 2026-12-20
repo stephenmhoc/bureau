@@ -72,25 +72,34 @@ public struct HybridClock: Sendable {
         if wall > last.millis {
             last = HLC(millis: wall, counter: 0, node: node)
         } else {
-            last = HLC(millis: last.millis, counter: last.counter + 1, node: node)
+            last = Self.next(millis: last.millis, after: last.counter, node: node)
         }
         return last
     }
 
+    /// The next clock after `counter` at `millis`. If the counter is exhausted, moves to the next millisecond rather than overflowing.
+    static func next(millis: UInt64, after counter: UInt32, node: String) -> HLC {
+        counter == .max ? HLC(millis: millis + 1, counter: 0, node: node) : HLC(millis: millis, counter: counter + 1, node: node)
+    }
+
+    /// Clocks the server accepts: not more than this far ahead of its own time.
+    public static let maxSkewMillis: UInt64 = 5 * 60 * 1000
+
     /// Moves this clock past a clock seen from elsewhere, so later local events sort after it.
     public mutating func observe(_ remote: HLC) {
         let wall = wallClock()
+        // A clock absurdly far ahead would drag this device's clock with it for good. The server refuses those,
+        // so one here can only come from a bug: ignore it.
+        guard remote.millis <= max(wall, last.millis) &+ 24 * 60 * 60 * 1000 else { return }
         let top = max(wall, last.millis, remote.millis)
-        let counter: UInt32
         if top == last.millis && top == remote.millis {
-            counter = max(last.counter, remote.counter) + 1
+            last = Self.next(millis: top, after: max(last.counter, remote.counter), node: node)
         } else if top == last.millis {
-            counter = last.counter + 1
+            last = Self.next(millis: top, after: last.counter, node: node)
         } else if top == remote.millis {
-            counter = remote.counter + 1
+            last = Self.next(millis: top, after: remote.counter, node: node)
         } else {
-            counter = 0
+            last = HLC(millis: top, counter: 0, node: node)
         }
-        last = HLC(millis: top, counter: counter, node: node)
     }
 }

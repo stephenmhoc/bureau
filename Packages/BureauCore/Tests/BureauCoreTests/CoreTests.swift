@@ -154,3 +154,52 @@ import Testing
         #expect(Scope.all.contains(.init(area: personal)))
     }
 }
+
+/// Cases from the code review.
+@Suite struct ReviewRegressions {
+    let clock = HLC(millis: 1, counter: 0, node: "x")
+
+    @Test func exhaustedCountersDontCrash() {
+        var c = HybridClock(node: "mac", wallClock: { 1_000 })
+        c.observe(HLC(millis: 1_000, counter: .max, node: "agent"))
+        let next = c.now()
+        #expect(next > HLC(millis: 1_000, counter: .max, node: "agent"))
+    }
+
+    @Test func clocksFarInTheFutureAreIgnoredByDevices() {
+        var c = HybridClock(node: "mac", wallClock: { 1_000 })
+        c.observe(HLC(millis: 1_000 + 365 * 86_400_000, counter: 0, node: "evil"))
+        #expect(c.now().millis == 1_000)
+    }
+
+    @Test func createOnAnExistingIdIsRefused() throws {
+        let ref = RecordRef(.todo, .v7())
+        let mine = try Reducer.reduce(Op(actor: .user(device: "mac"), record: ref, kind: .create(["title": "Mine", "state": "open"]), clock: clock), nil) { _ in nil }.state
+        let agent = AgentPolicy(name: "scout", permissions: [.suggestTodos], scope: .all)
+        let op = Op(actor: .agent(agent: "scout", session: "s"), record: ref, kind: .create(["title": "pwned", "state": "suggested"]), clock: clock)
+        #expect(throws: OpError.forbidden("that record already exists")) {
+            try AccessCheck.check(op, agent: agent, existing: ExistingRecord(fields: mine.fields, createdBy: mine.createdBy, deleted: false), placement: .init())
+        }
+        #expect(throws: OpError.invalid("that record already exists")) { try Reducer.reduce(op, mine) { _ in nil } }
+    }
+
+    @Test func agentsCantTurnNotesIntoJournalEntries() {
+        let agent = AgentPolicy(name: "scout", permissions: [.writeNotes], scope: .all)
+        let existing = ExistingRecord(fields: ["kind": "note"], createdBy: .agent(agent: "scout", session: "s"), deleted: false)
+        let op = Op(actor: .agent(agent: "scout", session: "s"), record: RecordRef(.note, .v7()), kind: .set(["kind": "nightly_note"]), clock: clock)
+        #expect(throws: OpError.forbidden("agents can't change kind")) {
+            try AccessCheck.check(op, agent: agent, existing: existing, placement: .init())
+        }
+    }
+
+    @Test func agentNoteEditsRespectJournalAndDeletion() {
+        let agent = AgentPolicy(name: "scout", permissions: [.writeNotes, .editMyNotes], scope: .all)
+        let edit = Op(actor: .agent(agent: "scout", session: "s"), record: RecordRef(.note, .v7()), kind: .noteEdit(baseRevision: 0, body: "x"), clock: clock)
+        let journal = ExistingRecord(fields: ["kind": "journal"], createdBy: .user(device: "mac"), deleted: false)
+        #expect(throws: OpError.forbidden("agents can only edit their own journal entries")) {
+            try AccessCheck.check(edit, agent: agent, existing: journal, placement: .init(isJournal: true))
+        }
+        let deleted = ExistingRecord(fields: ["kind": "note"], createdBy: .user(device: "mac"), deleted: true)
+        #expect(throws: OpError.notFound) { try AccessCheck.check(edit, agent: agent, existing: deleted, placement: .init()) }
+    }
+}

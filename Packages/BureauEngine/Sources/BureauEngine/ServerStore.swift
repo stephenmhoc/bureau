@@ -16,14 +16,43 @@ public enum Principal: Sendable {
         }
     }
 
-    func owns(_ actor: Actor) -> Bool {
-        switch (self, actor) {
-        case (.device(let name, _), .user(let device)): name == device
-        case (.agent(let policy, let session), .agent(let agent, let s)): policy.name == agent && session == s
-        case (.system(let job), .system(let j)): job == j
-        default: false
+    var actor: Actor {
+        switch self {
+        case .device(let name, _): .user(device: name)
+        case .agent(let policy, let session): .agent(agent: policy.name, session: session)
+        case .system(let job): .system(job: job)
         }
     }
+
+    func owns(_ actor: Actor) -> Bool { self.actor == actor }
+
+    /// Whether the caller may see a record at all, before scope.
+    func mayRead(_ state: RecordState) -> Bool {
+        let wholeLibrary = Placing.wholeLibraryTypes.contains(state.ref.type)
+        switch self {
+        case .system:
+            return true
+        case .device(_, let scope):
+            return !wholeLibrary || scope.everything
+        case .agent(let policy, _):
+            if wholeLibrary { return false }
+            let p = policy.permissions
+            switch state.ref.type {
+            case .area, .project, .heading, .todo:
+                return p.contains(.readTodos)
+            case .note:
+                let journal = [NoteKind.journal.rawValue, NoteKind.nightlyNote.rawValue].contains(state.fields["kind"]?.string ?? "")
+                return p.contains(journal ? .readJournal : .readNotes)
+            default:
+                return p.contains(.readNotes)
+            }
+        }
+    }
+}
+
+public enum PullError: Error, Equatable {
+    case agentPaused
+    case revoked
 }
 
 /// The server's database: the record of truth, the op log, and every note revision.
@@ -52,7 +81,7 @@ public final class ServerStore: Sendable {
                     seq INTEGER NOT NULL,
                     PRIMARY KEY (type, id)
                 ) WITHOUT ROWID;
-                CREATE INDEX record_seq ON record(seq);
+                CREATE INDEX record_seq ON record(seq, type, id);
 
                 -- Every applied op, in order. `before` holds the values it replaced, which is what undo restores.
                 CREATE TABLE oplog (
@@ -70,8 +99,8 @@ public final class ServerStore: Sendable {
                 CREATE INDEX oplog_record ON oplog(record_type, record_id);
                 CREATE INDEX oplog_session ON oplog(session) WHERE session IS NOT NULL;
 
-                -- Outcomes of every op, rejected ones included, so a retried op gets the same answer.
-                CREATE TABLE op_result (op_id TEXT PRIMARY KEY, result TEXT NOT NULL) WITHOUT ROWID;
+                -- Outcomes of ops, so a retried op gets the same answer. Only its sender can see it.
+                CREATE TABLE op_result (op_id TEXT PRIMARY KEY, actor TEXT NOT NULL, result TEXT NOT NULL) WITHOUT ROWID;
 
                 -- Full note bodies. `rev` is null for a conflict copy: the incoming text kept whole when a merge couldn't use it.
                 CREATE TABLE revision (
@@ -89,14 +118,19 @@ public final class ServerStore: Sendable {
         return m
     }
 
+    /// Rejections that may succeed later, so they aren't remembered against the op id.
+    static let temporaryCodes: Set<String> = ["agent_paused", "limit_reached"]
+
     // MARK: Push
 
     public func push(_ ops: [Op], as principal: Principal, now: Date = Date()) throws -> [UUID: OpResult] {
         try db.write { db in
             var results: [UUID: OpResult] = [:]
             for op in ops {
-                if let seen = try String.fetchOne(db, sql: "SELECT result FROM op_result WHERE op_id = ?", arguments: [op.id.uuidString]) {
-                    results[op.id] = try JSON.decode(OpResult.self, seen)
+                if let row = try Row.fetchOne(db, sql: "SELECT actor, result FROM op_result WHERE op_id = ?", arguments: [op.id.uuidString]) {
+                    results[op.id] = row["actor"] == op.actor.description && principal.owns(op.actor)
+                        ? try JSON.decode(OpResult.self, row["result"])
+                        : .rejected(code: "invalid", reason: "invalid: op id already used")
                     continue
                 }
                 let result: OpResult
@@ -105,7 +139,10 @@ public final class ServerStore: Sendable {
                 } catch let error as OpError {
                     result = .rejected(code: error.code, reason: error.description)
                 }
-                try db.execute(sql: "INSERT INTO op_result (op_id, result) VALUES (?, ?)", arguments: [op.id.uuidString, JSON.encode(result)])
+                if case .rejected(let code, _) = result, Self.temporaryCodes.contains(code) {} else {
+                    try db.execute(sql: "INSERT INTO op_result (op_id, actor, result) VALUES (?, ?, ?)",
+                                   arguments: [op.id.uuidString, op.actor.description, JSON.encode(result)])
+                }
                 results[op.id] = result
             }
             return results
@@ -115,27 +152,35 @@ public final class ServerStore: Sendable {
     private func apply(_ op: Op, as principal: Principal, now: Date, _ db: Database) throws -> OpResult {
         try OpValidator.validate(op)
         guard principal.owns(op.actor) else { throw OpError.forbidden("ops must be signed as yourself") }
+        let nowMillis = UInt64(max(0, now.timeIntervalSince1970 * 1000))
+        guard op.clock.millis <= nowMillis + HybridClock.maxSkewMillis, op.clock.counter < UInt32.max / 2 else {
+            throw OpError.invalid("clock is too far ahead; check this device's time")
+        }
+        guard op.clock.node.count <= 64 else { throw OpError.invalid("clock node too long") }
 
         let existing = try load(op.record, db)
         let scope = principal.scope
-        let projectArea = { (id: UUID) in try? self.projectArea(id, db) }
+        let lookup = { (ref: RecordRef) in try? self.load(ref, db)?.fields }
+        func inScope(_ fields: Fields) -> Bool {
+            Placing.placements(of: op.record, fields: fields, lookup: lookup).allSatisfy(scope.contains)
+        }
 
-        if Placing.wholeLibraryTypes.contains(op.record.type), !scope.everything {
+        if Placing.wholeLibraryTypes.contains(op.record.type), !scope.everything || principal.actor.isAgent {
             throw OpError.forbidden("only a device with the whole library can change this")
         }
         if let existing {
-            guard scope.contains(Placing.placement(of: op.record, fields: existing.fields, projectArea: projectArea)) else { throw OpError.outOfScope }
+            guard principal.mayRead(existing), inScope(existing.fields) else { throw OpError.outOfScope }
         }
 
         // Where the record ends up must be in scope too, so nothing moves out of sight or in from elsewhere.
         var after = existing?.fields ?? [:]
         if case .create(let f) = op.kind { after.merge(f) { _, new in new } }
         if case .set(let f) = op.kind { after.merge(f) { _, new in new } }
-        let placement = Placing.placement(of: op.record, fields: after, projectArea: projectArea)
-        guard scope.contains(placement) else { throw OpError.outOfScope }
+        guard inScope(after) else { throw OpError.outOfScope }
 
         if case .agent(let policy, _) = principal {
             let current = existing.map { ExistingRecord(fields: $0.fields, createdBy: $0.createdBy, deleted: $0.deleted) }
+            let placement = Placing.placements(of: op.record, fields: after, lookup: lookup).first ?? .init()
             try AccessCheck.check(op, agent: policy, existing: current, placement: placement)
         }
 
@@ -147,7 +192,7 @@ public final class ServerStore: Sendable {
         outcome.state.seq = seq
 
         if op.record.type == .note {
-            if case .create(let f) = op.kind, existing == nil {
+            if case .create(let f) = op.kind {
                 try insertRevision(op.record.id, rev: 0, kind: "edit", body: f[Schema.body]?.string ?? "", actor: op.actor, seq: seq, db)
             }
             if case .noteEdit(_, let incoming, _) = op.kind {
@@ -173,7 +218,34 @@ public final class ServerStore: Sendable {
                              op.record.id.uuidString, JSON.encode(op), JSON.encode(outcome.before), JSON.encode(result),
                              Int64(now.timeIntervalSince1970 * 1000)])
         try save(outcome.state, db)
+
+        // Moving a project, heading or note can carry other records in or out of a device's scope: send them again.
+        if !Placing.placementKeys.isDisjoint(with: outcome.before.keys) || outcome.before[Schema.deleted] != nil {
+            try touchDependents(of: op.record, seq: seq, db)
+        }
         return result
+    }
+
+    /// Gives every record whose placement follows `ref` the new sequence number, so pulls re-evaluate their scope.
+    private func touchDependents(of ref: RecordRef, seq: Int64, _ db: Database) throws {
+        var queue = [ref], seen: Set<RecordRef> = [ref]
+        while let next = queue.popLast() {
+            // References are written in lowercase; compare that way whatever wrote them.
+            let id = next.id.uuidString.lowercased(), refText = next.description.lowercased()
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT type, id FROM record
+                WHERE lower(json_extract(fields, '$.project')) = ? OR lower(json_extract(fields, '$.heading')) = ?
+                   OR lower(json_extract(fields, '$.owner')) = ? OR lower(json_extract(fields, '$.from')) = ?
+                   OR lower(json_extract(fields, '$.to')) = ?
+                """, arguments: [id, id, refText, refText, refText])
+            for row in rows {
+                guard let type = RecordType(rawValue: row["type"]), let rid = UUID(uuidString: row["id"]) else { continue }
+                let dep = RecordRef(type, rid)
+                guard seen.insert(dep).inserted else { continue }
+                try db.execute(sql: "UPDATE record SET seq = ? WHERE type = ? AND id = ?", arguments: [seq, type.rawValue, rid.uuidString])
+                queue.append(dep)
+            }
+        }
     }
 
     private func insertRevision(_ note: UUID, rev: Int64?, kind: String, body: String, actor: Actor, seq: Int64, _ db: Database) throws {
@@ -184,22 +256,37 @@ public final class ServerStore: Sendable {
     // MARK: Pull
 
     public func pull(_ request: PullRequest, as principal: Principal) throws -> PullResponse {
-        try db.read { db in
+        if case .agent(let policy, _) = principal {
+            if policy.revoked { throw PullError.revoked }
+            if policy.paused { throw PullError.agentPaused }
+        }
+        return try db.read { db in
             let limit = max(1, min(request.limit, 1000))
-            let rows = try Row.fetchAll(db, sql: "SELECT * FROM record WHERE seq > ? ORDER BY seq LIMIT ?", arguments: [request.since, limit + 1])
-            let more = rows.count > limit
+            var rows = try Row.fetchAll(db, sql: "SELECT * FROM record WHERE seq > ? ORDER BY seq, type, id LIMIT ?",
+                                        arguments: [request.since, limit + 1])
+            var more = rows.count > limit
+            if more {
+                rows.removeLast()
+                // Records can share a sequence number; a page never splits one, or the cursor would skip some.
+                let last: Int64 = rows.last!["seq"]
+                let page = Set(rows.map { "\($0["type"] as String)/\($0["id"] as String)" })
+                let rest = try Row.fetchAll(db, sql: "SELECT * FROM record WHERE seq = ? ORDER BY type, id", arguments: [last])
+                rows += rest.filter { !page.contains("\($0["type"] as String)/\($0["id"] as String)") }
+                more = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM record WHERE seq > ?)", arguments: [last]) ?? false
+            }
+            let lookup = { (ref: RecordRef) in try? self.load(ref, db)?.fields }
             var visible: [RecordState] = [], hidden: [RecordRef] = []
-            for row in rows.prefix(limit) {
+            for row in rows {
                 let state = try Self.state(row)
-                let placement = Placing.placement(of: state.ref, fields: state.fields) { try? self.projectArea($0, db) }
-                let wholeLibrary = Placing.wholeLibraryTypes.contains(state.ref.type)
-                if principal.scope.contains(placement) && (!wholeLibrary || principal.scope.everything) {
+                let placed = Placing.placements(of: state.ref, fields: state.fields, lookup: lookup).allSatisfy(principal.scope.contains)
+                if placed && principal.mayRead(state) {
                     visible.append(state)
-                } else {
+                } else if request.since > 0 {
+                    // A device starting from nothing has nothing to drop, so it learns nothing about records it can't see.
                     hidden.append(state.ref)
                 }
             }
-            let cursor = rows.prefix(limit).last.map { $0["seq"] as Int64 } ?? request.since
+            let cursor = rows.last.map { $0["seq"] as Int64 } ?? request.since
             return PullResponse(records: visible, hidden: hidden, cursor: cursor, more: more)
         }
     }
@@ -224,15 +311,15 @@ public final class ServerStore: Sendable {
         try db.read { db in try String.fetchAll(db, sql: "SELECT op FROM oplog ORDER BY seq").map { try JSON.decode(Op.self, $0) } }
     }
 
+    /// The highest sequence number so far, for long polls.
+    public func currentSeq() throws -> Int64 {
+        try db.read { try Int64.fetchOne($0, sql: "SELECT MAX(seq) FROM oplog") ?? 0 }
+    }
+
     // MARK: Rows
 
     private func load(_ ref: RecordRef, _ db: Database) throws -> RecordState? {
         try Row.fetchOne(db, sql: "SELECT * FROM record WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString]).map(Self.state)
-    }
-
-    private func projectArea(_ project: UUID, _ db: Database) throws -> UUID? {
-        try String.fetchOne(db, sql: "SELECT json_extract(fields, '$.area') FROM record WHERE type = 'project' AND id = ?",
-                            arguments: [project.uuidString]).flatMap(UUID.init(uuidString:))
     }
 
     private func save(_ s: RecordState, _ db: Database) throws {

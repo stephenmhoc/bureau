@@ -47,7 +47,8 @@ struct Device {
 }
 
 @Suite struct EngineConvergence {
-    func run(seed: UInt64, devices count: Int, steps: Int) throws {
+    @discardableResult
+    func run(seed: UInt64, devices count: Int, steps: Int, quiet: Bool = false) throws -> Int {
         var rng = Rng(state: seed)
         let server = try ServerStore()
         let devices = try (0..<count).map { try Device("d\($0)") }
@@ -61,7 +62,7 @@ struct Device {
             let notes = try d.store.records(.note).map(\.ref)
             n += 1
 
-            switch Int.random(in: 0..<13, using: &rng) {
+            switch Int.random(in: 0..<14, using: &rng) {
             case 0:
                 try d.store.perform(.create(["title": .string("t\(n)"), "state": "open"]), on: RecordRef(.todo, .v7()))
             case 1 where !todos.isEmpty:
@@ -98,6 +99,9 @@ struct Device {
                 #expect(try d.store.records() == before, "\(d.name)'s view changed on push")
             case 10:
                 try d.pull(from: server, pageSize: Int.random(in: 1...20, using: &rng))
+            case 11:
+                // The server applies a push but the reply is lost; the device keeps typing and sends again later.
+                _ = try server.push(d.store.pending(), as: d.principal)
             default:
                 try d.push(to: server)
                 try d.pull(from: server)
@@ -146,13 +150,24 @@ struct Device {
             all += copies.joined()
         }
         for t in tokens { #expect(all.contains(t + "\n"), "lost \(t)") }
-        #expect(conflicts > 0, "the run never produced a conflict")
+        if quiet { return conflicts }
         print("engine seed \(seed): \(truth.count) records, \(ops.count) ops, \(tokens.count) lines, \(conflicts) conflict copies")
+        return conflicts
     }
 
     @Test(arguments: [UInt64(11), 12, 13, 14])
     func randomHistoriesConverge(seed: UInt64) throws {
         try run(seed: seed &* 0x9E37_79B9_7F4A_7C15, devices: 3, steps: 300)
+    }
+
+    /// The long soak: `BUREAU_CONVERGENCE_RUNS=10000 swift test --filter soak`.
+    @Test func soak() throws {
+        let runs = ProcessInfo.processInfo.environment["BUREAU_CONVERGENCE_RUNS"].flatMap(Int.init) ?? 20
+        var conflicts = 0
+        for i in 0..<runs {
+            conflicts += try run(seed: UInt64(1_000 + i) &* 0x9E37_79B9_7F4A_7C15, devices: 2 + i % 4, steps: 120 + (i % 5) * 60, quiet: true)
+        }
+        #expect(conflicts > 0, "the soak never produced a conflict")
     }
 }
 
@@ -236,5 +251,131 @@ struct Device {
         #expect(try server.record(note)?.fields["body"] == "a\nb\nc\n")
         #expect(try server.record(note)?.revision == 1)
         #expect(try d.store.record(note)?.fields["body"] == "a\nb\nc\n")
+    }
+}
+
+
+/// Cases from the code review.
+@Suite struct EngineRegressions {
+    let work = UUID.v7(), home = UUID.v7()
+
+    func scoped(_ name: String) throws -> Device {
+        var d = try Device(name, scope: Scope(areas: [work]))
+        d.principal = .device(name: name, scope: Scope(areas: [work]))
+        return d
+    }
+
+    @Test func clocksFromTheFutureAreRefused() throws {
+        let server = try ServerStore()
+        let ahead = Op(actor: .user(device: "mac"), record: RecordRef(.todo, .v7()), kind: .create(["title": "x", "state": "open"]),
+                       clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000) + 3_600_000, counter: 0, node: "mac"))
+        let maxed = Op(actor: .user(device: "mac"), record: RecordRef(.todo, .v7()), kind: .create(["title": "x", "state": "open"]),
+                       clock: HLC(millis: 1, counter: .max, node: "mac"))
+        let r = try server.push([ahead, maxed], as: .device(name: "mac", scope: .all))
+        #expect(r.values.allSatisfy { if case .rejected = $0 { true } else { false } })
+    }
+
+    @Test func typingWhileAPushIsInFlightDoesntConflict() throws {
+        let server = try ServerStore()
+        let d = try Device("mac")
+        let note = RecordRef(.note, .v7())
+        try d.store.perform(.create(["kind": "note", "body": "hello\n"]), on: note)
+        try d.push(to: server); try d.pull(from: server)
+        try d.store.editNote(note, body: "hello wor\n")
+        let inFlight = try d.store.pending()
+        try d.store.editNote(note, body: "hello world\n")      // typed before the reply came back
+        try d.store.acknowledge(server.push(inFlight, as: d.principal))
+        let results = try d.push(to: server)
+        #expect(results.values.allSatisfy { if case .applied = $0 { true } else { false } })
+        try d.pull(from: server)
+        #expect(try server.record(note)?.fields["body"] == "hello world\n")
+        #expect(try server.conflictCopies(of: note.id).isEmpty)
+    }
+
+    @Test func movingAProjectCarriesItsToDos() throws {
+        let server = try ServerStore()
+        let phone = try Device("phone")
+        let workMac = try scoped("work-mac")
+        let project = RecordRef(.project, .v7()), todo = RecordRef(.todo, .v7()), heading = RecordRef(.heading, .v7())
+        let headed = RecordRef(.todo, .v7())
+        try phone.store.perform(.create(["title": "Work"]), on: RecordRef(.area, work))
+        try phone.store.perform(.create(["title": "Home"]), on: RecordRef(.area, home))
+        try phone.store.perform(.create(["title": "Side gig", "area": .ref(work)]), on: project)
+        try phone.store.perform(.create(["title": "Invoice", "state": "open", "project": .ref(project.id)]), on: todo)
+        try phone.store.perform(.create(["title": "Later", "project": .ref(project.id)]), on: heading)
+        try phone.store.perform(.create(["title": "Under heading", "state": "open", "heading": .ref(heading.id)]), on: headed)
+        try phone.push(to: server)
+        try workMac.pull(from: server)
+        #expect(try workMac.store.record(todo) != nil && workMac.store.record(headed) != nil)
+
+        try phone.pull(from: server)
+        try phone.store.perform(.set(["area": .ref(home)]), on: project)
+        try phone.push(to: server)
+        try workMac.pull(from: server)
+        #expect(try workMac.store.record(project) == nil)
+        #expect(try workMac.store.record(todo) == nil, "to-do in a project that left scope")
+        #expect(try workMac.store.record(headed) == nil, "to-do under a heading in that project")
+
+        try phone.pull(from: server)
+        try phone.store.perform(.set(["area": .ref(work)]), on: project)
+        try phone.push(to: server)
+        try workMac.pull(from: server)
+        #expect(try workMac.store.record(todo) != nil, "and comes back when it returns")
+    }
+
+    @Test func attachmentsFollowTheirNote() throws {
+        let server = try ServerStore()
+        let phone = try Device("phone")
+        var workMac = try Device("work-mac")
+        workMac.principal = .device(name: "work-mac", scope: Scope(areas: [work], unfiled: true))
+        let note = RecordRef(.note, .v7()), att = RecordRef(.attachment, .v7())
+        try phone.store.perform(.create(["kind": "handwritten", "area": .ref(home), "body": "private\n"]), on: note)
+        try phone.store.perform(.create(["owner": .string(note.description), "blob": "b1", "key": "secret-key", "mime": "image/png"]), on: att)
+        try phone.push(to: server)
+        try workMac.pull(from: server)
+        #expect(try workMac.store.records().isEmpty)
+    }
+
+    @Test func unsentEditsSurviveLeavingScope() throws {
+        let server = try ServerStore()
+        let phone = try Device("phone")
+        let workMac = try scoped("work-mac")
+        let note = RecordRef(.note, .v7())
+        try phone.store.perform(.create(["kind": "note", "area": .ref(work), "body": "a\n"]), on: note)
+        try phone.push(to: server)
+        try workMac.pull(from: server)
+        try workMac.store.editNote(note, body: "a\nimportant thought\n")
+        try phone.pull(from: server)
+        try phone.store.perform(.set(["area": .ref(home)]), on: note)
+        try phone.push(to: server)
+        try workMac.pull(from: server)
+        #expect(try workMac.store.record(note) == nil)
+        let kept = try workMac.store.rejected()
+        #expect(kept.count == 1)
+        if case .noteEdit(_, let body, _)? = kept.first?.op.kind { #expect(body.contains("important thought")) }
+    }
+
+    @Test func agentsReadOnlyWhatTheyMay() throws {
+        let server = try ServerStore()
+        let phone = try Device("phone")
+        try phone.store.perform(.create(["title": "Todo", "state": "open"]), on: RecordRef(.todo, .v7()))
+        try phone.store.perform(.create(["kind": "journal", "body": "dear diary\n"]), on: RecordRef(.note, .v7()))
+        try phone.store.perform(.create(["name": "scout"]), on: RecordRef(.agent, .v7()))
+        try phone.push(to: server)
+        let reader = AgentPolicy(name: "scout", permissions: [.readTodos], scope: .all)
+        let page = try server.pull(PullRequest(since: 0), as: .agent(reader, session: "s"))
+        #expect(page.records.map(\.ref.type) == [.todo])
+        var paused = reader
+        paused.paused = true
+        #expect(throws: PullError.agentPaused) { try server.pull(PullRequest(since: 0), as: .agent(paused, session: "s")) }
+    }
+
+    @Test func opIdsCantBeReplayedByOthers() throws {
+        let server = try ServerStore()
+        let op = Op(actor: .user(device: "mac"), record: RecordRef(.todo, .v7()), kind: .create(["title": "x", "state": "open"]),
+                    clock: HLC(millis: 1, counter: 0, node: "mac"))
+        _ = try server.push([op], as: .device(name: "mac", scope: .all))
+        let replay = try server.push([op], as: .device(name: "phone", scope: .all))
+        #expect(replay[op.id] == .rejected(code: "invalid", reason: "invalid: op id already used"))
     }
 }

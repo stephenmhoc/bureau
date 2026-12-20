@@ -34,6 +34,8 @@ public final class ReplicaStore: @unchecked Sendable {
                     id TEXT NOT NULL,
                     op TEXT NOT NULL,
                     is_note_edit INTEGER NOT NULL DEFAULT 0,
+                    -- Handed to a push. A sent note edit is never merged into, since the server may already have it.
+                    sent INTEGER NOT NULL DEFAULT 0,
                     acked_seq INTEGER
                 );
                 CREATE INDEX outbox_record ON outbox(type, id);
@@ -81,12 +83,12 @@ public final class ReplicaStore: @unchecked Sendable {
             guard let shown = try viewState(ref, db) else { throw OpError.notFound }
             var base = (try snapshot(ref, db)?.revision ?? 0, shown.fields[Schema.body]?.string ?? "")
             let unsent = try String.fetchOne(db, sql: """
-                SELECT op FROM outbox WHERE type = ? AND id = ? AND is_note_edit AND acked_seq IS NULL ORDER BY local LIMIT 1
+                SELECT op FROM outbox WHERE type = ? AND id = ? AND is_note_edit AND NOT sent AND acked_seq IS NULL ORDER BY local LIMIT 1
                 """, arguments: [ref.type.rawValue, ref.id.uuidString])
             if let unsent, case .noteEdit(let r, _, let b?) = try JSON.decode(Op.self, unsent).kind {
                 base = (r, b)
             }
-            try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ? AND is_note_edit AND acked_seq IS NULL",
+            try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ? AND is_note_edit AND NOT sent AND acked_seq IS NULL",
                            arguments: [ref.type.rawValue, ref.id.uuidString])
             let op = Op(actor: actor, record: ref, kind: .noteEdit(baseRevision: base.0, body: body, baseBody: base.1), clock: try tick(db))
             try db.execute(sql: "INSERT INTO outbox (op_id, type, id, op, is_note_edit) VALUES (?, ?, ?, ?, 1)",
@@ -98,11 +100,16 @@ public final class ReplicaStore: @unchecked Sendable {
 
     // MARK: Sync
 
-    /// Ops to send, oldest first.
+    /// Ops to send, oldest first. They're marked sent, so later typing starts a new edit instead of changing one in flight.
+    /// Sent ops that were never acknowledged, after a crash or a dropped connection, are sent again; the server's answer
+    /// to a repeated op id is the same as the first time.
     public func pending(limit: Int = 200) throws -> [Op] {
-        try db.read { db in
-            try String.fetchAll(db, sql: "SELECT op FROM outbox WHERE acked_seq IS NULL ORDER BY local LIMIT ?", arguments: [limit])
-                .map { try JSON.decode(Op.self, $0) }
+        try db.write { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT local, op FROM outbox WHERE acked_seq IS NULL ORDER BY local LIMIT ?", arguments: [limit])
+            if let last = rows.last {
+                try db.execute(sql: "UPDATE outbox SET sent = 1 WHERE acked_seq IS NULL AND local <= ?", arguments: [last["local"] as Int64])
+            }
+            return try rows.map { try JSON.decode(Op.self, $0["op"]) }
         }
     }
 
@@ -138,13 +145,20 @@ public final class ReplicaStore: @unchecked Sendable {
                 observe(state.clocks.values)
                 touched.insert(state.ref)
             }
-            // Ops the server applied that this pull has now delivered are done.
-            for row in try Row.fetchAll(db, sql: "SELECT DISTINCT type, id FROM outbox WHERE acked_seq <= ?", arguments: [pull.cursor]) {
+            // An applied op is done once the snapshot holds its record at or past the op's sequence number.
+            let delivered = "acked_seq <= COALESCE((SELECT json_extract(s.state, '$.seq') FROM snapshot s WHERE s.type = outbox.type AND s.id = outbox.id), -1)"
+            for row in try Row.fetchAll(db, sql: "SELECT DISTINCT type, id FROM outbox WHERE \(delivered)") {
                 if let type = RecordType(rawValue: row["type"]), let id = UUID(uuidString: row["id"]) { touched.insert(RecordRef(type, id)) }
             }
-            try db.execute(sql: "DELETE FROM outbox WHERE acked_seq <= ?", arguments: [pull.cursor])
+            try db.execute(sql: "DELETE FROM outbox WHERE \(delivered)")
             for ref in pull.hidden {
                 try db.execute(sql: "DELETE FROM snapshot WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
+                // Changes made here that never reached the server are kept to show the person, not dropped.
+                try db.execute(sql: """
+                    INSERT OR REPLACE INTO rejected (op_id, op, code, reason)
+                    SELECT op_id, op, 'not_found', 'moved out of this device''s areas' FROM outbox
+                    WHERE type = ? AND id = ? AND acked_seq IS NULL
+                    """, arguments: [ref.type.rawValue, ref.id.uuidString])
                 try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
                 touched.insert(ref)
             }

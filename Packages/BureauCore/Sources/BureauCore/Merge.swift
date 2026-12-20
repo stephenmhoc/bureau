@@ -17,7 +17,19 @@ public enum TextMerge {
         if current == incoming || incoming == base { return Result(text: current, conflicts: 0) }
         if current == base { return Result(text: incoming, conflicts: 0) }
 
-        let o = lines(base), a = lines(current), b = lines(incoming)
+        // Give every last line a newline so a line added after it can't be glued on. Put the final newline back the way
+        // whichever side changed it left it.
+        func terminated(_ s: String) -> String { s.isEmpty || s.hasSuffix("\n") ? s : s + "\n" }
+        // Empty text says nothing about how the last line should end.
+        func ending(_ s: String) -> Bool? { s.isEmpty ? nil : s.hasSuffix("\n") }
+        let endsO = ending(base), endsA = ending(current), endsB = ending(incoming)
+        let finalNewline = if let endsB, let endsO, endsB != endsO { endsB } else { endsA ?? endsB ?? true }
+        let o = lines(terminated(base)), a = lines(terminated(current)), b = lines(terminated(incoming))
+
+        // Very large rewrites on both sides aren't worth the memory a line diff needs: keep current, report a conflict.
+        guard Self.diffCost(o, a) <= Self.maxDiffCells, Self.diffCost(o, b) <= Self.maxDiffCells else {
+            return Result(text: current, conflicts: 1)
+        }
         let hunks = (diff(o, a).map { Hunk(side: .current, $0) } + diff(o, b).map { Hunk(side: .incoming, $0) })
             .sorted { ($0.change.oStart, $0.side.rawValue) < ($1.change.oStart, $1.side.rawValue) }
 
@@ -62,7 +74,20 @@ public enum TextMerge {
             i = j
         }
         out.append(contentsOf: o[oPos...])
-        return Result(text: out.joined(), conflicts: conflicts)
+        var text = out.joined()
+        if !finalNewline, text.hasSuffix("\n") { text.removeLast() }
+        return Result(text: text, conflicts: conflicts)
+    }
+
+    static let maxDiffCells = 4_000_000
+
+    /// Cells the diff table needs once the common prefix and suffix are trimmed.
+    static func diffCost(_ o: [Substring], _ s: [Substring]) -> Int {
+        var prefix = 0
+        while prefix < o.count, prefix < s.count, o[prefix] == s[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < o.count - prefix, suffix < s.count - prefix, o[o.count - 1 - suffix] == s[s.count - 1 - suffix] { suffix += 1 }
+        return (o.count - prefix - suffix) * (s.count - prefix - suffix)
     }
 
     // MARK: - Diffing
@@ -114,7 +139,7 @@ public enum TextMerge {
         var i = s.startIndex
         while i < s.endIndex {
             let next = s.index(after: i)
-            if s[i] == "\n" {
+            if s[i] == "\n" || s[i] == "\r\n" {
                 out.append(s[start..<next])
                 start = next
             }

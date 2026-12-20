@@ -86,7 +86,10 @@ public struct ExistingRecord: Sendable {
 
 public enum AccessCheck {
     /// Agent-writable to-do fields on a to-do it made or was assigned.
-    static let agentTodoFields: Set<String> = ["title", "notes", "when", "deadline", "checklist", "tags", "state", "completedAt", "completedBy", "needsYou"]
+    /// Completion time and attribution are stamped by the server, never claimed by an agent.
+    static let agentTodoFields: Set<String> = ["title", "notes", "when", "deadline", "checklist", "tags", "state", "needsYou"]
+    /// Note fields an agent may set on a note it wrote. Not `kind`: turning a note into a journal entry needs its own permission.
+    static let agentNoteFields: Set<String> = ["title", "area", "project", "readAt"]
 
     /// Decides whether an agent may apply an operation. `placement` is where the record is (or would be) filed.
     public static func check(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?, placement: Scope.Placement) throws(OpError) {
@@ -95,6 +98,8 @@ public enum AccessCheck {
         guard agent.scope.contains(placement) else { throw .outOfScope }
         let p = agent.permissions
         let madeIt = existing.map { $0.createdBy.agentName == agent.name } ?? false
+        if case .create = op.kind, existing != nil { throw .forbidden("that record already exists") }
+        let isJournal = [NoteKind.journal.rawValue, NoteKind.nightlyNote.rawValue].contains(existing?.fields["kind"]?.string ?? "")
 
         switch (op.record.type, op.kind) {
         case (.todo, .create(let f)):
@@ -137,14 +142,17 @@ public enum AccessCheck {
 
         case (.note, .noteEdit):
             guard let existing else { throw .notFound }
-            guard p.contains(madeIt ? .writeNotes : .editMyNotes) else { throw .forbidden("can't edit this note") }
-            _ = existing
+            // Editing a deleted note would bring it back, and agents can't restore things.
+            guard !existing.deleted else { throw .notFound }
+            if isJournal {
+                guard madeIt, p.contains(.writeJournal) else { throw .forbidden("agents can only edit their own journal entries") }
+            } else {
+                guard p.contains(madeIt ? .writeNotes : .editMyNotes) else { throw .forbidden("can't edit this note") }
+            }
 
         case (.note, .set(let f)):
-            guard madeIt, p.contains(.writeNotes) else { throw .forbidden("only notes it wrote") }
-            if f.keys.contains(where: Schema.placementFields.contains) || f["pinned"] != nil {
-                throw .forbidden("agents can't place items in my lists")
-            }
+            guard madeIt, p.contains(isJournal ? .writeJournal : .writeNotes) else { throw .forbidden("only notes it wrote") }
+            for key in f.keys where !agentNoteFields.contains(key) { throw .forbidden("agents can't change \(key)") }
 
         case (.note, .delete):
             guard madeIt else { throw .forbidden("only notes it wrote") }

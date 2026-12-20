@@ -43,17 +43,14 @@ public enum Reducer {
     public static func reduce(_ op: Op, _ existing: RecordState?, bodyAt: (Int64) -> String?) throws(OpError) -> Outcome {
         switch op.kind {
         case .create(let fields):
-            guard var state = existing else {
-                var clocks: [String: HLC] = [Schema.deleted: op.clock]
-                for key in fields.keys { clocks[key] = op.clock }
-                let state = RecordState(ref: op.record, fields: fields, clocks: clocks, deleted: false,
-                                        createdBy: op.actor, updatedBy: op.actor, seq: 0)
-                return Outcome(state: state, before: fields.mapValues { _ in .null }, conflicts: 0, restored: false)
-            }
-            // The same id created twice can only be a retry or a replay: merge it like a set.
-            var before: Fields = [:]
-            writeFields(fields, clock: op.clock, actor: op.actor, into: &state, before: &before)
-            return Outcome(state: state, before: before, conflicts: 0, restored: false)
+            // A retried create is answered from the server's record of results and never gets here. Anything else
+            // creating an existing id would overwrite it, bypassing the rules for changing records.
+            guard existing == nil else { throw .invalid("that record already exists") }
+            var clocks: [String: HLC] = [Schema.deleted: op.clock]
+            for key in fields.keys { clocks[key] = op.clock }
+            let state = RecordState(ref: op.record, fields: fields, clocks: clocks, deleted: false,
+                                    createdBy: op.actor, updatedBy: op.actor, seq: 0)
+            return Outcome(state: state, before: fields.mapValues { _ in .null }, conflicts: 0, restored: false)
 
         case .set(let fields):
             guard var state = existing else { throw .notFound }
