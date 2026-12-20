@@ -383,6 +383,31 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 - **Agent keys** have the form `bur_…`. They show when they were last used, can have an expiry date, and can be rotated. The server never logs auth or search contents.
 - **Recovery.** `bureau-server admin issue-setup-code`, run on the server itself, makes a new owner setup code if every owner device is lost.
 
+**As built in M1** (`Server/Sources/BureauServerKit/AuthStore.swift`, `Packages/BureauClient/Sources/BureauWire/Devices.swift`):
+
+- **Where it lives.** Devices, agents, agent keys, setup codes and registrations are tables in the server's SQLite database, beside the records, so backups carry them. The server reads them on every request, so a token made on the host or approved from a device works at once, without a restart. Only SHA-256 hashes of tokens, keys, codes and registration secrets are stored; all are 60 to 256 random bits.
+- **Owner devices** are devices whose scope is the whole library. Only they may invite, approve, deny, revoke, and make or revoke agent keys. A scoped device or an agent gets 403.
+- **Adding a device**, all through sealed requests:
+  1. An owner device calls `invite` and gets a setup code: 12 Crockford base32 characters (`ABCD-EFGH-JKMN`), single use, 10 minutes. The Mac shows it with a QR code of `bureau://connect?u=<server>&k=<key config>&c=<code>`.
+  2. The new device calls `register` with the code, its proposed name and platform. This and `claim` are the only routes without a token. It gets a registration id, a secret only it holds, and a 6-digit verification code to show. At most 3 registrations wait at once.
+  3. The owner device lists pending registrations with their codes, and approves one with a scope (and optionally another name), or denies it.
+  4. The new device polls `claim` with its secret. Once approved, the answer carries its `bud_` token; each claim mints a fresh one and keeps only its hash, so a lost answer can be claimed again until the device first uses its token or 10 minutes pass.
+- **Recovery and the first device.** `BureauServer admin issue-setup-code` (`scripts/deploy.sh setup-code`) makes an owner code that lives 30 minutes and approves at once with the whole library, replacing an active device of the same name. It prints the setup link to the terminal of whoever ran it, never to the server's log.
+- **Fallback.** `BureauServer admin new-token <device>` (`scripts/deploy.sh new-token`) writes a whole-library device token straight into the database. The old `devices.json` is imported once at start for servers set up before M1; a name the database already knows, revoked or not, is left alone.
+- **Agent keys.** `bur_` plus 32 random bytes, made by an owner device (`create-key`) or `BureauServer admin new-agent-key`. An agent has a scope and permissions; a key can expire; revoking an agent deletes its keys; pausing it answers 423. Agents send `bureau-session` so their ops are signed `agent/<name>/<session>`.
+- **Last seen** is written at most once a minute per device or key.
+
+**Rate limiting** (`RateLimit.swift`). Token buckets, in memory:
+
+| Limit | Default | Counted |
+|---|---|---|
+| Per address | 120 burst, 240 a minute | every `POST /x`, before the envelope is opened |
+| Failures per address | 10 burst, 2 a minute | wrong tokens, setup codes and claim secrets; once empty, the address is refused outright |
+| Registrations per address | 5 burst, 1 a minute | `register` |
+| Per device or agent | 240 burst, 240 a minute | every authenticated sealed request |
+
+The address is `CF-Connecting-IP` only when the connection comes from a trusted proxy (`BUREAU_TRUSTED_PROXIES`: IPs, CIDR ranges or host names; production trusts the compose service `tunnel`), and the connection's own address otherwise. Limits before the envelope answer an unsealed 429 with `Retry-After`; limits after it answer a sealed 429 with a `retry-after` header. Clients wait at least that long: the sync engine uses it as the floor of its next backoff, and registration polling slows down to it. Each limit can be changed with `BUREAU_RATE_IP`, `BUREAU_RATE_FAILURES`, `BUREAU_RATE_REGISTER` and `BUREAU_RATE_CALLER` (`burst/per-minute`).
+
 ## Notifications, widgets and system integration
 
 - **Visible pushes (Needs you).**
@@ -451,17 +476,18 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 ## Deployment and operations
 
 - **Host.** `bureau-server` runs as a Docker image on `docker-server`, behind its own Cloudflare Tunnel (`bureau`, remotely managed) at `bureau.merimerimeri.com`.
-  - `scripts/deploy.sh up` builds the image on the host from the checkout, makes missing secrets there and starts `deploy/docker-compose.yml` in `/opt/bureau`. From M1 the image comes from GitHub Actions on each tag instead. There's no CI testing, following Quill.
-  - Two containers on a private network: the server, which publishes no host port, and `cloudflared`. The tunnel is the only way in.
-  - Both run with `cap_drop: [ALL]`, `no-new-privileges` and a read-only root filesystem; the server runs as uid 10001 with a `tmpfs` for SQLite's temporary files.
+  - `scripts/deploy.sh up` builds the image on the host from the checkout, makes missing secrets there and starts `deploy/docker-compose.yml` in `/opt/bureau`. `scripts/deploy.sh up --tag <tag>` uses the images GitHub Actions publishes on each tag instead. There's no CI testing, following Quill.
+  - Two containers on a private network: the server, which publishes no host port, and `cloudflared`. The tunnel is the only way in. The backup sidecar has its own network and reads the data directory read-only.
+  - All run with `cap_drop: [ALL]`, `no-new-privileges` and a read-only root filesystem; the server runs as uid 10001 with a `tmpfs` for SQLite's temporary files.
   - Secrets live in `/opt/bureau/secrets` (mode 600): the server key, device token hashes and the tunnel token, which `deploy.sh` fetches with the `cf` CLI and writes straight to the host.
 - **Backups never trust the storage provider.**
-  1. Every hour the server writes `VACUUM INTO` to a snapshot file.
-  2. It encrypts the snapshot with `age` to a recipient key whose private half is kept off the box, in 1Password.
-  3. It uploads the result to an R2 bucket.
+  1. Every hour the `bureau-backup` sidecar (`deploy/backup`) takes a `VACUUM INTO` snapshot through a read-only mount and checks its integrity.
+  2. It encrypts the snapshot and a manifest of record counts with `age` to a recipient key whose private half is kept off the box, in 1Password.
+  3. It uploads the result to an R2 bucket with rclone; `scripts/deploy.sh backup-now` takes one on demand.
 
-  Blobs are already encrypted on the device and are uploaded as soon as they arrive. Snapshots are kept for 30 days, and the bucket has lifecycle rules. Every device also holds a full replica of its scope, so losing up to an hour on the server loses nothing that a device has synced. Litestream isn't used: its current versions don't encrypt on the client.
-- **Restore drill.** `scripts/restore-drill.sh` restores the latest snapshot into a fresh container each month.
+  Blobs are already encrypted on the device and are uploaded as soon as they arrive. Snapshots are kept for 30 days, and the bucket has lifecycle rules. Every device also holds a full replica of its scope, so losing up to an hour on the server loses nothing that a device has synced. Litestream isn't used: its current versions don't encrypt on the client. Setup steps: `docs/BACKUPS.md`.
+- **Restore drill.** `scripts/restore-drill.sh` restores the latest snapshot into a throwaway server on docker-server each month and checks that every record comes back through the sealed API.
+- **Images.** `.github/workflows/server-image.yml` publishes `bureau-server` and `bureau-backup` to GHCR on each `v*` tag; `scripts/deploy.sh up --tag <tag>` deploys one instead of building on the host.
 - **Observability.**
   - Logs contain no note text, titles, search queries or keys.
   - `/healthz` is public but returns only `ok`.
