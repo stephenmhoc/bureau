@@ -75,21 +75,27 @@ public final class ReplicaStore: @unchecked Sendable {
         }
     }
 
-    /// Replaces a note's body. Unsent edits to the same note collapse into one. The edit carries the text the person
-    /// started from, so the server merges against exactly what they saw.
+    /// Replaces a note's body. The edit carries the text the person started from, so the server merges against exactly
+    /// what they saw.
+    ///
+    /// Typing in quick succession collapses into one edit, but only while the screen still shows exactly that edit's
+    /// text. Once a pull has merged other changes into what's shown, the next edit is sent separately, based on the
+    /// screen; folding it into the earlier edit would make others' lines look like new insertions (and duplicate them),
+    /// or drop the earlier edit's text if it had conflicted.
     @discardableResult
     public func editNote(_ ref: RecordRef, body: String) throws -> Op {
         try db.write { db in
             guard let shown = try viewState(ref, db) else { throw OpError.notFound }
-            var base = (try snapshot(ref, db)?.revision ?? 0, shown.fields[Schema.body]?.string ?? "")
-            let unsent = try String.fetchOne(db, sql: """
-                SELECT op FROM outbox WHERE type = ? AND id = ? AND is_note_edit AND NOT sent AND acked_seq IS NULL ORDER BY local LIMIT 1
+            let shownBody = shown.fields[Schema.body]?.string ?? ""
+            var base = (try snapshot(ref, db)?.revision ?? 0, shownBody)
+            let last = try Row.fetchOne(db, sql: """
+                SELECT local, op, is_note_edit, sent, acked_seq FROM outbox WHERE type = ? AND id = ? ORDER BY local DESC LIMIT 1
                 """, arguments: [ref.type.rawValue, ref.id.uuidString])
-            if let unsent, case .noteEdit(let r, _, let b?) = try JSON.decode(Op.self, unsent).kind {
+            if let last, last["is_note_edit"] as Bool, !(last["sent"] as Bool), (last["acked_seq"] as Int64?) == nil,
+               case .noteEdit(let r, let incoming, let b?) = try JSON.decode(Op.self, last["op"]).kind, incoming == shownBody {
                 base = (r, b)
+                try db.execute(sql: "DELETE FROM outbox WHERE local = ?", arguments: [last["local"] as Int64])
             }
-            try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ? AND is_note_edit AND NOT sent AND acked_seq IS NULL",
-                           arguments: [ref.type.rawValue, ref.id.uuidString])
             let op = Op(actor: actor, record: ref, kind: .noteEdit(baseRevision: base.0, body: body, baseBody: base.1), clock: try tick(db))
             try db.execute(sql: "INSERT INTO outbox (op_id, type, id, op, is_note_edit) VALUES (?, ?, ?, ?, 1)",
                            arguments: [op.id.uuidString, ref.type.rawValue, ref.id.uuidString, JSON.encode(op)])

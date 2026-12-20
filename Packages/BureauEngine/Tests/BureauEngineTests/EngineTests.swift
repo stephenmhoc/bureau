@@ -55,7 +55,8 @@ struct Device {
         var tokens: [String] = []
         var n = 0
 
-        for _ in 0..<steps {
+        let trace = ProcessInfo.processInfo.environment["BUREAU_TRACE"] != nil
+        for step in 0..<steps {
             let d = devices[Int.random(in: 0..<count, using: &rng)]
             d.wall.ms = UInt64(Int64(d.wall.ms) + Int64.random(in: -200...3_000, using: &rng))
             let todos = try d.store.records(.todo).map(\.ref)
@@ -84,7 +85,8 @@ struct Device {
                 tokens.append(token)
                 var lines = TextMerge.lines(try d.store.record(ref)!.fields["body"]!.string!).map(String.init)
                 lines.insert(token + "\n", at: min(Int.random(in: 0...20, using: &rng), lines.count))
-                try d.store.editNote(ref, body: lines.joined())
+                let made = try d.store.editNote(ref, body: lines.joined())
+                if trace { print("step \(step) \(d.name) types \(token) in \(ref.id.uuidString.prefix(6)) op \(made.id.uuidString.prefix(6))") }
             case 7 where !notes.isEmpty:
                 let ref = notes.randomElement(using: &rng)!
                 let body = try d.store.record(ref)!.fields["body"]!.string!
@@ -149,7 +151,24 @@ struct Device {
             conflicts += copies.count
             all += copies.joined()
         }
-        for t in tokens { #expect(all.contains(t + "\n"), "lost \(t)") }
+        for t in tokens { #expect(all.contains(t + "\n"), "seed \(seed): lost \(t)") }
+        // And no typed line appears twice in a note.
+        for s in truth {
+            let lines = TextMerge.lines(s.fields["body"]?.string ?? "").filter { $0.hasPrefix("line ") }
+            #expect(lines.count == Set(lines).count, "seed \(seed): duplicated lines in \(s.ref)")
+        }
+        if trace {
+            for op in ops where op.record.type == .note {
+                guard case .noteEdit(let rev, let body, let base) = op.kind else { continue }
+                let has = tokens.filter { !all.contains($0 + "\n") && body.contains($0 + "\n") }
+                let baseHas = tokens.filter { !all.contains($0 + "\n") && (base ?? "").contains($0 + "\n") }
+                if !has.isEmpty || !baseHas.isEmpty {
+                    print("op \(op.id.uuidString.prefix(6)) by \(op.actor) on \(op.record.id.uuidString.prefix(6)) rev \(rev) body-has \(has) base-has \(baseHas)")
+                    print("   BASE: \((base ?? "").debugDescription)\n   BODY: \(body.debugDescription)")
+                }
+            }
+            for s in truth where s.ref.type == .note { print("final \(s.ref.id.uuidString.prefix(6)): \((s.fields["body"]?.string ?? "").debugDescription)") }
+        }
         if quiet { return conflicts }
         print("engine seed \(seed): \(truth.count) records, \(ops.count) ops, \(tokens.count) lines, \(conflicts) conflict copies")
         return conflicts
@@ -162,9 +181,11 @@ struct Device {
 
     /// The long soak: `BUREAU_CONVERGENCE_RUNS=10000 swift test --filter soak`.
     @Test func soak() throws {
-        let runs = ProcessInfo.processInfo.environment["BUREAU_CONVERGENCE_RUNS"].flatMap(Int.init) ?? 20
+        let env = ProcessInfo.processInfo.environment
+        let runs = env["BUREAU_CONVERGENCE_RUNS"].flatMap(Int.init) ?? 20
+        let start = env["BUREAU_CONVERGENCE_START"].flatMap(Int.init) ?? 0
         var conflicts = 0
-        for i in 0..<runs {
+        for i in start..<(start + runs) {
             conflicts += try run(seed: UInt64(1_000 + i) &* 0x9E37_79B9_7F4A_7C15, devices: 2 + i % 4, steps: 120 + (i % 5) * 60, quiet: true)
         }
         #expect(conflicts > 0, "the soak never produced a conflict")
