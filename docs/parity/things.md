@@ -27,10 +27,10 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 ## 1. Capture
 
 - [ ] Quick Entry opens from anywhere with ⌃Space, as a floating panel over the current app — not yet compared
-- [ ] Quick Entry with Autofill (⌃⌥Space) pre-fills title/notes with a link back to the current app's item (Safari page, Mail message, Finder file) (verify) — not yet compared
+- [ ] Quick Entry with Autofill (⌃⌥Space) pre-fills title/notes with a link back to the current app's item (Safari page, Mail message, Finder file) (verify) — not built: Settings › General has no "Enable shortcut for Quick Entry with Autofill" yet (Bureau's File › Quick Entry menu item uses ⌃⌥Space today)
 - [ ] Quick Entry panel supports When, Tags, Checklist, Deadline and destination list before saving — not yet compared
-- [ ] Quick Entry saves to Inbox by default; Return saves, Esc dismisses without saving — not yet compared
-- [ ] Quick Entry hotkey is customisable in Settings — not yet compared
+- [ ] Quick Entry saves to Inbox by default; Return saves, Esc dismisses without saving — "Quick Entry saves to: Inbox / Today / Anytime" built in Settings › General (default Inbox; key `quickEntrySavesTo`). A typed date wins over it; with Today, a typed #project keeps When = Today. The panel's hint says where it will save. Return/Esc not yet compared
+- [ ] Quick Entry hotkey is customisable in Settings — built ("Shortcut for Quick Entry:" recorder in Settings › General); Things has an "Enable shortcut for Quick Entry" checkbox and ⌃Space by default, Bureau has no checkbox and defaults to ⌃⌥Space. Not yet compared side by side
 - [ ] ⌘N creates a new to-do in the current list, inline, with title field focused — not yet compared
 - [ ] Space with a to-do selected creates a new to-do directly below it (verify) — not yet compared
 - [ ] New to-do inherits context: created in Today gets When = Today; in a project gets that project; under a heading gets that heading — not yet compared
@@ -172,7 +172,12 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 ## 12. Logbook and completion behaviour
 
 - [ ] Completing a to-do animates the checkbox; item stays in place briefly before leaving the list — not yet compared
-- [ ] Settings: move completed items to Logbook immediately / daily / manually (verify) — not yet compared
+- [x] Settings: move completed items to Logbook immediately / daily / manually — matches: "Move completed items to Logbook:" in Settings › General (key `moveCompletedToLogbook`), `ListSession.logMode`.
+  - Immediately (default): a checked row stays 1.5 s after the last check (was 3 s; Things measured about 1.5 s), and is logged when you leave the list and at midnight.
+  - Daily: everything completed today stays in its lists, checked, until midnight; leaving the list doesn't log. Choosing Daily brings back what was completed earlier today.
+  - Manually: checked rows stay until Items › Log Completed (⇧⌘Y), whether you leave the list or the day changes.
+  - Assumption, not verified: Cultured Code's support pages don't describe what Daily and Manually do when you leave a list, so only Immediately logs then.
+  - Difference: Bureau keeps no "logged" flag, so with Manually (and Daily, for earlier days) a relaunch or a new window logs what was kept. Things keeps them until you log them.
 - [ ] Undo of a completion restores the item to its position — not yet compared
 - [ ] Cancelled items show a crossed checkbox and are logged separately from completed — not yet compared
 - [ ] Logbook items can be reopened (uncheck) and return to their original list — not yet compared
@@ -197,7 +202,9 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 - [ ] Calendar events shown in Today and Upcoming, per-calendar toggle in Settings — not yet compared
 - [ ] Mac widgets (Today list, project list) in Notification Center / desktop — not yet compared
 - [ ] (iOS) Home Screen and Lock Screen widgets; interactive checkboxes in widgets — not yet compared
-- [ ] App icon badge count (Today / Today + Inbox, configurable) — not yet compared
+- [ ] App icon badge count (Today / Today + Inbox, configurable) — built, not yet seen on screen: "Badge count: None / Today / Today + Inbox" in Settings › General (default Today, key `badgeCount`; the options aren't listed in Cultured Code's docs, so they're from the brief). The Dock badge (`DockBadge` in `BureauMac/Settings/GeneralPreferences.swift`) uses the sidebar's own counts and follows the library through edits, sync and midnight; blank at zero.
+  - macOS shows a Dock badge only when the app may notify with badges, as Things' support article says (System Settings › Notifications › Badge application icon). So the first badge asks for notifications (alerts, sounds and badges, the same request reminders make, which now includes badges), and the Settings note about notifications being off mentions the badge.
+  - Not checked by eye: the test build's notification permission ended up off during the session, so the badge didn't show; the count (10 for the sample's Today + Inbox) was confirmed in a log.
 
 ## 16. Share extension, Siri and Shortcuts
 
@@ -213,7 +220,7 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 - [ ] Sidebar order: Inbox, then Today/Upcoming/Anytime/Someday, then Logbook, then areas/projects — not yet compared
 - [ ] Sidebar counts for Inbox and Today; Today count turns red for due deadlines — not yet compared
 - [ ] Row badges: tags, deadline flag, checklist, notes icon, repeat icon, reminder bell — not yet compared
-- [ ] Light/dark appearance follows system — not yet compared
+- [x] Light/dark appearance follows system — matches: "Appearance: Automatic / Light / Dark" in Settings › General (key `appearance`) sets `NSApp.appearance` for the whole app, at once and at launch
 - [ ] Hide/show sidebar; resizable sidebar — not yet compared
 - [ ] Open lists/projects in separate windows (verify) — not yet compared
 - [ ] Generous whitespace, smooth animations on complete, expand, reorder — not yet compared
@@ -294,7 +301,7 @@ re-check every "gap" below once they merge.
 - [x] A cancelled drag puts the rows back — matches
 - [x] Double-click a list in the sidebar opens it in its own window; "Open in New Window" in its
       context menu; File › New Bureau Window — matches
-- [x] Checking a to-do: the box fills, the row stays about 3 seconds, then leaves for the Logbook —
+- [x] Checking a to-do: the box fills, the row stays a moment (1.5 seconds since session 3), then leaves for the Logbook —
       matches
 - [x] Rows slide into place when a done to-do leaves, a to-do moves, is deleted or is added —
       matches. Checked frame by frame in a screen recording: they had not animated at all, because
@@ -327,6 +334,22 @@ re-check every "gap" below once they merge.
       same `WindowModel.expanded`.
 - [x] A done to-do leaving for the Logbook fades where it is while the rows below slide up over
       it — matches since `FadeInPlace` (it used to slide up under the row above)
-- [ ] Things logged a checked to-do about 1.5s after the check in this recording; Bureau waits 3s
-      (`ListSession.logDelay`). Needs a few more checks in Things before changing it.
+- [x] Things logged a checked to-do about 1.5s after the check — matches: confirmed in session 3, and
+      `ListSession.logDelay` is now 1.5s (was 3s)
 - [ ] Clicking a checkbox in Bureau also selects its row; in Things the row stays unselected
+
+## Hands-on session 3 (2026-12-20): Settings
+
+### Settings
+
+Things › Settings › General and Quick Entry, observed hands-on, against Bureau's Settings › General:
+
+- [x] Move completed items to Logbook: Immediately / Daily / Manually — matches (see section 12)
+- [ ] Badge count: None / Today / Today + Inbox — built; not yet seen on screen (see section 15)
+- [x] Appearance: Automatic / Light / Dark — matches (see section 17)
+- [ ] Group to-dos in the Today list by project or area — not built. Today's sections and order (`todayKey`) would need a grouped layout in BureauKit's lists and the Mac's rows, which is more than a setting.
+- [x] Text Size slider — deliberate difference: Bureau follows the system text size rather than keeping its own.
+- [x] Enable shortcut for Quick Entry (⌃Space) — Bureau has the shortcut recorder, with no on/off checkbox (see section 1)
+- [ ] Enable shortcut for Quick Entry with Autofill (⌃⌥Space) — not built (see section 1)
+- [x] Quick Entry saves to [Inbox ▾] — matches, with Inbox, Today and Anytime (see section 1)
+

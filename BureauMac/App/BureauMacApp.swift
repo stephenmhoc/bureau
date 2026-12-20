@@ -11,6 +11,7 @@ struct BureauMacApp: App {
         _model = State(initialValue: model)
         _quickEntry = State(initialValue: QuickEntryController { model.library })
         Updates.start()
+        GeneralPreferences.startAfterLaunch(model)
     }
 
     var body: some Scene {

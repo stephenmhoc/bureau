@@ -19,37 +19,71 @@ private struct GeneralSettings: View {
     @Environment(QuickEntryController.self) private var quickEntry
     @Environment(AppModel.self) private var model
     @State private var combo: HotKey.Combo = .quickEntry
+    @AppStorage(GeneralPreferences.logModeKey) private var logMode: ListSession.LogMode = .immediately
+    @AppStorage(GeneralPreferences.badgeKey) private var badge: BadgeCount = .today
+    @AppStorage(GeneralPreferences.appearanceKey) private var appearance: AppAppearance = .automatic
+    @AppStorage(GeneralPreferences.quickEntryDestinationKey) private var destination: QuickEntryDestination = .inbox
 
     var body: some View {
         Form {
-            LabeledContent("Quick Entry") {
-                VStack(alignment: .trailing, spacing: 4) {
-                    ShortcutRecorder(combo: $combo, defaultCombo: .quickEntry)
-                    if !quickEntry.isRegistered {
-                        Text("Another app is using this shortcut.")
-                            .font(.caption)
-                            .foregroundStyle(.red)
+            Section {
+                Picker("Move completed items to Logbook:", selection: $logMode) {
+                    ForEach(ListSession.LogMode.allCases, id: \.self) { Text($0.title) }
+                }
+                Picker("Badge count:", selection: $badge) {
+                    ForEach(BadgeCount.allCases, id: \.self) { Text($0.title) }
+                }
+                Picker("Appearance:", selection: $appearance) {
+                    ForEach(AppAppearance.allCases, id: \.self) { Text($0.title) }
+                }
+            } footer: {
+                Text(logModeNote)
+            }
+            Section {
+                LabeledContent("Shortcut for Quick Entry:") {
+                    VStack(alignment: .trailing, spacing: 4) {
+                        ShortcutRecorder(combo: $combo, defaultCombo: .quickEntry)
+                        if !quickEntry.isRegistered {
+                            Text("Another app is using this shortcut.")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
                     }
                 }
+                Picker("Quick Entry saves to:", selection: $destination) {
+                    ForEach(QuickEntryDestination.allCases, id: \.self) { Text($0.title) }
+                }
+            } header: {
+                Text("Quick Entry")
+            } footer: {
+                Text("Opens a small window over any app to add a to-do. Type a date, #list, @tag or !deadline right in the title.")
             }
-            Text("Opens a small window over any app to add a to-do. Type a date, #list, @tag or !deadline right in the title.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
             if model.reminders.permission == .denied {
                 Section {
                     LabeledContent {
                         Button("Open Notification Settings…", action: model.reminders.openNotificationSettings)
                     } label: {
                         Text("Reminders")
-                        Text("Notifications are turned off for Bureau, so reminders won't appear.")
+                        Text("Notifications are turned off for Bureau, so reminders and the badge won't appear.")
                     }
                 }
             }
         }
         .formStyle(.grouped)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
         .task { await model.reminders.readPermission() }
         .onAppear { combo = quickEntry.combo }
         .onChange(of: combo) { _, new in quickEntry.combo = new }
+        .onChange(of: appearance) { _, new in new.apply() }
+    }
+
+    private var logModeNote: String {
+        switch logMode {
+        case .immediately: "Checked to-dos stay for a moment, then go to the Logbook."
+        case .daily: "Checked to-dos stay in their lists until midnight."
+        case .manually: "Checked to-dos stay in their lists until you choose Items › Log Completed."
+        }
     }
 }
 

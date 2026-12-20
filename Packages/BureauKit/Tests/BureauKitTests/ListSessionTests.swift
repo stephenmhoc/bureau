@@ -59,6 +59,71 @@ struct ListSessionTests {
         #expect(titles(s).isEmpty)
     }
 
+    @Test func theDefaultWaitIsThingsOneAndAHalfSeconds() {
+        let s = ListSession(library: library, list: .inbox)
+        #expect(s.logMode == .immediately)
+        #expect(s.logDelay == .milliseconds(1500))
+    }
+
+    @Test func dailyKeepsCheckedRowsWhenLeavingTheListAndLogsThemAtMidnight() async throws {
+        var now = Date()
+        library.now = { now }
+        let s = ListSession(library: library, list: .inbox)
+        s.logMode = .daily
+        s.logDelay = .milliseconds(20)
+        let id = try #require(library.addTodo("x", at: .inbox))
+        s.toggleDone(id)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(titles(s) == ["x"], "no timed log")
+        s.list = .today
+        s.list = .inbox
+        #expect(titles(s) == ["x"], "leaving the list keeps it")
+        now = now.addingTimeInterval(86_400)
+        library.refreshDay()
+        for _ in 0..<50 where !titles(s).isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(titles(s).isEmpty)
+    }
+
+    @Test func dailyBringsBackWhatWasCompletedEarlierToday() throws {
+        let id = try #require(library.addTodo("x", at: .inbox))
+        library.complete(id)
+        let s = ListSession(library: library, list: .inbox)
+        #expect(titles(s).isEmpty)
+        s.logMode = .daily
+        #expect(titles(s) == ["x"])
+    }
+
+    @Test func manuallyKeepsCheckedRowsUntilLogCompleted() async throws {
+        var now = Date()
+        library.now = { now }
+        let s = ListSession(library: library, list: .inbox)
+        s.logMode = .manually
+        s.logDelay = .milliseconds(20)
+        let id = try #require(library.addTodo("x", at: .inbox))
+        s.toggleDone(id)
+        s.list = .today
+        s.list = .inbox
+        now = now.addingTimeInterval(86_400)
+        library.refreshDay()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(titles(s) == ["x"], "neither time, leaving nor midnight logs it")
+        s.logCompleted()
+        #expect(titles(s).isEmpty)
+    }
+
+    @Test func switchingBackToImmediatelyLogsKeptRowsAfterTheWait() async throws {
+        let s = ListSession(library: library, list: .inbox)
+        s.logMode = .manually
+        s.logDelay = .milliseconds(20)
+        let id = try #require(library.addTodo("x", at: .inbox))
+        s.toggleDone(id)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(titles(s) == ["x"])
+        s.logMode = .immediately
+        for _ in 0..<50 where !titles(s).isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(titles(s).isEmpty)
+    }
+
     @Test func eachWindowHasItsOwnErrors() {
         let a = ListSession(library: library)
         let b = ListSession(library: library)

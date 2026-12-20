@@ -15,6 +15,8 @@ struct MainWindow: View {
     @State private var model: WindowModel?
     /// The list shown, kept per window across launches.
     @SceneStorage("window.list") private var savedList = ""
+    /// Settings › General › Move completed items to Logbook.
+    @AppStorage(GeneralPreferences.logModeKey) private var logMode: ListSession.LogMode = .immediately
 
     var body: some View {
         Group {
@@ -27,6 +29,7 @@ struct MainWindow: View {
         .onAppear {
             guard model == nil else { return }
             let m = WindowModel(library: library)
+            m.session.logMode = logMode
             let key = savedList.isEmpty ? (opening ?? "") : savedList
             if let id = ListID(storageKey: key), id.exists(in: library.snapshot) { m.go(to: id) }
             model = m
@@ -34,6 +37,7 @@ struct MainWindow: View {
         .onChange(of: model?.list) { _, list in
             if let list { savedList = list.storageKey }
         }
+        .onChange(of: logMode) { _, mode in model?.session.logMode = mode }
     }
 }
 
