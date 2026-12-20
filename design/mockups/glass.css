@@ -1,0 +1,49 @@
+/* Liquid Glass materials for the Ledger mockups (macOS 26 / iOS 26 look). v3 */
+.sys{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;color:#1D1D1F}
+.serif{font-family:ui-serif,"New York",Newsreader,Georgia,serif}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.muted{color:#5F5B55}
+.wallpaper{background:#C9B79C;background-image:radial-gradient(60% 70% at 15% 20%,#F2D7A6 0%,rgba(242,215,166,0) 70%),radial-gradient(50% 60% at 85% 15%,#B9CBE4 0%,rgba(185,203,228,0) 70%),radial-gradient(70% 60% at 70% 95%,#D9A88A 0%,rgba(217,168,138,0) 70%),radial-gradient(50% 50% at 20% 90%,#9FB7A8 0%,rgba(159,183,168,0) 70%)}
+.wallpaper-night{background:#1B1A2B;background-image:radial-gradient(60% 60% at 20% 20%,#3B3470 0%,rgba(59,52,112,0) 70%),radial-gradient(50% 60% at 85% 80%,#5A3D6E 0%,rgba(90,61,110,0) 70%)}
+/* Glass: the control layer only. Specular rim on top, soft lensing via saturate. */
+.glass{background:linear-gradient(180deg,rgba(255,255,255,.66),rgba(255,255,255,.40));-webkit-backdrop-filter:blur(16px) saturate(200%);backdrop-filter:blur(16px) saturate(200%);border:.5px solid rgba(255,255,255,.95);box-shadow:inset 0 1px 1px rgba(255,255,255,.95),inset 0 -1px 2px rgba(255,255,255,.35),0 0 0 .5px rgba(0,0,0,.10),0 6px 18px rgba(0,0,0,.10)}
+.glass-thick{background:linear-gradient(180deg,rgba(255,255,255,.52),rgba(255,255,255,.34));-webkit-backdrop-filter:blur(30px) saturate(190%);backdrop-filter:blur(30px) saturate(190%);border:.5px solid rgba(255,255,255,.9);box-shadow:inset 0 1px 1px rgba(255,255,255,.9),0 0 0 .5px rgba(0,0,0,.08),0 10px 30px rgba(0,0,0,.10)}
+.glass-dark{background:linear-gradient(180deg,rgba(52,48,78,.66),rgba(30,28,46,.62));-webkit-backdrop-filter:blur(24px) saturate(170%);backdrop-filter:blur(24px) saturate(170%);border:.5px solid rgba(255,255,255,.22);box-shadow:inset 0 1px 1px rgba(255,255,255,.22),0 10px 30px rgba(0,0,0,.35);color:#F2F0FA}
+/* Mac window: translucent frame (wallpaper tints the sidebar), opaque content pane. */
+.window{background:rgba(236,232,226,.55);-webkit-backdrop-filter:blur(50px) saturate(170%);backdrop-filter:blur(50px) saturate(170%);border-radius:24px;box-shadow:0 0 0 .5px rgba(0,0,0,.22),0 22px 70px rgba(0,0,0,.28);overflow:hidden;position:relative}
+.pane{position:absolute;top:0;bottom:0;right:0;background:#FCFBF9}
+.edge{position:absolute;left:0;right:0;top:0;height:64px;background:linear-gradient(180deg,rgba(252,251,249,.96) 30%,rgba(252,251,249,0));pointer-events:none;z-index:1}
+.menubar{height:28px;display:flex;align-items:center;gap:20px;padding:0 16px;font-size:13px;color:#1D1D1F;background:rgba(255,255,255,.28);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
+.lights{display:flex;gap:8px}.lights span{width:12px;height:12px;border-radius:6px}
+.lights span:nth-child(1){background:#FF5F57}.lights span:nth-child(2){background:#FEBC2E}.lights span:nth-child(3){background:#28C840}
+.capsule{display:inline-flex;align-items:center;gap:2px;height:36px;padding:0 4px;border-radius:18px}
+.tbtn{width:36px;height:32px;border:0;background:transparent;border-radius:16px;display:inline-flex;align-items:center;justify-content:center;color:#1D1D1F;padding:0;font:inherit}
+.round{width:44px;height:44px;border-radius:22px;display:inline-flex;align-items:center;justify-content:center;padding:0;font:inherit;color:#1D1D1F;border:0}
+.sidehead{margin:12px 8px 3px;font-size:11px;font-weight:600;color:#5F5B55}
+.side a{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:8px;color:#1D1D1F;text-decoration:none;font-size:13px}
+.side a.on{background:rgba(0,0,0,.08);font-weight:600}
+.side a.proj{height:28px;padding-left:30px;color:#3F3B36}
+.side .n{margin-left:auto;color:#5F5B55;font-size:12px;font-weight:400}
+.check{flex:none;width:18px;height:18px;border-radius:5px;border:1.5px solid #AEA79B;box-sizing:border-box;background:#FFFFFF;display:inline-flex;align-items:center;justify-content:center}
+.check.done{background:#007AFF;border-color:#007AFF}
+.check.sugg{border-style:dashed;border-radius:9px;background:transparent}
+.check.big{width:22px;height:22px;border-radius:7px}
+.check.big.sugg{border-radius:11px}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px 1px 3px;border-radius:10px;font-size:11px;font-weight:600;white-space:nowrap}
+.badge i{font-style:normal;width:14px;height:14px;border-radius:7px;color:#FFFFFF;font-size:8.5px;display:flex;align-items:center;justify-content:center}
+.badge.m{font-size:12px;padding:2px 8px 2px 3px}.badge.m i{width:16px;height:16px;border-radius:8px;font-size:9.5px}
+.needs{font-weight:600;color:#3B37A8}
+.row{display:flex;align-items:flex-start;gap:10px;padding:7px 8px}
+.row .t{font-size:14px;line-height:20px}
+.meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:3px;font-size:11px;color:#5F5B55}
+.meta span.i{display:inline-flex;align-items:center;gap:4px}
+.mrow{display:flex;align-items:flex-start;gap:12px;padding:11px 2px;border-bottom:.5px solid #E5E2DC}
+.mrow .t{font-size:17px;line-height:22px}
+.mrow .meta{font-size:13px;gap:10px}
+.tray{border-radius:14px;background:#F1EFEB;padding:6px}
+.trow{display:flex;align-items:center;gap:10px;padding:8px;background:#FFFFFF;border-radius:10px;margin-top:4px}
+.btn{height:28px;padding:0 12px;border-radius:14px;border:0;background:rgba(0,0,0,.07);font-size:12px;font-weight:600;color:#1D1D1F;font-family:inherit}
+.btn-blue{background:#007AFF;color:#FFFFFF}
+.btn-text{background:transparent;color:#0060D0;padding:0 6px}
+.ibtn{width:28px;height:28px;border-radius:14px;border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;padding:0}
+.done-t{color:#6E6A64;text-decoration:line-through}
