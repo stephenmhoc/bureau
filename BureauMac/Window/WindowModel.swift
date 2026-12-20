@@ -62,8 +62,22 @@ final class WindowModel {
         set { session.lastError = newValue }
     }
     var selection: Set<UUID> = []
-    /// The to-do open as a card.
-    var expanded: UUID?
+    /// The to-do open as a card. Opening and closing one animate, inside `withAnimation`, since the table only animates
+    /// rows changed inside one.
+    var expanded: UUID? {
+        get { openCard }
+        set {
+            guard newValue != openCard else { return }
+            let animation = Motion.card(reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            cardOpened = newValue.flatMap { id in
+                animation == nil ? nil : CardOpening(id: id, at: Date(), rowHeight: rowViews[id]?.view?.bounds.height ?? 44)
+            }
+            withAnimation(animation) { openCard = newValue }
+        }
+    }
+    private var openCard: UUID?
+    /// The card opened last, for it to grow out of its row; nil with Reduce Motion.
+    private(set) var cardOpened: CardOpening?
     var draft: TodoDraft?
     var popover: EditorPopover?
     /// Each row's AppKit view, and the view hosting row popovers, to anchor popovers on rows.
@@ -470,4 +484,11 @@ final class WindowModel {
 extension FocusedValues {
     /// The key window's model, for the menus.
     @Entry var windowModel: WindowModel?
+}
+
+/// A card opening: which, when, and how tall its row was, which is where it starts growing from.
+struct CardOpening: Equatable {
+    var id: UUID
+    var at: Date
+    var rowHeight: CGFloat
 }

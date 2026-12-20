@@ -117,11 +117,10 @@ struct TodoListView: View {
             }
             .onChange(of: model.listFocusRequest) { listFocused = true }
             .onAppear { listFocused = true }
-            // Rows moving, arriving and leaving, sections coming and going, and cards opening, all animate; the list
-            // itself appearing doesn't.
+            // Rows moving, arriving and leaving, sections coming and going, and new to-dos' cards, all animate; the
+            // list itself appearing doesn't. A to-do's card animates from `WindowModel.expanded`.
             .animation(Motion.rows(reduce: reduceMotion),
                        value: ListLayoutKey(content, projects: dated.projects.values.flatMap { $0.map(\.id) }.sorted { $0.uuidString < $1.uuidString }))
-            .animation(Motion.card(reduce: reduceMotion), value: model.expanded)
             .animation(Motion.card(reduce: reduceMotion), value: model.draft.map { DraftSpot(section: $0.section, after: $0.after) })
         }
         .modifier(RowPopoverHost(model: model))
@@ -233,6 +232,8 @@ struct TodoRowContainer: View {
         if model.expanded == todo.id {
             TodoCard(todo: todo, model: model)
                 .padding(.top, 8).padding(.bottom, 10)
+                .modifier(GrowFromRow(opening: model.cardOpened?.id == todo.id ? model.cardOpened : nil))
+                .background(CardMarker())
                     .listRowInsets(EdgeInsets(top: 0, leading: inset - 14, bottom: 0, trailing: trail))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
@@ -251,6 +252,48 @@ struct TodoRowContainer: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: inset - 14, bottom: 0, trailing: trail))
                 .plainRow()
         }
+    }
+}
+
+/// A card growing out of its row, as Things' does. The table puts the card in its row's place at full size, fading
+/// rather than sliding (`FadeInPlace`), and slides the rows below down over about 0.25s; meanwhile the card is
+/// uncovered from its row's height down to its own, so it seems to grow and push them. Driven by the time the card
+/// opened rather than by an animation: a SwiftUI animation started as a table row appears never runs.
+private struct GrowFromRow: ViewModifier {
+    /// The card's opening, or nil to show it whole.
+    let opening: CardOpening?
+    @State private var finished = false
+
+    /// Room around the card for its shadow.
+    private static let shadow: CGFloat = 16
+
+    func body(content: Content) -> some View {
+        TimelineView(.animation(paused: opening == nil || finished)) { context in
+            let p = progress(at: context.date)
+            content.mask(alignment: .top) {
+                GeometryReader { geo in
+                    // The card's visible bottom keeps pace with the rows below: its row's height, plus the share of
+                    // the extra height they have slid down so far.
+                    let full = geo.size.height
+                    let from = min(opening?.rowHeight ?? full, full)
+                    Rectangle()
+                        .frame(width: geo.size.width + 2 * GrowFromRow.shadow,
+                               height: p >= 1 ? full + GrowFromRow.shadow : from + (full - from) * p)
+                        .offset(x: -GrowFromRow.shadow)
+                }
+            }
+        }
+        .task(id: opening?.at) {
+            finished = false
+            guard let opening else { return }
+            try? await Task.sleep(for: .seconds(max(0, Motion.cardSettles - Date().timeIntervalSince(opening.at))))
+            finished = true
+        }
+    }
+
+    private func progress(at date: Date) -> CGFloat {
+        guard let opening, !finished else { return 1 }
+        return Motion.cardProgress(date.timeIntervalSince(opening.at))
     }
 }
 

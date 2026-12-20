@@ -292,4 +292,33 @@ re-check every "gap" below once they merge.
       matches. Checked frame by frame in a screen recording: they had not animated at all, because
       the Mac's List only animates row changes made inside `withAnimation`. Row actions now run in
       `WindowModel.animated`, and `ListSession.animating` covers rows leaving for the Logbook.
-- [ ] The checkbox's fill and the card opening, frame by frame against Things — not yet compared
+- [x] Checking a to-do, frame by frame (screen recordings, 50 fps) — matches. Things darkens the box
+      while it's held; on release the blue fills in about 0.08s inside a pale blue ring, the box
+      swells to about 1.15× and settles, and the tick shows whole as the fill finishes (it scales
+      in, it isn't drawn); all over by about 0.16s after release. The title greys at once. Bureau's
+      box had filled in a single frame with no ring or swell: a List cell doesn't animate a change
+      that arrives with its row's new value, even inside `withAnimation`, so the `.animation` on
+      the box never ran. `TodoCheckbox` now animates its own copy of the state (fill 0.08s ease-out,
+      one box whose colour changes rather than two crossfading, which flashed white), pops with a
+      keyframe swell and ring (`Motion.Pop`), and darkens while pressed. Release to settled: 0.16s
+      in both.
+- [x] Opening a to-do's card (double-click) — matches. Things grows the card out of the row: the
+      card is uncovered downward from the row's height while the rows below slide down, on a
+      critically damped spring that reaches 98% in about 0.22s. Bureau's rows already moved on
+      about that curve (0.2s), but the table slid the row up out of sight and dropped the card in
+      from above it, with the two titles overlapping. Rows now arrive and leave by fading in place,
+      not sliding (`FadeInPlace` in `TableTuner.swift`), and the card is uncovered from its row's
+      height in step with the rows below (`GrowFromRow`, driven by the time it opened, since a
+      SwiftUI animation started as a table row appears never runs). Card changes run inside
+      `withAnimation` (`WindowModel.expanded`).
+- [x] Closing a card — matches. Things doesn't play the opening backwards: the card's edges and
+      footer go at once, and the rows below close up on the same spring in about 0.22s. Bureau had
+      slid the card away and the row in, then (fading) showed the two titles doubled; the card now
+      goes at once and the rows close up in about 0.2s. Recorded closing by clicking the list in
+      both apps, as keys couldn't reach either app during the session; Escape closes through the
+      same `WindowModel.expanded`.
+- [x] A done to-do leaving for the Logbook fades where it is while the rows below slide up over
+      it — matches since `FadeInPlace` (it used to slide up under the row above)
+- [ ] Things logged a checked to-do about 1.5s after the check in this recording; Bureau waits 3s
+      (`ListSession.logDelay`). Needs a few more checks in Things before changing it.
+- [ ] Clicking a checkbox in Bureau also selects its row; in Things the row stays unselected
