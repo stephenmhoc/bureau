@@ -188,7 +188,7 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 ## 14. Trash and undo
 
 - [ ] Deleted items go to Trash, restorable by drag back or "Put Back" (verify) — Put Back built (it acted on nothing before: trashed to-dos aren't in the snapshot); drag back not yet compared
-- [ ] Empty Trash permanently deletes with confirmation — built (Mac): the header button and File › Empty Trash… ask "Are you sure you want to remove all items in the Trash permanently?" ("You can't undo this action."); the Trash's context menu and ⌘⌫ offer Delete Immediately…, with the same kind of alert. Not undoable. `bureau trash empty --yes` in the CLI. Not yet compared side by side
+- [ ] Empty Trash permanently deletes with confirmation — built (Mac): the header button and Bureau › Empty Trash… ask "Are you sure you want to remove all items in the Trash permanently?" ("You can't undo this action."); the Trash's context menu and ⌘⌫ offer Delete Immediately…, with the same kind of alert. Not undoable. `bureau trash empty --yes` in the CLI. Not yet compared side by side
 - [ ] ⌘Z / ⇧⌘Z undo/redo across moves, edits, completions and deletions — not yet compared
 - [ ] (iOS) Shake to undo — not yet compared
 
@@ -348,7 +348,7 @@ Both apps' menu bars read through accessibility, item by item with their key equ
 - [ ] Edit › Move Here (⌥⌘V): cut to-dos, then paste moves them — gap
 - [ ] File › Print… / Page Setup… — gap (not planned for M1)
 - [ ] Edit › Find in Text… / Find and Replace in Text… (⇧⌘F, ⌥⇧⌘F) and Edit › Markdown — M4 with the notes editor
-- [ ] Things › Empty Trash (⌥⇧⌘⌫, without asking) — gap (Bureau has only Empty Trash…, which asks)
+- [x] Things › Empty Trash… (⇧⌘⌫, asks) and Empty Trash (⌥⇧⌘⌫, doesn't) sit in the app menu after Settings — fixed (Bureau had only File › Empty Trash…)
 - [ ] Things' When picker opened from the menu: a "When" text field on top, Today (ticked if set), This Evening, a calendar, Someday, a Reminder row with its time and a clear button, and Clear — compare with Bureau's by hand
 - [ ] Things' Settings › General: Move completed items to Logbook (Immediately / Daily / Manually), Badge count, Appearance, Text Size, Group to-dos in Today by project or area, Spotlight, Things URLs; Quick Entry: shortcut, shortcut with Autofill, "Quick Entry saves to Inbox by default" — being built
 - [ ] Windows restored at launch all came back on the same frame (with the sample library, whose ids change every launch, so each fell back to Today) — check with a real library

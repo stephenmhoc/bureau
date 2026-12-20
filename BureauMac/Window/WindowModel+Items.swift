@@ -111,7 +111,7 @@ enum PurgeRequest: Equatable {
 extension WindowModel {
     var canEmptyTrash: Bool { library.trashCount > 0 }
 
-    /// File › Empty Trash… and the Trash's button: asks, then deletes everything in the Trash for good.
+    /// Bureau › Empty Trash… and the Trash's button: asks, then deletes everything in the Trash for good.
     func askToEmptyTrash() {
         guard canEmptyTrash else { return }
         if draft != nil { commitDraft() }
@@ -122,6 +122,14 @@ extension WindowModel {
     func askToDeleteImmediately(_ ids: [UUID]) {
         guard list == .trash, !ids.isEmpty else { return }
         purging = .todos(ids)
+    }
+
+    /// Bureau › Empty Trash (⌥⇧⌘⌫): Things' second item, which empties the Trash without asking.
+    func emptyTrashWithoutAsking() {
+        guard canEmptyTrash else { return }
+        if draft != nil { commitDraft() }
+        purging = .everything
+        finishPurging()
     }
 
     func finishPurging() {

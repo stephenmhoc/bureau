@@ -33,10 +33,13 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .control])
         }
 
-        CommandGroup(after: .saveItem) {
-            Divider()
+        // In the app menu after Settings, as Things has them: one asks first, the other doesn't.
+        CommandGroup(after: .appSettings) {
             Button("Empty Trash…") { model?.askToEmptyTrash() }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
+                .disabled(!(model?.canEmptyTrash ?? false))
+            Button("Empty Trash") { model?.emptyTrashWithoutAsking() }
+                .keyboardShortcut(.delete, modifiers: [.command, .option, .shift])
                 .disabled(!(model?.canEmptyTrash ?? false))
         }
 
