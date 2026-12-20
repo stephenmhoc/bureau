@@ -174,6 +174,27 @@ final class WindowModel {
         open(id)
     }
 
+    /// Items › Show in Area (⌘L): the selected to-do's project or area, with it selected there, as in Things.
+    var showInListTarget: (todo: UUID, list: ListID)? {
+        guard !isEditing, targets.count == 1, let id = targets.first else { return nil }
+        let s = library.snapshot
+        guard let t = s.todo(id) else { return nil }
+        let home: ListID
+        if let p = s.projectID(of: t) { home = .project(p) } else if let a = t.area { home = .area(a) } else { return nil }
+        return home == list ? nil : (id, home)
+    }
+
+    func showInList() {
+        guard let target = showInListTarget else { return }
+        go(to: target.list)
+        selection = [target.todo]
+    }
+
+    /// Items › Log Completed (⇧⌘Y): checked rows leave for the Logbook now rather than after their moment.
+    func logCompleted() {
+        Self.animated { session.logCompleted() }
+    }
+
     // MARK: Opening and closing cards
 
     func open(_ id: UUID) {

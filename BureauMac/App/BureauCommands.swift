@@ -21,6 +21,7 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!(model?.canAddHeading ?? false))
             Button("New Heading with Selection") { model?.newHeadingWithSelection() }
+                .keyboardShortcut("n", modifiers: [.command, .option, .shift])
                 .disabled(!(model?.canAddHeadingWithSelection ?? false))
             Button("New Project") { model?.newProject() }
                 .keyboardShortcut("n", modifiers: [.command, .option])
@@ -29,17 +30,19 @@ struct BureauCommands: Commands {
                 .disabled(model == nil)
             Divider()
             Button("New Bureau Window") { openWindow(id: MainWindow.sceneID) }
+                .keyboardShortcut("n", modifiers: [.command, .control])
         }
 
         CommandGroup(after: .saveItem) {
             Divider()
             Button("Empty Trash…") { model?.askToEmptyTrash() }
+                .keyboardShortcut(.delete, modifiers: [.command, .shift])
                 .disabled(!(model?.canEmptyTrash ?? false))
         }
 
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("Duplicate") { model?.duplicate() }
+            Button("Duplicate To-Do") { model?.duplicate() }
                 .keyboardShortcut("d")
                 .disabled(!canAct)
             if model?.list == .trash {
@@ -114,13 +117,19 @@ struct BureauCommands: Commands {
                     .disabled(!canAct)
             }
             Divider()
+            // No shortcut, as in Things, where ⌘I is italic in notes.
             Button("Get Info") { model?.getInfo() }
-                .keyboardShortcut("i")
                 .disabled(!canAct || (model?.isEditing ?? true))
             Button("Convert to Project…") { model?.convertToProject() }
                 .disabled(!(model?.canConvertToProject ?? false))
             Button("Remove From Project/Area") { model?.removeFromList() }
                 .disabled(!(model?.canRemoveFromList ?? false))
+            Button("Show in Area") { model?.showInList() }
+                .keyboardShortcut("l")
+                .disabled(model?.showInListTarget == nil)
+            Button("Log Completed") { model?.logCompleted() }
+                .keyboardShortcut("y", modifiers: [.command, .shift])
+                .disabled(model == nil || model?.list == .logbook || model?.list == .trash)
             Divider()
             Button("Move Up") { model?.moveSelection(up: true) }
                 .keyboardShortcut(.upArrow)

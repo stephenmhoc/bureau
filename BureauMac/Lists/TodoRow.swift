@@ -21,7 +21,8 @@ struct TodoRow: View {
                     }
                     Text(todo.title.isEmpty ? "New To-Do" : todo.title)
                         .font(.system(size: 14))
-                        .foregroundStyle(todo.isDone || todo.title.isEmpty ? Palette.muted : Palette.ink)
+                        .strikethrough(todo.state == .canceled)
+                        .foregroundStyle(titleIsMuted ? Palette.muted : Palette.ink)
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     if let d = todo.deadline, list != .logbook, todo.isOpen {
@@ -40,6 +41,13 @@ struct TodoRow: View {
         .background(ViewProbe { [model, id = todo.id] in model.rowViews[id] = WeakView($0) })
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(todo.isDone ? .isSelected : [])
+    }
+
+    /// Things greys a title as its box is checked, but the Logbook lists completed titles in full ink;
+    /// a canceled one stays grey and struck through everywhere.
+    private var titleIsMuted: Bool {
+        if todo.title.isEmpty || todo.state == .canceled { return true }
+        return todo.isDone && list != .logbook
     }
 
     /// Anytime and projects mark what's also in Today, as Things does.
@@ -211,7 +219,8 @@ struct AgentAvatar: View {
     }
 }
 
-/// Things' checkbox: a rounded square, filled blue when done, crossed when canceled, dashed for a suggestion.
+/// Things' checkbox: a rounded square, filled blue with a tick when done or a cross when canceled, dashed for a
+/// suggestion.
 struct TodoCheckbox: View {
     let state: TodoState
     let tint: Color
@@ -281,7 +290,7 @@ struct TodoCheckbox: View {
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: 5)
-                    .fill(state == .completed ? Palette.blue : state == .canceled ? Palette.checkBorder : Palette.checkFill)
+                    .fill(state == .completed || state == .canceled ? Palette.blue : Palette.checkFill)
                 RoundedRectangle(cornerRadius: 5)
                     .strokeBorder(Palette.checkBorder, lineWidth: 1.5)
                     .opacity(state == .completed || state == .canceled ? 0 : 1)
@@ -344,7 +353,7 @@ struct TodoContextMenu: View {
             Button("Tags…") { act { model.show(.tags) } }
             Button("Move…") { act { model.show(.move) } }
             Divider()
-            Button("Duplicate") { act { model.duplicate() } }
+            Button("Duplicate To-Do") { act { model.duplicate() } }
             Button("Delete", role: .destructive) { act { model.delete() } }
         }
     }
