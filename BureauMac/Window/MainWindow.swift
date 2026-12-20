@@ -77,6 +77,8 @@ extension ListID {
 private struct MainWindowContent: View {
     @Bindable var model: WindowModel
     @Environment(Library.self) private var library
+    @Environment(AppModel.self) private var app
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.undoManager) private var undoManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
@@ -116,6 +118,18 @@ private struct MainWindowContent: View {
         .focusedSceneValue(\.windowModel, model)
         .focusedSceneValue(\.quickFind, quickFind)
         .modifier(WindowEvents(model: model, quickFind: quickFind))
+        .onAppear {
+            app.reminders.openWindows += 1
+            app.reminders.openMainWindow = { [openWindow] in openWindow(id: MainWindow.sceneID) }
+        }
+        .onDisappear { app.reminders.openWindows -= 1 }
+        .onChange(of: app.reminders.revealing, initial: true) { _, id in
+            // A reminder was clicked: the first main window to see it shows that to-do, open, and comes forward.
+            guard id != nil, let id = app.reminders.takeReveal() else { return }
+            quickFind.dismiss()
+            model.reveal(id)
+            model.window?.makeKeyAndOrderFront(nil)
+        }
         .onAppear { model.undo = undoManager }
         .onChange(of: undoManager) { _, new in model.undo = new }
         .sheet(item: $model.pasted) { pasted in

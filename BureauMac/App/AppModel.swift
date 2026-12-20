@@ -31,6 +31,8 @@ final class AppModel {
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private let keychain = ConnectionKeychain()
+    /// Delivers the connected library's reminders.
+    let reminders = Reminders()
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "app")
 
     var library: Library? { if case .ready(let l) = state { l } else { nil } }
@@ -38,6 +40,8 @@ final class AppModel {
     init(library: Library? = nil) {
         if let library {
             state = .ready(library)
+            // The sample library is in memory and not real: it only notifies with `-BureauSampleNotify YES`.
+            if UserDefaults.standard.bool(forKey: "BureauSampleNotify") { reminders.attach(library) }
             return
         }
         do {
@@ -94,6 +98,7 @@ final class AppModel {
         if eraseLocalData, let connection { try? FileManager.default.removeItem(at: Self.replicaURL(connection)) }
         connection = nil
         state = .notConnected
+        reminders.detach()
     }
 
     func syncNow() {
@@ -120,6 +125,7 @@ final class AppModel {
             self.store = store
             state = .ready(library)
             attach(engine, to: library)
+            reminders.attach(library)
         } catch {
             Self.log.error("Couldn't open the replica: \(String(describing: error), privacy: .private)")
             state = .failed("Bureau couldn't open its database: \(error.localizedDescription)")

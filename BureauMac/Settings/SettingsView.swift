@@ -16,6 +16,7 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @Environment(QuickEntryController.self) private var quickEntry
+    @Environment(AppModel.self) private var model
     @State private var combo: HotKey.Combo = .quickEntry
 
     var body: some View {
@@ -33,8 +34,19 @@ private struct GeneralSettings: View {
             Text("Opens a small window over any app to add a to-do. Type a date, #list, @tag or !deadline right in the title.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            if model.reminders.permission == .denied {
+                Section {
+                    LabeledContent {
+                        Button("Open Notification Settings…", action: model.reminders.openNotificationSettings)
+                    } label: {
+                        Text("Reminders")
+                        Text("Notifications are turned off for Bureau, so reminders won't appear.")
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
+        .task { await model.reminders.readPermission() }
         .onAppear { combo = quickEntry.combo }
         .onChange(of: combo) { _, new in quickEntry.combo = new }
     }

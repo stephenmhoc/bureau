@@ -98,7 +98,15 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 ## 5. Reminders
 
 - [ ] Add a reminder time when setting When (e.g. "today 6pm") — not yet compared
-- [ ] Reminder delivers a notification on Mac and iPhone; notification actions complete or snooze (verify) — not yet compared
+- [ ] Reminder delivers a notification on Mac and iPhone; notification actions complete or snooze (verify) — Mac built, not yet compared by hand; iPhone not built
+  - Mac (`BureauMac/App/Reminders.swift`, plan in BureauKit's `ReminderPlan`): every open to-do with a reminder still to come is a local notification, soonest 64 (the system's limit), kept in step with the library as to-dos change, complete, are deleted or change their reminder, here or through sync. Rescheduled when the day or time zone changes, on waking and after one fires; past 64, again once the last pending one has fired.
+  - The notification shows the to-do's title and its project or area. Actions: Complete, Remind Me in 15 Minutes, Remind Me Tomorrow (same time tomorrow, and the to-do moves to that day), each an ordinary synced change. Clicking it brings Bureau forward with the to-do revealed and open (the first main window to see the click; a new one if none is open).
+  - A reminder already shown is taken away once its to-do is completed, deleted or snoozed.
+  - Permission is asked when there's first a reminder to deliver, not at launch, though a reminder that arrives by sync counts. Denied: a note in Settings › General opens System Settings › Notifications.
+  - Repeating to-dos: the next copy carries its own reminder (from the rule's time), so it's scheduled like any other.
+  - Only a connected library schedules; `-BureauSampleData` needs `-BureauSampleNotify YES` too.
+  - Not checked by hand yet: that a notification appears and its actions and click work, and how it looks beside Things'. Things' own snooze choices and wording are to be confirmed side by side.
+  - Each device schedules its own reminders, so a to-do with a reminder rings on every device that has Bureau open (to compare with Things).
 - [ ] Reminder bell icon shown on the to-do row — not yet compared
 - [ ] Reminders sync across devices and fire once — not yet compared
 
