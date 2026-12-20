@@ -7,25 +7,28 @@ import Logging
 /// Handles requests once they're out of the envelope. Everything here is sealed on the way back, errors included.
 public struct InnerRouter: Sendable {
     let store: ServerStore
-    let devices: DeviceRegistry
+    let auth: AuthStore
     let notifier: SeqNotifier
+    let limiters: Limiters
     let replay: ReplayGuard
     let waitTimeout: Duration
     let logger: Logger
 
-    public init(store: ServerStore, devices: DeviceRegistry, notifier: SeqNotifier, replay: ReplayGuard,
+    public init(store: ServerStore, auth: AuthStore, notifier: SeqNotifier, limiters: Limiters, replay: ReplayGuard,
                 waitTimeout: Duration, logger: Logger) {
         self.store = store
-        self.devices = devices
+        self.auth = auth
         self.notifier = notifier
+        self.limiters = limiters
         self.replay = replay
         self.waitTimeout = waitTimeout
         self.logger = logger
     }
 
-    public func handle(_ request: BinaryHTTP.Request) async -> BinaryHTTP.Response {
+    /// `clientIP` is the address rate limits count against; see `TrustedProxies`.
+    public func handle(_ request: BinaryHTTP.Request, clientIP: String = "local") async -> BinaryHTTP.Response {
         let started = ContinuousClock.now
-        let response = await route(request)
+        let response = await route(request, ip: clientIP)
         // Route and status only: never bodies, tokens or record contents.
         logger.debug("sealed request", metadata: [
             "route": "\(request.path)", "status": "\(response.status)", "elapsed": "\(ContinuousClock.now - started)",
@@ -33,11 +36,35 @@ public struct InnerRouter: Sendable {
         return response
     }
 
-    func route(_ request: BinaryHTTP.Request) async -> BinaryHTTP.Response {
-        // Auth first, so nobody without a token can fill the replay cache.
-        guard let auth = request.header(Wire.Header.authorization), auth.hasPrefix("Bearer "),
-              let principal = devices.principal(forToken: String(auth.dropFirst("Bearer ".count)))
-        else { return Self.error(401, "unauthorized") }
+    /// Counts a wrong token, setup code or claim secret against the address.
+    private func failed(_ ip: String) {
+        _ = limiters.failures.take("ip/\(ip)")
+    }
+
+    func route(_ request: BinaryHTTP.Request, ip: String) async -> BinaryHTTP.Response {
+        let auth = self.auth
+        let open = Wire.Route.unauthenticated.contains(request.path)
+        var caller: AuthStore.Caller?
+        if open {
+            // Setup codes are the only thing guarding these, so they're limited by address, tightly for registering.
+            if request.path == Wire.Route.register, case .limited(let after) = limiters.registrations.take("ip/\(ip)") {
+                return Self.tooMany(after)
+            }
+        } else {
+            // Auth first, so nobody without a token can fill the replay cache.
+            let session = request.header(Wire.Header.session)
+            if let session, session.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) == nil {
+                return Self.error(400, "bad session id")
+            }
+            guard let header = request.header(Wire.Header.authorization), header.hasPrefix("Bearer "),
+                  let found = try? await blocking({ try auth.caller(forToken: String(header.dropFirst("Bearer ".count)), session: session) })
+            else {
+                failed(ip)
+                return Self.error(401, "unauthorized")
+            }
+            if case .limited(let after) = limiters.perCaller.take(found.rateKey) { return Self.tooMany(after) }
+            caller = found
+        }
 
         guard let timeText = request.header(Wire.Header.time), let ms = Int64(timeText),
               let requestID = request.header(Wire.Header.requestID), UUID(uuidString: requestID) != nil
@@ -53,6 +80,11 @@ public struct InnerRouter: Sendable {
 
         guard request.method == "POST" else { return Self.error(405, "method not allowed") }
         do {
+            if open {
+                return try await routeOpen(request, ip: ip)
+            }
+            guard let caller else { return Self.error(401, "unauthorized") }
+            let principal = caller.principal
             switch request.path {
             case Wire.Route.push:
                 let body = try JSONDecoder().decode(PushRequest.self, from: request.body)
@@ -68,24 +100,96 @@ public struct InnerRouter: Sendable {
                 let store = self.store
                 return try Self.json(try await blocking { try store.pull(body, as: principal) })
             case Wire.Route.wait:
+                if case .agent(let policy, _) = principal, policy.paused { throw PullError.agentPaused }
                 let body = try JSONDecoder().decode(WaitRequest.self, from: request.body)
                 if let seq = await notifier.wait(after: body.since, timeout: waitTimeout) {
                     return try Self.json(WaitResponse(changed: true, seq: seq))
                 }
                 return try Self.json(WaitResponse(changed: false, seq: await notifier.seq))
             default:
-                return Self.error(404, "not found")
+                return try await routeAdmin(request, caller: caller)
             }
         } catch PullError.revoked {
             return Self.error(403, "revoked")
         } catch PullError.agentPaused {
             return Self.error(423, "paused")
+        } catch let error as AuthError {
+            if error == .badCode || (error == .notFound && request.path == Wire.Route.claim) { failed(ip) }
+            return Self.error(error.status, error.message)
         } catch is DecodingError {
             return Self.error(400, "bad request body")
         } catch {
             logger.error("sealed request failed", metadata: ["route": "\(request.path)", "error": "\(type(of: error))"])
             return Self.error(500, "internal error")
         }
+    }
+
+    /// Registering and claiming: the two routes a device without a token can reach.
+    private func routeOpen(_ request: BinaryHTTP.Request, ip: String) async throws -> BinaryHTTP.Response {
+        let auth = self.auth
+        switch request.path {
+        case Wire.Route.register:
+            let body = try JSONDecoder().decode(RegisterRequest.self, from: request.body)
+            let response = try await blocking { try auth.register(body) }
+            logger.info("device registered", metadata: ["device": "\(body.name)", "approved": "\(response.approved)"])
+            return try Self.json(response)
+        case Wire.Route.claim:
+            let body = try JSONDecoder().decode(ClaimRequest.self, from: request.body)
+            let response = try await blocking { try auth.claim(body) }
+            if response.status == .approved { logger.info("device claimed its token", metadata: ["device": "\(response.name ?? "")"]) }
+            return try Self.json(response)
+        default:
+            return Self.error(404, "not found")
+        }
+    }
+
+    /// Managing devices and agents: owner devices only. An agent or a scoped device gets 403.
+    private func routeAdmin(_ request: BinaryHTTP.Request, caller: AuthStore.Caller) async throws -> BinaryHTTP.Response {
+        let adminRoutes: Set<String> = [Wire.Route.invite, Wire.Route.devices, Wire.Route.approve, Wire.Route.deny,
+                                        Wire.Route.revokeDevice, Wire.Route.createAgentKey, Wire.Route.revokeAgent, Wire.Route.pauseAgent]
+        guard adminRoutes.contains(request.path) else { return Self.error(404, "not found") }
+        guard caller.isOwner, let me = caller.deviceID else {
+            return Self.error(403, "only a device with the whole library can manage devices")
+        }
+        let auth = self.auth, decoder = JSONDecoder(), body = request.body
+        switch request.path {
+        case Wire.Route.invite:
+            return try Self.json(try await blocking { try auth.invite(by: me) })
+        case Wire.Route.devices:
+            return try Self.json(try await blocking { try auth.list(caller: me) })
+        case Wire.Route.approve:
+            let r = try decoder.decode(ApproveRequest.self, from: body)
+            try await blocking { try auth.approve(r) }
+            logger.info("device approved", metadata: ["device": "\(r.name ?? "")", "everything": "\(r.scope.everything)"])
+        case Wire.Route.deny:
+            let r = try decoder.decode(DenyRequest.self, from: body)
+            try await blocking { try auth.deny(r.registration) }
+        case Wire.Route.revokeDevice:
+            let r = try decoder.decode(RevokeDeviceRequest.self, from: body)
+            try await blocking { try auth.revoke(device: r.device, by: me) }
+            logger.info("device revoked")
+        case Wire.Route.createAgentKey:
+            let r = try decoder.decode(CreateAgentKeyRequest.self, from: body)
+            let key = try await blocking { try auth.createAgentKey(r) }
+            logger.info("agent key made", metadata: ["agent": "\(r.name)"])
+            return try Self.json(key)
+        case Wire.Route.revokeAgent:
+            let r = try decoder.decode(AgentNameRequest.self, from: body)
+            try await blocking { try auth.revoke(agent: r.name) }
+            logger.info("agent revoked", metadata: ["agent": "\(r.name)"])
+        case Wire.Route.pauseAgent:
+            let r = try decoder.decode(PauseAgentRequest.self, from: body)
+            try await blocking { try auth.setPaused(agent: r.name, r.paused) }
+        default:
+            return Self.error(404, "not found")
+        }
+        return try Self.json(Acknowledged())
+    }
+
+    static func tooMany(_ retryAfter: Int) -> BinaryHTTP.Response {
+        var response = error(429, "slow down")
+        response.headers.append((Wire.Header.retryAfter, String(retryAfter)))
+        return response
     }
 
     static func json(_ value: some Encodable) throws -> BinaryHTTP.Response {

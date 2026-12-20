@@ -4,6 +4,7 @@ import BureauEngine
 import BureauServerKit
 import Crypto
 import Foundation
+import GRDB
 import Hummingbird
 import HummingbirdTesting
 import Testing
@@ -17,11 +18,11 @@ struct Harness {
 
     let parts: ServerParts
 
-    init(wait: Duration = .seconds(2)) throws {
+    init(wait: Duration = .seconds(2), rateLimits: RateLimits = RateLimits(), trustedProxies: TrustedProxies = .none) throws {
         let keys = try KeyRing(current: (id: 7, privateKey: Curve25519.KeyAgreement.PrivateKey().rawRepresentation))
         let devices = try DeviceRegistry(Self.tokens.map { .init(name: $0.key, tokenSHA256: DeviceRegistry.hash(token: $0.value)) })
         parts = try ServerParts(config: ServerConfig(keys: keys, devices: devices, databasePath: nil, host: "127.0.0.1", port: 0,
-                                                     waitTimeout: wait))
+                                                     waitTimeout: wait, trustedProxies: trustedProxies, rateLimits: rateLimits))
     }
 
     /// Runs `body` with the server listening; hands it the base URL.
@@ -191,14 +192,15 @@ func get(_ url: URL) async throws -> (Int, String?, Data) {
 }
 
 @Suite struct ServerUnits {
-    @Test func deviceTokensMatchByHash() throws {
-        let registry = try DeviceRegistry([.init(name: "mac", tokenSHA256: DeviceRegistry.hash(token: "secret"))])
-        guard case .device(let name, _) = registry.principal(forToken: "secret") else { Issue.record("no match"); return }
-        #expect(name == "mac")
-        #expect(registry.principal(forToken: "Secret") == nil)
-        #expect(registry.principal(forToken: "") == nil)
+    @Test func legacyDeviceTokensMatchByHash() throws {
+        let auth = try AuthStore(db: DatabaseQueue())
+        try auth.importLegacy([.init(name: "mac", tokenSHA256: DeviceRegistry.hash(token: "secret"))])
+        guard case .device(let name, let scope) = try auth.caller(forToken: "secret")?.principal else { Issue.record("no match"); return }
+        #expect(name == "mac" && scope.everything)
+        #expect(try auth.caller(forToken: "Secret") == nil)
+        #expect(try auth.caller(forToken: "") == nil)
         #expect(throws: ConfigError.self) { try DeviceRegistry([.init(name: "x", tokenSHA256: "abc")]) }
-        #expect(DeviceRegistry.newToken().hasPrefix("bud_"))
+        #expect(AuthStore.randomToken(prefix: "bud_").hasPrefix("bud_"))
     }
 
     @Test func replayGuardWindow() async {

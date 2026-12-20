@@ -18,6 +18,27 @@ public enum Wire {
         public static let push = "/v1/sync/push"
         public static let pull = "/v1/sync/pull"
         public static let wait = "/v1/sync/wait"
+
+        // Adding a device. `register` and `claim` are the only routes that take no token: the setup code and the
+        // registration's secret stand in for it.
+        /// An owner device makes a single-use setup code for a new device.
+        public static let invite = "/v1/devices/invite"
+        /// A new device registers with a setup code and gets a verification code to show.
+        public static let register = "/v1/devices/register"
+        /// The new device asks whether it has been approved; once it has, the answer carries its token.
+        public static let claim = "/v1/devices/claim"
+        /// Devices, agents and pending registrations, for an owner device.
+        public static let devices = "/v1/devices/list"
+        public static let approve = "/v1/devices/approve"
+        public static let deny = "/v1/devices/deny"
+        public static let revokeDevice = "/v1/devices/revoke"
+        /// Makes an agent (or adds a key to one) and returns its `bur_` key, once.
+        public static let createAgentKey = "/v1/agents/create-key"
+        public static let revokeAgent = "/v1/agents/revoke"
+        public static let pauseAgent = "/v1/agents/pause"
+
+        /// Routes that take no token.
+        public static let unauthenticated: Set<String> = [register, claim]
     }
 
     /// Headers inside the sealed request.
@@ -28,6 +49,10 @@ public enum Wire {
         /// A fresh UUID per request. The server refuses one it has already seen inside the window.
         public static let requestID = "bureau-request-id"
         public static let protocolVersion = "bureau-protocol"
+        /// An agent's session id, so its ops can be grouped and undone together. Devices don't send it.
+        public static let session = "bureau-session"
+        /// On a 429, inside or outside the envelope: whole seconds to wait before trying again.
+        public static let retryAfter = "retry-after"
     }
 
     public static let replayWindow: TimeInterval = 300

@@ -5,8 +5,12 @@ import Foundation
 /// - `BUREAU_KEY_FILE`: raw 32-byte X25519 private key (make one with `BureauServer keygen`). Required.
 /// - `BUREAU_KEY_ID`: its key id, 0–255. Default 1.
 /// - `BUREAU_PREVIOUS_KEY_FILE`, `BUREAU_PREVIOUS_KEY_ID`: an older key still accepted during rotation. Optional.
-/// - `BUREAU_DEVICES`: path to a JSON file `{"devices":[{"name":…,"tokenSHA256":…}]}`, or
-///   `BUREAU_DEVICES_JSON` with the same JSON inline.
+/// - `BUREAU_DEVICES`: path to the old JSON file `{"devices":[{"name":…,"tokenSHA256":…}]}`, or
+///   `BUREAU_DEVICES_JSON` with the same JSON inline. Optional: imported into the database once at start. Devices are
+///   added by registration, or `BureauServer admin new-token`, which need no restart.
+/// - `BUREAU_TRUSTED_PROXIES`: comma-separated IPs, CIDR ranges or host names whose `CF-Connecting-IP` is believed,
+///   such as `tunnel` (the cloudflared service). Empty: rate limits use the connection's own address.
+/// - `BUREAU_RATE_IP`, `BUREAU_RATE_CALLER`, `BUREAU_RATE_FAILURES`, `BUREAU_RATE_REGISTER`: see `RateLimits`.
 /// - `BUREAU_DB`: SQLite path. Default `bureau.sqlite`.
 /// - `PORT` (default 8080), `BUREAU_HOST` (default 0.0.0.0), `BUREAU_WAIT_SECONDS` (default 50).
 public struct ServerConfig: Sendable {
@@ -18,9 +22,12 @@ public struct ServerConfig: Sendable {
     public var waitTimeout: Duration
     public var replayWindow: TimeInterval
     public var maxBodyBytes: Int
+    public var trustedProxies: TrustedProxies
+    public var rateLimits: RateLimits
 
     public init(keys: KeyRing, devices: DeviceRegistry, databasePath: String? = nil, host: String = "0.0.0.0", port: Int = 8080,
-                waitTimeout: Duration = .seconds(50), replayWindow: TimeInterval = 300, maxBodyBytes: Int = 8 << 20) {
+                waitTimeout: Duration = .seconds(50), replayWindow: TimeInterval = 300, maxBodyBytes: Int = 8 << 20,
+                trustedProxies: TrustedProxies = .none, rateLimits: RateLimits = RateLimits()) {
         self.keys = keys
         self.devices = devices
         self.databasePath = databasePath
@@ -29,6 +36,8 @@ public struct ServerConfig: Sendable {
         self.waitTimeout = waitTimeout
         self.replayWindow = replayWindow
         self.maxBodyBytes = maxBodyBytes
+        self.trustedProxies = trustedProxies
+        self.rateLimits = rateLimits
     }
 
     public static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) throws -> ServerConfig {
@@ -51,7 +60,7 @@ public struct ServerConfig: Sendable {
         } else if let json = env["BUREAU_DEVICES_JSON"] {
             devices = try DeviceRegistry(json: Data(json.utf8))
         } else {
-            throw ConfigError("set BUREAU_DEVICES (a file) or BUREAU_DEVICES_JSON")
+            devices = try DeviceRegistry()
         }
 
         var port = 8080
@@ -66,6 +75,8 @@ public struct ServerConfig: Sendable {
         }
         return ServerConfig(keys: try KeyRing(current: current, previous: previous), devices: devices,
                             databasePath: env["BUREAU_DB"] ?? "bureau.sqlite", host: env["BUREAU_HOST"] ?? "0.0.0.0",
-                            port: port, waitTimeout: wait)
+                            port: port, waitTimeout: wait,
+                            trustedProxies: try TrustedProxies((env["BUREAU_TRUSTED_PROXIES"] ?? "").split(separator: ",").map(String.init)),
+                            rateLimits: try RateLimits.fromEnvironment(env))
     }
 }

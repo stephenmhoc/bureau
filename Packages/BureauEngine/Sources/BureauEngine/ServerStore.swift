@@ -62,6 +62,8 @@ public final class ServerStore: Sendable {
     public init(path: String? = nil) throws {
         var config = Configuration()
         config.foreignKeysEnabled = true
+        // `BureauServer admin …` and the backup job open the same file from other processes; wait for their locks.
+        config.busyMode = .timeout(10)
         db = if let path { try DatabaseQueue(path: path, configuration: config) } else { try DatabaseQueue(configuration: config) }
         try Self.migrator.migrate(db)
     }

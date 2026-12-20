@@ -1,4 +1,7 @@
+import BureauCore
+import BureauEngine
 import BureauServerKit
+import BureauWire
 import Foundation
 import Logging
 
@@ -6,13 +9,26 @@ import Logging
 ///
 ///     BureauServer keygen <path> [--key-id N]   write a new private key (mode 0600) and print its key config
 ///     BureauServer key-config                   print the key config of $BUREAU_KEY_FILE (base64) and fingerprint
-///     BureauServer new-token <device-name>      print a new device token and the devices-file entry for it
+///     BureauServer admin …                      manage devices and agents in $BUREAU_DB, with the server running or not
+///
+/// Admin commands write to the same database as the running server, which reads tokens from it on every request, so
+/// nothing needs a restart. Run them on the server itself: `docker exec bureau-server BureauServer admin …`.
 func usage() -> Never {
     FileHandle.standardError.write(Data("""
         usage: BureauServer [serve]
                BureauServer keygen <path> [--key-id N]
                BureauServer key-config
-               BureauServer new-token <device-name>
+               BureauServer admin issue-setup-code [--url <server url>]
+                   recovery: a setup code that makes an owner device with the whole library, no approval needed
+               BureauServer admin new-token <device>
+                   a device token with the whole library; prints only the token. Replaces the token of an active
+                   device of that name.
+               BureauServer admin devices
+               BureauServer admin revoke <device>
+               BureauServer admin new-agent-key <agent> --permissions <p,p,…> [--everything] [--area <uuid>]…
+                   [--project <uuid>]… [--journal] [--unfiled] [--expires-days N]
+                   permissions: \(Permission.allCases.map(\.rawValue).joined(separator: ", "))
+               BureauServer admin revoke-agent <agent>
 
         """.utf8))
     exit(64)
@@ -62,17 +78,84 @@ do {
         guard let path = env["BUREAU_KEY_FILE"] else { fail("BUREAU_KEY_FILE is not set") }
         let keyID = env["BUREAU_KEY_ID"].flatMap(UInt8.init) ?? 1
         printKeyConfig(try KeyRing(current: (keyID, try KeyRing.readKey(at: path))))
-    case "new-token":
-        guard args.count == 2 else { usage() }
-        let token = DeviceRegistry.newToken()
-        print("token (give this to the device, then forget it): \(token)")
-        let entry = DeviceRegistry.Entry(name: args[1], tokenSHA256: DeviceRegistry.hash(token: token))
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        print("devices-file entry: \(String(decoding: try encoder.encode(entry), as: UTF8.self))")
+    case "admin":
+        try admin(Array(args.dropFirst()))
     default:
         usage()
     }
 } catch {
     fail("\(error)")
+}
+
+// MARK: Admin
+
+func admin(_ args: [String]) throws {
+    guard let command = args.first else { usage() }
+    let rest = Array(args.dropFirst())
+    let store = try ServerStore(path: env["BUREAU_DB"] ?? "bureau.sqlite")
+    let auth = try AuthStore(db: store.db)
+
+    func option(_ name: String) -> String? {
+        guard let i = rest.firstIndex(of: name) else { return nil }
+        guard i + 1 < rest.count else { usage() }
+        return rest[i + 1]
+    }
+    func options(_ name: String) -> [String] {
+        rest.indices.filter { rest[$0] == name && $0 + 1 < rest.count }.map { rest[$0 + 1] }
+    }
+    func positional() -> String {
+        guard let first = rest.first, !first.hasPrefix("-") else { usage() }
+        return first
+    }
+
+    switch command {
+    case "issue-setup-code":
+        let code = try auth.issueOwnerCode()
+        let until = code.expiresAt.formatted(date: .omitted, time: .shortened)
+        print("setup code: \(SetupCode.display(code.code))  (single use, until \(until))")
+        print("It makes an owner device with the whole library, approved at once. A device of the same name is replaced.")
+        if let url = option("--url") ?? env["BUREAU_PUBLIC_URL"], let keyFile = env["BUREAU_KEY_FILE"] {
+            let keyID = env["BUREAU_KEY_ID"].flatMap(UInt8.init) ?? 1
+            let config = try KeyRing(current: (keyID, try KeyRing.readKey(at: keyFile))).config
+            let key = config.encoded.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            print("setup link: bureau://connect?u=\(url)&k=\(key)&c=\(code.code)")
+            print("fingerprint: \(config.fingerprint)")
+        }
+    case "new-token":
+        // stdout is the token and nothing else, so scripts can capture it.
+        print(try auth.newDeviceToken(name: positional()))
+    case "devices":
+        for d in try auth.activeDevices() {
+            let seen = d.lastSeen.map { $0.formatted(.iso8601) } ?? "never"
+            print("\(d.name)\t\(d.owner ? "owner" : "scoped")\tlast seen \(seen)")
+        }
+    case "revoke":
+        try auth.revoke(deviceNamed: positional())
+        print("revoked")
+    case "new-agent-key":
+        let name = positional()
+        guard let list = option("--permissions") else { usage() }
+        var permissions: [Permission] = []
+        for p in list.split(separator: ",") {
+            guard let permission = Permission(rawValue: String(p)) else { fail("unknown permission \(p)") }
+            permissions.append(permission)
+        }
+        func uuids(_ flag: String) -> Set<UUID> {
+            Set(options(flag).map { text in UUID(uuidString: text) ?? { fail("\(flag) needs a UUID") }() })
+        }
+        let scope = Scope(everything: rest.contains("--everything"), areas: uuids("--area"), projects: uuids("--project"),
+                          journal: rest.contains("--journal"), unfiled: rest.contains("--unfiled"))
+        let expires = option("--expires-days").map { days -> Date in
+            guard let n = Double(days), n > 0 else { fail("--expires-days must be a positive number") }
+            return Date().addingTimeInterval(n * 86400)
+        }
+        let key = try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope, expiresAt: expires))
+        print(key.key)
+    case "revoke-agent":
+        try auth.revoke(agent: positional())
+        print("revoked")
+    default:
+        usage()
+    }
 }
