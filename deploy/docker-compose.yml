@@ -1,7 +1,7 @@
 # Production bureau-server on docker-server, reachable only through its own Cloudflare Tunnel.
 # The server publishes no port on the host: cloudflared reaches it over the private `bureau` network.
 # Everything it carries is sealed inside the app (Oblivious HTTP), so Cloudflare sees only ciphertext.
-# Managed by scripts/deploy.sh. Secrets (server key, device tokens, tunnel token) are made on the host
+# Managed by scripts/deploy.sh. Secrets (server key, tunnel token, backup settings) are made on the host
 # and live in /opt/bureau/secrets; nothing secret is in this file or the repo.
 name: bureau
 services:
@@ -21,6 +21,8 @@ services:
       BUREAU_KEY_FILE: /secrets/server.key
       BUREAU_DEVICES: /secrets/devices.json
       BUREAU_WAIT_SECONDS: "50"
+      BUREAU_TRUSTED_PROXIES: tunnel
+      BUREAU_PUBLIC_URL: https://bureau.merimerimeri.com
       LOG_LEVEL: info
     volumes:
       - ./data:/data
@@ -42,5 +44,30 @@ services:
     depends_on: [server]
     networks: [bureau]
 
+  # Hourly encrypted backups to R2 (deploy/backup). Reads the database through a read-only mount; it has its own
+  # network, which only needs egress to the bucket, and can't reach the server. Without secrets/backup.env it idles.
+  backup:
+    image: bureau-backup:prod
+    container_name: bureau-backup
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    environment:
+      BUREAU_DB: /data/bureau.sqlite
+    env_file:
+      - path: ./secrets/backup.env   # BACKUP_* settings, see docs/BACKUPS.md
+        required: false
+    volumes:
+      - ./data:/data:ro
+    networks: [backup]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }   # the tmpfs snapshot counts against this
+
 networks:
   bureau: {}
+  backup: {}
