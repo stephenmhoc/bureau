@@ -56,7 +56,7 @@ struct Bureau: ParsableCommand {
             time). Ids are shown short, as their last 8 hex digits; the full id, or any unique tail of 4 or more of its \
             digits, works anywhere an id does. Exit codes: 0 ok, 1 error, 2 usage, 3 not connected.
             """,
-        subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, Status.self, Connect.self, Disconnect.self],
+        subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, Status.self, TrashCommand.self, Connect.self, Disconnect.self],
         defaultSubcommand: Today.self
     )
 }
@@ -394,6 +394,40 @@ struct Connect: ParsableCommand, Runnable {
                                              unsent: session.unsent, refused: session.refused, database: env.replicaURL(fresh).path)))
         } else {
             out("Connected to \(fresh.serverURL.host() ?? "the server") as \(fresh.deviceName)" + (outcome.ok ? "; \(count) to-dos synced." : "."))
+        }
+    }
+}
+
+struct TrashCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "trash",
+        abstract: "The Trash: deleted to-dos, projects, areas and headings.",
+        subcommands: [EmptyTrash.self])
+}
+
+struct EmptyTrash: ParsableCommand, Runnable {
+    static let configuration = CommandConfiguration(
+        commandName: "empty",
+        abstract: "Delete everything in the Trash for good, on every device. It can't be undone.")
+    @OptionGroup var common: Common
+
+    @Flag(help: "Confirm: delete everything in the Trash for good.")
+    var yes = false
+
+    @MainActor func execute() async throws {
+        guard yes else { throw CLIError.usage("Emptying the Trash can't be undone. Run `bureau trash empty --yes` to do it.") }
+        let session = try await openAndSync(common)
+        let library = session.library
+        let count = library.trashCount
+        if count > 0 {
+            library.emptyTrash()
+            if let error = library.lastError { throw CLIError.failure(error) }
+            await syncAfterWrite(session)
+        }
+        if common.json {
+            out(JSONOutput.string(["deleted": count]))
+        } else {
+            out(count == 0 ? "The Trash is already empty." : "Deleted \(count) item\(count == 1 ? "" : "s") for good.")
         }
     }
 }

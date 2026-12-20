@@ -102,6 +102,10 @@ public enum AccessCheck {
         let isJournal = [NoteKind.journal.rawValue, NoteKind.nightlyNote.rawValue].contains(existing?.fields["kind"]?.string ?? "")
 
         switch (op.record.type, op.kind) {
+        case (_, .purge):
+            // Deleting for good can't be undone or reviewed, so it's only ever mine.
+            throw .forbidden("agents can't delete things for good")
+
         case (.todo, .create(let f)):
             guard p.contains(.suggestTodos) || p.contains(.flagNeedsYou) else { throw .forbidden("can't add to-dos") }
             if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }

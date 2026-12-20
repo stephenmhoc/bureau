@@ -109,7 +109,10 @@ struct TodoListView: View {
             } primaryAction: { ids in
                 if ids.count == 1, let id = ids.first { model.open(id) }
             }
-            .onDeleteCommand { if !model.isEditing { model.delete() } }
+            .onDeleteCommand {
+                guard !model.isEditing else { return }
+                if model.list == .trash { model.askToDeleteImmediately(model.targets) } else { model.delete() }
+            }
             .onChange(of: model.selection) { _, new in
                 guard !new.isEmpty else { return }
                 if let open = model.expanded, !new.contains(open) { model.expanded = nil }
@@ -425,6 +428,12 @@ struct ListHeader: View {
                 }
                 Spacer()
                 if case .project(let p) = model.list { projectMenu(p) }
+                if model.list == .trash {
+                    // As in Things: the Trash's header has its Empty Trash button.
+                    Button("Empty Trash") { model.askToEmptyTrash() }
+                        .controlSize(.regular)
+                        .disabled(!model.canEmptyTrash)
+                }
             }
             if case .project = model.list {
                 TextField("Notes", text: Binding(get: { notes }, set: { notes = $0; notesEdited = true }), axis: .vertical)

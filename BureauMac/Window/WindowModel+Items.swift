@@ -99,3 +99,42 @@ extension WindowModel {
         undo?.setActionName(action)
     }
 }
+
+// MARK: Trash
+
+/// Deleting for good, from the Trash: everything in it, or some of its to-dos. It can't be undone, so it's asked first.
+enum PurgeRequest: Equatable {
+    case everything
+    case todos([UUID])
+}
+
+extension WindowModel {
+    var canEmptyTrash: Bool { library.trashCount > 0 }
+
+    /// File › Empty Trash… and the Trash's button: asks, then deletes everything in the Trash for good.
+    func askToEmptyTrash() {
+        guard canEmptyTrash else { return }
+        if draft != nil { commitDraft() }
+        purging = .everything
+    }
+
+    /// Delete Immediately, in the Trash: asks, then deletes these to-dos for good.
+    func askToDeleteImmediately(_ ids: [UUID]) {
+        guard list == .trash, !ids.isEmpty else { return }
+        purging = .todos(ids)
+    }
+
+    func finishPurging() {
+        guard let request = purging else { return }
+        purging = nil
+        Self.animated {
+            switch request {
+            case .everything: library.reportingErrors(to: { self.lastError = $0 }) { library.emptyTrash() }
+            case .todos(let ids):
+                library.reportingErrors(to: { self.lastError = $0 }) { library.deleteImmediately(ids.map { RecordRef(.todo, $0) }) }
+            }
+        }
+        selection = []
+        expanded = nil
+    }
+}

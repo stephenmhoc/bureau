@@ -90,6 +90,11 @@ enum SampleData {
             }
         }
 
+        // The Trash, newest deletion first.
+        for title in ["Cancel the gym trial", "Old packing list", "Call the plumber back"] {
+            if let id = lib.addTodo(title, at: .inbox) { lib.delete(RecordRef(.todo, id)) }
+        }
+
         // A finished project, for the Logbook, and scheduled ones, for Upcoming.
         if let cards = lib.addProject("Holiday Cards", area: personal) {
             lib.addTodo("Order the cards", at: .project(cards))

@@ -93,6 +93,8 @@ final class WindowModel {
     var renaming: RecordRef?
     /// Asks before completing a project that still has open to-dos.
     var completingProject: UUID?
+    /// Asks before deleting from the Trash for good.
+    var purging: PurgeRequest?
     /// Bumped to ask the list to take keyboard focus back from a card.
     var listFocusRequest = 0
     /// Bumped to focus the open card's tag field (⇧⌘T) or add a checklist item (⇧⌘C).

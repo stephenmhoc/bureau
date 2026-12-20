@@ -130,6 +130,12 @@ private struct MainWindowContent: View {
             let n = model.completingProject.map { id in library.snapshot.todos.filter { library.snapshot.projectID(of: $0) == id && $0.isOpen }.count } ?? 0
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
+        .alert(purgeTitle, isPresented: Binding(get: { model.purging != nil }, set: { if !$0 { model.purging = nil } })) {
+            Button(model.purging == .everything ? "Empty Trash" : "Delete", role: .destructive) { model.finishPurging() }
+            Button("Cancel", role: .cancel) { model.purging = nil }
+        } message: {
+            Text("You can't undo this action.")
+        }
         .alert("Something went wrong", isPresented: Binding(get: { (model.lastError ?? library.lastError) != nil },
                                                            set: { if !$0 { model.lastError = nil; library.lastError = nil } })) {
             Button("OK") { model.lastError = nil; library.lastError = nil }
@@ -145,6 +151,15 @@ private struct MainWindowContent: View {
             }
         }
         #endif
+    }
+
+    /// Things' wording for emptying the Trash, and Finder's for deleting some of it.
+    private var purgeTitle: String {
+        switch model.purging {
+        case .todos(let ids) where ids.count == 1: "Are you sure you want to delete this to-do immediately?"
+        case .todos(let ids): "Are you sure you want to delete these \(ids.count) to-dos immediately?"
+        default: "Are you sure you want to remove all items in the Trash permanently?"
+        }
     }
 
     /// Quick Find floats near the top of the window; a click anywhere else closes it.

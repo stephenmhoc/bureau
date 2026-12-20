@@ -87,6 +87,7 @@ public final class ReplicaStore: @unchecked Sendable {
     public func perform(_ kind: Op.Kind, on ref: RecordRef) throws -> Op {
         if case .noteEdit = kind { throw OpError.invalid("use editNote") }
         return try db.write { db in
+            if case .purge = kind { return try purge(ref, db) }
             let op = Op(actor: actor, record: ref, kind: kind, clock: try tick(db))
             try OpValidator.validate(op)
             if case .create = kind {} else if try viewState(ref, db) == nil { throw OpError.notFound }
@@ -123,6 +124,54 @@ public final class ReplicaStore: @unchecked Sendable {
                            arguments: [op.id.uuidString, ref.type.rawValue, ref.id.uuidString, JSON.encode(op)])
             try rebuild(ref, db)
             return op
+        }
+    }
+
+    /// Deletes a record in the Trash for good. Its content leaves this device at once: the snapshot keeps only a
+    /// tombstone, and unsent or acknowledged ops that carry its content are dropped (they'd change nothing once it's
+    /// purged), as are refused ones. Ops already handed to a push stay until the server answers them, since it may
+    /// have them already. A record the server has never seen goes without a trace: there's nothing to purge there.
+    private func purge(_ ref: RecordRef, _ db: Database) throws -> Op {
+        guard let shown = try viewState(ref, db) else { throw OpError.notFound }
+        guard shown.deleted, !shown.purged else { throw OpError.invalid("only things in the Trash can be deleted for good") }
+        let op = Op(actor: actor, record: ref, kind: .purge, clock: try tick(db))
+        try OpValidator.validate(op)
+        let snap = try snapshot(ref, db)
+        let inFlight = try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (SELECT 1 FROM outbox WHERE type = ? AND id = ? AND (sent = 1 OR acked_seq IS NOT NULL))
+            """, arguments: [ref.type.rawValue, ref.id.uuidString]) ?? false
+        if snap == nil && !inFlight {
+            try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
+            try forgetRejected(ref, db)
+            try rebuild(ref, db)
+            return op
+        }
+        try forgetContent(of: ref, db)
+        if let snap {
+            try db.execute(sql: "UPDATE snapshot SET state = ? WHERE type = ? AND id = ?",
+                           arguments: [JSON.encode(snap.purging(clock: op.clock, by: actor)), ref.type.rawValue, ref.id.uuidString])
+        }
+        try db.execute(sql: "INSERT INTO outbox (op_id, type, id, op) VALUES (?, ?, ?, ?)",
+                       arguments: [op.id.uuidString, ref.type.rawValue, ref.id.uuidString, JSON.encode(op)])
+        try rebuild(ref, db)
+        return op
+    }
+
+    /// Drops local ops that carry a purged record's content, except those a push may have delivered already, and
+    /// refused ones.
+    private func forgetContent(of ref: RecordRef, _ db: Database) throws {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT local, op FROM outbox WHERE type = ? AND id = ? AND (sent = 0 OR acked_seq IS NOT NULL)
+            """, arguments: [ref.type.rawValue, ref.id.uuidString])
+        for row in rows where try JSON.decode(Op.self, row["op"]).carriesContent {
+            try db.execute(sql: "DELETE FROM outbox WHERE local = ?", arguments: [row["local"] as Int64])
+        }
+        try forgetRejected(ref, db)
+    }
+
+    private func forgetRejected(_ ref: RecordRef, _ db: Database) throws {
+        for row in try Row.fetchAll(db, sql: "SELECT op_id, op FROM rejected") where try JSON.decode(Op.self, row["op"]).record == ref {
+            try db.execute(sql: "DELETE FROM rejected WHERE op_id = ?", arguments: [row["op_id"] as String])
         }
     }
 
@@ -201,6 +250,8 @@ public final class ReplicaStore: @unchecked Sendable {
                                arguments: [state.ref.type.rawValue, state.ref.id.uuidString, JSON.encode(state)])
                 observe(state.clocks.values)
                 touched.insert(state.ref)
+                // Purged on another device: what's waiting here to change it would change nothing, and holds content.
+                if state.purged { try forgetContent(of: state.ref, db) }
             }
             // An applied op is done once the snapshot holds its record at or past the op's sequence number.
             let delivered = "acked_seq <= COALESCE((SELECT json_extract(s.state, '$.seq') FROM snapshot s WHERE s.type = outbox.type AND s.id = outbox.id), -1)"
@@ -447,7 +498,7 @@ public final class ReplicaStore: @unchecked Sendable {
 /// change's content (titles, notes, bodies).
 public struct RejectedChange: Sendable, Hashable, Identifiable {
     public enum Kind: String, Sendable, Hashable {
-        case create, set, delete, restore, noteEdit, review, undoSession
+        case create, set, delete, restore, purge, noteEdit, review, undoSession
     }
 
     /// The refused op's id. Pass it to `dismissRejected` or `retryRejected`.
@@ -471,6 +522,7 @@ public struct RejectedChange: Sendable, Hashable, Identifiable {
         case .set: .set
         case .delete: .delete
         case .restore: .restore
+        case .purge: .purge
         case .noteEdit: .noteEdit
         case .review: .review
         case .undoSession: .undoSession

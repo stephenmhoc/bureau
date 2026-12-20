@@ -143,6 +143,31 @@ struct WindowModelTests {
         #expect(library.trash().allTodos.map(\.title) == ["a"])
     }
 
+    @Test func emptyingTheTrashAsksFirst() throws {
+        let a = try #require(library.addTodo("a", at: .inbox))
+        let b = try #require(library.addTodo("b", at: .inbox))
+        library.delete(RecordRef(.todo, a))
+        library.delete(RecordRef(.todo, b))
+        model.go(to: .trash)
+        #expect(model.content.allTodos.map(\.title) == ["b", "a"], "newest deletion first")
+
+        model.askToDeleteImmediately([a])
+        #expect(model.purging == .todos([a]))
+        model.purging = nil   // Cancel
+        #expect(model.content.allTodos.count == 2)
+        model.askToDeleteImmediately([a])
+        model.finishPurging()
+        #expect(model.content.allTodos.map(\.title) == ["b"])
+
+        #expect(model.canEmptyTrash)
+        model.askToEmptyTrash()
+        #expect(model.purging == .everything)
+        model.finishPurging()
+        #expect(model.content.allTodos.isEmpty && !model.canEmptyTrash)
+        model.askToEmptyTrash()
+        #expect(model.purging == nil, "nothing to ask about")
+    }
+
     @Test func newToDoInAnytimeStaysInAnytime() throws {
         model.go(to: .anytime)
         model.newTodo()
