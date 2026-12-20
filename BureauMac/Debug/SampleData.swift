@@ -2,7 +2,7 @@
 import BureauCore
 import BureauEngine
 import BureauKit
-import Foundation
+import AppKit
 
 /// An in-memory library full of believable to-dos, for running the UI before it's connected:
 /// `open Bureau.app --args -BureauSampleData YES`. Nothing here is real or synced.
@@ -146,6 +146,15 @@ enum SampleLaunchOptions {
             }
         }
         if d.bool(forKey: "BureauSampleNew") { model.newTodo() }
+        if d.bool(forKey: "BureauSampleDark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
+        if let size = d.string(forKey: "BureauSampleSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            // For screenshots beside the mockups: the window at an exact size.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard let w = model.window else { return }
+                w.setFrame(NSRect(x: 80, y: 80, width: size[0], height: size[1]), display: true)
+            }
+        }
     }
 }
 #endif

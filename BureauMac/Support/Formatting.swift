@@ -8,17 +8,24 @@ enum DayText {
         WhenParser.label(ParsedWhen(day, evening: evening), today: today, calendar: calendar)
     }
 
-    /// A deadline badge: "3 days left", "today", "2 days ago".
+    /// A deadline badge, as in the mockups: "Today", "Tomorrow", "Yesterday", a weekday within the week ("Fri"),
+    /// otherwise the date ("Jan 9", with the year when it isn't this one).
     static func deadline(_ day: Day, today: Day, calendar: Calendar) -> String {
         let n = today.days(until: day, calendar: calendar)
         switch n {
-        case 0: return "today"
-        case 1: return "tomorrow"
-        case 2...14: return "\(n) days left"
-        case -1: return "yesterday"
-        case ..<0: return "\(-n) days ago"
-        default: return when(day, today: today, calendar: calendar)
+        case 0: return "Today"
+        case 1: return "Tomorrow"
+        case -1: return "Yesterday"
+        case 2...6: return format(day, "EEE", calendar)
+        default: return format(day, day.year == today.year ? "MMMd" : "MMMdyyyy", calendar)
         }
+    }
+
+    private static func format(_ day: Day, _ template: String, _ calendar: Calendar) -> String {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.setLocalizedDateFormatFromTemplate(template)
+        return f.string(from: day.date(calendar: calendar))
     }
 
     /// A Logbook day header: "Today", "Yesterday", "Thursday 17 December".
@@ -41,5 +48,13 @@ enum DayText {
         return f.string(from: day.date(calendar: calendar))
     }
 
-    static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+    /// A reminder time as the mockups write it: "10:30am", "6pm".
+    static func time(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = Calendar.current.component(.minute, from: date) == 0 ? "ha" : "h:mma"
+        f.amSymbol = "am"
+        f.pmSymbol = "pm"
+        return f.string(from: date)
+    }
 }

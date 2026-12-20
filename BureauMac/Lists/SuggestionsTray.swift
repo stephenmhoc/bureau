@@ -10,34 +10,40 @@ struct SuggestionsTray: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 avatars
-                Text("\(todos.count) from agents").fontWeight(.semibold)
-                Text("won’t reorder your list").foregroundStyle(.secondary)
+                Text("\(todos.count) from agents").fontWeight(.semibold).foregroundStyle(Palette.ink)
+                Text("won’t reorder your list").foregroundStyle(Palette.muted)
                 Spacer()
-                Button("Add All") { model.acceptAllSuggestions() }
-                    .buttonStyle(.borderless)
-                    .fontWeight(.medium)
+                Button { model.acceptAllSuggestions() } label: {
+                    Text("Add All").fontWeight(.semibold).foregroundStyle(Palette.textButton).padding(.horizontal, 6)
+                }
+                .buttonStyle(.plain)
             }
-            .font(.system(size: 12.5))
+            .font(.system(size: 12))
             .padding(.horizontal, 6)
-            .padding(.top, 2)
+            .padding(.vertical, 4)
 
             ForEach(todos) { t in
                 SuggestionCard(todo: t)
             }
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quinary))
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.tray))
     }
 
+    /// Overlapping 20pt avatars, ringed in the tray's colour.
     private var avatars: some View {
-        let names = Array(Set(todos.compactMap(\.agentName))).sorted().prefix(3)
-        return HStack(spacing: -5) {
-            ForEach(Array(names), id: \.self) { name in
-                AgentAvatar(name: name, size: 18)
-                    .overlay(Circle().strokeBorder(Color(nsColor: .textBackgroundColor), lineWidth: 1.5))
+        var names: [String] = []
+        for n in todos.compactMap(\.agentName) where !names.contains(n) { names.append(n) }
+        names = Array(names.prefix(3))
+        return HStack(spacing: -6) {
+            ForEach(names, id: \.self) { name in
+                AgentAvatar(name: name, size: 20)
+                    .padding(2)
+                    .background(Circle().fill(Palette.tray))
+                    .padding(-2)
             }
         }
     }
@@ -50,31 +56,39 @@ private struct SuggestionCard: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            TodoCheckbox(state: .suggested, tint: todo.agentName.map(AgentStyle.color) ?? .secondary) {
+            TodoCheckbox(state: .suggested, tint: todo.agentName.map(AgentStyle.color) ?? Palette.muted) {
                 library.accept(todo.id, undo: undoManager)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(todo.title).font(.system(size: 14)).lineLimit(2)
+                Text(todo.title).font(.system(size: 14)).foregroundStyle(Palette.ink).lineLimit(2)
                 TodoMeta(todo: todo, list: .today)
             }
             Spacer(minLength: 8)
             Button {
                 library.dismiss(todo.id, undo: undoManager)
             } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
             .help("Not Now")
-            Button("Add") { library.accept(todo.id, undo: undoManager) }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.regular)
-                .help("Add to Today")
+            .accessibilityLabel("Not Now")
+            Button { library.accept(todo.id, undo: undoManager) } label: {
+                Text("Add")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 12)
+                    .frame(height: 28)
+                    .background(Capsule().fill(Palette.pill))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Add to Today")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
-        .shadow(color: .black.opacity(0.04), radius: 1, y: 0.5)
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.trayRow))
     }
 }

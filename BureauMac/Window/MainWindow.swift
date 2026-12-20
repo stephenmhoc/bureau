@@ -26,11 +26,23 @@ private struct MainWindowContent: View {
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
     @FocusState private var searchFocused: Bool
+    @State private var columns: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             SidebarView(model: model)
-                .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 320)
+                .navigationSplitViewColumnWidth(min: 214, ideal: 248, max: 320)
+                // The mockups' plain sidebar button at the panel's trailing edge, level with the traffic lights,
+                // in place of the system's glass one.
+                .toolbar(removing: .sidebarToggle)
+                .toolbar {
+                    ToolbarSpacer(.flexible)
+                    ToolbarItem {
+                        Button("Hide Sidebar", systemImage: "sidebar.left") { withAnimation { columns = .detailOnly } }
+                            .help("Hide Sidebar (⌃⌘S)")
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
         } detail: {
             Group {
                 if model.isSearching {
@@ -41,14 +53,15 @@ private struct MainWindowContent: View {
                 }
             }
             .frame(minWidth: 460)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(Palette.pane.ignoresSafeArea())
             .toolbar { toolbar }
         }
         .navigationTitle(model.isSearching ? "Search" : model.list.title(in: library.snapshot))
         .toolbar(removing: .title)
-        .searchable(text: $model.searchText, isPresented: $model.searchPresented, placement: .toolbar, prompt: "Search")
-        .searchFocused($searchFocused)
-        .onChange(of: model.searchPresented) { _, presented in if presented { searchFocused = true } }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .onChange(of: model.searchPresented) { _, presented in
+            if presented { searchFocused = true; model.searchPresented = false }
+        }
         .focusedSceneValue(\.windowModel, model)
         .modifier(WindowEvents(model: model))
         .onAppear { model.undo = undoManager }
@@ -76,21 +89,60 @@ private struct MainWindowContent: View {
         #endif
     }
 
+    /// Right-aligned glass capsules, as in the mockups: New To-Do, then a 180pt search field. When and Move live in
+    /// the menus, shortcuts and context menus.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+        if columns == .detailOnly {
+            ToolbarItem(placement: .navigation) {
+                Button("Show Sidebar", systemImage: "sidebar.left") { withAnimation { columns = .all } }
+                    .help("Show Sidebar (⌃⌘S)")
+            }
+        }
+        ToolbarSpacer(.flexible)
+        ToolbarItem(placement: .primaryAction) {
             Button("New To-Do", systemImage: "plus") { model.newTodo() }
                 .help("New To-Do (⌘N)")
                 .disabled(!model.canCreateTodo)
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("When", systemImage: "calendar") { model.show(.when) }
-                .help("When (⌘S)")
-                .disabled(!model.hasTargets)
-            Button("Move", systemImage: "arrow.right") { model.show(.move) }
-                .help("Move (⇧⌘M)")
-                .disabled(!model.hasTargets)
+        ToolbarSpacer(.fixed)
+        ToolbarItem(placement: .primaryAction) {
+            ToolbarSearchField(text: $model.searchText, focused: $searchFocused)
         }
+    }
+}
+
+/// The toolbar's search field: a magnifier and "Search" in a 180pt glass capsule. ⌘F focuses it; Esc clears it.
+private struct ToolbarSearchField: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.muted)
+            TextField("Search", text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused(focused)
+                .onKeyPress(.escape) {
+                    text = ""
+                    focused.wrappedValue = false
+                    return .handled
+                }
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear Search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(width: 180, height: 36)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Search")
     }
 }
 

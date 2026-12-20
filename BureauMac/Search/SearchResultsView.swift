@@ -11,15 +11,16 @@ struct SearchResultsView: View {
     var body: some View {
         let groups = SearchGroup.make(library.search(model.searchText), library: library)
         GeometryReader { geo in
-            let inset = max(28, (geo.size.width - 760) / 2)
+            let inset = TodoListView.leading - 8
+            let trail = TodoListView.trailing(width: geo.size.width)
             List(selection: $model.selection) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary)
-                    Text("Results for “\(model.searchText)”").font(.system(size: 22, weight: .bold)).lineLimit(1)
+                    Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.muted)
+                    Text("Results for “\(model.searchText)”").font(.system(size: 26, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
                 }
                 .background(TableHighlightOff())
-                .padding(.top, 30).padding(.bottom, 6)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
+                .padding(.top, 14).padding(.bottom, 6)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                 .plainRow()
 
                 if groups.isEmpty {
@@ -31,19 +32,20 @@ struct SearchResultsView: View {
                 ForEach(groups) { group in
                     Label(group.title, systemImage: group.list.symbol)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 18).padding(.bottom, 2)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.top, 14).padding(.bottom, 2)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset + 8, bottom: 0, trailing: trail))
                         .plainRow()
                     ForEach(group.todos) { t in
                         TodoRow(todo: t, list: group.list == .logbook ? .logbook : .today, model: model)
-                            .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: inset - 8))
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                             .listRowSeparator(.hidden)
                     }
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if ids.count == 1, let id = ids.first { Button("Show in List") { model.reveal(id) } }
             } primaryAction: { ids in

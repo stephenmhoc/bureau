@@ -57,7 +57,7 @@ struct TodoCard: View {
         .padding(.vertical, 12)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .textBackgroundColor))
+                .fill(Palette.card)
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
         }
@@ -359,7 +359,7 @@ struct DraftCard: View {
         .padding(.vertical, 12)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(nsColor: .textBackgroundColor))
+                .fill(Palette.card)
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
         }

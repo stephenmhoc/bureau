@@ -13,22 +13,23 @@ struct TodoRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             TodoCheckbox(state: todo.state) { toggle() }
-                .padding(.top, 2)
+                .padding(.top, 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     if showsTodayStar {
-                        Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.yellow)
+                        Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Palette.star)
                     }
                     Text(todo.title.isEmpty ? "New To-Do" : todo.title)
                         .font(.system(size: 14))
-                        .foregroundStyle(todo.isDone || todo.title.isEmpty ? .secondary : .primary)
+                        .foregroundStyle(todo.isDone || todo.title.isEmpty ? Palette.muted : Palette.ink)
                         .lineLimit(1)
                 }
+                .frame(minHeight: 20)
                 TodoMeta(todo: todo, list: list)
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 7)
         .padding(.horizontal, 8)
         .modifier(RowHighlight(selected: model.selection.contains(todo.id)))
         .contentShape(Rectangle())
@@ -61,8 +62,8 @@ struct TodoMeta: View {
             HStack(spacing: 10) {
                 ForEach(items) { $0.view }
             }
-            .font(.system(size: 11.5))
-            .foregroundStyle(.secondary)
+            .font(.system(size: 11))
+            .foregroundStyle(Palette.muted)
             .lineLimit(1)
         }
     }
@@ -82,13 +83,13 @@ struct TodoMeta: View {
         let cal = library.calendar
         var out: [Part] = []
         if todo.needsYou {
-            out.append(Part("needs", Text("Needs you").fontWeight(.semibold).foregroundStyle(.indigo)))
+            out.append(Part("needs", Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou)))
         }
         if let agent = todo.agentName {
             out.append(Part("agent", AgentBadge(name: agent)))
         }
         if let r = todo.reminder {
-            out.append(Part("reminder", Label(DayText.time(r), systemImage: "bell").labelStyle(.tightIcon)))
+            out.append(Part("reminder", Label(DayText.time(r), systemImage: "clock").labelStyle(.tightIcon)))
         }
         if !list.usesTodayOrder, list != .logbook {
             if let w = todo.when, w > today {
@@ -104,7 +105,7 @@ struct TodoMeta: View {
                 if let h = s.heading(todo.heading) { text += " › " + h.title }
                 out.append(Part("list", Label(text, systemImage: "circle").labelStyle(.tightIcon)))
             } else if let a = s.area(todo.area) {
-                out.append(Part("list", Label(a.title, systemImage: "cube").labelStyle(.tightIcon)))
+                out.append(Part("list", Label(a.title, systemImage: areaSymbol(a.title)).labelStyle(.tightIcon)))
             }
         }
         for tag in todo.tags {
@@ -121,21 +122,26 @@ struct TodoMeta: View {
             out.append(Part("notes", Image(systemName: "note.text").help("Has notes")))
         }
         if let d = todo.deadline, list != .logbook {
-            let due = d <= today
-            out.append(Part("deadline", Label(DayText.deadline(d, today: today, calendar: cal), systemImage: "flag.fill")
-                .labelStyle(.tightIcon)
-                .foregroundStyle(due ? Color.red : Color.secondary)
-                .fontWeight(due ? .semibold : .regular)))
+            // The mockups' deadline: a red flag and a short date ("Fri", "Today", "Jan 9").
+            out.append(Part("deadline", Label(DayText.deadline(d, today: today, calendar: cal), systemImage: "flag")
+                .labelStyle(.tightIcon(Palette.due))
+                .foregroundStyle(Palette.due)
+                .fontWeight(.semibold)))
         }
         return out
     }
 }
 
 /// An icon and title with less room between them than the default, for the meta line.
+/// The meta line's icon and text (.meta span.i): an 11pt icon in the meta grey, 4pt from its text.
 struct TightIconLabelStyle: LabelStyle {
+    var iconColor: Color = Palette.metaIcon
+
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 3) {
-            configuration.icon.imageScale(.small)
+        HStack(spacing: 4) {
+            configuration.icon
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(iconColor)
             configuration.title
         }
     }
@@ -143,6 +149,7 @@ struct TightIconLabelStyle: LabelStyle {
 
 extension LabelStyle where Self == TightIconLabelStyle {
     static var tightIcon: TightIconLabelStyle { TightIconLabelStyle() }
+    static func tightIcon(_ color: Color) -> TightIconLabelStyle { TightIconLabelStyle(iconColor: color) }
 }
 
 struct TagChip: View {
@@ -152,36 +159,35 @@ struct TagChip: View {
         Text(tag)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(Capsule().fill(.quaternary.opacity(0.6)))
+            .background(Capsule().fill(Palette.pill))
     }
 }
 
-/// Who made it: the agent's initial in its colour, and its name.
+/// Who made it (.badge): a pill in the agent's pale tint, its initial in a 14pt circle, and its name.
 struct AgentBadge: View {
     let name: String
 
     var body: some View {
-        let color = AgentStyle.color(name)
         HStack(spacing: 4) {
-            AgentAvatar(name: name, size: 13)
-            Text(name).fontWeight(.medium).foregroundStyle(color)
+            AgentAvatar(name: name, size: 14)
+            Text(name).font(.system(size: 11, weight: .semibold)).foregroundStyle(AgentStyle.text(name))
         }
-        .padding(.leading, 2)
-        .padding(.trailing, 6)
+        .padding(.leading, 3)
+        .padding(.trailing, 7)
         .padding(.vertical, 1)
-        .background(Capsule().fill(color.opacity(0.13)))
+        .background(Capsule().fill(AgentStyle.tint(name)))
     }
 }
 
 struct AgentAvatar: View {
     let name: String
-    var size: CGFloat = 13
+    var size: CGFloat = 14
 
     var body: some View {
         Circle()
             .fill(AgentStyle.color(name))
             .frame(width: size, height: size)
-            .overlay(Text(AgentStyle.initial(name)).font(.system(size: size * 0.58, weight: .bold)).foregroundStyle(.white))
+            .overlay(Text(AgentStyle.initial(name)).font(.system(size: size * 0.6, weight: .bold)).foregroundStyle(.white))
     }
 }
 
@@ -196,19 +202,19 @@ struct TodoCheckbox: View {
             ZStack {
                 switch state {
                 case .completed:
-                    RoundedRectangle(cornerRadius: 4).fill(tint)
-                    Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
+                    RoundedRectangle(cornerRadius: 5).fill(Palette.blue)
+                    Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
                 case .canceled:
-                    RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.45))
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(.white)
+                    RoundedRectangle(cornerRadius: 5).fill(Palette.checkBorder)
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
                 case .suggested:
-                    Circle().strokeBorder(tint, style: StrokeStyle(lineWidth: 1.2, dash: [2.4, 2]))
+                    Circle().strokeBorder(tint, style: StrokeStyle(lineWidth: 1.5, dash: [2.6, 2]))
                 default:
-                    RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary.opacity(0.7), lineWidth: 1.2)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color(nsColor: .textBackgroundColor)))
+                    RoundedRectangle(cornerRadius: 5).fill(Palette.checkFill)
+                    RoundedRectangle(cornerRadius: 5).strokeBorder(Palette.checkBorder, lineWidth: 1.5)
                 }
             }
-            .frame(width: 15, height: 15)
+            .frame(width: 18, height: 18)
             .contentShape(Rectangle().inset(by: -4))
         }
         .buttonStyle(.plain)

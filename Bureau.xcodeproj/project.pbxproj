@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		014765B777A55ABE8009D5D6 /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 782338F41761C4EC2AAFEE66 /* Palette.swift */; };
 		08E850F1F62379A06A08C48A /* BureauEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 53D41D63E1112746FD864711 /* BureauEngine */; };
 		10ED6AD7D59D98824EC25EBE /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBF548E6C63D1E280A94A0E7 /* SidebarView.swift */; };
 		166DB8A67EA917AB480DC0BD /* BureauKit in Frameworks */ = {isa = PBXBuildFile; productRef = B438B113FF4E930A4E1946B8 /* BureauKit */; };
@@ -117,6 +118,7 @@
 		70667634425BE7457C5237F9 /* BureauEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BureauEngine; path = Packages/BureauEngine; sourceTree = SOURCE_ROOT; };
 		71817B66AAD3A3B2D7082121 /* TableTuner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableTuner.swift; sourceTree = "<group>"; };
 		746667F91AF30382A226BA79 /* BureauMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BureauMac.entitlements; sourceTree = "<group>"; };
+		782338F41761C4EC2AAFEE66 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
 		87CF461FE8963418F89844C2 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		894A65090452CD80900B1E1B /* Formatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Formatting.swift; sourceTree = "<group>"; };
 		8E410CF8338B4E3DC2B5D458 /* BureauMacTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauMacTests.swift; sourceTree = "<group>"; };
@@ -365,6 +367,7 @@
 			children = (
 				894A65090452CD80900B1E1B /* Formatting.swift */,
 				B1F7B342BC6FA8B4729CEDE4 /* ListStyle.swift */,
+				782338F41761C4EC2AAFEE66 /* Palette.swift */,
 				71817B66AAD3A3B2D7082121 /* TableTuner.swift */,
 			);
 			path = Support;
@@ -590,6 +593,7 @@
 				B6AF23C0FA2287E1AECFA62A /* ListKind.swift in Sources */,
 				6D03FFD72CE380441A6E3BB5 /* ListStyle.swift in Sources */,
 				55ACE34D9B2A38D6D36F51D9 /* MainWindow.swift in Sources */,
+				014765B777A55ABE8009D5D6 /* Palette.swift in Sources */,
 				6638DEDFA971D688E239716E /* Pickers.swift in Sources */,
 				51B5FBF6A044FE5E3ABC45FC /* QuickEntryPanel.swift in Sources */,
 				D18B386BE3D829E68CF631BD /* SampleData.swift in Sources */,

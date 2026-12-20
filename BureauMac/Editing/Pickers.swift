@@ -249,7 +249,7 @@ struct MovePicker: View {
         }
         for p in s.projects where p.area == nil && p.isOpen { project(p, indent: 0) }
         for a in s.areas {
-            out.append(Destination(id: a.id.uuidString, title: a.title, symbol: "cube", indent: 0, placement: .area(a.id)))
+            out.append(Destination(id: a.id.uuidString, title: a.title, symbol: areaSymbol(a.title), indent: 0, placement: .area(a.id)))
             for p in s.projects where p.area == a.id && p.isOpen { project(p, indent: 16) }
         }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()

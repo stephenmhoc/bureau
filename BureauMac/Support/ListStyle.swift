@@ -21,31 +21,34 @@ extension ListID {
         }
     }
 
+    /// The sidebar's outline icon.
     var symbol: String {
         switch self {
         case .inbox: "tray"
-        case .today: "star.fill"
+        case .today: "star"
         case .upcoming: "calendar"
-        case .anytime: "square.stack"
+        case .anytime: "menubar.rectangle"
         case .someday: "archivebox"
-        case .logbook: "checkmark.square"
+        case .logbook: "checkmark"
         case .trash: "trash"
-        case .area: "cube"
+        case .area: "square.stack"
         case .project: "circle"
         }
     }
 
+    /// The page title's icon: Today's star is filled there, as in the mockups.
+    var titleSymbol: String { self == .today ? "star.fill" : symbol }
+
     var tint: Color {
         switch self {
-        case .inbox: .blue
-        case .today: .yellow
-        case .upcoming: .red
-        case .anytime: .teal
-        case .someday: .brown
-        case .logbook: .green
-        case .trash: .secondary
-        case .area: .secondary
-        case .project: .blue
+        case .inbox: Palette.blue
+        case .today: Palette.star
+        case .upcoming: Palette.upcoming
+        case .anytime: Palette.anytime
+        case .someday: Palette.someday
+        case .logbook: Palette.logbook
+        case .trash, .area: Palette.metaIcon
+        case .project: Palette.blue
         }
     }
 
@@ -61,21 +64,51 @@ extension ListID {
     var usesTodayOrder: Bool { self == .today || self == .upcoming }
 }
 
-/// Agents are told apart by colour, as in the mockups.
+/// Agents are told apart by colour, as in the mockups: a strong colour for the initial and name, and a pale tint
+/// behind the badge.
 enum AgentStyle {
-    static func color(_ name: String) -> Color {
-        switch name.lowercased() {
-        case "nightly": return .indigo
-        case "muse": return .teal
-        case "claude code", "claude": return .orange
-        default:
-            let palette: [Color] = [.pink, .purple, .mint, .cyan, .brown, .green]
-            let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
-            return palette[sum % palette.count]
-        }
+    private static let known: [String: (UInt32, UInt32)] = [
+        "claude code": (0xA0430F, 0xFCEBDD), "claude": (0xA0430F, 0xFCEBDD),
+        "nightly": (0x4B47C9, 0xECEBFC),
+        "muse": (0x0B6E66, 0xE0F4F1),
+        "scout": (0xB4236B, 0xFBE6F0),
+    ]
+    private static let others: [(UInt32, UInt32)] = [(0x7A4BC9, 0xF0EAFB), (0x2E7D32, 0xE6F2E6), (0x1565C0, 0xE3EEFA), (0x8D6E00, 0xF7F0D9)]
+
+    private static func pair(_ name: String) -> (UInt32, UInt32) {
+        if let p = known[name.lowercased()] { return p }
+        let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+        return others[sum % others.count]
+    }
+
+    static func color(_ name: String) -> Color { Color(nsColor: NSColor(hex: pair(name).0)) }
+
+    /// The badge's background: the pale tint in light mode, the colour faintly in dark mode.
+    static func tint(_ name: String) -> Color {
+        let (strong, pale) = pair(name)
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(hex: strong, alpha: 0.28) : NSColor(hex: pale)
+        })
+    }
+
+    /// The name on the badge: the strong colour, lightened in dark mode to stay readable.
+    static func text(_ name: String) -> Color {
+        let strong = pair(name).0
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? (NSColor(hex: strong).blended(withFraction: 0.55, of: .white) ?? .white) : NSColor(hex: strong)
+        })
     }
 
     static func initial(_ name: String) -> String { name.first.map { String($0).uppercased() } ?? "?" }
+}
+
+/// An area's icon, after the mockups: a briefcase for work, a house for home, otherwise a stack.
+func areaSymbol(_ title: String) -> String {
+    let t = title.lowercased()
+    if ["work", "job", "office", "business", "career"].contains(where: t.contains) { return "briefcase" }
+    if ["personal", "home", "family", "house", "life"].contains(where: t.contains) { return "house" }
+    return "square.stack"
 }
 
 extension UTType {

@@ -12,19 +12,21 @@ struct TodoListView: View {
     var body: some View {
         let content = model.content
         GeometryReader { geo in
-            let inset = max(28, (geo.size.width - 760) / 2)
+            // The mockups' column: 44pt in from the pane, checkboxes 8pt further, at most ~620pt wide.
+            let inset = TodoListView.leading
+            let trail = TodoListView.trailing(width: geo.size.width)
             List(selection: $model.selection) {
                 ListHeader(model: model)
                     .background(TableHighlightOff())
-                    .padding(.top, 34).padding(.bottom, 16)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: inset))
+                    .padding(.top, 14).padding(.bottom, 10)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
                     .plainRow()
 
                 if !content.projects.isEmpty {
                     ForEach(content.projects) { p in
                         ProjectLinkRow(project: p, model: model)
                             .padding(.top, 2).padding(.bottom, p.id == content.projects.last?.id ? 14 : 2)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                             .plainRow()
                     }
                 }
@@ -32,12 +34,12 @@ struct TodoListView: View {
                 ForEach(content.sections) { section in
                     if let header = SectionHeader.make(section, list: model.list) {
                         SectionHeaderRow(header: header, section: section, model: model)
-                            .padding(.top, header.topPadding).padding(.bottom, 4)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
+                            .padding(.top, header.topPadding).padding(.bottom, header.divided ? 4 : 2)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                             .plainRow()
                     }
                     ForEach(section.todos) { todo in
-                        TodoRowContainer(todo: todo, model: model, inset: inset)
+                        TodoRowContainer(todo: todo, model: model, inset: inset, trail: trail)
                     }
                     .dropDestination(for: TodoDrag.self) { items, index in
                         model.drop(items.flatMap(\.ids), into: section.kind, at: index)
@@ -45,13 +47,13 @@ struct TodoListView: View {
                     if let draft = model.draft, draft.section == section.kind {
                         // The new to-do shows below the one it follows, or at the end of its section.
                         if draft.after == nil || !section.todos.contains(where: { $0.id == draft.after }) {
-                            draftRow(inset: inset)
+                            draftRow(inset: inset, trail: trail)
                         }
                     }
                 }
 
                 if let draft = model.draft, !content.sections.contains(where: { $0.kind == draft.section }) {
-                    draftRow(inset: inset)
+                    draftRow(inset: inset, trail: trail)
                 }
 
                 if isEmpty(content) {
@@ -63,8 +65,8 @@ struct TodoListView: View {
 
                 if model.list == .today, !content.suggested.isEmpty {
                     SuggestionsTray(todos: content.suggested, model: model)
-                        .padding(.top, 22).padding(.bottom, 30)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 10, bottom: 0, trailing: inset - 10))
+                        .padding(.top, 12).padding(.bottom, 30)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
                         .plainRow()
                 }
 
@@ -72,6 +74,7 @@ struct TodoListView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .environment(\.defaultMinListRowHeight, 1)
             .focused($listFocused)
             .contextMenu(forSelectionType: UUID.self) { ids in
@@ -91,12 +94,15 @@ struct TodoListView: View {
         .modifier(RowPopoverHost(model: model))
     }
 
-    private func draftRow(inset: CGFloat) -> some View {
+    private func draftRow(inset: CGFloat, trail: CGFloat) -> some View {
         DraftCard(model: model)
             .padding(.top, 6).padding(.bottom, 6)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 14, bottom: 0, trailing: inset - 14))
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 14, bottom: 0, trailing: trail))
             .plainRow()
     }
+
+    static let leading: CGFloat = 44
+    static func trailing(width: CGFloat) -> CGFloat { max(40, width - 44 - 620) }
 
     private func isEmpty(_ content: ListContent) -> Bool {
         if model.draft != nil || !content.projects.isEmpty { return false }
@@ -119,18 +125,19 @@ struct TodoRowContainer: View {
     let todo: Todo
     let model: WindowModel
     let inset: CGFloat
+    let trail: CGFloat
 
     var body: some View {
         if model.expanded == todo.id {
             TodoCard(todo: todo, model: model)
                 .padding(.top, 8).padding(.bottom, 10)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 14, bottom: 0, trailing: inset - 14))
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 14, bottom: 0, trailing: trail))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .selectionDisabled()
         } else {
             TodoRow(todo: todo, list: model.list, model: model)
-                .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: inset - 8))
+                .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
                 .listRowSeparator(.hidden)
                 .draggable(model.dragPayload(for: todo.id)) {
                     DragPreview(titles: model.dragPayload(for: todo.id).text)
@@ -139,7 +146,7 @@ struct TodoRowContainer: View {
         if model.draft?.after == todo.id, model.draft?.section == model.section(of: todo.id) {
             DraftCard(model: model)
                 .padding(.top, 6).padding(.bottom, 6)
-                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 14, bottom: 0, trailing: inset - 14))
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset - 14, bottom: 0, trailing: trail))
                 .plainRow()
         }
     }
@@ -159,7 +166,7 @@ struct RowPopoverHost: ViewModifier {
                     ViewProbe { [model] in model.popoverHost = WeakView($0) }
                     if let request, let rect = model.anchorRect(for: request.anchor) {
                         // Below the row, under the start of its title, where the list's content column begins.
-                        let column = max(28, (geo.size.width - 760) / 2)
+                        let column = TodoListView.leading
                         Color.clear
                             .frame(width: 40, height: rect.height)
                             .popover(isPresented: Binding(get: { true }, set: { [model] in if !$0, model.popover == request { model.popover = nil } }),
@@ -260,6 +267,7 @@ struct ListHeader: View {
                 } else {
                     Text(model.list.title(in: library.snapshot))
                         .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(Palette.ink)
                 }
                 Spacer()
                 if case .project(let p) = model.list { projectMenu(p) }
@@ -271,7 +279,7 @@ struct ListHeader: View {
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .lineLimit(1...12)
-                    .padding(.leading, 40)
+                    .padding(.leading, 32)
                     .onSubmit(commitNotes)
                     .onDisappear(perform: commitNotes)
             }
@@ -296,12 +304,11 @@ struct ListHeader: View {
             let progress = library.progress(of: p)
             ProgressPie(done: progress.done, total: progress.total)
                 .frame(width: 22, height: 22)
-                .padding(.horizontal, 4)
         default:
-            Image(systemName: model.list.symbol)
-                .font(.system(size: 22, weight: .semibold))
+            Image(systemName: model.list.titleSymbol)
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(model.list.tint)
-                .frame(width: 30)
+                .frame(width: 22, height: 22)
         }
     }
 
@@ -362,20 +369,22 @@ struct SectionHeader {
     var title: String
     var style: Style
     var topPadding: CGFloat
+    /// Headings and days get a rule under them; This Evening doesn't.
+    var divided: Bool { if case .evening = style { false } else { true } }
 
     static func make(_ section: ListSection, list: ListID) -> SectionHeader? {
         let cal = Calendar.current
         let today = Day.today()
         switch section.kind {
         case .plain: return nil
-        case .evening: return SectionHeader(title: "This Evening", style: .evening, topPadding: 22)
+        case .evening: return SectionHeader(title: "This Evening", style: .evening, topPadding: 10)
         case .heading: return SectionHeader(title: section.title ?? "", style: .heading, topPadding: 24)
         case .day(let d):
             if list == .logbook { return SectionHeader(title: DayText.logbook(d, today: today, calendar: cal), style: .logbook, topPadding: 20) }
             return SectionHeader(title: "", style: .day(number: d.day, words: DayText.upcomingWeekday(d, today: today, calendar: cal)), topPadding: 18)
         case .later: return SectionHeader(title: section.title ?? "", style: .month, topPadding: 26)
         case .project: return SectionHeader(title: section.title ?? "", style: .group(symbol: "circle"), topPadding: 22)
-        case .area: return SectionHeader(title: section.title ?? "", style: .group(symbol: "cube"), topPadding: 22)
+        case .area: return SectionHeader(title: section.title ?? "", style: .group(symbol: areaSymbol(section.title ?? "")), topPadding: 22)
         }
     }
 }
@@ -396,8 +405,8 @@ private struct SectionHeaderRow: View {
     var body: some View {
         label
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 6)
-            .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 1) }
+            .padding(.bottom, header.divided ? 6 : 0)
+            .overlay(alignment: .bottom) { if header.divided { Rectangle().fill(Palette.separator).frame(height: 1) } }
         .background(RoundedRectangle(cornerRadius: 6).fill(targeted ? Color.accentColor.opacity(0.18) : .clear).padding(-4))
         .contentShape(Rectangle())
         .dropDestination(for: TodoDrag.self) { items, _ in
@@ -411,9 +420,11 @@ private struct SectionHeaderRow: View {
     @ViewBuilder private var label: some View {
         switch header.style {
         case .evening:
-            Label { Text(header.title) } icon: { Image(systemName: "moon.fill") }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.indigo)
+            // This Evening, as in the mockups: a filled moon, primary text, no rule.
+            HStack(spacing: 6) {
+                Image(systemName: "moon.fill").font(.system(size: 11)).foregroundStyle(Palette.evening)
+                Text(header.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+            }
         case .heading:
             if editing {
                 TextField("Heading", text: $text)
@@ -558,7 +569,7 @@ private extension ListID {
         case .someday: "archivebox"
         case .logbook: "checkmark.square"
         case .trash: "trash"
-        case .area: "cube"
+        case .area: "square.stack"
         case .project: "circle.dashed"
         }
     }
