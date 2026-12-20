@@ -2,9 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <!-- Entitlements for ad-hoc signed local Mac test builds (scripts/test-mac.sh). The Keychain
-     access group needs a provisioning profile, so it's left out here. -->
+     access group needs a provisioning profile, so it's left out here. An ad-hoc signature has no team, so with
+     the hardened runtime an ad-hoc Release build couldn't load Sparkle.framework without disabling library
+     validation; never in a shipped build, whose entitlements come from project.yml. -->
 <dict>
 	<key>com.apple.security.app-sandbox</key><true/>
 	<key>com.apple.security.network.client</key><true/>
+	<key>com.apple.security.cs.disable-library-validation</key><true/>
 </dict>
 </plist>

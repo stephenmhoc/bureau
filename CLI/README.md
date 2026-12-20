@@ -49,7 +49,9 @@ never contain to-do content; matches and lists go only to stdout.
 against the test server, build a setup link from `.dev/testenv.env` and pipe it in:
 `printf 'bureau://connect?u=%s&k=%s&t=%s&d=testenv' "$BUREAU_TEST_URL" <BUREAU_TEST_KEY_CONFIG as base64url> "$BUREAU_TEST_DEVICE_TOKEN" | bureau connect`.
 
-**Keychain.** The CLI isn't signed with a keychain access group, so its item lives in the login keychain. Reads never
-show a dialog: a debug build is ad-hoc signed and the item trusts the exact binary that made it, so if macOS would
-have to ask after a rebuild, the command fails at once, saying so, instead of waiting on a dialog nobody may see. Allow
-the new build on the item in Keychain Access, or delete the item there and run `bureau connect` again.
+**Keychain.** A `swift build` CLI is ad-hoc signed, so it can't have a keychain access group and its item lives in the
+login keychain. Reads never show a dialog: the item trusts the exact binary that made it, so if macOS would have to
+ask after a rebuild, the command fails at once, saying so, instead of waiting on a dialog nobody may see. Allow the
+new build on the item in Keychain Access, or delete the item there and run `bureau connect` again. The released CLI,
+inside Bureau.app, is Developer ID signed with its own access group and uses the data protection keychain, so it
+never asks; install it with a symlink (see `docs/RELEASING.md`, "The CLI and the Keychain").

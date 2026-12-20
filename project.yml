@@ -3,9 +3,9 @@
 #
 # Distribution: never the App Store.
 # - iPhone (Bureau, BureauWidgets, BureauNotify): TestFlight internal testing.
-# - Mac (BureauMac): a Developer ID signed, notarized DMG that updates itself with Sparkle.
-#   Sparkle (SUFeedURL, SUPublicEDKey, the installer mach-lookup exceptions) lands with the
-#   release workflow; see Quill's project.yml for the shape.
+# - Mac (BureauMac): a Developer ID signed, notarized DMG that updates itself with Sparkle, made by
+#   scripts/release-mac.sh (see docs/RELEASING.md). The feed and its public key are the
+#   BUREAU_SPARKLE_* settings below; only builds with the release bundle id ever check it.
 #
 # Default MainActor isolation is set on the two app targets and their tests only. The packages,
 # the server, the CLI and the extensions use explicit isolation.
@@ -24,6 +24,9 @@ packages:
     path: Packages/BureauEngine
   BureauKit:
     path: Packages/BureauKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.7.0
 
 settings:
   base:
@@ -149,11 +152,17 @@ targets:
       - package: BureauCore
       - package: BureauEngine
       - package: BureauKit
+      - package: Sparkle
     entitlements:
       path: BureauMac/BureauMac.entitlements
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        # Lets Sparkle's installer run from inside the sandbox (with SUEnableInstallerLauncherService).
+        # Downloads need no XPC service of their own: the app already has network.client.
+        com.apple.security.temporary-exception.mach-lookup.global-name:
+          - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
+          - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
         keychain-access-groups:
           - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
     info:
@@ -163,6 +172,10 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
+        SUFeedURL: $(BUREAU_SPARKLE_FEED_URL)
+        SUPublicEDKey: $(BUREAU_SPARKLE_PUBLIC_KEY)
+        SUEnableInstallerLauncherService: true
+        SUEnableAutomaticChecks: true
         # To-dos dragged inside Bureau: between lists, onto the sidebar. Other apps get their titles as text.
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.merimerimeri.bureau.todo-ids
@@ -176,6 +189,11 @@ targets:
         # touch the Bureau in /Applications. Only the release workflow sets
         # BUREAU_BUNDLE_ID=com.merimerimeri.bureau.mac.
         BUREAU_BUNDLE_ID: com.merimerimeri.bureau.mac.dev
+        # Sparkle's feed and the public half of the update key (the private half is in the login
+        # Keychain, account "bureau"; see docs/RELEASING.md). Public values, safe to commit. Builds
+        # other than the release bundle id never start the updater, so these are unused there.
+        BUREAU_SPARKLE_FEED_URL: https://bureau.merimerimeri.com/mac/appcast.xml
+        BUREAU_SPARKLE_PUBLIC_KEY: ""
         PRODUCT_BUNDLE_IDENTIFIER: $(BUREAU_BUNDLE_ID)
         PRODUCT_NAME: Bureau
         PRODUCT_MODULE_NAME: BureauMac
