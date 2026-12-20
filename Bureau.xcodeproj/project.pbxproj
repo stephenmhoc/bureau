@@ -43,6 +43,7 @@
 		9D1518F57599AC7CD1AD1E3A /* WindowEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B8AC0F12194B03FBF75EEB4 /* WindowEvents.swift */; };
 		9D83D628C23949E70F585A26 /* QuickFind.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D781C29C54B4D724A09EACB /* QuickFind.swift */; };
 		A2C6D834F9F8AD9737BDFD70 /* HotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094552C42C4CE3497DBF407F /* HotKey.swift */; };
+		A9CD1EEDA93CD8B089883310 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 68CAB6D2541D4FA7088C6121 /* Assets.xcassets */; };
 		B536B14E52028D61720576F4 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 042F2BDF3166119C81D0DF61 /* SettingsView.swift */; };
 		B6AF23C0FA2287E1AECFA62A /* ListKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9069637696EE45134A36A22 /* ListKind.swift */; };
 		BF18AF279D5101A64CF39972 /* BureauKit in Frameworks */ = {isa = PBXBuildFile; productRef = 043BDC0E7C725EB277F09BE9 /* BureauKit */; };
@@ -50,6 +51,7 @@
 		C9472579B943B3B2A3DCEC4F /* TableTuner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71817B66AAD3A3B2D7082121 /* TableTuner.swift */; };
 		CA5AC19AF631CABF96F8CA05 /* BureauCore in Frameworks */ = {isa = PBXBuildFile; productRef = BCE32381FBCEBC9D166633A3 /* BureauCore */; };
 		D18B386BE3D829E68CF631BD /* SampleData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D414FA54422BC926B4BFFA4 /* SampleData.swift */; };
+		D3AEFE7C00C17DDB54FD58F4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AF9B1D9301272CFEA1E24E4C /* Assets.xcassets */; };
 		EECC5CEA7181B7609C889379 /* BureauMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E28A2D2F28D59E6B0D665CD /* BureauMacApp.swift */; };
 		FD28BB8DD419586E060012DD /* TodoCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5151DF9B0E25F3E888FED8 /* TodoCard.swift */; };
 /* End PBXBuildFile section */
@@ -123,6 +125,7 @@
 		5E28A2D2F28D59E6B0D665CD /* BureauMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauMacApp.swift; sourceTree = "<group>"; };
 		5F486E5A51DF920618EFE93E /* BureauNotify.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BureauNotify.entitlements; sourceTree = "<group>"; };
 		65D4F120CF7C75508F2826E0 /* BureauCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BureauCore; path = Packages/BureauCore; sourceTree = SOURCE_ROOT; };
+		68CAB6D2541D4FA7088C6121 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6D414FA54422BC926B4BFFA4 /* SampleData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleData.swift; sourceTree = "<group>"; };
 		70667634425BE7457C5237F9 /* BureauEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BureauEngine; path = Packages/BureauEngine; sourceTree = SOURCE_ROOT; };
 		71817B66AAD3A3B2D7082121 /* TableTuner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableTuner.swift; sourceTree = "<group>"; };
@@ -136,6 +139,7 @@
 		9F6E27A6D1DF9D5159C5B1BF /* WindowModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowModel.swift; sourceTree = "<group>"; };
 		A211024B192C5D39A5EF9E90 /* WindowModel+Items.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WindowModel+Items.swift"; sourceTree = "<group>"; };
 		A885DDA3493E0ACA49183BD9 /* BureauNotify.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BureauNotify.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AF9B1D9301272CFEA1E24E4C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B1F7B342BC6FA8B4729CEDE4 /* ListStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListStyle.swift; sourceTree = "<group>"; };
 		C9069637696EE45134A36A22 /* ListKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListKind.swift; sourceTree = "<group>"; };
 		CD92C4841C656F4AF6985E13 /* BureauCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauCommands.swift; sourceTree = "<group>"; };
@@ -257,6 +261,7 @@
 		48CD0348E4388BED86172E37 /* BureauMac */ = {
 			isa = PBXGroup;
 			children = (
+				AF9B1D9301272CFEA1E24E4C /* Assets.xcassets */,
 				746667F91AF30382A226BA79 /* BureauMac.entitlements */,
 				D5FB8F1F94731D40D3314CCD /* Info.plist */,
 				5D7A69E89E997D1AE30D2DA9 /* App */,
@@ -287,6 +292,7 @@
 		59055D0244D362B0D11A0DE6 /* Bureau */ = {
 			isa = PBXGroup;
 			children = (
+				68CAB6D2541D4FA7088C6121 /* Assets.xcassets */,
 				E42F58181C4464E9288A611A /* Bureau.entitlements */,
 				9B39E23660BD76A3BE74C083 /* BureauApp.swift */,
 				59120F4B80A7980D86EE40E1 /* Info.plist */,
@@ -448,6 +454,7 @@
 			buildConfigurationList = 1DF1687AC8B7677D589536DA /* Build configuration list for PBXNativeTarget "BureauMac" */;
 			buildPhases = (
 				48AC5505C781F576DE547725 /* Sources */,
+				6EED175E38E7B0DBDF2A3DE1 /* Resources */,
 				AFCB0837A6AF702EED954291 /* Frameworks */,
 			);
 			buildRules = (
@@ -506,6 +513,7 @@
 			buildConfigurationList = 1F0605F751F768AD2F5927C7 /* Build configuration list for PBXNativeTarget "Bureau" */;
 			buildPhases = (
 				3564D5C0BAC22902E93A3F44 /* Sources */,
+				BA75296DBA7E37402524D28D /* Resources */,
 				9C376C036691F98F10FAADC1 /* Frameworks */,
 				1A0791702481480EC7482467 /* Embed Foundation Extensions */,
 			);
@@ -589,6 +597,25 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		6EED175E38E7B0DBDF2A3DE1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D3AEFE7C00C17DDB54FD58F4 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BA75296DBA7E37402524D28D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A9CD1EEDA93CD8B089883310 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		3564D5C0BAC22902E93A3F44 /* Sources */ = {
@@ -860,6 +887,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				BUREAU_APP_GROUP = group.com.merimerimeri.bureau;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
@@ -946,6 +974,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				BUREAU_APP_GROUP = group.com.merimerimeri.bureau;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;

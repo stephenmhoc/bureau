@@ -35,6 +35,8 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: 0.1.0
     CURRENT_PROJECT_VERSION: 1
+    # Drawn by design/icon/draw.swift; regenerate with design/icon/make-icons.sh.
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     # Shared by the iPhone app and its extensions: the widget and notification snapshot.
     BUREAU_APP_GROUP: group.com.merimerimeri.bureau
 
