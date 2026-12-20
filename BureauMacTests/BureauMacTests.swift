@@ -42,6 +42,34 @@ struct WindowModelTests {
         #expect(titles(.today) == ["a", "new", "b"])
     }
 
+    @Test func showInAreaGoesToTheProjectWithTheToDoSelected() throws {
+        let p = try #require(library.addProject("P", area: nil))
+        let t = try #require(library.addTodo("t", at: .project(p)))
+        library.setWhen([t], .day(library.today))
+        model.go(to: .today)
+        model.selection = [t]
+        #expect(model.showInListTarget?.list == .project(p))
+        model.showInList()
+        #expect(model.list == .project(p))
+        #expect(model.selection == [t])
+        #expect(model.showInListTarget == nil, "already there")
+    }
+
+    @Test func pastedListMarkersAreDropped() {
+        #expect(WindowModel.strippingListMarker("- milk") == "milk")
+        #expect(WindowModel.strippingListMarker("- [ ] eggs") == "eggs")
+        #expect(WindowModel.strippingListMarker("12. bread") == "bread")
+        #expect(WindowModel.strippingListMarker("3.5 kg flour") == "3.5 kg flour")
+        #expect(WindowModel.strippingListMarker("plain") == "plain")
+    }
+
+    @Test func copiedToDosReadAsAnOutline() throws {
+        let id = try #require(library.addTodo("Pack", at: .inbox))
+        library.set(RecordRef(.todo, id), ["notes": "passport\ntickets"])
+        let t = try #require(library.snapshot.todo(id))
+        #expect(WindowModel.text(of: [t]) == "Pack\n\tpassport\n\ttickets")
+    }
+
     @Test func emptyDraftLeavesNothingBehind() {
         model.go(to: .inbox)
         model.newTodo()

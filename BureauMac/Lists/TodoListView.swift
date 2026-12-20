@@ -109,6 +109,9 @@ struct TodoListView: View {
             } primaryAction: { ids in
                 if ids.count == 1, let id = ids.first { model.open(id) }
             }
+            .onCopyCommand { model.copyTodos(); return [] }
+            .onCutCommand { model.cutTodos(); return [] }
+            .onPasteCommand(of: [.plainText, .utf8PlainText]) { _ in model.pasteTodos() }
             .onDeleteCommand {
                 guard !model.isEditing else { return }
                 if model.list == .trash { model.askToDeleteImmediately(model.targets) } else { model.delete() }

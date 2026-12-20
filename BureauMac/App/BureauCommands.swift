@@ -44,6 +44,9 @@ struct BureauCommands: Commands {
         }
 
         CommandGroup(after: .pasteboard) {
+            Button("Move Here") { model?.moveCopiedTodosHere() }
+                .keyboardShortcut("v", modifiers: [.command, .option])
+                .disabled(!(model?.canMoveHere ?? false) || (model?.isEditing ?? true))
             Divider()
             Button("Duplicate To-Do") { model?.duplicate() }
                 .keyboardShortcut("d")

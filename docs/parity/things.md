@@ -345,7 +345,7 @@ Both apps' menu bars read through accessibility, item by item with their key equ
 - [ ] Hide Sidebar is ⌘/ in Things — deliberate difference: Bureau keeps the system's ⌃⌘S (View › Show Sidebar), which every other Mac app uses; ⇧⌘/ stays Keyboard Shortcuts
 - [ ] View › Go To › All Projects, Deadlines, Repeating — gap: being built
 - [ ] Window › Tags (⌃⌘T): a dark panel listing tags, each with a keyboard-shortcut box, New Tag and Delete — gap: Bureau's tags are plain strings on to-dos, so nested tags and tag shortcuts need a tag record type in the schema (decide with the user)
-- [ ] Edit › Move Here (⌥⌘V): cut to-dos, then paste moves them — gap
+- [x] Edit › Move Here (⌥⌘V) — built, not yet tried by hand: ⌘C copies the selected to-dos (text for other apps: titles, with notes and checklist indented; plus their ids for Bureau), ⌘V pastes copies below the selection, ⌥⌘V moves the originals here. ⌘X then ⌘V moves them, as a spreadsheet's cut does, so nothing goes through the Trash. Text from other apps pastes as one to-do per line, without list markers ("- ", "1. ", "- [ ] "). Things' own clipboard format couldn't be read (the tools won't trigger clipboard actions), so this follows the Finder
 - [ ] File › Print… / Page Setup… — gap (not planned for M1)
 - [ ] Edit › Find in Text… / Find and Replace in Text… (⇧⌘F, ⌥⇧⌘F) and Edit › Markdown — M4 with the notes editor
 - [x] Things › Empty Trash… (⇧⌘⌫, asks) and Empty Trash (⌥⇧⌘⌫, doesn't) sit in the app menu after Settings — fixed (Bureau had only File › Empty Trash…)

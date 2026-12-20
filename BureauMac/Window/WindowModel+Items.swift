@@ -92,7 +92,7 @@ extension WindowModel {
         }
     }
 
-    private func groupUndo(_ action: String, _ body: () -> Void) {
+    func groupUndo(_ action: String, _ body: () -> Void) {
         undo?.beginUndoGrouping()
         body()
         undo?.endUndoGrouping()
