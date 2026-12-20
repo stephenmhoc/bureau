@@ -42,6 +42,8 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
 
     private var center: UNUserNotificationCenter { .current() }
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "reminders")
+    /// What Bureau asks for, whichever comes first: a reminder to deliver or a Dock badge to show.
+    static let authorizationOptions: UNAuthorizationOptions = [.alert, .sound, .badge]
 
     private enum Action {
         static let category = "reminder"
@@ -134,7 +136,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         let plan = library.reminderPlan()
         if permission == .unknown { await readPermission() }
         if permission == .notAsked, !plan.isEmpty {
-            do { _ = try await center.requestAuthorization(options: [.alert, .sound]) } catch {
+            do { _ = try await center.requestAuthorization(options: Self.authorizationOptions) } catch {
                 Self.log.error("Couldn't ask to send notifications: \(String(describing: error), privacy: .public)")
             }
             await readPermission()

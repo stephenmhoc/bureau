@@ -17,6 +17,7 @@
 		2EB5E93E625E52F9722C004C /* BureauTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEF6C91AC33F36C6C80E877B /* BureauTests.swift */; };
 		32641652391D61FFD859B068 /* ShortcutsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CC1960371563968C19ADD7A /* ShortcutsWindow.swift */; };
 		331DD0CE2FB50CE93EC2490C /* DevicesSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08401F938196170AFE8BD4DB /* DevicesSettings.swift */; };
+		34804E1DE2A09270393CF512 /* GeneralPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E19AD5529CBC1F92D816FB8C /* GeneralPreferences.swift */; };
 		3529BD1D53743C3779DB1E9B /* BureauCore in Frameworks */ = {isa = PBXBuildFile; productRef = 88618ACB75956B8577C2A01A /* BureauCore */; };
 		3FC69A556F0102673A4159FB /* BureauEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A85D34BF45EF1875C8556382 /* BureauEngine */; };
 		41FBEABAF2156DE234A2A1D3 /* BureauNotify.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A885DDA3493E0ACA49183BD9 /* BureauNotify.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -155,6 +156,7 @@
 		D5FB8F1F94731D40D3314CCD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DBF548E6C63D1E280A94A0E7 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		E0C51ED2F252A0D929166D6B /* QuickEntryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickEntryPanel.swift; sourceTree = "<group>"; };
+		E19AD5529CBC1F92D816FB8C /* GeneralPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralPreferences.swift; sourceTree = "<group>"; };
 		E403AA5AB07C404FC6BE78AB /* BureauTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BureauTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E42F58181C4464E9288A611A /* Bureau.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Bureau.entitlements; sourceTree = "<group>"; };
 		E543BD5C0C1B4D7D67265716 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -233,6 +235,7 @@
 			isa = PBXGroup;
 			children = (
 				08401F938196170AFE8BD4DB /* DevicesSettings.swift */,
+				E19AD5529CBC1F92D816FB8C /* GeneralPreferences.swift */,
 				042F2BDF3166119C81D0DF61 /* SettingsView.swift */,
 				219AAF9CB2524AFE7E9179DD /* ShortcutRecorder.swift */,
 			);
@@ -645,6 +648,7 @@
 				EECC5CEA7181B7609C889379 /* BureauMacApp.swift in Sources */,
 				331DD0CE2FB50CE93EC2490C /* DevicesSettings.swift in Sources */,
 				8BBC2C808EAD386E796B689E /* Formatting.swift in Sources */,
+				34804E1DE2A09270393CF512 /* GeneralPreferences.swift in Sources */,
 				A2C6D834F9F8AD9737BDFD70 /* HotKey.swift in Sources */,
 				B6AF23C0FA2287E1AECFA62A /* ListKind.swift in Sources */,
 				6D03FFD72CE380441A6E3BB5 /* ListStyle.swift in Sources */,

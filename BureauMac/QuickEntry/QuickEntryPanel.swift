@@ -167,16 +167,24 @@ struct QuickEntryView: View {
         .onExitCommand(perform: dismiss)
     }
 
+    /// Settings › General › Quick Entry saves to: where a to-do goes when nothing typed says otherwise.
+    @AppStorage(GeneralPreferences.quickEntryDestinationKey) private var saveTo: QuickEntryDestination = .inbox
+
     private func destination(_ p: QuickEntry) -> String {
         if p.container != nil || p.when != nil { return "↩ to save" }
-        return "↩ to save to Inbox"
+        return "↩ to save to \(saveTo.title)"
     }
 
     private func save() {
         let p = parsed
         let title = p.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        var placement: TodoPlacement = .inbox
+        // A typed date decides When by itself; otherwise the setting does.
+        var placement: TodoPlacement = switch (p.when == nil ? saveTo : .inbox) {
+        case .inbox: .inbox
+        case .today: .today(evening: false)
+        case .anytime: .anytime
+        }
         if let c = p.container {
             if let project = library.snapshot.projects.first(where: { $0.isOpen && $0.title == c }) {
                 placement = .project(project.id)
@@ -189,6 +197,8 @@ struct QuickEntryView: View {
         if !notes.isEmpty { fields["notes"] = .string(notes) }
         if !p.tags.isEmpty { fields["tags"] = .array(p.tags.map { .string($0) }) }
         if let d = p.deadline { fields["deadline"] = .string(d.description) }
+        // Saving to Today keeps a typed #project or area in Today too, as Things' Quick Entry starts with When set.
+        if saveTo == .today, p.when == nil, p.container != nil { fields["when"] = .string(library.today.description) }
         if let w = p.when {
             switch w.when {
             case .someday: fields["when"] = "someday"

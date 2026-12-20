@@ -8,10 +8,12 @@ import Observation
 /// glue around one of these.
 ///
 /// **Completed rows.** A to-do checked while its list is shown stays there, checked, so it doesn't vanish under the
-/// pointer and can be unchecked. Things moves completed items to the Logbook after a moment, and also as the day
-/// changes; this does the same: done rows go once `logDelay` passes with no further checks (so a run of checks goes
-/// together), when the list is left, and at midnight. A row checked on another device while the list is shown stays
-/// for the same time. Kept rows are those completed at or after `completedSince`, so nothing has to route checks
+/// pointer and can be unchecked. When they go depends on `logMode`, Things' "Move completed items to Logbook" setting:
+/// - `.immediately` (the default): once `logDelay` passes with no further checks (so a run of checks goes together),
+///   when the list is left, and at midnight.
+/// - `.daily`: everything completed today stays, in every list, until midnight.
+/// - `.manually`: until `logCompleted()` (Items › Log Completed).
+/// A row checked on another device while the list is shown stays just the same. Kept rows are those completed at or after `completedSince`, so nothing has to route checks
 /// through here: a checkbox that calls `Library.toggleDone` directly is kept just the same.
 @MainActor
 @Observable
@@ -20,14 +22,34 @@ public final class ListSession {
     @ObservationIgnored public weak var undo: UndoManager?
 
     public var list: ListID {
-        didSet { if list != oldValue { logCompleted() } }
+        didSet { if list != oldValue, logMode == .immediately { logCompleted() } }
+    }
+
+    /// Things' "Move completed items to Logbook" setting: when done rows leave the lists for the Logbook.
+    public enum LogMode: String, CaseIterable, Sendable {
+        case immediately, daily, manually
+    }
+
+    /// When done rows go. Daily brings back what was completed earlier today, as it stays until midnight; Immediately
+    /// starts the wait for rows kept by the other modes.
+    public var logMode: LogMode = .immediately {
+        didSet {
+            guard logMode != oldValue else { return }
+            logTask?.cancel()
+            logTask = nil
+            keptRows = []
+            if logMode == .daily {
+                completedSince = min(completedSince, library.calendar.startOfDay(for: library.now()))
+            }
+            libraryChanged()
+        }
     }
     /// Done to-dos completed at or after this stay where they were. Moves on as rows are logged.
     public private(set) var completedSince: Date
     /// The last change made here that couldn't be made, for this window's alert. Never contains content.
     public var lastError: String?
-    /// How long checked rows stay after the last check.
-    @ObservationIgnored public var logDelay: Duration = .seconds(3)
+    /// How long checked rows stay after the last check, in `.immediately` mode: about what Things waits.
+    @ObservationIgnored public var logDelay: Duration = .milliseconds(1500)
 
     /// Runs a change this session makes on its own, such as done rows leaving for the Logbook, so the app can
     /// animate it. By default the change just runs.
@@ -65,7 +87,8 @@ public final class ListSession {
         completedSince = since
     }
 
-    /// Re-arms after every change to the library, to log kept rows `logDelay` after the latest check, and at midnight.
+    /// Re-arms after every change to the library, to log kept rows `logDelay` after the latest check (Immediately), and
+    /// at midnight (Immediately and Daily).
     private func watch() {
         withObservationTracking {
             _ = library.snapshot
@@ -81,9 +104,12 @@ public final class ListSession {
     private func libraryChanged() {
         if library.today != shownDay {
             shownDay = library.today
-            logCompleted()
-            return
+            if logMode != .manually {
+                logCompleted()
+                return
+            }
         }
+        guard logMode == .immediately else { return }
         let kept = Set(library.snapshot.todos.filter { t in t.isDone && (t.completedAt.map { $0 >= completedSince } ?? false) }.map(\.id))
         guard !kept.isEmpty else {
             logTask?.cancel()
