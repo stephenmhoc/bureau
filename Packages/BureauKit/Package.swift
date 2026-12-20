@@ -1,0 +1,30 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+/// What the Mac and iPhone apps share above the engine: typed records, the built-in lists, the library the views
+/// observe, the sync engine, credentials, and the parsers for Quick Entry and repeating to-dos. Apple platforms only.
+let package = Package(
+    name: "BureauKit",
+    platforms: [.macOS(.v26), .iOS(.v26)],
+    products: [
+        .library(name: "BureauKit", targets: ["BureauKit"]),
+    ],
+    dependencies: [
+        .package(path: "../BureauCore"),
+        .package(path: "../BureauEngine"),
+        .package(path: "../BureauClient"),
+        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
+    ],
+    targets: [
+        .target(
+            name: "BureauKit",
+            dependencies: [
+                .product(name: "BureauCore", package: "BureauCore"),
+                .product(name: "BureauEngine", package: "BureauEngine"),
+                .product(name: "BureauClient", package: "BureauClient"),
+                .product(name: "GRDB", package: "GRDB.swift"),
+            ]
+        ),
+        .testTarget(name: "BureauKitTests", dependencies: ["BureauKit"]),
+    ]
+)

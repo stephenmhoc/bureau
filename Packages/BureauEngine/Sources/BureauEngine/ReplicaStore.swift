@@ -55,6 +55,22 @@ public final class ReplicaStore: @unchecked Sendable {
                 CREATE TABLE rejected (op_id TEXT PRIMARY KEY, op TEXT NOT NULL, code TEXT NOT NULL, reason TEXT NOT NULL) WITHOUT ROWID;
                 """)
         }
+        m.registerMigration("v2") { db in
+            try db.execute(sql: """
+                -- Full-text search over what the device shows, kept in step by `rebuild`. Deleted records aren't indexed.
+                -- `search_key` maps a record to its FTS rowid, so a record's entry is replaced without scanning the index.
+                CREATE TABLE search_key (rowid INTEGER PRIMARY KEY, type TEXT NOT NULL, id TEXT NOT NULL, UNIQUE (type, id));
+                CREATE VIRTUAL TABLE search USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2');
+
+                -- Records seen by the pull from zero after `resync_required`. When it finishes, snapshot rows it didn't
+                -- bring back are dropped: the server purged them, or they left this device's scope.
+                CREATE TABLE resync_seen (type TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (type, id)) WITHOUT ROWID;
+                """)
+            for row in try Row.fetchAll(db, sql: "SELECT type, id, state FROM view WHERE deleted = 0") {
+                guard let type = RecordType(rawValue: row["type"]), let id = UUID(uuidString: row["id"]) else { continue }
+                try index(RecordRef(type, id), try JSON.decode(RecordState.self, row["state"]), db)
+            }
+        }
         return m
     }
 
@@ -142,10 +158,31 @@ public final class ReplicaStore: @unchecked Sendable {
         try db.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'cursor'").flatMap { Int64($0) } ?? 0 }
     }
 
+    /// Starts again from zero after the server answered `resyncRequired`. The cursor goes back to zero, and the
+    /// snapshot is replaced as the pages arrive: once the last page of the pull from zero is applied, any record it
+    /// didn't bring back is dropped. Until then the device keeps showing what it had, so nothing flickers. The outbox
+    /// is kept, so changes made here that the server hasn't seen are still sent.
+    public func resetForResync() throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM resync_seen")
+            try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('cursor', '0'), ('resync', '1')")
+        }
+    }
+
+    /// Whether a pull from zero after `resetForResync` is still under way.
+    public func isResyncing() throws -> Bool {
+        try db.read { try String.fetchOne($0, sql: "SELECT value FROM meta WHERE key = 'resync'") != nil }
+    }
+
     public func apply(_ pull: PullResponse) throws {
         try db.write { db in
             var touched = Set<RecordRef>()
+            let resyncing = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'resync'") != nil
             for state in pull.records {
+                if resyncing {
+                    try db.execute(sql: "INSERT OR IGNORE INTO resync_seen (type, id) VALUES (?, ?)",
+                                   arguments: [state.ref.type.rawValue, state.ref.id.uuidString])
+                }
                 try db.execute(sql: "INSERT OR REPLACE INTO snapshot (type, id, state) VALUES (?, ?, ?)",
                                arguments: [state.ref.type.rawValue, state.ref.id.uuidString, JSON.encode(state)])
                 observe(state.clocks.values)
@@ -168,6 +205,21 @@ public final class ReplicaStore: @unchecked Sendable {
                 try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
                 touched.insert(ref)
             }
+            if resyncing && !pull.more {
+                let gone = try Row.fetchAll(db, sql: """
+                    SELECT type, id FROM snapshot s WHERE NOT EXISTS (SELECT 1 FROM resync_seen r WHERE r.type = s.type AND r.id = s.id)
+                    """)
+                for row in gone {
+                    guard let type = RecordType(rawValue: row["type"]), let id = UUID(uuidString: row["id"]) else { continue }
+                    try db.execute(sql: "DELETE FROM snapshot WHERE type = ? AND id = ?", arguments: [type.rawValue, id.uuidString])
+                    // Acknowledged ops for a record the server no longer has will never be delivered by a pull.
+                    try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ? AND acked_seq IS NOT NULL",
+                                   arguments: [type.rawValue, id.uuidString])
+                    touched.insert(RecordRef(type, id))
+                }
+                try db.execute(sql: "DELETE FROM resync_seen")
+                try db.execute(sql: "DELETE FROM meta WHERE key = 'resync'")
+            }
             for ref in touched { try rebuild(ref, db) }
             try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('cursor', ?), ('clock', ?)",
                            arguments: [String(pull.cursor), currentClock().description])
@@ -188,6 +240,40 @@ public final class ReplicaStore: @unchecked Sendable {
             if !includeDeleted { sql += " AND deleted = 0" }
             return try String.fetchAll(db, sql: sql + " ORDER BY type, id", arguments: args).map { try JSON.decode(RecordState.self, $0) }
         }
+    }
+
+    /// Finds records whose text matches every word of `query`, each as a prefix ("ro rev" finds "Roadmap review"),
+    /// ignoring case and diacritics. Best matches first (bm25, with titles weighted above bodies). Deleted records
+    /// never match. The query is treated as plain words: FTS syntax in it has no effect.
+    public func search(_ query: String, types: Set<RecordType>? = nil, limit: Int = 100) throws -> [RecordRef] {
+        guard let match = Self.matchExpression(query), limit > 0 else { return [] }
+        if let types, types.isEmpty { return [] }
+        return try db.read { db in
+            var sql = """
+                SELECT k.type, k.id FROM search JOIN search_key k ON k.rowid = search.rowid
+                WHERE search MATCH ?
+                """
+            var args: StatementArguments = [match]
+            if let types {
+                sql += " AND k.type IN (\(types.map { _ in "?" }.joined(separator: ", ")))"
+                for t in types.sorted(by: { $0.rawValue < $1.rawValue }) { args += [t.rawValue] }
+            }
+            sql += " ORDER BY bm25(search, 10.0, 1.0), k.type, k.id LIMIT ?"
+            args += [limit]
+            return try Row.fetchAll(db, sql: sql, arguments: args).compactMap { row in
+                guard let type = RecordType(rawValue: row["type"]), let id = UUID(uuidString: row["id"]) else { return nil }
+                return RecordRef(type, id)
+            }
+        }
+    }
+
+    /// Each word becomes a quoted prefix term, so quotes, `*`, `-`, `OR`, `NEAR` and column filters typed by the
+    /// person are just text. Words without a letter or digit are dropped, since the tokenizer would ignore them.
+    static func matchExpression(_ query: String) -> String? {
+        let terms = query.split(whereSeparator: { $0.isWhitespace })
+            .filter { $0.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) } }
+            .map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"*" }
+        return terms.isEmpty ? nil : terms.joined(separator: " ")
     }
 
     /// Ops made here that the server hasn't confirmed yet, acknowledged or not.
@@ -244,6 +330,41 @@ public final class ReplicaStore: @unchecked Sendable {
                            arguments: [ref.type.rawValue, ref.id.uuidString, JSON.encode(state), state.deleted])
         } else {
             try db.execute(sql: "DELETE FROM view WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
+        }
+        try Self.index(ref, state, db)
+    }
+
+    /// Replaces one record's search entry with what it shows now, or removes it.
+    private static func index(_ ref: RecordRef, _ state: RecordState?, _ db: Database) throws {
+        let key = [ref.type.rawValue, ref.id.uuidString]
+        if let old = try Int64.fetchOne(db, sql: "SELECT rowid FROM search_key WHERE type = ? AND id = ?", arguments: StatementArguments(key)) {
+            try db.execute(sql: "DELETE FROM search WHERE rowid = ?", arguments: [old])
+            try db.execute(sql: "DELETE FROM search_key WHERE rowid = ?", arguments: [old])
+        }
+        guard let state, !state.deleted, let text = searchText(state) else { return }
+        try db.execute(sql: "INSERT INTO search_key (type, id) VALUES (?, ?)", arguments: StatementArguments(key))
+        try db.execute(sql: "INSERT INTO search (rowid, title, body) VALUES (?, ?, ?)",
+                       arguments: [db.lastInsertedRowID, text.title, text.body])
+    }
+
+    /// What search looks at: to-dos by title, notes and checklist items; notes by title and body; projects, areas
+    /// and headings by title. Other types aren't searched.
+    static func searchText(_ state: RecordState) -> (title: String, body: String)? {
+        let f = state.fields
+        let title = f["title"]?.string ?? ""
+        switch state.ref.type {
+        case .todo:
+            var body = [f["notes"]?.string ?? ""]
+            if case .array(let items)? = f["checklist"] {
+                for case .object(let item) in items { if let t = item["title"]?.string { body.append(t) } }
+            }
+            return (title, body.joined(separator: "\n"))
+        case .note:
+            return (title, f[Schema.body]?.string ?? "")
+        case .project, .area, .heading:
+            return (title, "")
+        default:
+            return nil
         }
     }
 }
