@@ -39,6 +39,25 @@ import Testing
         #expect(parsed.serverURL.absoluteString == "https://bureau.example.com" && parsed.token == token && parsed.keyConfig == keyConfig)
     }
 
+    @Test func invitationLinks() throws {
+        let invitation = Invitation(serverURL: URL(string: "https://bureau.example.com")!, keyConfig: keyConfig, code: "ABCDEFGH2345")
+        guard case .invitation(let parsed) = try SetupLink.parse(invitation.link) else { Issue.record("not an invitation"); return }
+        #expect(parsed == invitation)
+        // The server's recovery command prints the key in base64url and the code as is.
+        let printed = "bureau://connect?u=https://bureau.example.com&k=\(base64URL(keyConfig))&c=abcd-efgh-2345&d=new-mac"
+        guard case .invitation(let typed) = try SetupLink.parse(printed) else { Issue.record("not an invitation"); return }
+        #expect(typed.code == "ABCDEFGH2345" && typed.suggestedName == "new-mac")
+        // A token link is still a connection, and Connection.parse refuses a code link.
+        guard case .connection = try SetupLink.parse(link()) else { Issue.record("not a connection"); return }
+        #expect(throws: Connection.SetupLinkError.missing("device token")) { try Connection.parse(setupLink: invitation.link) }
+        #expect(throws: Connection.SetupLinkError.badSetupCode) {
+            try SetupLink.parse("bureau://connect?u=https://bureau.example.com&k=\(base64URL(keyConfig))&c=short")
+        }
+        #expect(throws: Connection.SetupLinkError.badDeviceName) {
+            try SetupLink.parse("bureau://connect?u=https://bureau.example.com&k=\(base64URL(keyConfig))&c=ABCDEFGH2345&d=Bad%20Name")
+        }
+    }
+
     @Test func localhostMayUseHTTP() throws {
         #expect(try Connection.parse(setupLink: link(u: "http://localhost:2380")).serverURL.port == 2380)
         #expect(try Connection.parse(setupLink: link(u: "http://127.0.0.1:2380")).serverURL.host() == "127.0.0.1")

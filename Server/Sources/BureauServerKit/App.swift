@@ -4,31 +4,54 @@ import BureauEngine
 import Foundation
 import Hummingbird
 import Logging
+import HTTPTypes
+import NIOCore
 
 /// The parts of a running server, so tests can reach the store and the notifier.
 public struct ServerParts: Sendable {
     public let config: ServerConfig
     public let store: ServerStore
+    public let auth: AuthStore
     public let notifier: SeqNotifier
+    public let limiters: Limiters
     public let inner: InnerRouter
 
     public init(config: ServerConfig, logger: Logger = Logger(label: "bureau")) throws {
         self.config = config
         store = try ServerStore(path: config.databasePath)
+        auth = try AuthStore(db: store.db)
+        let skipped = try auth.importLegacy(config.devices.entries)
+        for name in skipped {
+            logger.warning("devices file entry ignored: the database already has this device", metadata: ["device": "\(name)"])
+        }
         notifier = SeqNotifier(seq: try store.currentSeq())
-        inner = InnerRouter(store: store, devices: config.devices, notifier: notifier,
+        limiters = Limiters(config.rateLimits)
+        inner = InnerRouter(store: store, auth: auth, notifier: notifier, limiters: limiters,
                             replay: ReplayGuard(window: config.replayWindow), waitTimeout: config.waitTimeout, logger: logger)
+    }
+}
+
+/// A request context that knows the connection's peer address, for rate limiting.
+public struct BureauRequestContext: RequestContext, RemoteAddressRequestContext {
+    public var coreContext: CoreRequestContextStorage
+    public let remoteAddress: SocketAddress?
+
+    public init(source: ApplicationRequestContextSource) {
+        coreContext = .init(source: source)
+        remoteAddress = source.channel.remoteAddress
     }
 }
 
 /// The outer HTTP surface. Only three things are reachable without the envelope: the public key config, the
 /// sealed endpoint itself, and a health check that says nothing.
-public func buildRouter(_ parts: ServerParts) -> Router<BasicRequestContext> {
-    let router = Router()
+public func buildRouter(_ parts: ServerParts) -> Router<BureauRequestContext> {
+    let router = Router(context: BureauRequestContext.self)
     let keys = parts.config.keys
     let keyConfig = keys.config.encoded
     let inner = parts.inner
     let maxBody = parts.config.maxBodyBytes
+    let proxies = parts.config.trustedProxies
+    let limiters = parts.limiters
 
     router.get(RouterPath(stringLiteral: Wire.Outer.health)) { _, _ in "ok" }
 
@@ -38,6 +61,15 @@ public func buildRouter(_ parts: ServerParts) -> Router<BasicRequestContext> {
     }
 
     router.post(RouterPath(stringLiteral: Wire.Outer.sealed)) { request, context -> Response in
+        let cfIP = request.headers[cfConnectingIP]
+        let ip = proxies.clientAddress(peer: context.remoteAddress?.ipAddress, forwarded: cfIP)
+        // Before anything is opened: every request from this address, and addresses that keep failing auth.
+        for limiter in [limiters.failures, limiters.perIP] {
+            let decision = limiter === limiters.failures ? limiter.check("ip/\(ip)") : limiter.take("ip/\(ip)")
+            if case .limited(let retryAfter) = decision {
+                return Response(status: .tooManyRequests, headers: [.retryAfter: String(retryAfter), .cacheControl: "no-store"])
+            }
+        }
         guard request.headers[.contentType]?.hasPrefix(Wire.Outer.requestType) == true else {
             return Response(status: .unsupportedMediaType)
         }
@@ -52,7 +84,7 @@ public func buildRouter(_ parts: ServerParts) -> Router<BasicRequestContext> {
         }
         let innerResponse: BinaryHTTP.Response
         if let innerRequest = try? BinaryHTTP.decodeRequest(opened.plaintext) {
-            innerResponse = await inner.handle(innerRequest)
+            innerResponse = await inner.handle(innerRequest, clientIP: ip)
         } else {
             innerResponse = InnerRouter.error(400, "malformed inner request")
         }
@@ -70,3 +102,6 @@ public func buildApplication(_ parts: ServerParts, logger: Logger = Logger(label
         logger: logger
     )
 }
+
+/// Set by cloudflared to the client's address. Believed only from a trusted proxy.
+let cfConnectingIP = HTTPField.Name("CF-Connecting-IP")!

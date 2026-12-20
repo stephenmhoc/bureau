@@ -1,0 +1,156 @@
+# Backups and the restore drill
+
+The production server's database is backed up every hour by the `bureau-backup` sidecar
+(`deploy/backup`), encrypted on docker-server with [age](https://age-encryption.org) and uploaded to a
+Cloudflare R2 bucket. R2 only ever holds ciphertext; the private key is kept off the box, in 1Password.
+Once a month, `scripts/restore-drill.sh` proves a backup can be restored.
+
+## What a backup is
+
+Every `BACKUP_INTERVAL_SECONDS` (3600) the sidecar:
+
+1. takes a consistent snapshot with SQLite's `VACUUM INTO`, from a read-only connection to
+   `/opt/bureau/data/bureau.sqlite` (mounted read-only), waiting out the server's writes;
+2. runs `PRAGMA integrity_check` on the snapshot and stops if it isn't `ok`;
+3. writes `manifest.json`: the time, record counts by type, the last oplog sequence, and the row
+   counts of `oplog` and `revision`;
+4. tars the snapshot and manifest, encrypts them with `age -r <public key>` and uploads
+   `bureau/bureau-YYYYMMDDTHHMMSSZ.tar.age`;
+5. deletes backups older than `BACKUP_RETENTION_DAYS` (30) by the time in their name, never the newest.
+
+Plaintext exists only in the container's tmpfs during a run. Logs carry times, sizes, counts and errors,
+never contents or keys. Without `secrets/backup.env` the sidecar logs that backups aren't configured and
+idles.
+
+## One-time setup (by hand)
+
+Nothing here is automated; run these yourself. They need a Cloudflare login with R2 access
+(`cf` CLI, or the dashboard).
+
+### 1. The bucket
+
+```sh
+cf r2 buckets create --name bureau-backups --location-hint enam
+```
+
+or in the dashboard: **R2 Object Storage → Create bucket**, name `bureau-backups`, Standard storage,
+no public access (the default; leave the r2.dev domain off).
+
+### 2. A lifecycle rule (backstop for the sidecar's own 30-day retention)
+
+```sh
+cf r2 buckets lifecycle replace bureau-backups --rules '[
+  {"id": "expire-backups", "enabled": true, "conditions": {"prefix": "bureau/"},
+   "deleteObjectsTransition": {"condition": {"type": "Age", "maxAge": 3024000}},
+   "abortMultipartUploadsTransition": {"condition": {"type": "Age", "maxAge": 86400}}}
+]'
+cf r2 buckets lifecycle get bureau-backups
+```
+
+(`maxAge` is in seconds: 3024000 is 35 days.) In the dashboard: the bucket → **Settings → Object
+lifecycle rules → Add rule**, prefix `bureau/`, delete objects 35 days after upload.
+
+Keep the lifecycle longer than `BACKUP_RETENTION_DAYS`, so the sidecar, which never deletes the newest
+backup, stays in charge; the rule only catches what the sidecar misses (for example if it stops).
+
+### 3. An API token for that bucket only
+
+Dashboard: **R2 Object Storage → Manage API tokens → Create API token**:
+
+- Permissions: **Object Read & Write**
+- Specify bucket(s): **Apply to specific buckets only → `bureau-backups`**
+- TTL: forever (or set a reminder to rotate)
+
+Copy the **Access Key ID** and **Secret Access Key** (shown once) straight into 1Password, item
+"Bureau R2 backup token". Note the account's S3 endpoint shown on the same page:
+`https://<account-id>.r2.cloudflarestorage.com`.
+
+The token can't list or create buckets; the sidecar never tries.
+
+### 4. The age key pair
+
+On the Mac (`brew install age`):
+
+```sh
+age-keygen -o bureau-backup.key        # prints "Public key: age1..."
+```
+
+Put the whole file's contents (the `AGE-SECRET-KEY-1...` line) into 1Password, item
+"Bureau backup age key", field "private key"; then `rm -P bureau-backup.key`. Only the public key
+(`age1...`) goes to the server. Without the private key the backups can't be read, so keep it in
+1Password (and its emergency kit) only.
+
+### 5. The sidecar's settings on docker-server
+
+Write `/opt/bureau/secrets/backup.env` (mode 600, owner 10001) without the values passing through a
+file on the Mac, for example:
+
+```sh
+ssh docker-server 'umask 077; cat > /opt/bureau/secrets/backup.env && chown 10001:10001 /opt/bureau/secrets/backup.env' <<'ENV'
+BACKUP_AGE_RECIPIENT=age1...the public key...
+BACKUP_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+BACKUP_S3_BUCKET=bureau-backups
+BACKUP_S3_ACCESS_KEY_ID=<access key id>
+BACKUP_S3_SECRET_ACCESS_KEY=<secret access key>
+ENV
+```
+
+Optional settings, with their defaults: `BACKUP_S3_PREFIX=bureau/`, `BACKUP_S3_REGION=auto`,
+`BACKUP_S3_PROVIDER=Cloudflare` (rclone's provider name; `Minio` or `Other` for other stores),
+`BACKUP_INTERVAL_SECONDS=3600`, `BACKUP_RETENTION_DAYS=30`. `BACKUP_AGE_RECIPIENT` may hold several
+public keys separated by spaces, for a second key kept elsewhere.
+
+### 6. Deploy and take the first backup
+
+```sh
+scripts/deploy.sh up            # builds bureau-backup:prod as well and starts the sidecar
+scripts/deploy.sh backup-now    # one backup now; prints "uploaded bureau-....tar.age: N bytes ..."
+scripts/deploy.sh logs          # the sidecar logs each hourly run
+```
+
+## The monthly restore drill
+
+```sh
+op read 'op://Private/Bureau backup age key/private key' | scripts/restore-drill.sh --env-file <(op inject -i backup.env.tpl)
+# or
+AGE_IDENTITY_FILE=/path/to/key scripts/restore-drill.sh     # with the BACKUP_S3_* variables in the environment
+```
+
+The bucket settings are the same `BACKUP_S3_*` variables as the sidecar's (`BACKUP_AGE_RECIPIENT`
+isn't needed); `--env-file` reads only `BACKUP_S3_*=` lines. A read-only R2 token for the drill is
+better than reusing the sidecar's. With 1Password, a template such as `backup.env.tpl` containing
+`BACKUP_S3_SECRET_ACCESS_KEY={{ op://Private/Bureau R2 backup token/secret access key }}` keeps the
+values out of files.
+
+The drill, all on docker-server:
+
+1. builds `bureau-backup:drill` and, in it, downloads the newest backup, decrypts it with the key it
+   got over ssh's stdin (held only in the container's tmpfs) and checks its integrity;
+2. starts `bureau-drill` (`scripts/testenv.sh`, port 2381, `/opt/bureau-drill`) on the restored database;
+3. mints a token for the device `drill` with `BureauServer admin new-token`, pulls every record through
+   the sealed API (`RestoreDrillTests.swift`) and compares the counts by type with the manifest;
+4. prints `restore drill: PASS` or `FAIL` with the backup's name, age and counts, and always removes
+   the drill server, its images, `/opt/bureau-drill` and the restored data.
+
+Run it on the first of each month; a backup older than about an hour in the summary means the sidecar
+has stopped uploading (check `scripts/deploy.sh logs`).
+
+## Images from GHCR
+
+`.github/workflows/server-image.yml` builds `ghcr.io/stephenmhoc/bureau-server` and
+`ghcr.io/stephenmhoc/bureau-backup` for linux/amd64 on each `v*` tag (and on demand), tagged with the
+version, the short commit and `latest`. To deploy a release instead of building on the host:
+
+```sh
+git tag v1.2.3 && git push origin v1.2.3     # wait for the workflow
+scripts/deploy.sh up --tag v1.2.3            # or BUREAU_IMAGE_TAG=v1.2.3 scripts/deploy.sh up
+```
+
+docker-server must be able to pull them. Either make both packages public (GitHub → your profile →
+Packages → the package → Package settings → Change visibility; the images hold no secrets), or keep
+them private and log the host in once with a classic personal access token that has only
+`read:packages`:
+
+```sh
+ssh docker-server 'docker login ghcr.io -u stephenmhoc --password-stdin' <<< "$(op read 'op://Private/GHCR read token/credential')"
+```

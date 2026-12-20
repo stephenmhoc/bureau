@@ -14,11 +14,11 @@ let package = Package(
         .package(path: "../BureauCore"),
     ],
     targets: [
-        .target(name: "BureauWire"),
+        .target(name: "BureauWire", dependencies: [.product(name: "BureauCore", package: "BureauCore")]),
         .target(
             name: "BureauClient",
             dependencies: ["BureauWire", .product(name: "BureauCore", package: "BureauCore")]
         ),
-        .testTarget(name: "BureauClientTests", dependencies: ["BureauClient"]),
+        .testTarget(name: "BureauClientTests", dependencies: ["BureauClient", .product(name: "BureauCore", package: "BureauCore")]),
     ]
 )

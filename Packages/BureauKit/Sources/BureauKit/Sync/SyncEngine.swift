@@ -80,6 +80,8 @@ public actor SyncEngine {
     /// Local changes arrived since the current push started, so push again before waiting.
     private var dirty = false
     private var failures = 0
+    /// The server's `Retry-After` from the last failure, if it sent one: the next backoff waits at least this long.
+    private var serverRetryAfter: Duration?
     /// The push and pull in progress. Passes never overlap, or an older pull could move the cursor back.
     private var pass: (id: Int, task: Task<Void, Error>)?
     private var passCount = 0
@@ -220,8 +222,10 @@ public actor SyncEngine {
     }
 
     private func backOff() async {
-        let delay = Self.backoffDelay(attempt: failures, minimum: configuration.minimumBackoff,
+        var delay = Self.backoffDelay(attempt: failures, minimum: configuration.minimumBackoff,
                                       maximum: configuration.maximumBackoff, random: configuration.random())
+        if let floor = serverRetryAfter, floor > delay { delay = floor }
+        serverRetryAfter = nil
         log.info("retrying in \(delay.seconds, privacy: .private) s")
         let sleep = configuration.sleep
         let task = Task { try await sleep(delay) }
@@ -316,6 +320,10 @@ public actor SyncEngine {
     @discardableResult
     private func handle(_ error: Error) -> Bool {
         let (phase, message) = Self.classify(error)
+        if case SealedClient.Failure.rateLimited(let after) = error {
+            // Never sooner than the server asked, and never hammering it while it's limiting us.
+            serverRetryAfter = .seconds(min(max(after ?? 0, 1), 3600))
+        }
         log.error("sync failed: \(message, privacy: .private)")
         status.phase = phase
         status.lastError = message
@@ -336,6 +344,8 @@ public actor SyncEngine {
         switch error {
         case SealedClient.Failure.server(let status, _) where status == 401:
             return (.unauthorized, "The server didn't accept this device. Set it up again.")
+        case SealedClient.Failure.rateLimited:
+            return (.offline, "The server asked Bureau to slow down; it will try again shortly.")
         case SealedClient.Failure.server(let status, _) where status == 426:
             return (.updateRequired, "The server needs a newer version of Bureau.")
         case SealedClient.Failure.server(let status, _):

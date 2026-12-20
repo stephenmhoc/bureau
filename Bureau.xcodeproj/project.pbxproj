@@ -16,6 +16,7 @@
 		26FB7E9226FBA47BCF7AC20E /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = EA2481644A9D4200A3A54622 /* Sparkle */; };
 		2EB5E93E625E52F9722C004C /* BureauTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEF6C91AC33F36C6C80E877B /* BureauTests.swift */; };
 		32641652391D61FFD859B068 /* ShortcutsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CC1960371563968C19ADD7A /* ShortcutsWindow.swift */; };
+		331DD0CE2FB50CE93EC2490C /* DevicesSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08401F938196170AFE8BD4DB /* DevicesSettings.swift */; };
 		3529BD1D53743C3779DB1E9B /* BureauCore in Frameworks */ = {isa = PBXBuildFile; productRef = 88618ACB75956B8577C2A01A /* BureauCore */; };
 		3FC69A556F0102673A4159FB /* BureauEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A85D34BF45EF1875C8556382 /* BureauEngine */; };
 		41FBEABAF2156DE234A2A1D3 /* BureauNotify.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A885DDA3493E0ACA49183BD9 /* BureauNotify.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -105,6 +106,7 @@
 /* Begin PBXFileReference section */
 		042F2BDF3166119C81D0DF61 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		051C6E70E70F66EAD6F027CD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		08401F938196170AFE8BD4DB /* DevicesSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesSettings.swift; sourceTree = "<group>"; };
 		094552C42C4CE3497DBF407F /* HotKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotKey.swift; sourceTree = "<group>"; };
 		0BD3E8648DB2FAC22BE18FC7 /* BureauMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BureauMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0C02FAB8C091F7F240C0ADFF /* BureauWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauWidgets.swift; sourceTree = "<group>"; };
@@ -226,6 +228,7 @@
 		167B7EE971C5893B21AA7E60 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				08401F938196170AFE8BD4DB /* DevicesSettings.swift */,
 				042F2BDF3166119C81D0DF61 /* SettingsView.swift */,
 				219AAF9CB2524AFE7E9179DD /* ShortcutRecorder.swift */,
 			);
@@ -634,6 +637,7 @@
 				43A24E1B80C36CF0E85CA8D9 /* AppModel.swift in Sources */,
 				620C960A7AD20C91EA00ABC9 /* BureauCommands.swift in Sources */,
 				EECC5CEA7181B7609C889379 /* BureauMacApp.swift in Sources */,
+				331DD0CE2FB50CE93EC2490C /* DevicesSettings.swift in Sources */,
 				8BBC2C808EAD386E796B689E /* Formatting.swift in Sources */,
 				A2C6D834F9F8AD9737BDFD70 /* HotKey.swift in Sources */,
 				B6AF23C0FA2287E1AECFA62A /* ListKind.swift in Sources */,

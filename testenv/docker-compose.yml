@@ -2,12 +2,13 @@
 # Hardened like production: no capabilities, read-only root, tmpfs for SQLite's temp files.
 # Published on loopback only; test machines reach it through an SSH tunnel.
 # Managed by scripts/testenv.sh, which builds the image and generates the secrets on the host
-# at `up` time. Nothing secret is in this file or the repo.
-name: bureau-testenv
+# at `up` time. Nothing secret is in this file or the repo. BUREAU_TEST_NAME, BUREAU_TEST_PORT and BUREAU_TEST_IMAGE
+# let a second copy (the restore drill's) run beside the default one.
+name: ${BUREAU_TEST_NAME:-bureau-testenv}
 services:
   server:
-    image: bureau-server:testenv
-    container_name: bureau-testenv
+    image: ${BUREAU_TEST_IMAGE:-bureau-server:testenv}
+    container_name: ${BUREAU_TEST_NAME:-bureau-testenv}
     restart: unless-stopped
     user: "10001:10001"
     read_only: true
@@ -16,7 +17,7 @@ services:
     tmpfs:
       - /tmp
     ports:
-      - "127.0.0.1:2380:8080"
+      - "127.0.0.1:${BUREAU_TEST_PORT:-2380}:8080"
     environment:
       PORT: "8080"
       BUREAU_DB: /data/bureau.sqlite

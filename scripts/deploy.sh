@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Deploys bureau-server to docker-server behind its Cloudflare Tunnel.
+# Deploys bureau-server to docker-server behind its Cloudflare Tunnel, with its backup sidecar.
 #
-#   scripts/deploy.sh up          build the image from this checkout, make secrets if missing, start server + tunnel
+#   scripts/deploy.sh up [--tag v1.2.3]   build bureau-server:prod and bureau-backup:prod from this checkout on the
+#                                 host (or, with --tag or BUREAU_IMAGE_TAG, pull that tag of both from GHCR instead),
+#                                 make secrets if missing, start server + tunnel + backup
 #   scripts/deploy.sh status      containers and the public health check
-#   scripts/deploy.sh logs        recent logs from both containers
-#   scripts/deploy.sh new-token <device> [--print]   add a device token (restarts the server) and copy the device's
-#                                 setup link to the clipboard; --print writes it to stdout instead
+#   scripts/deploy.sh logs        recent logs from all containers
+#   scripts/deploy.sh backup-now  take one encrypted backup now (needs /opt/bureau/secrets/backup.env; docs/BACKUPS.md)
+#   scripts/deploy.sh new-token <device> [--print]   add a device token and copy the device's setup link to the
+#                                 clipboard; --print writes it to stdout instead
+#   scripts/deploy.sh setup-code  print a one-time bureau://connect setup link (first device, or recovery)
 #   scripts/deploy.sh key-config  the server's key config (base64) and fingerprint, read over SSH, for pinning
 #
 # The tunnel token is read once from the Cloudflare API with the `cf` CLI and written straight to the host
@@ -15,6 +19,8 @@ set -euo pipefail
 HOST=${BUREAU_HOST:-docker-server}
 DIR=/opt/bureau
 IMAGE=bureau-server:prod
+BACKUP_IMAGE=bureau-backup:prod
+REGISTRY=ghcr.io/stephenmhoc
 URL=${BUREAU_URL:-https://bureau.merimerimeri.com}
 TUNNEL_ID=${BUREAU_TUNNEL_ID:-8396498d-b7ab-4656-b9db-9019b4c7afc0}
 cd "$(dirname "$0")/.."
@@ -26,6 +32,23 @@ build() {
   ssh "$HOST" "cd '$DIR/src' && docker build --progress=plain -f Server/Dockerfile -t $IMAGE . > ../build.log 2>&1" || {
     ssh "$HOST" "grep -E 'error:|ERROR' '$DIR/build.log' | sort -u | head -20" >&2
     echo "build failed; full log: ssh $HOST cat $DIR/build.log" >&2
+    exit 1
+  }
+  ssh "$HOST" "cd '$DIR/src' && docker build --progress=plain -t $BACKUP_IMAGE deploy/backup > ../build-backup.log 2>&1" || {
+    echo "building $BACKUP_IMAGE failed; full log: ssh $HOST cat $DIR/build-backup.log" >&2
+    exit 1
+  }
+}
+
+# A release from GitHub Actions (.github/workflows/server-image.yml) instead of a local build.
+pull_tag() {
+  local tag=$1
+  [[ $tag =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "not an image tag: $tag" >&2; exit 1; }
+  echo "pulling $REGISTRY/bureau-server:$tag and $REGISTRY/bureau-backup:$tag on $HOST"
+  ssh "$HOST" "set -e; mkdir -p '$DIR'
+    docker pull -q $REGISTRY/bureau-server:$tag && docker tag $REGISTRY/bureau-server:$tag $IMAGE
+    docker pull -q $REGISTRY/bureau-backup:$tag && docker tag $REGISTRY/bureau-backup:$tag $BACKUP_IMAGE" || {
+    echo "pull failed; is the tag published, and can $HOST read GHCR? (docs/BACKUPS.md, Images from GHCR)" >&2
     exit 1
   }
 }
@@ -83,19 +106,9 @@ new_token() {
   # bureau://connect?u=<server url>&k=<key config, base64url>&t=<token>&d=<device name>: one paste sets up the device.
   key=$(key_config | sed -n 's/^key config: *//p' | tr '+/' '-_' | tr -d '=\n')
   [[ -n $key ]] || { echo "couldn't read the key config for the setup link; run: $0 key-config" >&2; exit 1; }
-  token=$(ssh "$HOST" "set -e; cd '$DIR'
-    token=bud_\$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
-    hash=\$(printf %s \"\$token\" | sha256sum | cut -d' ' -f1)
-    python3 - \"$device\" \"\$hash\" <<'PY'
-import json, sys
-p = 'secrets/devices.json'
-d = json.load(open(p))
-d['devices'] = [x for x in d['devices'] if x['name'] != sys.argv[1]] + [{'name': sys.argv[1], 'tokenSHA256': sys.argv[2]}]
-json.dump(d, open(p, 'w'))
-PY
-    chown 10001:10001 secrets/devices.json; chmod 600 secrets/devices.json
-    docker restart bureau-server >/dev/null
-    printf '%s\n' \"\$token\"")
+  # The running server writes the token to its database and prints it, one line, so no restart is needed.
+  token=$(ssh "$HOST" "docker exec bureau-server BureauServer admin new-token '$device'")
+  [[ $token =~ ^[A-Za-z0-9_-]{20,}$ ]] || { unset token; echo "the server didn't return a token" >&2; exit 1; }
   link=$(printf 'bureau://connect?u=%s&k=%s&t=%s&d=%s' "$URL" "$key" "$token" "$device")
   unset token
   if (( print )); then
@@ -108,12 +121,25 @@ PY
 }
 
 case "${1:-}" in
-  up) build; secrets; deploy; sleep 3; "$0" status ;;
+  up)
+    shift; tag=${BUREAU_IMAGE_TAG:-}
+    while (( $# )); do
+      case $1 in
+        --tag) tag=${2:?--tag needs a tag}; shift 2 ;;
+        --tag=*) tag=${1#--tag=}; shift ;;
+        *) echo "unknown option $1" >&2; exit 1 ;;
+      esac
+    done
+    if [[ -n $tag ]]; then pull_tag "$tag"; else build; fi
+    secrets; deploy; sleep 3; "$0" status ;;
+  backup-now)
+    ssh "$HOST" "cd '$DIR' && docker compose exec -T backup backup.sh once" ;;
   status)
     ssh "$HOST" "cd '$DIR' && docker compose ps -a --format '{{.Name}} {{.Status}}'"
     printf 'public /healthz: '; curl -s -m 10 -o /dev/null -w '%{http_code}\n' "$URL/healthz" || true ;;
   logs) ssh "$HOST" "cd '$DIR' && docker compose logs --tail 50" ;;
   new-token) shift; new_token "$@" ;;
+  setup-code) ssh "$HOST" "docker exec bureau-server BureauServer admin issue-setup-code" ;;
   key-config) key_config ;;
-  *) sed -n '2,12p' "$0"; exit 1 ;;
+  *) sed -n '2,16p' "$0"; exit 1 ;;
 esac

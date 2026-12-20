@@ -349,10 +349,14 @@ struct Connect: ParsableCommand, Runnable {
         abstract: "Connect this Mac's CLI to a server as a device of its own.",
         discussion: """
             Paste the setup link at the prompt (it isn't shown), or pipe it in: `pbpaste | bureau connect`. It comes \
-            from `scripts/deploy.sh new-token <device>`, for example `new-token cli-macbook`, which copies it to the \
-            clipboard. It's never taken as an argument, which would keep the token in your shell history.
+            from Add a Device… in the Mac app's Settings › Devices (a setup code: the CLI registers as --name and waits \
+            until you approve it there), or from `scripts/deploy.sh new-token <device>`, which copies a link with a \
+            token to the clipboard. It's never taken as an argument, which would keep it in your shell history.
             """)
     @OptionGroup var common: Common
+
+    @Option(help: "This device's name when the link has a setup code: lowercase letters, digits and dashes.")
+    var name: String?
 
     /// Only to refuse it: a link given here would already be in the shell history and `ps`.
     @Argument(help: .hidden)
@@ -361,9 +365,16 @@ struct Connect: ParsableCommand, Runnable {
     @MainActor func execute() async throws {
         if refusedLink != nil { throw CLIError.usage(SetupLinkInput.argumentRefused) }
         let setupLink = try SetupLinkInput.read()
-        let connection: Connection
-        do { connection = try Connection.parse(setupLink: setupLink) } catch let e as Connection.SetupLinkError {
+        let link: SetupLink
+        do { link = try SetupLink.parse(setupLink) } catch let e as Connection.SetupLinkError {
             throw CLIError.usage(e.description)
+        }
+        let connection: Connection
+        switch link {
+        case .connection(let c):
+            connection = c
+        case .invitation(let invitation):
+            connection = try await register(invitation)
         }
         let env = common.environment
         let previous = try? env.keychain.load()
@@ -394,6 +405,28 @@ struct Connect: ParsableCommand, Runnable {
                                              unsent: session.unsent, refused: session.refused, database: env.replicaURL(fresh).path)))
         } else {
             out("Connected to \(fresh.serverURL.host() ?? "the server") as \(fresh.deviceName)" + (outcome.ok ? "; \(count) to-dos synced." : "."))
+        }
+    }
+
+    /// Registers with a setup code, shows the verification code on stderr and waits for approval.
+    @MainActor private func register(_ invitation: Invitation) async throws -> Connection {
+        let name = self.name ?? invitation.suggestedName ?? "cli-" + (Host.current().localizedName ?? "mac").lowercased()
+            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII }.map(String.init).joined().prefix(30)
+        guard DeviceName.isValid(name) else { throw CLIError.usage("--name takes lowercase letters, digits and dashes.") }
+        do {
+            let pending = try await DeviceRegistration.register(invitation, name: name, platform: .cli)
+            if !pending.approved {
+                let code = pending.verification.prefix(3) + " " + pending.verification.suffix(3)
+                warn("Registered as \(name). Approve it in Bureau's Settings › Devices; check it shows the code \(code).")
+                warn("Waiting for approval (Ctrl-C to give up)…")
+            }
+            return try await DeviceRegistration.waitForApproval(pending)
+        } catch let e as DeviceRegistration.Failure {
+            throw CLIError(.notConnected, e.errorDescription ?? "Registration failed.")
+        } catch SealedClient.Failure.rateLimited {
+            throw CLIError.failure("The server is busy; wait a minute and try again.")
+        } catch let e as SealedClient.Failure {
+            throw CLIError.failure("The server refused the registration (\(e)).")
         }
     }
 }

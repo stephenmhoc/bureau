@@ -49,6 +49,7 @@ public struct Connection: Codable, Sendable, Equatable {
         case badKeyConfig
         case badToken
         case badDeviceName
+        case badSetupCode
 
         public var description: String {
             switch self {
@@ -58,35 +59,18 @@ public struct Connection: Codable, Sendable, Equatable {
             case .badKeyConfig: "The setup link's server key isn't valid."
             case .badToken: "The setup link's device token isn't valid."
             case .badDeviceName: "The setup link's device name isn't valid."
+            case .badSetupCode: "The setup link's setup code isn't valid."
             }
         }
     }
 
     /// Reads `bureau://connect?u=<server url>&k=<key config, base64url>&t=<token>&d=<device name>`, as copied by
-    /// `scripts/deploy.sh new-token`. Makes a fresh node id.
+    /// `scripts/deploy.sh new-token`. Makes a fresh node id. A link with a setup code instead of a token is an
+    /// `Invitation`; read any link with `SetupLink.parse`.
     public static func parse(setupLink: String) throws -> Connection {
-        guard let parts = URLComponents(string: setupLink.trimmingCharacters(in: .whitespacesAndNewlines)),
-              parts.scheme?.lowercased() == "bureau", parts.host?.lowercased() == "connect"
-        else { throw SetupLinkError.notASetupLink }
-        func value(_ name: String, _ label: String) throws -> String {
-            guard let v = parts.queryItems?.first(where: { $0.name == name })?.value, !v.isEmpty else { throw SetupLinkError.missing(label) }
-            return v
-        }
-        let urlText = try value("u", "server address")
-        let keyText = try value("k", "server key")
-        let token = try value("t", "device token")
-        let device = try value("d", "device name")
-
-        guard let url = URL(string: urlText), let scheme = url.scheme?.lowercased(), let host = url.host(), !host.isEmpty
-        else { throw SetupLinkError.insecureServer }
-        let local = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased())
-        guard scheme == "https" || (scheme == "http" && local) else { throw SetupLinkError.insecureServer }
-
-        guard let key = Data(base64URLEncoded: keyText), (try? Envelope.KeyConfig(encoded: key)) != nil else { throw SetupLinkError.badKeyConfig }
-        guard token.hasPrefix("bud_"), token.count > 4, token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) })
-        else { throw SetupLinkError.badToken }
-        guard device.range(of: "^[a-z0-9-]{1,40}$", options: .regularExpression) != nil else { throw SetupLinkError.badDeviceName }
-        return Connection(serverURL: url, keyConfig: key, token: token, deviceName: device)
+        let link = try SetupLink.parse(setupLink)
+        guard case .connection(let connection) = link else { throw SetupLinkError.missing("device token") }
+        return connection
     }
 
     /// The setup link for this connection. It contains the token: show it only to the person setting up a device.
@@ -103,6 +87,85 @@ public struct Connection: Codable, Sendable, Equatable {
         // URLComponents leaves `:` and `/` alone in queries, which is fine, but `+` must not be read as a space.
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return parts.string ?? ""
+    }
+}
+
+/// What a `bureau://connect` link carries: either a finished connection with its token (from `deploy.sh new-token`),
+/// or an invitation with a setup code, which the device registers with and waits for approval.
+public enum SetupLink: Sendable, Equatable {
+    case connection(Connection)
+    case invitation(Invitation)
+
+    /// Reads `bureau://connect?u=<server url>&k=<key config, base64url>` plus either `t=<token>&d=<device name>` or
+    /// `c=<setup code>` (and optionally `d=<suggested name>`).
+    public static func parse(_ text: String) throws -> SetupLink {
+        typealias E = Connection.SetupLinkError
+        guard let parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.scheme?.lowercased() == "bureau", parts.host?.lowercased() == "connect"
+        else { throw E.notASetupLink }
+        func value(_ name: String) -> String? {
+            parts.queryItems?.first(where: { $0.name == name })?.value.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        func require(_ name: String, _ label: String) throws -> String {
+            guard let v = value(name) else { throw E.missing(label) }
+            return v
+        }
+        let urlText = try require("u", "server address")
+        let keyText = try require("k", "server key")
+
+        guard let url = URL(string: urlText), let scheme = url.scheme?.lowercased(), let host = url.host(), !host.isEmpty
+        else { throw E.insecureServer }
+        let local = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased())
+        guard scheme == "https" || (scheme == "http" && local) else { throw E.insecureServer }
+        guard let key = Data(base64URLEncoded: keyText), (try? Envelope.KeyConfig(encoded: key)) != nil else { throw E.badKeyConfig }
+
+        if value("t") == nil, let codeText = value("c") {
+            guard let code = SetupCode.normalize(codeText) else { throw E.badSetupCode }
+            let suggested = value("d")
+            if let suggested, !DeviceName.isValid(suggested) { throw E.badDeviceName }
+            return .invitation(Invitation(serverURL: url, keyConfig: key, code: code, suggestedName: suggested))
+        }
+        let token = try require("t", "device token")
+        let device = try require("d", "device name")
+        guard token.hasPrefix("bud_"), token.count > 4, token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) })
+        else { throw E.badToken }
+        guard DeviceName.isValid(device) else { throw E.badDeviceName }
+        return .connection(Connection(serverURL: url, keyConfig: key, token: token, deviceName: device))
+    }
+}
+
+/// A setup code for this server, from an owner device's "Add a Device" or the server's recovery command. Single use;
+/// it lapses after 10 minutes (30 for recovery).
+public struct Invitation: Sendable, Equatable {
+    public var serverURL: URL
+    public var keyConfig: Data
+    /// Normalized: 12 characters, no dashes.
+    public var code: String
+    public var suggestedName: String?
+
+    public init(serverURL: URL, keyConfig: Data, code: String, suggestedName: String? = nil) {
+        self.serverURL = serverURL
+        self.keyConfig = keyConfig
+        self.code = code
+        self.suggestedName = suggestedName
+    }
+
+    /// `bureau://connect?u=…&k=…&c=…`, to paste on the new device or show as a QR code.
+    public var link: String {
+        var parts = URLComponents()
+        parts.scheme = "bureau"
+        parts.host = "connect"
+        parts.queryItems = [
+            URLQueryItem(name: "u", value: serverURL.absoluteString),
+            URLQueryItem(name: "k", value: keyConfig.base64URLEncodedString()),
+            URLQueryItem(name: "c", value: code),
+        ] + (suggestedName.map { [URLQueryItem(name: "d", value: $0)] } ?? [])
+        return parts.string ?? ""
+    }
+
+    /// A client with no token, for registering.
+    public func client(session: URLSession = .shared) throws -> SealedClient {
+        SealedClient(baseURL: serverURL, keyConfig: try Envelope.KeyConfig(encoded: keyConfig), session: session)
     }
 }
 

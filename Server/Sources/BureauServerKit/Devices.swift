@@ -1,11 +1,8 @@
-import BureauEngine
 import Crypto
 import Foundation
 
-/// Device tokens the server accepts. Only SHA-256 hashes are kept; tokens themselves never reach disk or logs.
-///
-/// Spike only: devices come from a JSON file or an environment variable, and every device sees everything.
-/// Registration with setup codes and scopes comes in M1.
+/// The old `devices.json` (`{"devices":[{"name":…,"tokenSHA256":…}]}`). Devices now live in the database (see
+/// `AuthStore`); entries here are imported once at start, so servers set up before registration keep working.
 public struct DeviceRegistry: Sendable {
     public struct Entry: Codable, Sendable {
         public var name: String
@@ -19,15 +16,15 @@ public struct DeviceRegistry: Sendable {
         public init(devices: [Entry]) { self.devices = devices }
     }
 
-    let entries: [(name: String, hash: [UInt8])]
+    public let entries: [Entry]
 
-    public init(_ entries: [Entry]) throws {
-        self.entries = try entries.map { e in
+    public init(_ entries: [Entry] = []) throws {
+        for e in entries {
             guard let hash = Self.bytes(hex: e.tokenSHA256), hash.count == 32 else {
                 throw ConfigError("device \(e.name): tokenSHA256 must be 64 hex characters")
             }
-            return (e.name, hash)
         }
+        self.entries = entries
     }
 
     public init(json: Data) throws {
@@ -35,19 +32,6 @@ public struct DeviceRegistry: Sendable {
     }
 
     public var count: Int { entries.count }
-
-    /// Finds the device for a bearer token. Compares against every entry in constant time, so timing doesn't
-    /// reveal how much of a hash matched or which entry did.
-    public func principal(forToken token: String) -> Principal? {
-        let presented = Array(SHA256.hash(data: Data(token.utf8)))
-        var match: String?
-        for entry in entries {
-            var diff: UInt8 = 0
-            for i in 0..<32 { diff |= entry.hash[i] ^ presented[i] }
-            if diff == 0 && match == nil { match = entry.name }
-        }
-        return match.map { .device(name: $0, scope: .all) }
-    }
 
     public static func hash(token: String) -> String {
         SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
