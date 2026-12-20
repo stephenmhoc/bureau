@@ -59,6 +59,9 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 - [ ] Trash: deleted items, newest deletion first, restorable with Put Back; an "Empty Trash" button in its header — built (Mac), not yet compared side by side
 - [ ] Sidebar count shows number of items in Today (red if deadlines due) (verify) — not yet compared
 - [ ] ⌘1–⌘6 jump to Inbox / Today / Upcoming / Anytime / Someday / Logbook (verify) — not yet compared
+- [ ] All Projects (View › Go To only, not in the sidebar): projects grouped under their area, then those in no area; each row with its pie, a notes glyph and the open count in a grey box; "Show N later projects" (scheduled or Someday) and "Show logged projects" per group; clicking opens the project — built (Mac, BureauKit `projectGroups`), not yet compared side by side. The menu icon is the SF Symbol `circle.grid.2x1`, as no symbol has Things' two overlapping circles
+- [ ] Deadlines (View › Go To only): every open to-do with a deadline, by deadline; "Today" for due and overdue, then by month ("January 2027" once the year changes, as Bureau's Upcoming does, rather than whole years); the tag filter bar under the title; rows show the deadline on the right as in Today; ⌘N is disabled there — built (Mac), not yet compared side by side. A later When shows in the meta line as in Bureau's other lists, not as a weekday chip before the title
+- [ ] Repeating (View › Go To only): each series' current to-do, next date first, its rule in words ("Weekly on Mon, Thu") and next date in the meta line; the repeat glyph as the empty state; ⌘N is disabled there — built (Mac), not yet compared side by side. Bureau has no separate repeat templates: the open instance carries the rule
 
 ## 3. Areas, projects and headings
 

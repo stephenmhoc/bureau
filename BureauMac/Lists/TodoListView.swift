@@ -14,11 +14,15 @@ struct TodoListView: View {
     /// A project's end: its logged to-dos shown, its later ones hidden.
     @State private var showLogged = false
     @State private var hideLater = false
+    /// All Projects' groups whose later or logged projects are shown, by area (nil for no area).
+    @State private var showLaterProjects: Set<UUID?> = []
+    @State private var showLoggedProjects: Set<UUID?> = []
 
     var body: some View {
         // The Logbook's finished projects and Upcoming's scheduled ones are rows among the days, as in Things.
         let dated = library.addingDatedProjects(to: model.content, of: model.list)
-        let tags = model.list == .today ? TodoListView.tags(in: dated.content) : []
+        // Today and Deadlines filter by tag, as in Things.
+        let tags = model.list == .today || model.list == .deadlines ? TodoListView.tags(in: dated.content) : []
         let filter = tagFilter.flatMap { tags.contains($0) ? $0 : nil }
         let content = shown(dated.content, tag: filter)
         let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
@@ -47,6 +51,10 @@ struct TodoListView: View {
                             .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                             .plainRow()
                     }
+                }
+
+                if model.list == .allProjects {
+                    allProjects(inset: inset, trail: trail)
                 }
 
                 ForEach(content.sections) { section in
@@ -83,7 +91,7 @@ struct TodoListView: View {
                     projectEnd(projectID, inset: inset, trail: trail)
                 }
 
-                if isEmpty(content) && dated.projects.isEmpty {
+                if isEmpty(content) && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
                     EmptyListView(list: model.list)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 70)
@@ -186,6 +194,54 @@ struct TodoListView: View {
             .padding(.top, 14)
             .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
             .plainRow()
+        }
+    }
+
+    /// All Projects, as in Things: each area's open projects under its name, then those in no area, with buttons to
+    /// show the ones for later and the logged ones.
+    @ViewBuilder
+    private func allProjects(inset: CGFloat, trail: CGFloat) -> some View {
+        let groups = library.projectGroups()
+        ForEach(groups) { group in
+            if let area = group.area {
+                Label { Text(area.title) } icon: { Image(systemName: areaSymbol(area.title)).foregroundStyle(.secondary) }
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 6)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Palette.separator).frame(height: 1) }
+                    .padding(.top, group.id == groups.first?.id ? 4 : 22).padding(.bottom, 4)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                    .plainRow()
+            } else if group.id != groups.first?.id {
+                Color.clear.frame(height: 18).plainRow()
+            }
+            let later = showLaterProjects.contains(group.id) ? group.later : []
+            let logged = showLoggedProjects.contains(group.id) ? group.logged : []
+            ForEach(group.active + later + logged) { p in
+                ProjectLinkRow(project: p, model: model, detailed: true)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                    .plainRow()
+            }
+            if !group.later.isEmpty || !group.logged.isEmpty {
+                HStack(spacing: 14) {
+                    if !group.later.isEmpty {
+                        let n = group.later.count
+                        Button(showLaterProjects.contains(group.id) ? "Hide later projects"
+                               : "Show \(n) later project\(n == 1 ? "" : "s")") { showLaterProjects.formSymmetricDifference([group.id]) }
+                    }
+                    if !group.logged.isEmpty {
+                        Button(showLoggedProjects.contains(group.id) ? "Hide logged projects" : "Show logged projects") {
+                            showLoggedProjects.formSymmetricDifference([group.id])
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Palette.muted)
+                .padding(.top, 6)
+                .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                .plainRow()
+            }
         }
     }
 
@@ -699,25 +755,41 @@ private struct HeadingActions: ViewModifier {
     }
 }
 
-/// A project listed inside an area or Someday: its pie and name, opening it on click.
+/// A project listed inside an area or Someday: its pie and name, opening it on click. All Projects' rows are
+/// `detailed`, as in Things: a finished project's check, a notes glyph, and the open count in a small grey box.
 private struct ProjectLinkRow: View {
     let project: Project
     let model: WindowModel
+    var detailed = false
     @Environment(Library.self) private var library
 
     var body: some View {
         let progress = library.progress(of: project.id)
+        let open = progress.total - progress.done
         Button {
             model.go(to: .project(project.id))
         } label: {
             HStack(spacing: 10) {
-                ProgressPie(done: progress.done, total: progress.total)
+                ProjectStatusIcon(project: project, progress: progress)
                     .frame(width: 15, height: 15)
-                Text(project.title)
+                Text(project.title.isEmpty ? "New Project" : project.title)
                     .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(project.isOpen ? Palette.ink : Palette.muted)
+                    .lineLimit(1)
+                if detailed, !project.notes.isEmpty {
+                    Image(systemName: "note.text").font(.system(size: 11)).foregroundStyle(Palette.metaIcon).help("Has notes")
+                }
                 Spacer()
-                if progress.total > progress.done {
-                    Text("\(progress.total - progress.done)").foregroundStyle(.tertiary).monospacedDigit()
+                if detailed {
+                    if project.isOpen, open > 0 {
+                        Text("\(open)")
+                            .font(.system(size: 11, weight: .medium)).monospacedDigit()
+                            .foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Palette.pill))
+                    }
+                } else if open > 0 {
+                    Text("\(open)").foregroundStyle(.tertiary).monospacedDigit()
                 }
             }
             .padding(.vertical, 5)
@@ -742,19 +814,9 @@ private struct DatedProjectRow: View {
             model.go(to: .project(project.id))
         } label: {
             HStack(alignment: .top, spacing: 10) {
-                Group {
-                    switch project.status {
-                    case .completed:
-                        Circle().fill(Palette.blue)
-                            .overlay(Image(systemName: "checkmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(.white))
-                    case .canceled:
-                        Circle().strokeBorder(Palette.checkBorder, lineWidth: 1.5)
-                            .overlay(Image(systemName: "xmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(Palette.checkBorder))
-                    case .open: ProgressPie(done: progress.done, total: progress.total)
-                    }
-                }
-                .frame(width: 16, height: 16)
-                .padding(.top, 2)
+                ProjectStatusIcon(project: project, progress: progress)
+                    .frame(width: 16, height: 16)
+                    .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(project.title.isEmpty ? "New Project" : project.title)
                         .font(.system(size: 14, weight: .semibold))
@@ -776,6 +838,24 @@ private struct DatedProjectRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Project \(project.title)")
+    }
+}
+
+/// A project's icon in a row: its pie while open, checked or crossed once finished.
+private struct ProjectStatusIcon: View {
+    let project: Project
+    let progress: (done: Int, total: Int)
+
+    var body: some View {
+        switch project.status {
+        case .completed:
+            Circle().fill(Palette.blue)
+                .overlay(Image(systemName: "checkmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(.white))
+        case .canceled:
+            Circle().strokeBorder(Palette.checkBorder, lineWidth: 1.5)
+                .overlay(Image(systemName: "xmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(Palette.checkBorder))
+        case .open: ProgressPie(done: progress.done, total: progress.total)
+        }
     }
 }
 
@@ -835,6 +915,9 @@ private extension ListID {
         case .someday: "archivebox"
         case .logbook: "checkmark.square"
         case .trash: "trash"
+        case .allProjects: "circle.grid.2x1"
+        case .deadlines: "flag"
+        case .repeating: "repeat"
         case .area: "square.stack"
         case .project: "circle.dashed"
         }
@@ -849,6 +932,9 @@ private extension ListID {
         case .someday: "Nothing set aside for someday."
         case .logbook: "Completed to-dos will appear here."
         case .trash: "Trash is empty."
+        case .allProjects: "No projects yet."
+        case .deadlines: "No to-dos with deadlines."
+        case .repeating: "No repeating to-dos."
         case .area: "No to-dos or projects here yet."
         case .project: "No to-dos in this project yet."
         }

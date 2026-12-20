@@ -82,7 +82,7 @@ struct QuickFindResult: Identifiable, Equatable {
             return nil
         }
         var lists: [(Int, QuickFindResult)] = []
-        for id in ListID.builtIn {
+        for id in ListID.builtIn + ListID.goToOnly {
             let name = id.title(in: s)
             if let r = rank(name) { lists.append((r, QuickFindResult(target: .list(id), title: name, symbol: id.symbol, tint: id.tint))) }
         }

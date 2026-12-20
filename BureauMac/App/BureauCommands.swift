@@ -141,6 +141,11 @@ struct BureauCommands: Commands {
                         button
                     }
                 }
+                Divider()
+                // Lists Things has only here, not in the sidebar; no shortcuts, as in Things.
+                ForEach(ListID.goToOnly, id: \.self) { id in
+                    Button(id.title(in: LibrarySnapshot())) { model?.go(to: id) }.disabled(model == nil)
+                }
             }
             Divider()
         }

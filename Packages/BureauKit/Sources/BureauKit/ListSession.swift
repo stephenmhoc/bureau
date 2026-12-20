@@ -130,7 +130,8 @@ public final class ListSession {
         case .someday: (.someday, .plain)
         case .area(let a): (.area(a), .plain)
         case .project(let p): (.project(p), .plain)
-        case .logbook, .trash: nil
+        // Deadlines and Repeating gather to-dos by a field a new one wouldn't have; All Projects lists projects.
+        case .logbook, .trash, .allProjects, .deadlines, .repeating: nil
         }
     }
 
@@ -290,7 +291,8 @@ public final class ListSession {
     /// Whether to-dos in this list can be dragged into an order.
     public var canReorder: Bool {
         switch list {
-        case .logbook, .trash: false
+        // Deadlines and Repeating are in date order.
+        case .logbook, .trash, .allProjects, .deadlines, .repeating: false
         default: true
         }
     }
@@ -395,6 +397,7 @@ public final class ListSession {
             case .trash: group("Delete") { for t in todos { library.delete(t.ref, undo: undo) } }
             case .area(let a): library.move(ids, to: .area(a), undo: undo)
             case .project(let p): library.move(ids, to: .project(p), undo: undo)
+            case .allProjects, .deadlines, .repeating: break
             }
         }
         return true

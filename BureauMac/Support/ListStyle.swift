@@ -7,6 +7,9 @@ extension ListID {
     /// The built-in lists, in sidebar order. ⌘1…⌘6 go to the first six.
     static let builtIn: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday, .logbook, .trash]
 
+    /// The built-in lists Things keeps out of the sidebar, in its View › Go To order.
+    static let goToOnly: [ListID] = [.allProjects, .deadlines, .repeating]
+
     func title(in snapshot: LibrarySnapshot) -> String {
         switch self {
         case .inbox: "Inbox"
@@ -16,6 +19,9 @@ extension ListID {
         case .someday: "Someday"
         case .logbook: "Logbook"
         case .trash: "Trash"
+        case .allProjects: "All Projects"
+        case .deadlines: "Deadlines"
+        case .repeating: "Repeating"
         case .area(let id): snapshot.area(id)?.title ?? "Area"
         case .project(let id): snapshot.project(id)?.title ?? "Project"
         }
@@ -31,6 +37,9 @@ extension ListID {
         case .someday: "archivebox"
         case .logbook: "checkmark"
         case .trash: "trash"
+        case .allProjects: "circle.grid.2x1"
+        case .deadlines: "flag.fill"
+        case .repeating: "repeat"
         case .area: "square.stack"
         case .project: "circle"
         }
@@ -48,15 +57,16 @@ extension ListID {
         case .someday: Palette.someday
         case .logbook: Palette.logbook
         case .trash, .area: Palette.metaIcon
-        case .project: Palette.blue
+        case .project, .allProjects, .repeating: Palette.blue
+        case .deadlines: Palette.due
         }
     }
 
     /// Whether rows here name their project or area: lists that gather to-dos from everywhere.
     var showsContext: Bool {
         switch self {
-        case .today, .upcoming, .logbook, .trash, .inbox: true
-        case .anytime, .someday, .area, .project: false
+        case .today, .upcoming, .logbook, .trash, .inbox, .deadlines, .repeating: true
+        case .anytime, .someday, .area, .project, .allProjects: false
         }
     }
 

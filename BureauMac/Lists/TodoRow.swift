@@ -120,7 +120,13 @@ struct TodoMeta: View {
             out.append(Part("checklist", Label("\(done)/\(todo.checklist.count)", systemImage: "checklist").labelStyle(.tightIcon)))
         }
         if todo.isRepeating {
-            out.append(Part("repeat", Image(systemName: "repeat").help(RepeatRule(todo.repeatRule ?? .null)?.summary ?? "Repeats")))
+            let summary = RepeatRule(todo.repeatRule ?? .null)?.summary ?? "Repeats"
+            // The Repeating list spells out each rule; elsewhere the icon says it repeats.
+            if list == .repeating {
+                out.append(Part("repeat", Label(summary, systemImage: "repeat").labelStyle(.tightIcon)))
+            } else {
+                out.append(Part("repeat", Image(systemName: "repeat").help(summary)))
+            }
         }
         if !todo.notes.isEmpty {
             out.append(Part("notes", Image(systemName: "note.text").help("Has notes")))
