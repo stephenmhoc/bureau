@@ -44,7 +44,6 @@ Revision 2. It includes the fixes from the first architecture review, by Fable a
 | `CLI/` | `bureau`, built with swift-argument-parser, for macOS and Linux. It's also the **MCP server agents run locally**: `bureau mcp` speaks MCP over stdio and sealed requests to the server. |
 | `Bureau/` and `BureauMac/` | The iPhone and Mac app targets. As in Quill, the Mac is a native target with its own windows, editor and menus. |
 | `BureauWidgets/` and `BureauNotify/` | WidgetKit widgets and a Notification Service Extension. |
-| `tools/` | One-off importers for Things 3 and Apple Notes, run outside the sandboxed app. |
 
 ### Why these choices
 
@@ -126,7 +125,7 @@ Notes on the fields:
   Completing a repeating to-do creates the next one.
 - **`Note.kind`** is `note`, `handwritten`, `journal` or `nightly_note`. A `nightly_note` is the one-per-day note I leave Nightly.
 - **`Revision.review`** is `none` for my revisions, and `unreviewed`, `kept`, `undone` or `conflict` for agent revisions.
-- **`source`** holds the import origin, for example a Things id or `remarkable:<file>#<page>@<hash>`. The server enforces it as unique, so imports can be re-run and two Macs exporting the same page don't create duplicates.
+- **`source`** holds where a record came from, for example `remarkable:<file>#<page>@<hash>`. The server enforces it as unique, so two Macs ingesting the same page don't create duplicates.
 - **An actor** is `user/<device>`, `agent/<agent>/<session>` or `system/<job>`. It's the whole attribution model, and the interface's badges are rendered from it.
 
 ### Scopes
@@ -149,7 +148,7 @@ A record out of scope is indistinguishable from one that doesn't exist.
 
 ## Operations and sync
 
-Everything that changes data is an **operation**, whether it comes from a device, the CLI, MCP or an import:
+Everything that changes data is an **operation**, whether it comes from a device, the CLI, MCP or a server job:
 
 ```swift
 struct Operation: Codable, Sendable {
@@ -380,7 +379,6 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 - **Menu bar extra.** An `NSStatusItem` with an `NSPanel`, as in MenuMines.
 - **Sandbox.**
   - `~/reMarkable` and the export folder are chosen once and kept as security-scoped bookmarks.
-  - The Things and Apple Notes importers are separate tools, not part of the app.
   - Push on the Developer ID Mac build needs a provisioning profile with the APNs entitlement.
 
 ## reMarkable import and search
@@ -500,6 +498,7 @@ These changed after the first review, by Fable and Gemini Neon, on 2026-12-20:
   - Silent pushes are debounced.
   - Notification text is filled in by an extension.
 - **Backups** are `age`-encrypted snapshots, replacing Litestream. Blobs are uploaded as they arrive.
+- **No importers.** Bureau starts fresh; Things and Apple Notes are compared by hand, not imported.
 - **Missing pieces in the model:** headings, repeating to-dos, checklists, tags, the dismissed state, journal read state, my note for Nightly, and the time zone.
 - **Highlighting handwriting** is page-level in v1.
 - **iPad** is out of scope.

@@ -1,0 +1,113 @@
+import Foundation
+
+/// The protocol version every request carries. The server refuses clients below its minimum.
+public enum ProtocolVersion {
+    public static let current = 1
+    public static let minimumSupported = 1
+}
+
+/// One change to one record, from any writer: a device, the CLI, MCP or a server job.
+public struct Op: Codable, Sendable, Hashable, Identifiable {
+    public enum Kind: Codable, Sendable, Hashable {
+        case create(Fields)
+        case set(Fields)
+        case delete
+        case restore
+        /// The note's whole new body, and the revision it was edited from. The server merges it.
+        case noteEdit(baseRevision: Int64, body: String)
+        case review(revision: Int64, decision: ReviewDecision)
+        case undoSession(String)
+    }
+
+    public enum ReviewDecision: String, Codable, Sendable { case keep, undo }
+
+    /// Idempotency key, made by the client.
+    public let id: UUID
+    public let actor: Actor
+    public let record: RecordRef
+    public let kind: Kind
+    public let clock: HLC
+    public let protocolVersion: Int
+
+    public init(id: UUID = .v7(), actor: Actor, record: RecordRef, kind: Kind, clock: HLC,
+                protocolVersion: Int = ProtocolVersion.current) {
+        self.id = id
+        self.actor = actor
+        self.record = record
+        self.kind = kind
+        self.clock = clock
+        self.protocolVersion = protocolVersion
+    }
+}
+
+public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
+    case invalid(String)
+    case forbidden(String)
+    case outOfScope
+    case agentPaused
+    case limitReached(String)
+    case notFound
+    case unsupportedVersion
+
+    public var description: String {
+        switch self {
+        case .invalid(let why): "invalid: \(why)"
+        case .forbidden(let why): "forbidden: \(why)"
+        case .outOfScope: "out of scope"
+        case .agentPaused: "agent paused"
+        case .limitReached(let what): "limit reached: \(what)"
+        case .notFound: "not found"
+        case .unsupportedVersion: "unsupported protocol version"
+        }
+    }
+
+    /// The machine-readable code sent to clients.
+    public var code: String {
+        switch self {
+        case .invalid: "invalid"
+        case .forbidden: "forbidden"
+        case .outOfScope: "not_found"   // out of scope looks the same as missing
+        case .agentPaused: "agent_paused"
+        case .limitReached: "limit_reached"
+        case .notFound: "not_found"
+        case .unsupportedVersion: "unsupported_version"
+        }
+    }
+}
+
+/// Shape checks that need no database: field names, types, required fields, which writes go through which kind.
+public enum OpValidator {
+    public static func validate(_ op: Op) throws(OpError) {
+        guard op.protocolVersion >= ProtocolVersion.minimumSupported else { throw .unsupportedVersion }
+        guard let specs = Schema.fields[op.record.type] else { throw .invalid("unknown record type") }
+
+        switch op.kind {
+        case .create(let fields):
+            for spec in specs where spec.required && (fields[spec.name] ?? .null) == .null {
+                throw .invalid("\(spec.name) is required")
+            }
+            try checkFields(fields, type: op.record.type, allowBody: true)
+        case .set(let fields):
+            guard !fields.isEmpty else { throw .invalid("nothing to change") }
+            try checkFields(fields, type: op.record.type, allowBody: false)
+        case .delete, .restore:
+            break
+        case .noteEdit(let base, _):
+            guard op.record.type == .note else { throw .invalid("only notes have bodies") }
+            guard base >= 0 else { throw .invalid("bad base revision") }
+        case .review:
+            guard op.record.type == .note else { throw .invalid("only note revisions are reviewed") }
+        case .undoSession(let session):
+            guard op.record.type == .session, !session.isEmpty else { throw .invalid("undo needs a session") }
+        }
+    }
+
+    static func checkFields(_ fields: Fields, type: RecordType, allowBody: Bool) throws(OpError) {
+        for (name, value) in fields {
+            guard let spec = Schema.spec(type, name) else { throw .invalid("unknown field \(name)") }
+            if spec.serverOnly { throw .invalid("\(name) is set by the server") }
+            if name == Schema.body && type == .note && !allowBody { throw .invalid("change a note's body with noteEdit") }
+            if let problem = Schema.check(value, against: spec) { throw .invalid(problem) }
+        }
+    }
+}

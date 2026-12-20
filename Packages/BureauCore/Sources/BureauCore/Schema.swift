@@ -1,0 +1,201 @@
+import Foundation
+
+/// What a field may hold.
+public enum FieldKind: Sendable, Hashable {
+    case string
+    /// Markdown text.
+    case text
+    case bool
+    case int
+    /// A calendar day, `YYYY-MM-DD`.
+    case day
+    /// A calendar day or the word `someday`.
+    case when
+    /// An ISO 8601 instant.
+    case timestamp
+    case ref(RecordType)
+    /// A reference to any record, `type/id`.
+    case anyRef
+    case oneOf([String])
+    case strings
+    case sortKey
+    /// Free-form JSON, validated elsewhere if at all.
+    case json
+}
+
+public struct FieldSpec: Sendable {
+    public let name: String
+    public let kind: FieldKind
+    public let required: Bool
+    /// Only the server sets these, for example a note's current revision.
+    public let serverOnly: Bool
+
+    public init(_ name: String, _ kind: FieldKind, required: Bool = false, serverOnly: Bool = false) {
+        self.name = name
+        self.kind = kind
+        self.required = required
+        self.serverOnly = serverOnly
+    }
+}
+
+public enum TodoState: String, Sendable, CaseIterable { case suggested, open, dismissed, completed, canceled }
+public enum NoteKind: String, Sendable, CaseIterable { case note, handwritten, journal, nightlyNote = "nightly_note" }
+
+public enum Schema {
+    /// The pseudo-field that holds deletion. Deleting and restoring are writes to it, so they follow the same clock rules.
+    public static let deleted = "_deleted"
+    /// A note's body changes only through `noteEdit`.
+    public static let body = "body"
+    /// The server revision the note's body is at.
+    public static let revision = "revision"
+
+    public static let fields: [RecordType: [FieldSpec]] = [
+        .area: [
+            FieldSpec("title", .string, required: true),
+            FieldSpec("sortKey", .sortKey),
+        ],
+        .project: [
+            FieldSpec("title", .string, required: true),
+            FieldSpec("area", .ref(.area)),
+            FieldSpec("notes", .text),
+            FieldSpec("status", .oneOf(["open", "completed", "canceled"])),
+            FieldSpec("when", .when),
+            FieldSpec("deadline", .day),
+            FieldSpec("sortKey", .sortKey),
+        ],
+        .heading: [
+            FieldSpec("title", .string, required: true),
+            FieldSpec("project", .ref(.project), required: true),
+            FieldSpec("archived", .bool),
+            FieldSpec("sortKey", .sortKey),
+        ],
+        .todo: [
+            FieldSpec("title", .string, required: true),
+            FieldSpec("notes", .text),
+            FieldSpec("state", .oneOf(TodoState.allCases.map(\.rawValue)), required: true),
+            FieldSpec("when", .when),
+            FieldSpec("evening", .bool),
+            FieldSpec("deadline", .day),
+            FieldSpec("reminder", .timestamp),
+            FieldSpec("area", .ref(.area)),
+            FieldSpec("project", .ref(.project)),
+            FieldSpec("heading", .ref(.heading)),
+            FieldSpec("sortKey", .sortKey),
+            FieldSpec("todayKey", .sortKey),
+            FieldSpec("needsYou", .bool),
+            FieldSpec("assignee", .string),
+            FieldSpec("repeat", .json),
+            FieldSpec("checklist", .json),
+            FieldSpec("tags", .strings),
+            FieldSpec("completedAt", .timestamp),
+            FieldSpec("completedBy", .string),
+            FieldSpec("source", .string),
+        ],
+        .note: [
+            FieldSpec("title", .string),
+            FieldSpec(body, .text),
+            FieldSpec(revision, .int, serverOnly: true),
+            FieldSpec("kind", .oneOf(NoteKind.allCases.map(\.rawValue)), required: true),
+            FieldSpec("area", .ref(.area)),
+            FieldSpec("project", .ref(.project)),
+            FieldSpec("pinned", .bool),
+            FieldSpec("readAt", .timestamp),
+            FieldSpec("source", .string),
+            FieldSpec("sortKey", .sortKey),
+        ],
+        .attachment: [
+            FieldSpec("owner", .anyRef, required: true),
+            FieldSpec("blob", .string, required: true),
+            FieldSpec("key", .string, required: true),
+            FieldSpec("mime", .string, required: true),
+            FieldSpec("size", .int),
+            FieldSpec("width", .int),
+            FieldSpec("height", .int),
+            FieldSpec("pageLines", .json),
+        ],
+        .link: [
+            FieldSpec("from", .anyRef, required: true),
+            FieldSpec("to", .anyRef, required: true),
+            FieldSpec("kind", .string),
+        ],
+        .agent: [
+            FieldSpec("name", .string, required: true),
+            FieldSpec("colour", .string),
+            FieldSpec("scope", .json),
+            FieldSpec("permissions", .strings),
+            FieldSpec("limits", .json),
+            FieldSpec("paused", .bool),
+            FieldSpec("revoked", .bool),
+        ],
+        .device: [
+            FieldSpec("name", .string, required: true),
+            FieldSpec("platform", .oneOf(["mac", "iphone", "cli"])),
+            FieldSpec("scope", .json),
+            FieldSpec("lastSeen", .timestamp, serverOnly: true),
+        ],
+        .session: [
+            FieldSpec("agent", .string, required: true),
+            FieldSpec("label", .string),
+            FieldSpec("machine", .string),
+            FieldSpec("startedAt", .timestamp),
+            FieldSpec("endedAt", .timestamp),
+        ],
+        .settings: [
+            FieldSpec("timeZone", .string),
+            FieldSpec("nightlyAt", .string),
+        ],
+    ]
+
+    public static func spec(_ type: RecordType, _ field: String) -> FieldSpec? {
+        fields[type]?.first { $0.name == field }
+    }
+
+    /// Fields that place a record in a list. Agents may not write these: they can't reorder my lists.
+    public static let placementFields: Set<String> = ["sortKey", "todayKey"]
+
+    /// Checks one value against its field's kind. Returns a reason when it doesn't fit.
+    public static func check(_ value: Value, against spec: FieldSpec) -> String? {
+        if value == .null { return spec.required ? "\(spec.name) is required" : nil }
+        switch (spec.kind, value) {
+        case (.string, .string), (.text, .string), (.bool, .bool), (.int, .int), (.json, _):
+            return nil
+        case (.day, .string(let s)):
+            return isDay(s) ? nil : "\(spec.name) must be a day like 2026-12-21"
+        case (.when, .string(let s)):
+            return s == "someday" || isDay(s) ? nil : "\(spec.name) must be a day or someday"
+        case (.timestamp, .string(let s)):
+            return isTimestamp(s) ? nil : "\(spec.name) must be an ISO 8601 time"
+        case (.ref, .string(let s)):
+            return UUID(uuidString: s) != nil ? nil : "\(spec.name) must be a record id"
+        case (.anyRef, .string(let s)):
+            return parseRef(s) != nil ? nil : "\(spec.name) must look like note/<id>"
+        case (.oneOf(let options), .string(let s)):
+            return options.contains(s) ? nil : "\(spec.name) must be one of \(options.joined(separator: ", "))"
+        case (.strings, .array(let items)):
+            return items.allSatisfy { $0.string != nil } ? nil : "\(spec.name) must be a list of strings"
+        case (.sortKey, .string(let s)):
+            return SortKey.isValid(s) ? nil : "\(spec.name) isn't a valid sort key"
+        default:
+            return "\(spec.name) has the wrong type"
+        }
+    }
+
+    public static func parseRef(_ s: String) -> RecordRef? {
+        let parts = s.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let type = RecordType(rawValue: parts[0]), let id = UUID(uuidString: parts[1]) else { return nil }
+        return RecordRef(type, id)
+    }
+
+    static func isDay(_ s: String) -> Bool {
+        let parts = s.split(separator: "-")
+        guard s.count == 10, parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]) else { return false }
+        return y > 1900 && (1...12).contains(m) && (1...31).contains(d)
+    }
+
+    static func isTimestamp(_ s: String) -> Bool {
+        let f = ISO8601DateFormatter()
+        if f.date(from: s) != nil { return true }
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: s) != nil
+    }
+}

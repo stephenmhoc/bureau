@@ -12,7 +12,7 @@ This plan builds what [ARCHITECTURE.md](ARCHITECTURE.md) describes. It's revisio
 ## M0: Core (about 2 weeks)
 
 **Deliverables**
-- **Repo layout:** `Packages/BureauCore`, `Packages/BureauEngine`, `Server/`, `CLI/`, `Bureau/`, `BureauMac/`, `BureauWidgets/`, `BureauNotify/`, `tools/`, `agents/`, `scripts/`, `testenv/`.
+- **Repo layout:** `Packages/BureauCore`, `Packages/BureauEngine`, `Server/`, `CLI/`, `Bureau/`, `BureauMac/`, `BureauWidgets/`, `BureauNotify/`, `agents/`, `scripts/`, `testenv/`.
 - **XcodeGen settings copied from Quill.** Default MainActor isolation is set only on the app targets.
 - **`BureauCore`:**
   - model types and `Actor`;
@@ -66,16 +66,15 @@ The first slice that goes from the server all the way to the Mac.
 
 **Other deliverables**
 - **CLI:** `today`, `add`, `done`, `list` and `find`, with `--json`.
-- **`tools/import-things`:** reads Things' database read-only. It can be re-run, keyed on each item's Things id. Imported records are attributed to `system/import-things`.
+- **Comparison with Things, using computer use.** Before this milestone ends, Claude uses Things and Bureau side by side on the Mac and keeps a checklist in `docs/parity/things.md`. The checklist covers capture, dates and natural language, This Evening, headings, checklists, repeating to-dos, reordering, keyboard shortcuts, search and Quick Entry. Each gap is either fixed or written down as a deliberate choice.
 
-**Done when:** Bureau has replaced Things on my personal Mac for a week, with my real data imported, and I've run one restore drill.
+**Done when:** Bureau has replaced Things on my personal Mac for a week, starting fresh with no import. I've also run one restore drill, and the Things comparison has no open gaps.
 
 **Journeys:**
 - Offline edits on two Macs sync and converge.
 - A stale offline write is superseded and shows in History.
 - A repeating to-do rolls over.
 - Search works offline.
-- Re-running the Things import doesn't create duplicates.
 
 ## M2: Thin iPhone (about 2 weeks)
 
@@ -92,7 +91,7 @@ The first slice that goes from the server all the way to the Mac.
   - the approved device's code to compare.
 - **Data protection** set to `UntilFirstUserAuthentication`, and **`BGAppRefreshTask`**.
 
-**Done when:** the iPhone and the Mac replace Things completely for a week, and Things is retired.
+**Done when:** the iPhone and the Mac replace Things completely for a week, and Things is retired. The Things comparison is repeated on the iPhone in the Simulator, against Things on the Mac where a feature exists on both.
 
 **Journeys:**
 - Capture in Airplane Mode, then sync.
@@ -147,7 +146,7 @@ The first slice that goes from the server all the way to the Mac.
   - images (paste, drop, camera), encrypted on the device and uploaded with tickets.
 - **All Notes**, pinned notes on Today, and note links on to-dos.
 - **Note search.**
-- **`tools/import-notes`** for Apple Notes: AppleScript, HTML to Markdown, attributed to `system/import-notes`.
+- **Comparison with Apple Notes, using computer use.** Claude uses Apple Notes and Bureau side by side and keeps `docs/parity/apple-notes.md`. It covers typing feel, lists, checklists, tables, images, pinning, search, links and the share sheet.
 
 **Done when:** I write in Bureau instead of Apple Notes for a week, and editing the same note on two offline devices never loses text.
 

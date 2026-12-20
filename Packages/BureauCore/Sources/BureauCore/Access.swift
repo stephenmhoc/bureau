@@ -1,0 +1,156 @@
+import Foundation
+
+/// What an agent may do. Checked on every operation by the server, never only in a client.
+public enum Permission: String, Codable, Sendable, CaseIterable {
+    case readTodos = "read_todos"
+    case readNotes = "read_notes"
+    case readJournal = "read_journal"
+    case suggestTodos = "suggest_todos"
+    case flagNeedsYou = "flag_needs_you"
+    case completeTodos = "complete_todos"
+    case writeNotes = "write_notes"
+    case editMyNotes = "edit_my_notes"
+    case writeJournal = "write_journal"
+    case publish
+}
+
+/// The records a device or an agent can see and touch: some areas and projects, and optionally the journal
+/// and records filed nowhere. Anything outside looks the same as something that doesn't exist.
+public struct Scope: Codable, Sendable, Hashable {
+    public var everything: Bool
+    public var areas: Set<UUID>
+    public var projects: Set<UUID>
+    public var journal: Bool
+    public var unfiled: Bool
+
+    public init(everything: Bool = false, areas: Set<UUID> = [], projects: Set<UUID> = [], journal: Bool = false, unfiled: Bool = false) {
+        self.everything = everything
+        self.areas = areas
+        self.projects = projects
+        self.journal = journal
+        self.unfiled = unfiled
+    }
+
+    public static let all = Scope(everything: true)
+
+    /// Where a record is filed, worked out from its fields.
+    public struct Placement: Sendable, Hashable {
+        public var area: UUID?
+        public var project: UUID?
+        public var isJournal: Bool
+        public init(area: UUID? = nil, project: UUID? = nil, isJournal: Bool = false) {
+            self.area = area
+            self.project = project
+            self.isJournal = isJournal
+        }
+    }
+
+    public func contains(_ p: Placement) -> Bool {
+        if everything { return true }
+        if p.isJournal { return journal }
+        if let project = p.project, projects.contains(project) { return true }
+        if let area = p.area, areas.contains(area) { return true }
+        if p.area == nil && p.project == nil { return unfiled }
+        return false
+    }
+}
+
+/// An agent's standing: its permissions, scope and whether it's paused.
+public struct AgentPolicy: Sendable, Hashable {
+    public var name: String
+    public var permissions: Set<Permission>
+    public var scope: Scope
+    public var paused: Bool
+    public var revoked: Bool
+
+    public init(name: String, permissions: Set<Permission>, scope: Scope, paused: Bool = false, revoked: Bool = false) {
+        self.name = name
+        self.permissions = permissions
+        self.scope = scope
+        self.paused = paused
+        self.revoked = revoked
+    }
+}
+
+/// The parts of an existing record that permission checks need.
+public struct ExistingRecord: Sendable {
+    public var fields: Fields
+    public var createdBy: Actor
+    public var deleted: Bool
+    public init(fields: Fields, createdBy: Actor, deleted: Bool) {
+        self.fields = fields
+        self.createdBy = createdBy
+        self.deleted = deleted
+    }
+}
+
+public enum AccessCheck {
+    /// Agent-writable to-do fields on a to-do it made or was assigned.
+    static let agentTodoFields: Set<String> = ["title", "notes", "when", "deadline", "checklist", "tags", "state", "completedAt", "completedBy", "needsYou"]
+
+    /// Decides whether an agent may apply an operation. `placement` is where the record is (or would be) filed.
+    public static func check(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?, placement: Scope.Placement) throws(OpError) {
+        guard !agent.revoked else { throw .forbidden("key revoked") }
+        guard !agent.paused else { throw .agentPaused }
+        guard agent.scope.contains(placement) else { throw .outOfScope }
+        let p = agent.permissions
+        let madeIt = existing.map { $0.createdBy.agentName == agent.name } ?? false
+
+        switch (op.record.type, op.kind) {
+        case (.todo, .create(let f)):
+            guard p.contains(.suggestTodos) || p.contains(.flagNeedsYou) else { throw .forbidden("can't add to-dos") }
+            if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }
+            if f["assignee"].map({ !$0.isNull }) ?? false { throw .forbidden("agents can't assign to-dos") }
+            let needsYou = f["needsYou"]?.bool ?? false
+            switch (f["state"]?.string, needsYou) {
+            case ("suggested", false):
+                guard p.contains(.suggestTodos) else { throw .forbidden("can't suggest to-dos") }
+            case ("open", true):
+                guard p.contains(.flagNeedsYou) else { throw .forbidden("can't flag Needs you") }
+            default:
+                throw .forbidden("agent to-dos start as suggestions, or as Needs you")
+            }
+
+        case (.todo, .set(let f)):
+            guard let existing else { throw .notFound }
+            let assigned = existing.fields["assignee"]?.string == agent.name
+            guard madeIt || assigned else { throw .forbidden("only to-dos it made or was assigned") }
+            for key in f.keys where !agentTodoFields.contains(key) { throw .forbidden("agents can't change \(key)") }
+            if let state = f["state"]?.string {
+                guard state == "completed", p.contains(.completeTodos) else { throw .forbidden("agents can only complete to-dos") }
+            }
+            if f["needsYou"]?.bool == true, !p.contains(.flagNeedsYou) { throw .forbidden("can't flag Needs you") }
+
+        case (.todo, .delete):
+            guard madeIt else { throw .forbidden("only to-dos it made") }
+
+        case (.note, .create(let f)):
+            if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }
+            let kind = f["kind"]?.string
+            if kind == NoteKind.journal.rawValue {
+                guard p.contains(.writeJournal) else { throw .forbidden("can't write the journal") }
+            } else if kind == NoteKind.note.rawValue {
+                guard p.contains(.writeNotes) else { throw .forbidden("can't write notes") }
+            } else {
+                throw .forbidden("agents can't write \(kind ?? "that") notes")
+            }
+
+        case (.note, .noteEdit):
+            guard let existing else { throw .notFound }
+            guard p.contains(madeIt ? .writeNotes : .editMyNotes) else { throw .forbidden("can't edit this note") }
+            _ = existing
+
+        case (.note, .set(let f)):
+            guard madeIt, p.contains(.writeNotes) else { throw .forbidden("only notes it wrote") }
+            if f.keys.contains(where: Schema.placementFields.contains) || f["pinned"] != nil {
+                throw .forbidden("agents can't place items in my lists")
+            }
+
+        case (.note, .delete):
+            guard madeIt else { throw .forbidden("only notes it wrote") }
+
+        default:
+            throw .forbidden("agents can't do that")
+        }
+    }
+}
