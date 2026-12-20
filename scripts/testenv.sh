@@ -6,7 +6,7 @@
 #   scripts/testenv.sh status   show the container, the tunnel and /healthz
 #   scripts/testenv.sh logs [N] show the last N log lines (default 100)
 #   scripts/testenv.sh tunnel   reopen just the tunnel, e.g. after the Mac slept
-#   scripts/testenv.sh destroy  stop it and delete its data, secrets and .dev/testenv.env
+#   scripts/testenv.sh destroy  stop it and delete everything it made on the host, and .dev/testenv.env
 # Settings: BUREAU_TEST_HOST (ssh host, default docker-server),
 #           BUREAU_TEST_DIR  (remote directory, default /opt/bureau-testenv),
 #           BUREAU_WAIT_SECONDS, LOG_LEVEL (passed to the server)
@@ -117,7 +117,9 @@ case "${1:-}" in
     open_tunnel; wait_ready ;;
   destroy)
     close_tunnel
-    ssh "$HOST" "if [ -f '$DIR/docker-compose.yml' ]; then cd '$DIR' && docker compose down; fi; rm -rf '$DIR/data' '$DIR/secrets'"
+    # Leaves nothing behind on the host: containers, the directory (data, secrets, source copy) and the image.
+    ssh "$HOST" "if [ -f '$DIR/docker-compose.yml' ]; then cd '$DIR' && docker compose down -v --remove-orphans; fi
+      rm -rf '$DIR'; docker image rm -f $IMAGE >/dev/null 2>&1 || true"
     rm -f "$ENVFILE" ;;
   *)
     sed -n '2,14p' "$0"; exit 1 ;;

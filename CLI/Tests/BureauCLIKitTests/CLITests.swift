@@ -1,0 +1,261 @@
+import BureauCore
+import BureauEngine
+import BureauKit
+import Foundation
+import Testing
+@testable import BureauCLIKit
+
+@MainActor
+struct CLITests {
+    let library: Library
+    let calendar: Calendar
+    let today = Day(year: 2026, month: 12, day: 21)   // a Monday
+
+    init() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        cal.locale = Locale(identifier: "en_US")
+        cal.firstWeekday = 2
+        calendar = cal
+        library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+        library.calendar = cal
+        let noon = today.date(calendar: cal).addingTimeInterval(12 * 3600)
+        library.now = { noon }
+    }
+
+    var printer: Printer { Printer(snapshot: library.snapshot, today: today, calendar: calendar) }
+
+    func plan(_ r: AddRequest) throws -> AddPlan {
+        try AddPlanner.plan(r, snapshot: library.snapshot, tags: library.allTags, today: today, calendar: calendar)
+    }
+
+    @discardableResult
+    func add(_ text: String, _ r: (inout AddRequest) -> Void = { _ in }) throws -> UUID {
+        var req = AddRequest(text: text)
+        r(&req)
+        let p = try plan(req)
+        return try #require(library.addTodo(p.title, at: p.placement, fields: p.fields))
+    }
+
+    // MARK: Ids
+
+    @Test func shortIDs() {
+        let id = UUID(uuidString: "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B")!
+        #expect(ShortID.of(id) == "2e3f4a5b")
+        #expect(ShortID.full(id) == "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
+        #expect(ShortID.hex("2E3F4A5B") == "2e3f4a5b")
+        #expect(ShortID.hex("0c1d-2e3f4a5b") == "0c1d2e3f4a5b")
+        #expect(ShortID.hex("a5b") == nil)          // too short
+        #expect(ShortID.hex("milk") == nil)         // not hex
+        #expect(ShortID.hex("cafe") == "cafe")      // hex words are tried as ids first
+        #expect(ShortID.matches(id, "0c1d2e3f4a5b"))
+        #expect(ShortID.matches(id, ShortID.full(id).filter(\.isHexDigit)))
+        #expect(!ShortID.matches(id, "0193a1b2"))   // the timestamp head isn't an id
+        // Ids made in the same instant still get different short ids.
+        let ids = (0..<200).map { _ in UUID.v7() }
+        #expect(Set(ids.map(ShortID.of)).count == 200)
+    }
+
+    // MARK: Lists
+
+    @Test func listNames() throws {
+        let home = try #require(library.addArea("Home"))
+        let personal = try #require(library.addArea("Personal"))
+        let garden = try #require(library.addProject("Garden", area: home))
+        let gardenOld = try #require(library.addProject("garden", area: nil))
+        library.set(RecordRef(.project, gardenOld), ["status": "completed"])
+        library.addProject("Garage", area: nil)
+        let s = library.snapshot
+
+        #expect(Resolve.list("Inbox", in: s) == .success(.builtin(.inbox)))
+        #expect(Resolve.list("LOGBOOK", in: s) == .success(.builtin(.logbook)))
+        // Case-insensitive; an open project wins over a finished one with the same name.
+        #expect(Resolve.list("GARDEN", in: s).map(\.listID) == .success(.project(garden)))
+        #expect(Resolve.list("pers", in: s).map(\.listID) == .success(.area(personal)))
+        #expect(Resolve.list(ShortID.of(home), in: s).map(\.listID) == .success(.area(home)))
+        #expect(Resolve.list("nothing", in: s) == .failure(.none))
+        guard case .failure(.ambiguous(let c)) = Resolve.list("gar", in: s) else { Issue.record("not ambiguous"); return }
+        #expect(c.map(\.title).sorted() == ["Garage", "Garden"])
+        #expect(c.allSatisfy { $0.kind == "project" && $0.shortId.count == 8 })
+    }
+
+    // MARK: Matching to-dos
+
+    @Test func todoMatching() throws {
+        let milk = try add("Buy milk")
+        try add("Buy oat milk")
+        let bank = try add("Call the bank")
+        let s = { library.snapshot }
+        let search = { (q: String) in library.search(q) }
+
+        #expect(Resolve.todo([ShortID.of(bank)], in: s(), search: search) == .one(library.snapshot.todo(bank)!))
+        #expect(Resolve.todo([ShortID.full(bank).uppercased()], in: s(), search: search) == .one(library.snapshot.todo(bank)!))
+        #expect(Resolve.todo(["call", "bank"], in: s(), search: search) == .one(library.snapshot.todo(bank)!))
+        guard case .many(let both) = Resolve.todo(["milk"], in: s(), search: search) else { Issue.record("not many"); return }
+        #expect(both.count == 2)
+        #expect(Resolve.todo(["dentist"], in: s(), search: search) == .none)
+
+        // Done to-dos don't match words, so the rest becomes unique.
+        library.complete(milk)
+        guard case .one(let oat) = Resolve.todo(["milk"], in: s(), search: search) else { Issue.record("not one"); return }
+        #expect(oat.title == "Buy oat milk")
+        // An id still finds a done one.
+        #expect(Resolve.todo([ShortID.of(milk)], in: s(), search: search) == .one(library.snapshot.todo(milk)!))
+    }
+
+    // MARK: add → placement
+
+    @Test func quickEntryText() throws {
+        library.addArea("Personal")
+        let p = try plan(AddRequest(text: "Call the bank tomorrow 9am #Personal @errand !fri"))
+        #expect(p.title == "Call the bank")
+        #expect(p.placement == .area(library.snapshot.areas[0].id))
+        #expect(p.fields["when"] == .string("2026-12-22"))
+        #expect(p.fields["deadline"] == .string("2026-12-25"))
+        #expect(p.fields["tags"] == .array([.string("errand")]))
+        let reminder = try #require(p.fields["reminder"]?.string.flatMap { ISO8601DateFormatter().date(from: $0) })
+        #expect(calendar.component(.hour, from: reminder) == 9)
+        #expect(Day(reminder, calendar: calendar) == Day(year: 2026, month: 12, day: 22))
+    }
+
+    @Test func plainTextGoesToTheInbox() throws {
+        let p = try plan(AddRequest(text: "Water the plants"))
+        #expect(p == AddPlan(title: "Water the plants", placement: .inbox, fields: [:]))
+        let id = try add("Water the plants")
+        #expect(library.list(.inbox).allTodos.map(\.id) == [id])
+    }
+
+    @Test func flagsOverrideTheText() throws {
+        let work = try #require(library.addProject("Work", area: nil))
+        library.addArea("Personal")
+        library.addTodo("tagged", at: .inbox, fields: ["tags": .array([.string("Errand")])])
+        let p = try plan(AddRequest(text: "Call the bank tomorrow #Personal !fri", notes: "acct 42", list: "work",
+                                    when: "tonight", deadline: "none", tags: ["errand", "@phone"]))
+        #expect(p.title == "Call the bank")
+        #expect(p.placement == .project(work))
+        #expect(p.fields["when"] == .string("2026-12-21"))
+        #expect(p.fields["evening"] == true)
+        #expect(p.fields["deadline"] == nil)
+        #expect(p.fields["notes"] == .string("acct 42"))
+        // An existing tag keeps its spelling.
+        #expect(p.fields["tags"] == .array([.string("Errand"), .string("phone")]))
+
+        let anytime = try plan(AddRequest(text: "Read tomorrow", when: "anytime"))
+        #expect(anytime.fields["when"] == nil)
+        let inbox = try plan(AddRequest(text: "Thing #Work", list: "inbox"))
+        #expect(inbox.placement == .inbox)
+        let someday = try plan(AddRequest(text: "Learn Welsh", when: "someday"))
+        #expect(someday.fields["when"] == "someday")
+    }
+
+    @Test func badAddArguments() throws {
+        library.addProject("Garden", area: nil)
+        library.addProject("Garage", area: nil)
+        #expect(throws: CLIError.usage("Couldn't read --when as a date, such as today, tonight, tomorrow 9am, fri, someday, 2027-01-05 or anytime.")) {
+            try plan(AddRequest(text: "x", when: "whenever"))
+        }
+        #expect((try? plan(AddRequest(text: "x", deadline: "someday"))) == nil)
+        #expect(throws: CLIError(.notFound, "No project or area matches --list.")) { try plan(AddRequest(text: "x", list: "Kitchen")) }
+        #expect(throws: AmbiguousList.self) { try plan(AddRequest(text: "x", list: "Gar")) }
+        #expect(throws: CLIError.usage("The to-do needs a title.")) { try plan(AddRequest(text: "  ")) }
+    }
+
+    @Test func exitCodes() {
+        #expect(CLIError.notConnected.exitCode == 3)
+        #expect(CLIError.usage("x").exitCode == 2)
+        #expect(CLIError(.ambiguous, "x").exitCode == 1)
+        #expect(CLIError.failure("x").exitCode == 1)
+    }
+
+    // MARK: Formatting
+
+    @Test func lines() throws {
+        library.addArea("Personal")
+        let id = try add("Call the bank tomorrow 9am #Personal @errand !fri")
+        let t = try #require(library.snapshot.todo(id))
+        #expect(printer.line(t) == "[ ] \(ShortID.of(id))  Call the bank  (Tomorrow at 9:00 AM · due Friday · Personal · @errand)")
+        library.complete(id)
+        let done = try #require(library.snapshot.todo(id))
+        #expect(printer.line(done).hasPrefix("[x] \(ShortID.of(id))  Call the bank"))
+        #expect(printer.line(done).hasSuffix("done Today)"))
+    }
+
+    @Test func todayText() throws {
+        let a = try add("Stretch today")
+        let b = try add("Read tonight")
+        let c = try add("Pay rent", { $0.deadline = "today" })
+        let s = try add("Agent idea")
+        library.set(RecordRef(.todo, s), ["state": "suggested"])
+        let r = printer.render(.builtin(.today), library.list(.today))
+        #expect(r.text == """
+            Today · Monday, December 21
+              [ ] \(ShortID.of(a))  Stretch
+              [ ] \(ShortID.of(c))  Pay rent  (due today)
+
+            This Evening
+              [ ] \(ShortID.of(b))  Read
+
+            Suggested by agents (1)
+              [?] \(ShortID.of(s))  Agent idea
+            """)
+        #expect(r.json.list == "today")
+        #expect(r.json.today == "2026-12-21")
+        #expect(r.json.sections.map(\.kind) == ["plain", "evening"])
+        #expect(r.json.sections[1].title == "This Evening")
+        #expect(r.json.suggested.map(\.shortId) == [ShortID.of(s)])
+    }
+
+    @Test func emptyListAndProject() throws {
+        #expect(printer.render(.builtin(.inbox), library.list(.inbox)).text == "Inbox\n  Nothing here.")
+        let pid = try #require(library.addProject("Garden", area: nil))
+        let h = try #require(library.addHeading("Spring", project: pid))
+        let loose = try add("Buy seeds #Garden")
+        let under = try #require(library.addTodo("Prune roses", at: .project(pid, heading: h)))
+        let project = try #require(library.snapshot.project(pid))
+        let r = printer.render(.project(project), library.list(.project(pid)))
+        #expect(r.text == """
+            Garden
+              [ ] \(ShortID.of(loose))  Buy seeds
+
+            Spring
+              [ ] \(ShortID.of(under))  Prune roses
+            """)
+        #expect(r.json.id == ShortID.full(pid))
+        #expect(r.json.sections[1].kind == "heading")
+        #expect(r.json.sections[1].id == ShortID.full(h))
+    }
+
+    @Test func logbookLimit() throws {
+        for n in 1...3 { library.complete(try add("Task \(n)")) }
+        let r = printer.render(.builtin(.logbook), library.list(.logbook), limit: 2)
+        #expect(r.json.sections.flatMap(\.todos).count == 2)
+        #expect(r.text.hasSuffix("… 1 more (use --limit)"))
+        #expect(r.text.contains("\nToday\n"))
+    }
+
+    @Test func todoJSONIsStable() throws {
+        let pid = try #require(library.addProject("Garden", area: nil))
+        let id = try add("Buy seeds #Garden @shop")
+        let json = JSONOutput.string(printer.json(try #require(library.snapshot.todo(id))))
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        // Every key is present, with null for missing values.
+        #expect(Set(object.keys) == ["id", "shortId", "title", "notes", "state", "when", "evening", "deadline", "reminder", "project",
+                                     "area", "heading", "tags", "needsYou", "createdBy", "completedAt"])
+        #expect(object["id"] as? String == ShortID.full(id))
+        #expect(object["when"] is NSNull)
+        #expect((object["project"] as? [String: String])?["id"] == ShortID.full(pid))
+        #expect(object["tags"] as? [String] == ["shop"])
+        #expect(object["createdBy"] as? String == "user/test")
+        #expect(json.contains("\"area\" : null"))
+    }
+
+    @Test func environment() {
+        let e = CLIEnvironment(environment: ["BUREAU_CLI_DATA_DIR": "/tmp/x", "BUREAU_CLI_KEYCHAIN_SERVICE": "test.service"])
+        #expect(e.keychainService == "test.service")
+        #expect(e.dataDirectory.path == "/tmp/x")
+        #expect(CLIEnvironment(keychainService: "flag", environment: ["BUREAU_CLI_KEYCHAIN_SERVICE": "env"]).keychainService == "flag")
+        let d = CLIEnvironment(environment: [:])
+        #expect(d.keychainService == "com.merimerimeri.bureau.cli.connection")
+        #expect(d.dataDirectory.path.hasSuffix("Library/Application Support/Bureau CLI"))
+    }
+}

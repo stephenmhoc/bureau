@@ -32,6 +32,7 @@ scripts/test-linux.sh Packages/BureauCore -- --filter Merge   # one package, som
 scripts/test-app.sh                       # iPhone app tests in the simulator (SIM="iPhone 18 Pro")
 scripts/test-mac.sh                       # Mac app tests, ad-hoc signed on the .dev identity
 scripts/testenv.sh up|status|logs|down|destroy   # the test bureau-server on docker-server
+(cd CLI && swift build && swift test)     # the `bureau` CLI (Mac only for now); .build/debug/bureau --help
 scripts/deploy.sh up|status|logs|new-token <device>|key-config   # production server + tunnel on docker-server
 ```
 
