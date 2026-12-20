@@ -33,6 +33,14 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .control])
         }
 
+        CommandGroup(replacing: .printItem) {
+            Button("Page Setup…") { PrintList.pageSetup(window: NSApp.keyWindow) }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Print…") { model.map { PrintList.print($0, window: NSApp.keyWindow) } }
+                .keyboardShortcut("p")
+                .disabled(model == nil)
+        }
+
         // In the app menu after Settings, as Things has them: one asks first, the other doesn't.
         CommandGroup(after: .appSettings) {
             Button("Empty Trash…") { model?.askToEmptyTrash() }

@@ -70,6 +70,16 @@ struct WindowModelTests {
         #expect(WindowModel.text(of: [t]) == "Pack\n\tpassport\n\ttickets")
     }
 
+    @Test func printingAListListsItsToDos() throws {
+        let p = try #require(library.addProject("Garden", area: nil))
+        let h = try #require(library.addHeading("Beds", project: p))
+        library.addTodo("dig", at: .project(p, heading: h))
+        model.go(to: .project(p))
+        let text = PrintList.attributedText(for: model).string
+        #expect(text.hasPrefix("Garden\n"))
+        #expect(text.contains("Beds\n☐  dig\n"))
+    }
+
     @Test func emptyDraftLeavesNothingBehind() {
         model.go(to: .inbox)
         model.newTodo()

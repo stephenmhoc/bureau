@@ -346,7 +346,7 @@ Both apps' menu bars read through accessibility, item by item with their key equ
 - [ ] View › Go To › All Projects, Deadlines, Repeating — gap: being built
 - [ ] Window › Tags (⌃⌘T): a dark panel listing tags, each with a keyboard-shortcut box, New Tag and Delete — gap: Bureau's tags are plain strings on to-dos, so nested tags and tag shortcuts need a tag record type in the schema (decide with the user)
 - [x] Edit › Move Here (⌥⌘V) — built, not yet tried by hand: ⌘C copies the selected to-dos (text for other apps: titles, with notes and checklist indented; plus their ids for Bureau), ⌘V pastes copies below the selection, ⌥⌘V moves the originals here. ⌘X then ⌘V moves them, as a spreadsheet's cut does, so nothing goes through the Trash. Text from other apps pastes as one to-do per line, without list markers ("- ", "1. ", "- [ ] "). Things' own clipboard format couldn't be read (the tools won't trigger clipboard actions), so this follows the Finder
-- [ ] File › Print… / Page Setup… — gap (not planned for M1)
+- [x] File › Print… (⌘P) / Page Setup… (⇧⌘P) — built, not yet printed by hand: the list's title, each section's heading, and its to-dos with a box, their project or area and deadline. Things' printout itself not compared
 - [ ] Edit › Find in Text… / Find and Replace in Text… (⇧⌘F, ⌥⇧⌘F) and Edit › Markdown — M4 with the notes editor
 - [x] Things › Empty Trash… (⇧⌘⌫, asks) and Empty Trash (⌥⇧⌘⌫, doesn't) sit in the app menu after Settings — fixed (Bureau had only File › Empty Trash…)
 - [ ] Things' When picker opened from the menu: a "When" text field on top, Today (ticked if set), This Evening, a calendar, Someday, a Reminder row with its time and a clear button, and Clear — compare with Bureau's by hand

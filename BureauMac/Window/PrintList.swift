@@ -1,0 +1,66 @@
+import AppKit
+import BureauCore
+import BureauKit
+
+/// File › Print… (⌘P): the window's list as a plain checklist on paper — its title, then each section's heading and
+/// to-dos with an empty or ticked box, their project or area, and deadline. File › Page Setup… (⇧⌘P) is AppKit's.
+@MainActor
+enum PrintList {
+    static func print(_ model: WindowModel, window: NSWindow?) {
+        let text = attributedText(for: model)
+        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        info.horizontalPagination = .fit
+        info.verticalPagination = .automatic
+        info.isVerticallyCentered = false
+        let width = info.paperSize.width - info.leftMargin - info.rightMargin
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 1))
+        view.textStorage?.setAttributedString(text)
+        view.isEditable = false
+        view.sizeToFit()
+        let op = NSPrintOperation(view: view, printInfo: info)
+        op.jobTitle = model.list.title(in: model.library.snapshot)
+        if let window {
+            op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        } else {
+            op.run()
+        }
+    }
+
+    static func pageSetup(window: NSWindow?) {
+        let layout = NSPageLayout()
+        if let window {
+            layout.beginSheet(using: NSPrintInfo.shared, on: window) { _ in }
+        } else {
+            layout.runModal()
+        }
+    }
+
+    static func attributedText(for model: WindowModel) -> NSAttributedString {
+        let s = model.library.snapshot
+        let out = NSMutableAttributedString()
+        func add(_ string: String, _ font: NSFont, _ colour: NSColor = .black, after: CGFloat = 4) {
+            let p = NSMutableParagraphStyle()
+            p.paragraphSpacing = after
+            p.headIndent = 18
+            out.append(NSAttributedString(string: string + "\n", attributes: [.font: font, .foregroundColor: colour, .paragraphStyle: p]))
+        }
+        add(model.list.title(in: s), .systemFont(ofSize: 20, weight: .bold), after: 12)
+        for section in model.content.sections where !section.todos.isEmpty {
+            if let title = section.title {
+                add(title, .systemFont(ofSize: 13, weight: .semibold), .darkGray, after: 6)
+            }
+            for t in section.todos {
+                let box = t.state == .completed ? "☑" : t.state == .canceled ? "☒" : "☐"
+                var line = "\(box)  \(t.title.isEmpty ? "New To-Do" : t.title)"
+                var meta: [String] = []
+                if let p = s.projectID(of: t), let title = s.project(p)?.title, model.list != .project(p) { meta.append(title) }
+                else if let a = t.area, let title = s.area(a)?.title, model.list != .area(a) { meta.append(title) }
+                if let d = t.deadline { meta.append("Deadline \(d.description)") }
+                if !meta.isEmpty { line += "  —  " + meta.joined(separator: ", ") }
+                add(line, .systemFont(ofSize: 12))
+            }
+            add("", .systemFont(ofSize: 4))
+        }
+        return out
+    }
+}

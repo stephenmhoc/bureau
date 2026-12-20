@@ -21,6 +21,7 @@
 		3FC69A556F0102673A4159FB /* BureauEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A85D34BF45EF1875C8556382 /* BureauEngine */; };
 		41FBEABAF2156DE234A2A1D3 /* BureauNotify.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A885DDA3493E0ACA49183BD9 /* BureauNotify.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		43A24E1B80C36CF0E85CA8D9 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E55DFF5E611F515C71FC1A0F /* AppModel.swift */; };
+		488456E0BA264701E4FC8968 /* PrintList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CA0D722D31D9C58BEFC3E40 /* PrintList.swift */; };
 		51B5FBF6A044FE5E3ABC45FC /* QuickEntryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C51ED2F252A0D929166D6B /* QuickEntryPanel.swift */; };
 		52709C48C5BE33B779FFEC0E /* TodoListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32AFABCB3C2D0DB7F406673 /* TodoListView.swift */; };
 		55621AC6B7ACEBD41C66F29E /* SearchResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DE7979B4788605A4C4EC985 /* SearchResultsView.swift */; };
@@ -113,6 +114,7 @@
 		0C02FAB8C091F7F240C0ADFF /* BureauWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauWidgets.swift; sourceTree = "<group>"; };
 		0FA6340B77E21CFCF25EF35D /* Pickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pickers.swift; sourceTree = "<group>"; };
 		19A06B951CC190ED80EB36BF /* Updates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updates.swift; sourceTree = "<group>"; };
+		1CA0D722D31D9C58BEFC3E40 /* PrintList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrintList.swift; sourceTree = "<group>"; };
 		1CBB751F27F8A83C8ACAC2EB /* SuggestionsTray.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionsTray.swift; sourceTree = "<group>"; };
 		1CC1960371563968C19ADD7A /* ShortcutsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutsWindow.swift; sourceTree = "<group>"; };
 		207B6858B2AC31D554CD183C /* TodoRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoRow.swift; sourceTree = "<group>"; };
@@ -330,6 +332,7 @@
 			isa = PBXGroup;
 			children = (
 				D0407EB823C907D90FC2321C /* MainWindow.swift */,
+				1CA0D722D31D9C58BEFC3E40 /* PrintList.swift */,
 				3B8AC0F12194B03FBF75EEB4 /* WindowEvents.swift */,
 				9F6E27A6D1DF9D5159C5B1BF /* WindowModel.swift */,
 				A211024B192C5D39A5EF9E90 /* WindowModel+Items.swift */,
@@ -649,6 +652,7 @@
 				7233B9E50A33A11034F82947 /* Motion.swift in Sources */,
 				014765B777A55ABE8009D5D6 /* Palette.swift in Sources */,
 				6638DEDFA971D688E239716E /* Pickers.swift in Sources */,
+				488456E0BA264701E4FC8968 /* PrintList.swift in Sources */,
 				51B5FBF6A044FE5E3ABC45FC /* QuickEntryPanel.swift in Sources */,
 				9D83D628C23949E70F585A26 /* QuickFind.swift in Sources */,
 				1872A89E413B87FA7EDB771B /* Reminders.swift in Sources */,
