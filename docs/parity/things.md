@@ -330,3 +330,26 @@ re-check every "gap" below once they merge.
 - [ ] Things logged a checked to-do about 1.5s after the check in this recording; Bureau waits 3s
       (`ListSession.logDelay`). Needs a few more checks in Things before changing it.
 - [ ] Clicking a checkbox in Bureau also selects its row; in Things the row stays unselected
+
+### Menus and shortcuts compared (2026-12-20, session 3)
+
+Both apps' menu bars read through accessibility, item by item with their key equivalents.
+
+- [x] ⌘N, ⇧⌘N, ⌥⌘N, ⌘S, ⇧⌘M, ⇧⌘T, ⇧⌘D, ⌘K, ⌥⌘K, ⌘T, ⌘E, ⌘O (Someday), ⌘R (Clear), ⌘D, ⌘F, ⌘1–⌘6, ⌘Z / ⇧⌘Z — matches
+- [x] ⌫ deletes the selected to-do and selects the next one; ⌘Z puts it back in place — matches (checked by hand)
+- [x] Duplicate puts the copy below and selects it — matches (checked by hand); the item is now "Duplicate To-Do", as in Things
+- [x] Show in Area (⌘L) and Log Completed (⇧⌘Y) — fixed (were missing)
+- [x] New window ⌃⌘N, New Heading with Selection ⌥⇧⌘N, Empty Trash… ⇧⌘⌫ — fixed (had no shortcuts)
+- [x] Get Info has no shortcut in Things (⌘I is italic in notes) — fixed: Bureau's ⌘I removed
+- [x] Canceled to-do: blue box with a white cross, title struck through and grey; Logbook titles of completed to-dos in full ink — fixed (Bureau drew a grey box and no strikethrough)
+- [ ] Hide Sidebar is ⌘/ in Things — deliberate difference: Bureau keeps the system's ⌃⌘S (View › Show Sidebar), which every other Mac app uses; ⇧⌘/ stays Keyboard Shortcuts
+- [ ] View › Go To › All Projects, Deadlines, Repeating — gap: being built
+- [ ] Window › Tags (⌃⌘T): a dark panel listing tags, each with a keyboard-shortcut box, New Tag and Delete — gap: Bureau's tags are plain strings on to-dos, so nested tags and tag shortcuts need a tag record type in the schema (decide with the user)
+- [ ] Edit › Move Here (⌥⌘V): cut to-dos, then paste moves them — gap
+- [ ] File › Print… / Page Setup… — gap (not planned for M1)
+- [ ] Edit › Find in Text… / Find and Replace in Text… (⇧⌘F, ⌥⇧⌘F) and Edit › Markdown — M4 with the notes editor
+- [ ] Things › Empty Trash (⌥⇧⌘⌫, without asking) — gap (Bureau has only Empty Trash…, which asks)
+- [ ] Things' When picker opened from the menu: a "When" text field on top, Today (ticked if set), This Evening, a calendar, Someday, a Reminder row with its time and a clear button, and Clear — compare with Bureau's by hand
+- [ ] Things' Settings › General: Move completed items to Logbook (Immediately / Daily / Manually), Badge count, Appearance, Text Size, Group to-dos in Today by project or area, Spotlight, Things URLs; Quick Entry: shortcut, shortcut with Autofill, "Quick Entry saves to Inbox by default" — being built
+- [ ] Windows restored at launch all came back on the same frame (with the sample library, whose ids change every launch, so each fell back to Today) — check with a real library
+- Not compared this session: anything that needs typing in either app or Bureau's menus with no key window. Bureau runs in the background only while one of its windows is key, and App Nap stopped it redrawing; the remaining items need full-screen control.
