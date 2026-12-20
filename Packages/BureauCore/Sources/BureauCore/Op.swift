@@ -13,8 +13,10 @@ public struct Op: Codable, Sendable, Hashable, Identifiable {
         case set(Fields)
         case delete
         case restore
-        /// The note's whole new body, and the revision it was edited from. The server merges it.
-        case noteEdit(baseRevision: Int64, body: String)
+        /// The note's whole new body and what it was edited from. The server merges it into the current text.
+        /// Devices send `baseBody`, the exact text the person started from, which may include their own edits the
+        /// server has but the device hasn't pulled yet. Agents send only the revision.
+        case noteEdit(baseRevision: Int64, body: String, baseBody: String? = nil)
         case review(revision: Int64, decision: ReviewDecision)
         case undoSession(String)
     }
@@ -92,7 +94,7 @@ public enum OpValidator {
             try checkFields(fields, type: op.record.type, allowBody: false)
         case .delete, .restore:
             break
-        case .noteEdit(let base, _):
+        case .noteEdit(let base, _, _):
             guard op.record.type == .note else { throw .invalid("only notes have bodies") }
             guard base >= 0 else { throw .invalid("bad base revision") }
         case .review:

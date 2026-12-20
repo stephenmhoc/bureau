@@ -39,7 +39,7 @@ import Testing
                 if case .create(let f) = op.kind, !existed, op.record.type == .note {
                     bodies[op.record, default: [:]][0] = f[Schema.body]?.string ?? ""
                 }
-                if case .noteEdit(let base, let incoming) = op.kind {
+                if case .noteEdit(let base, let incoming, _) = op.kind {
                     if let r = records[op.record], base != r.revision { stale += 1 }
                     if outcome.before[Schema.body] != nil {
                         let rev = outcome.state.revision + 1
@@ -70,8 +70,6 @@ import Testing
         var clock: HybridClock
         var snapshot: [RecordRef: RecordState] = [:]
         var pending: [Op] = []
-        /// Merge bases for pending note edits: the server body each edit started from.
-        var bases: [RecordRef: (Int64, String)] = [:]
         var cursor: Int64 = 0
 
         init(_ name: String, time: @escaping @Sendable () -> UInt64) {
@@ -85,9 +83,7 @@ import Testing
         var view: [RecordRef: RecordState] {
             var v = snapshot
             for op in pending {
-                if let out = try? Reducer.reduce(op, v[op.record], bodyAt: { rev in
-                    self.bases[op.record].flatMap { $0.0 == rev ? $0.1 : nil }
-                }) { v[op.record] = out.state }
+                if let out = try? Reducer.reduce(op, v[op.record], bodyAt: { _ in nil }) { v[op.record] = out.state }
             }
             return v
         }
@@ -99,17 +95,13 @@ import Testing
         /// Edits a note body. Pending edits to the same note collapse into one, rebased on the current server body.
         func editBody(_ ref: RecordRef, _ change: (String) -> String) {
             guard let current = view[ref]?.fields[Schema.body]?.string else { return }
-            let newBody = change(current)
-            pending.removeAll { if case .noteEdit = $0.kind { $0.record == ref } else { false } }
-            let base = snapshot[ref]
-            let rev = base?.revision ?? 0
-            bases[ref] = (rev, base?.fields[Schema.body]?.string ?? "")
-            if base == nil {
-                // Never reached the server: the create is still pending, so its body is the base.
-                let created = pending.first { $0.record == ref }
-                if case .create(let f)? = created?.kind { bases[ref] = (0, f[Schema.body]?.string ?? "") }
+            // An unsent edit to this note keeps its base; otherwise the base is what the person sees now.
+            var base = (snapshot[ref]?.revision ?? 0, current)
+            for op in pending where op.record == ref {
+                if case .noteEdit(let r, _, let b?) = op.kind { base = (r, b) }
             }
-            make(ref, .noteEdit(baseRevision: rev, body: newBody))
+            pending.removeAll { if case .noteEdit = $0.kind { $0.record == ref } else { false } }
+            make(ref, .noteEdit(baseRevision: base.0, body: change(current), baseBody: base.1))
         }
 
         func sync(with server: Server) {
@@ -122,7 +114,6 @@ import Testing
                 for c in r.clocks.values { clock.observe(c) }
             }
             cursor = pulled.cursor
-            bases = bases.filter { ref, _ in pending.contains { $0.record == ref } }
         }
     }
 

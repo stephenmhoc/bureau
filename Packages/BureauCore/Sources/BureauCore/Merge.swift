@@ -108,7 +108,7 @@ public enum TextMerge {
     }
 
     /// Splits text into lines that keep their line endings, so joining them gives back the text exactly.
-    static func lines(_ s: String) -> [Substring] {
+    public static func lines(_ s: String) -> [Substring] {
         var out: [Substring] = []
         var start = s.startIndex
         var i = s.startIndex

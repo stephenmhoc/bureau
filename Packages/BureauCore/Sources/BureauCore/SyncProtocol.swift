@@ -37,14 +37,17 @@ public struct PullRequest: Codable, Sendable {
 public struct PullResponse: Codable, Sendable {
     /// Records changed after `since`, in sequence order, as the server has them now.
     public var records: [RecordState]
-    /// Bodies of note revisions a device may need as merge bases, keyed by revision.
+    /// Records that changed but that the caller can no longer see, such as a to-do moved to an area outside a
+    /// device's scope. The device drops them. Only ids, never content.
+    public var hidden: [RecordRef]
     public var cursor: Int64
     public var more: Bool
     /// The cursor is older than the oldest kept tombstone: fetch everything again from zero.
     public var resyncRequired: Bool
 
-    public init(records: [RecordState], cursor: Int64, more: Bool, resyncRequired: Bool = false) {
+    public init(records: [RecordState], hidden: [RecordRef] = [], cursor: Int64, more: Bool, resyncRequired: Bool = false) {
         self.records = records
+        self.hidden = hidden
         self.cursor = cursor
         self.more = more
         self.resyncRequired = resyncRequired

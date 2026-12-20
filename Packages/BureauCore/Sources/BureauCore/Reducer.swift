@@ -75,14 +75,14 @@ public enum Reducer {
             }
             return Outcome(state: state, before: before, conflicts: 0, restored: false)
 
-        case .noteEdit(let base, let incoming):
+        case .noteEdit(let base, let incoming, let sentBase):
             guard var state = existing else { throw .notFound }
             let current = state.fields[Schema.body]?.string ?? ""
             let merged: TextMerge.Result
-            if base == state.revision {
-                merged = TextMerge.Result(text: incoming, conflicts: 0)
-            } else if let baseBody = bodyAt(base) {
-                merged = TextMerge.merge(base: baseBody, current: current, incoming: incoming)
+            if let baseBody = sentBase ?? (base == state.revision ? current : bodyAt(base)) {
+                merged = baseBody == current
+                    ? TextMerge.Result(text: incoming, conflicts: 0)
+                    : TextMerge.merge(base: baseBody, current: current, incoming: incoming)
             } else {
                 // The base is unknown, so nothing can be merged safely. Keep the current text; the caller keeps the incoming
                 // text as a conflict revision.
