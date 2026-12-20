@@ -31,18 +31,7 @@ private struct MainWindowContent: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
             SidebarView(model: model)
-                .navigationSplitViewColumnWidth(min: 214, ideal: 248, max: 320)
-                // The mockups' plain sidebar button at the panel's trailing edge, level with the traffic lights,
-                // in place of the system's glass one.
-                .toolbar(removing: .sidebarToggle)
-                .toolbar {
-                    ToolbarSpacer(.flexible)
-                    ToolbarItem {
-                        Button("Hide Sidebar", systemImage: "sidebar.left") { withAnimation { columns = .detailOnly } }
-                            .help("Hide Sidebar (⌃⌘S)")
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                }
+                .navigationSplitViewColumnWidth(min: 200, ideal: 232, max: 320)
         } detail: {
             Group {
                 if model.isSearching {
@@ -93,12 +82,6 @@ private struct MainWindowContent: View {
     /// the menus, shortcuts and context menus.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if columns == .detailOnly {
-            ToolbarItem(placement: .navigation) {
-                Button("Show Sidebar", systemImage: "sidebar.left") { withAnimation { columns = .all } }
-                    .help("Show Sidebar (⌃⌘S)")
-            }
-        }
         ToolbarSpacer(.flexible)
         ToolbarItem(placement: .primaryAction) {
             Button("New To-Do", systemImage: "plus") { model.newTodo() }

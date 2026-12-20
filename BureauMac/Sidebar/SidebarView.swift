@@ -34,23 +34,11 @@ struct SidebarView: View {
 
     var body: some View {
         let items = items
-        VStack(spacing: 0) {
-            List(selection: selection) {
-                Color.clear.frame(height: 14).sidebarRow().selectionDisabled()
-                ForEach([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook], id: \.self) { id in
-                    row(id)
-                        .background { if id == .inbox { TableHighlightOff() } }
-                }
-                if !library.snapshot.areas.isEmpty {
-                    Text("Areas")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.top, 12).padding(.bottom, 3).padding(.leading, 8)
-                        .sidebarRow()
-                        .selectionDisabled()
-                } else if !items.isEmpty {
-                    Color.clear.frame(height: 12).sidebarRow().selectionDisabled()
-                }
+        List(selection: selection) {
+            Section {
+                ForEach([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook], id: \.self) { id in row(id) }
+            }
+            Section("Areas") {
                 ForEach(items) { item in
                     switch item {
                     case .area(let a): areaRow(a)
@@ -59,22 +47,9 @@ struct SidebarView: View {
                 }
                 .onMove { from, to in move(items, from: from, to: to) }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 1)
-            footer
         }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 24)
-        .background {
-            // Thick glass, floating 8pt in from the window's edges, as in the mockups. (macOS 27's own sidebar
-            // runs edge to edge.)
-            Color.clear
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .padding(8)
-                .ignoresSafeArea()
-        }
-        .containerBackground(.clear, for: .window)
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
     }
 
     // MARK: Rows
@@ -125,7 +100,7 @@ struct SidebarView: View {
     private func projectRow(_ p: Project) -> some View {
         let progress = library.progress(of: p.id)
         return SidebarRow(title: p.title.isEmpty ? "New Project" : p.title, selected: selection.wrappedValue == .project(p.id),
-                          height: 28, leading: p.area == nil ? 8 : 30, color: Palette.projectText) {
+                          leading: p.area == nil ? 0 : 14) {
             ProgressPie(done: progress.done, total: progress.total, lineWidth: 1.6)
                 .frame(width: 13, height: 13)
         } trailing: {
@@ -198,8 +173,8 @@ struct SidebarView: View {
             .help("New List")
             .accessibilityLabel("New List")
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 6)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     // MARK: Reordering
@@ -229,22 +204,13 @@ struct SidebarView: View {
     }
 }
 
-private extension View {
-    /// A sidebar list row: no insets, separator or background, so the row draws itself as in the mockups.
-    func sidebarRow() -> some View {
-        listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-    }
-}
-
-/// A sidebar item (.side a): 13pt, 31pt high, an 8pt-rounded highlight when selected.
+/// A sidebar item: the system draws the row and its selection; this lays out icon, title and counts.
 private struct SidebarRow<Icon: View, Trailing: View>: View {
     let title: String
     let selected: Bool
-    var height: CGFloat = 31
-    var leading: CGFloat = 8
-    var color: Color = Palette.ink
+    var height: CGFloat = 0
+    var leading: CGFloat = 0
+    var color: Color = .primary
     @ViewBuilder let icon: Icon
     @ViewBuilder let trailing: Trailing
 
@@ -252,18 +218,12 @@ private struct SidebarRow<Icon: View, Trailing: View>: View {
         HStack(spacing: 8) {
             icon
             Text(title)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular))
                 .foregroundStyle(color)
                 .lineLimit(1)
             Spacer(minLength: 4)
             trailing
         }
         .padding(.leading, leading)
-        .padding(.trailing, 8)
-        .frame(height: height)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(selected ? Palette.sidebarSelection : .clear))
-        .contentShape(Rectangle())
-        .sidebarRow()
     }
 }
 
