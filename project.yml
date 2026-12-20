@@ -1,0 +1,208 @@
+# XcodeGen spec for the Bureau apps. Run `xcodegen generate` after changing this or adding files;
+# the generated Bureau.xcodeproj is committed, as in Quill.
+#
+# Distribution: never the App Store.
+# - iPhone (Bureau, BureauWidgets, BureauNotify): TestFlight internal testing.
+# - Mac (BureauMac): a Developer ID signed, notarized DMG that updates itself with Sparkle.
+#   Sparkle (SUFeedURL, SUPublicEDKey, the installer mach-lookup exceptions) lands with the
+#   release workflow; see Quill's project.yml for the shape.
+#
+# Default MainActor isolation is set on the two app targets and their tests only. The packages,
+# the server, the CLI and the extensions use explicit isolation.
+name: Bureau
+options:
+  bundleIdPrefix: com.merimerimeri.bureau
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+  createIntermediateGroups: true
+
+packages:
+  BureauCore:
+    path: Packages/BureauCore
+  BureauEngine:
+    path: Packages/BureauEngine
+
+settings:
+  base:
+    DEVELOPMENT_TEAM: 8G4H6268W7
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    # Shared by the iPhone app and its extensions: the widget and notification snapshot.
+    BUREAU_APP_GROUP: group.com.merimerimeri.bureau
+
+targets:
+  # iPhone only; iPad is out of scope.
+  Bureau:
+    type: application
+    platform: iOS
+    sources:
+      - Bureau
+    dependencies:
+      - package: BureauCore
+      - package: BureauEngine
+      - target: BureauWidgets
+      - target: BureauNotify
+    entitlements:
+      path: Bureau/Bureau.entitlements
+      properties:
+        # Not Quill's Complete: sync, Lock Screen actions and widgets must work while the phone
+        # is locked after its first unlock. See ARCHITECTURE.md, "Data protection".
+        com.apple.developer.default-data-protection: NSFileProtectionCompleteUntilFirstUserAuthentication
+        com.apple.security.application-groups:
+          - $(BUREAU_APP_GROUP)
+    info:
+      path: Bureau/Info.plist
+      properties:
+        CFBundleDisplayName: Bureau
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BureauAppGroup: $(BUREAU_APP_GROUP)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        ENABLE_PREVIEWS: YES
+    scheme:
+      testTargets:
+        - BureauTests
+
+  BureauWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - BureauWidgets
+    entitlements:
+      path: BureauWidgets/BureauWidgets.entitlements
+      properties:
+        com.apple.developer.default-data-protection: NSFileProtectionCompleteUntilFirstUserAuthentication
+        com.apple.security.application-groups:
+          - $(BUREAU_APP_GROUP)
+    info:
+      path: BureauWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Bureau
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BureauAppGroup: $(BUREAU_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+
+  # Fills in Needs you notifications: the push carries only an item id, and this fetches the text
+  # through a sealed request so Apple never sees it.
+  BureauNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - BureauNotify
+    dependencies:
+      - package: BureauCore
+    entitlements:
+      path: BureauNotify/BureauNotify.entitlements
+      properties:
+        com.apple.developer.default-data-protection: NSFileProtectionCompleteUntilFirstUserAuthentication
+        com.apple.security.application-groups:
+          - $(BUREAU_APP_GROUP)
+    info:
+      path: BureauNotify/Info.plist
+      properties:
+        CFBundleDisplayName: Bureau
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BureauAppGroup: $(BUREAU_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.notify
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+
+  # Native, not Catalyst. Shares models with the iPhone app, with its own windows and menus.
+  # Sandboxed, so its data lives in the container's Application Support.
+  BureauMac:
+    type: application
+    platform: macOS
+    sources:
+      - BureauMac
+      - Bureau/Models
+    dependencies:
+      - package: BureauCore
+      - package: BureauEngine
+    entitlements:
+      path: BureauMac/BureauMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+    info:
+      path: BureauMac/Info.plist
+      properties:
+        CFBundleDisplayName: Bureau
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        # As in Quill: every local build gets its own data and Keychain items, so it can never
+        # touch the Bureau in /Applications. Only the release workflow sets
+        # BUREAU_BUNDLE_ID=com.merimerimeri.bureau.mac.
+        BUREAU_BUNDLE_ID: com.merimerimeri.bureau.mac.dev
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUREAU_BUNDLE_ID)
+        PRODUCT_NAME: Bureau
+        PRODUCT_MODULE_NAME: BureauMac
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_PREVIEWS: YES
+    scheme:
+      testTargets:
+        - BureauMacTests
+
+  BureauTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - BureauTests
+    dependencies:
+      - target: Bureau
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.tests
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+
+  BureauMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - BureauMacTests
+    dependencies:
+      - target: BureauMac
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.mac.tests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        # The Mac product is named Bureau, not after its target.
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Bureau.app/Contents/MacOS/Bureau
+        BUNDLE_LOADER: $(TEST_HOST)

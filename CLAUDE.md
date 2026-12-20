@@ -1,0 +1,84 @@
+# Bureau
+
+A personal notes, to-dos and blogging app for Mac and iPhone that agents can use too: one user, many
+devices, several agents. iOS 26 and macOS 26 (Liquid Glass), Swift 6, XcodeGen. Read
+`docs/VISION.md`, `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PLAN.md` before changing how
+things fit together.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `Packages/BureauCore` | Model types, operations and validation, the `Reducer`, clocks, sort keys, the line-level merge, the sync protocol and the sealed envelope. No I/O; builds on Linux. |
+| `Packages/BureauEngine` | Applies operations to SQLite through GRDB. The server and the apps run this same engine. |
+| `Packages/BureauClient` | The sealed-request client, and `BureauWire`, the routes and headers shared with the server. |
+| `Server/` | `bureau-server` on Hummingbird, one Docker image on `docker-server` (`Server/Dockerfile`). |
+| `CLI/` | `bureau` and `bureau mcp` (M1, M3). |
+| `Bureau/` | The iPhone app. `Bureau/Models` is shared with the Mac. |
+| `BureauMac/` | The native Mac app (not Catalyst), with its own windows and menus. |
+| `BureauWidgets/`, `BureauNotify/` | The iPhone widget and Notification Service extensions. |
+| `BureauTests/`, `BureauMacTests/` | App unit tests. |
+| `agents/` | Agent prompts, such as Nightly's (M8). |
+| `testenv/`, `scripts/` | The end-to-end server environment, and the build and test scripts. |
+| `docs/parity/` | Hands-on comparisons with Things 3 and Apple Notes. |
+
+## Commands
+
+```sh
+xcodegen generate                         # after changing project.yml or adding files; the .xcodeproj is committed
+(cd Packages/BureauCore && swift test)    # a package on the Mac; likewise BureauEngine, and Server
+scripts/test-linux.sh                     # every package's swift test on Linux (swift:6.2, on docker-server)
+scripts/test-linux.sh Packages/BureauCore -- --filter Merge   # one package, some tests
+scripts/test-app.sh                       # iPhone app tests in the simulator (SIM="iPhone 18 Pro")
+scripts/test-mac.sh                       # Mac app tests, ad-hoc signed on the .dev identity
+scripts/testenv.sh up|status|logs|down|destroy   # the test bureau-server on docker-server
+```
+
+Run one app test script at a time: each regenerates the project. `test-linux.sh` rsyncs the repo
+to `docker-server:bureau-ci/` and keeps the remote `.build` directories, so later runs are quick.
+
+`testenv.sh up` builds `bureau-server:testenv` from `Server/Dockerfile` on the host, generates the
+server key and a test device token there, starts it on the host's loopback and opens an SSH tunnel
+to `http://localhost:2380`. Test credentials go to `.dev/testenv.env` (gitignored).
+
+## Testing
+
+- **`BureauCore` and `BureauEngine`:** fast unit and property tests. The merge, clocks, sort keys,
+  the envelope against the RFC 9180, 9292 and 9458 test vectors, permissions, scopes and undo.
+- **Convergence:** several in-memory replicas and a server engine make random operations while
+  partitioned, then sync, and must end up identical without losing anything. This is the main
+  defence against sync bugs; a change to operations, the reducer or sync must keep it passing.
+- **Packages must pass on the Mac and on Linux** (`scripts/test-linux.sh`) before a commit.
+- **End to end:** a few journeys per milestone against a real server from `testenv/`, no mocks.
+- **UI:** iPhone and Mac UI tests with screenshots checked by eye. Keep them to journeys that would
+  really hurt if they broke, not controls, layouts or settings.
+- Tests run locally only. GitHub Actions only builds and publishes; don't add CI testing there.
+- Keep the build free of warnings.
+
+## Conventions
+
+- **Swift 6.** Default MainActor isolation only on the app targets. The packages, server, CLI and
+  extensions use explicit isolation.
+- **GRDB, not SwiftData.** The outbox is written in the same transaction as each change.
+- **Every change is an operation** that goes through the shared `Reducer` in `BureauCore` and is
+  applied by `BureauEngine`, whether it comes from the apps, the CLI, MCP or a server job. Never
+  write records directly, or the server and the devices drift.
+- **Every request is sealed** (`POST /x`); Cloudflare must see nothing but ciphertext.
+- **Never log note or to-do content**, titles, search queries, tokens or keys, on the server, in
+  the apps or in Sentry.
+- **Secrets are never committed.** Device tokens and agent keys live in the Keychain, or in the
+  environment (`BUREAU_KEY`) for cloud agents. `.dev/` and `*.p8` are gitignored.
+- **Local Mac builds use `com.merimerimeri.bureau.mac.dev`**, so they never touch the installed
+  Bureau. Only the release workflow sets `BUREAU_BUNDLE_ID=com.merimerimeri.bureau.mac`.
+- **Distribution:** TestFlight for the iPhone, and a Developer ID notarized DMG with Sparkle for the
+  Mac. Never the App Store.
+- **iPhone data protection** is `NSFileProtectionCompleteUntilFirstUserAuthentication` (not
+  Quill's `Complete`), so sync, widgets and Lock Screen actions work after the first unlock.
+
+## Parity with Things and Apple Notes
+
+Every UI milestone ends with a hands-on comparison: use Things 3 (M1 on the Mac, M2 on the iPhone)
+or Apple Notes (M4) side by side with Bureau, using computer use, and record each behaviour in
+`docs/parity/things.md` or `docs/parity/apple-notes.md`. Each gap is either fixed or written down
+as a deliberate difference with its reason. A milestone isn't done while either file has open gaps
+for it.

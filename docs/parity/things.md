@@ -1,0 +1,211 @@
+# Things 3 parity checklist
+
+Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours to compare hands-on against Bureau.
+
+- **Mac** behaviours are compared during **M1**; items tagged **(iOS)** are compared during **M2**.
+- Written from memory of Things 3. Anything marked **(verify)** is a shortcut or detail that must be confirmed in Things itself before comparing.
+
+## How to use this file
+
+1. Before the milestone ends, Claude opens Things 3 and Bureau side by side (using computer use) and works through every item in the relevant sections.
+2. For each item, perform the behaviour in Things, then try the same in Bureau, and update the status at the end of the line.
+3. Every gap must end the milestone in one of two states: **fixed** (status becomes "matches") or **recorded as a deliberate choice** (status becomes "deliberate difference: <reason>").
+4. Tick the checkbox once the item has a final status (matches or deliberate difference). "gap — fixing" stays unticked.
+5. Add items as you discover behaviours not listed here.
+
+## Status legend
+
+| Status | Meaning |
+| --- | --- |
+| `— not yet compared` | Nobody has checked this item yet |
+| `— matches` | Bureau behaves the same (or better) |
+| `— gap — fixing` | Bureau differs and a fix is planned/in progress (link the task) |
+| `— deliberate difference: <reason>` | Bureau differs on purpose; reason recorded |
+
+---
+
+## 1. Capture
+
+- [ ] Quick Entry opens from anywhere with ⌃Space, as a floating panel over the current app — not yet compared
+- [ ] Quick Entry with Autofill (⌃⌥Space) pre-fills title/notes with a link back to the current app's item (Safari page, Mail message, Finder file) (verify) — not yet compared
+- [ ] Quick Entry panel supports When, Tags, Checklist, Deadline and destination list before saving — not yet compared
+- [ ] Quick Entry saves to Inbox by default; Return saves, Esc dismisses without saving — not yet compared
+- [ ] Quick Entry hotkey is customisable in Settings — not yet compared
+- [ ] ⌘N creates a new to-do in the current list, inline, with title field focused — not yet compared
+- [ ] Space with a to-do selected creates a new to-do directly below it (verify) — not yet compared
+- [ ] New to-do inherits context: created in Today gets When = Today; in a project gets that project; under a heading gets that heading — not yet compared
+- [ ] Pasting multiple lines of text into a new to-do title offers/creates one to-do per line — not yet compared
+- [ ] ⌥⌘N creates a new project (verify) — not yet compared
+- [ ] ⇧⌘N creates a new heading inside a project (verify) — not yet compared
+- [ ] Mail to Things: forwarding an email to a personal Things address creates an Inbox to-do — not yet compared
+- [ ] (iOS) Magic Plus button: tap to create a to-do in the current list — not yet compared
+- [ ] (iOS) Magic Plus button: drag it to a precise position in the list to insert there — not yet compared
+- [ ] (iOS) Magic Plus button: drag it to the left edge to drop into Inbox; in a project, drag to create a heading — not yet compared
+- [ ] (iOS) Pull down on a list to open search / quick find (verify) — not yet compared
+
+## 2. Lists
+
+- [ ] Inbox: unsorted to-dos with no When and no project; count badge in sidebar — not yet compared
+- [ ] Today: to-dos with When = today, plus overdue deadlines and items whose scheduled date arrived — not yet compared
+- [ ] Today: newly arrived items appear with a yellow "new" dot / "New to-dos" section until acknowledged (verify) — not yet compared
+- [ ] This Evening: separate section at the bottom of Today — not yet compared
+- [ ] Today shows calendar events at the top (if calendars are enabled) — not yet compared
+- [ ] Upcoming: chronological list grouped by day for the next week, then by month; shows scheduled to-dos, repeating instances, and deadlines — not yet compared
+- [ ] Upcoming: dragging a to-do onto a different day reschedules it — not yet compared
+- [ ] Anytime: everything actionable now (no future When), grouped by area/project — not yet compared
+- [ ] Anytime: items that are also in Today are marked with a star — not yet compared
+- [ ] Someday: items deferred indefinitely, grouped by area/project; hidden from Anytime — not yet compared
+- [ ] Logbook: completed and cancelled items grouped by completion date, newest first — not yet compared
+- [ ] Trash: deleted items, restorable; "Empty Trash" button — not yet compared
+- [ ] Sidebar count shows number of items in Today (red if deadlines due) (verify) — not yet compared
+- [ ] ⌘1–⌘6 jump to Inbox / Today / Upcoming / Anytime / Someday / Logbook (verify) — not yet compared
+
+## 3. Areas, projects and headings
+
+- [ ] Create an area; areas group projects and loose to-dos in the sidebar — not yet compared
+- [ ] Areas can be collapsed/expanded in the sidebar — not yet compared
+- [ ] Create a project inside or outside an area — not yet compared
+- [ ] Project has title, notes, When, Deadline and tags just like a to-do — not yet compared
+- [ ] Project progress pie in sidebar and header fills as to-dos complete — not yet compared
+- [ ] Completing a project with open to-dos prompts to complete or cancel the remaining items — not yet compared
+- [ ] Headings divide a project into sections; to-dos can be dragged between headings — not yet compared
+- [ ] Archive a heading: moves its completed to-dos (and the heading) to the Logbook (verify exact behaviour) — not yet compared
+- [ ] Convert a to-do to a project (checklist items become to-dos) — not yet compared
+- [ ] Convert a heading to a project (verify) — not yet compared
+- [ ] Move a project to another area via drag or Move (⇧⌘M) (verify) — not yet compared
+- [ ] Someday projects appear dimmed/in a separate group in the sidebar — not yet compared
+- [ ] Reorder areas and projects by drag in the sidebar — not yet compared
+
+## 4. When and Deadline
+
+- [ ] ⌘S opens the When picker for the selection (verify) — not yet compared
+- [ ] When picker offers Today, This Evening, calendar, Someday, and Clear — not yet compared
+- [ ] Natural language in the When picker: "tom" → tomorrow — not yet compared
+- [ ] Natural language: "next fri" → next Friday — not yet compared
+- [ ] Natural language: "in 3 days" → date three days out — not yet compared
+- [ ] Natural language: weekday names ("wed"), month/day ("dec 24"), "evening" (verify) — not yet compared
+- [ ] Typing in the picker live-previews the resolved date before confirming — not yet compared
+- [ ] ⌘T sets When = Today — not yet compared
+- [ ] ⌘E sets When = This Evening — not yet compared
+- [ ] ⌘R sets When = Someday (verify) — not yet compared
+- [ ] ⌘O sets When = Anytime (clears date) (verify) — not yet compared
+- [ ] ⌃] / ⌃[ shift the start date forward/back one day (verify) — not yet compared
+- [ ] ⇧⌘D opens the Deadline picker (verify) — not yet compared
+- [ ] Deadline shows a flag badge with "x days left"; turns red when due today/overdue — not yet compared
+- [ ] Overdue-deadline items automatically appear in Today — not yet compared
+- [ ] Scheduled date shown as a calendar badge in non-Today lists — not yet compared
+
+## 5. Reminders
+
+- [ ] Add a reminder time when setting When (e.g. "today 6pm") — not yet compared
+- [ ] Reminder delivers a notification on Mac and iPhone; notification actions complete or snooze (verify) — not yet compared
+- [ ] Reminder bell icon shown on the to-do row — not yet compared
+- [ ] Reminders sync across devices and fire once — not yet compared
+
+## 6. Repeating to-dos
+
+- [ ] Make a to-do repeat (daily / weekly / monthly / yearly, with interval) — not yet compared
+- [ ] Repeat mode "on a schedule" (fixed dates) vs "after completion" (next date counted from completion) — not yet compared
+- [ ] Repeating template lives in Upcoming; instances appear when due — not yet compared
+- [ ] Repeat with deadline and reminder carried into each instance — not yet compared
+- [ ] Repeat end condition (after N times / on date) — not yet compared
+- [ ] Editing the template vs editing a single instance — not yet compared
+- [ ] Repeating projects — not yet compared
+
+## 7. Checklists, notes and to-do detail
+
+- [ ] Return / double-click opens a to-do inline as an expanded card — not yet compared
+- [ ] Notes field supports Markdown-ish formatting and clickable links — not yet compared
+- [ ] Checklist inside a to-do: add items with Return; reorder by drag — not yet compared
+- [ ] ⇧⌘C adds a checklist (verify) — not yet compared
+- [ ] Pasting multiple lines into a checklist item creates multiple checklist items — not yet compared
+- [ ] Checklist progress shown on the collapsed row (verify) — not yet compared
+- [ ] Esc / clicking outside collapses the card and saves — not yet compared
+
+## 8. Tags
+
+- [ ] Assign tags via tag button or ⇧⌘T (verify) — not yet compared
+- [ ] Tags can be nested (parent/child tags) — not yet compared
+- [ ] Tag filter bar appears at the top of a list; click a tag to filter (includes child tags) — not yet compared
+- [ ] Tag keyboard shortcuts: assign a shortcut to a tag, then ⌃+key applies/filters (verify) — not yet compared
+- [ ] Manage tags window (rename, reorder, delete) — not yet compared
+- [ ] Projects and areas can have tags that apply to contained to-dos for filtering — not yet compared
+
+## 9. Reordering and drag and drop
+
+- [ ] Drag to reorder within a list; order persists — not yet compared
+- [ ] ⌘↑ / ⌘↓ move selected to-do up/down (verify) — not yet compared
+- [ ] Drag a to-do onto a sidebar list/project/area to move or reschedule it — not yet compared
+- [ ] Drag onto Today in sidebar sets When = Today — not yet compared
+- [ ] Multi-select (⌘-click, ⇧-click) and drag several to-dos at once — not yet compared
+- [ ] Drag to-dos to other apps produces text/links; drag text in creates to-dos (verify) — not yet compared
+- [ ] Reordering in Today is independent of order in the project — not yet compared
+- [ ] (iOS) Long-press drag to reorder; multi-finger/Select mode for several — not yet compared
+
+## 10. Keyboard shortcuts (general)
+
+- [ ] ⌘K completes the selected to-do(s) — not yet compared
+- [ ] ⌥⌘K cancels the selected to-do(s) (verify) — not yet compared
+- [ ] ⌘D duplicates the to-do (verify) — not yet compared
+- [ ] ⌫ / ⌘⌫ deletes the to-do to Trash (verify) — not yet compared
+- [ ] ⇧⌘M opens Move to list/project (verify) — not yet compared
+- [ ] Arrow keys move selection; Return opens; Esc closes — not yet compared
+- [ ] Shortcut cheat sheet available from Help menu — not yet compared
+
+## 11. Type Travel, quick find and search
+
+- [ ] Type Travel: start typing anywhere (nothing editing) to open Quick Find with matching lists, projects, areas, tags and to-dos — not yet compared
+- [ ] Quick Find results are ranked; Return jumps to the item — not yet compared
+- [ ] ⌘F opens search (verify) — not yet compared
+- [ ] Search covers titles, notes and checklist items; includes Logbook results (verify) — not yet compared
+- [ ] Search for a tag name shows the tag as a filter result — not yet compared
+- [ ] Results update live as you type — not yet compared
+
+## 12. Logbook and completion behaviour
+
+- [ ] Completing a to-do animates the checkbox; item stays in place briefly before leaving the list — not yet compared
+- [ ] Settings: move completed items to Logbook immediately / daily / manually (verify) — not yet compared
+- [ ] Undo of a completion restores the item to its position — not yet compared
+- [ ] Cancelled items show a crossed checkbox and are logged separately from completed — not yet compared
+- [ ] Logbook items can be reopened (uncheck) and return to their original list — not yet compared
+
+## 13. Multi-select and bulk edits
+
+- [ ] Select multiple to-dos and set When / Deadline / tags in one go — not yet compared
+- [ ] Select multiple and complete with ⌘K — not yet compared
+- [ ] Select multiple and Move to a project — not yet compared
+- [ ] ⌘A selects all in the current list — not yet compared
+- [ ] (iOS) Select mode with toolbar for bulk When / Move / Delete — not yet compared
+
+## 14. Trash and undo
+
+- [ ] Deleted items go to Trash, restorable by drag back or "Put Back" (verify) — not yet compared
+- [ ] Empty Trash permanently deletes with confirmation — not yet compared
+- [ ] ⌘Z / ⇧⌘Z undo/redo across moves, edits, completions and deletions — not yet compared
+- [ ] (iOS) Shake to undo — not yet compared
+
+## 15. Calendar and widgets
+
+- [ ] Calendar events shown in Today and Upcoming, per-calendar toggle in Settings — not yet compared
+- [ ] Mac widgets (Today list, project list) in Notification Center / desktop — not yet compared
+- [ ] (iOS) Home Screen and Lock Screen widgets; interactive checkboxes in widgets — not yet compared
+- [ ] App icon badge count (Today / Today + Inbox, configurable) — not yet compared
+
+## 16. Share extension, Siri and Shortcuts
+
+- [ ] Share extension adds a to-do from Safari/other apps with link in notes — not yet compared
+- [ ] (iOS) Siri: "Remind me in Things to …" adds a to-do — not yet compared
+- [ ] Shortcuts actions: add to-do, find items, edit items, show list — not yet compared
+- [ ] things:/// URL scheme for adding and showing items — not yet compared
+- [ ] AppleScript support on Mac — not yet compared
+- [ ] (iOS) Apple Watch app (likely out of scope) — not yet compared
+
+## 17. Appearance
+
+- [ ] Sidebar order: Inbox, then Today/Upcoming/Anytime/Someday, then Logbook, then areas/projects — not yet compared
+- [ ] Sidebar counts for Inbox and Today; Today count turns red for due deadlines — not yet compared
+- [ ] Row badges: tags, deadline flag, checklist, notes icon, repeat icon, reminder bell — not yet compared
+- [ ] Light/dark appearance follows system — not yet compared
+- [ ] Hide/show sidebar; resizable sidebar — not yet compared
+- [ ] Open lists/projects in separate windows (verify) — not yet compared
+- [ ] Generous whitespace, smooth animations on complete, expand, reorder — not yet compared

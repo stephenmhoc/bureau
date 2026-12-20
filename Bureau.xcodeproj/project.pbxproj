@@ -1,0 +1,946 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		08E850F1F62379A06A08C48A /* BureauEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 53D41D63E1112746FD864711 /* BureauEngine */; };
+		2EB5E93E625E52F9722C004C /* BureauTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEF6C91AC33F36C6C80E877B /* BureauTests.swift */; };
+		3529BD1D53743C3779DB1E9B /* BureauCore in Frameworks */ = {isa = PBXBuildFile; productRef = 88618ACB75956B8577C2A01A /* BureauCore */; };
+		3FC69A556F0102673A4159FB /* BureauEngine in Frameworks */ = {isa = PBXBuildFile; productRef = A85D34BF45EF1875C8556382 /* BureauEngine */; };
+		41FBEABAF2156DE234A2A1D3 /* BureauNotify.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A885DDA3493E0ACA49183BD9 /* BureauNotify.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5742B4069A66994D0738D8D1 /* BureauMacTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E410CF8338B4E3DC2B5D458 /* BureauMacTests.swift */; };
+		5B22EC881B14B591DA7DA9A9 /* ListKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9069637696EE45134A36A22 /* ListKind.swift */; };
+		5F3F26958C9BE726A244043D /* BureauCore in Frameworks */ = {isa = PBXBuildFile; productRef = B2FFFE1A3803167928A3580B /* BureauCore */; };
+		71E8A86306DA3EB6E5600FD9 /* BureauWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4FF10B57599D02EA30C58A87 /* BureauWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		806B7C8EA82EE1320881CE0B /* BureauMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D827A205F25275027B8FE434 /* BureauMacApp.swift */; };
+		81D6070BEEB4396F5692EA40 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87CF461FE8963418F89844C2 /* NotificationService.swift */; };
+		846F56F62D8D914046F053AF /* BureauApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B39E23660BD76A3BE74C083 /* BureauApp.swift */; };
+		92898D1CBA932D5E0D6CC004 /* BureauWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C02FAB8C091F7F240C0ADFF /* BureauWidgets.swift */; };
+		B6AF23C0FA2287E1AECFA62A /* ListKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9069637696EE45134A36A22 /* ListKind.swift */; };
+		CA5AC19AF631CABF96F8CA05 /* BureauCore in Frameworks */ = {isa = PBXBuildFile; productRef = BCE32381FBCEBC9D166633A3 /* BureauCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		17032745F4681DACB8472937 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 19CA67BA166661B8881498C9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B6479FCE37F01F75BFC60D84;
+			remoteInfo = BureauWidgets;
+		};
+		78C4232586DC41FAE2D912F0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 19CA67BA166661B8881498C9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EA659AEB1B896CBDE9E8B047;
+			remoteInfo = Bureau;
+		};
+		B525FA354C321ED78B5EEFF6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 19CA67BA166661B8881498C9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 87FE4BCC05B8C188EC322B1B;
+			remoteInfo = BureauNotify;
+		};
+		F628EEFD2F23085660C6FB04 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 19CA67BA166661B8881498C9 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 74E93348B4E259A79EEE77D5;
+			remoteInfo = BureauMac;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1A0791702481480EC7482467 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				71E8A86306DA3EB6E5600FD9 /* BureauWidgets.appex in Embed Foundation Extensions */,
+				41FBEABAF2156DE234A2A1D3 /* BureauNotify.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		051C6E70E70F66EAD6F027CD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		0BD3E8648DB2FAC22BE18FC7 /* BureauMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BureauMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0C02FAB8C091F7F240C0ADFF /* BureauWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauWidgets.swift; sourceTree = "<group>"; };
+		425FC617695440E9BD4EA329 /* BureauMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BureauMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FF10B57599D02EA30C58A87 /* BureauWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BureauWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		51AC3BBF0BE1147B2795161B /* BureauWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BureauWidgets.entitlements; sourceTree = "<group>"; };
+		59120F4B80A7980D86EE40E1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		5F486E5A51DF920618EFE93E /* BureauNotify.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BureauNotify.entitlements; sourceTree = "<group>"; };
+		65D4F120CF7C75508F2826E0 /* BureauCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BureauCore; path = Packages/BureauCore; sourceTree = SOURCE_ROOT; };
+		70667634425BE7457C5237F9 /* BureauEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BureauEngine; path = Packages/BureauEngine; sourceTree = SOURCE_ROOT; };
+		746667F91AF30382A226BA79 /* BureauMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BureauMac.entitlements; sourceTree = "<group>"; };
+		87CF461FE8963418F89844C2 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		8E410CF8338B4E3DC2B5D458 /* BureauMacTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauMacTests.swift; sourceTree = "<group>"; };
+		9B39E23660BD76A3BE74C083 /* BureauApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauApp.swift; sourceTree = "<group>"; };
+		A885DDA3493E0ACA49183BD9 /* BureauNotify.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BureauNotify.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		C9069637696EE45134A36A22 /* ListKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListKind.swift; sourceTree = "<group>"; };
+		D5FB8F1F94731D40D3314CCD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		D827A205F25275027B8FE434 /* BureauMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauMacApp.swift; sourceTree = "<group>"; };
+		E403AA5AB07C404FC6BE78AB /* BureauTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BureauTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E42F58181C4464E9288A611A /* Bureau.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Bureau.entitlements; sourceTree = "<group>"; };
+		E543BD5C0C1B4D7D67265716 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		FA0DAEEB6608A94C416820AF /* Bureau.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Bureau.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		FEF6C91AC33F36C6C80E877B /* BureauTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		5A8F7BFA79ED0322C1A24E1B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CA5AC19AF631CABF96F8CA05 /* BureauCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9C376C036691F98F10FAADC1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3529BD1D53743C3779DB1E9B /* BureauCore in Frameworks */,
+				08E850F1F62379A06A08C48A /* BureauEngine in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AFCB0837A6AF702EED954291 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5F3F26958C9BE726A244043D /* BureauCore in Frameworks */,
+				3FC69A556F0102673A4159FB /* BureauEngine in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		04D69CE99717CE15B7E81EF1 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				FA0DAEEB6608A94C416820AF /* Bureau.app */,
+				0BD3E8648DB2FAC22BE18FC7 /* BureauMac.app */,
+				425FC617695440E9BD4EA329 /* BureauMacTests.xctest */,
+				A885DDA3493E0ACA49183BD9 /* BureauNotify.appex */,
+				E403AA5AB07C404FC6BE78AB /* BureauTests.xctest */,
+				4FF10B57599D02EA30C58A87 /* BureauWidgets.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		0FDCB560F80EFC7A2902F8A0 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				65D4F120CF7C75508F2826E0 /* BureauCore */,
+				70667634425BE7457C5237F9 /* BureauEngine */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		37FB4B5CFE7C1F80CAA2E67A /* BureauTests */ = {
+			isa = PBXGroup;
+			children = (
+				FEF6C91AC33F36C6C80E877B /* BureauTests.swift */,
+			);
+			path = BureauTests;
+			sourceTree = "<group>";
+		};
+		48CD0348E4388BED86172E37 /* BureauMac */ = {
+			isa = PBXGroup;
+			children = (
+				746667F91AF30382A226BA79 /* BureauMac.entitlements */,
+				D827A205F25275027B8FE434 /* BureauMacApp.swift */,
+				D5FB8F1F94731D40D3314CCD /* Info.plist */,
+			);
+			path = BureauMac;
+			sourceTree = "<group>";
+		};
+		4A9AF1E3F6B6893EFC05B31F /* BureauNotify */ = {
+			isa = PBXGroup;
+			children = (
+				5F486E5A51DF920618EFE93E /* BureauNotify.entitlements */,
+				051C6E70E70F66EAD6F027CD /* Info.plist */,
+				87CF461FE8963418F89844C2 /* NotificationService.swift */,
+			);
+			path = BureauNotify;
+			sourceTree = "<group>";
+		};
+		59055D0244D362B0D11A0DE6 /* Bureau */ = {
+			isa = PBXGroup;
+			children = (
+				E42F58181C4464E9288A611A /* Bureau.entitlements */,
+				9B39E23660BD76A3BE74C083 /* BureauApp.swift */,
+				59120F4B80A7980D86EE40E1 /* Info.plist */,
+				7444709A957E11B4BA5C3048 /* Models */,
+			);
+			path = Bureau;
+			sourceTree = "<group>";
+		};
+		7444709A957E11B4BA5C3048 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				C9069637696EE45134A36A22 /* ListKind.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		B13A86E79E0E07BEE9781C76 /* BureauWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				51AC3BBF0BE1147B2795161B /* BureauWidgets.entitlements */,
+				0C02FAB8C091F7F240C0ADFF /* BureauWidgets.swift */,
+				E543BD5C0C1B4D7D67265716 /* Info.plist */,
+			);
+			path = BureauWidgets;
+			sourceTree = "<group>";
+		};
+		DF3EC39E94D7F7981F41960C /* BureauMacTests */ = {
+			isa = PBXGroup;
+			children = (
+				8E410CF8338B4E3DC2B5D458 /* BureauMacTests.swift */,
+			);
+			path = BureauMacTests;
+			sourceTree = "<group>";
+		};
+		FE8EA4B25F1626EF7A538B3C = {
+			isa = PBXGroup;
+			children = (
+				59055D0244D362B0D11A0DE6 /* Bureau */,
+				48CD0348E4388BED86172E37 /* BureauMac */,
+				DF3EC39E94D7F7981F41960C /* BureauMacTests */,
+				4A9AF1E3F6B6893EFC05B31F /* BureauNotify */,
+				37FB4B5CFE7C1F80CAA2E67A /* BureauTests */,
+				B13A86E79E0E07BEE9781C76 /* BureauWidgets */,
+				0FDCB560F80EFC7A2902F8A0 /* Packages */,
+				04D69CE99717CE15B7E81EF1 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		07D373B18645EDE340D25A07 /* BureauTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BF01B6DF025CC0A8F85A0C8A /* Build configuration list for PBXNativeTarget "BureauTests" */;
+			buildPhases = (
+				B6104137EC975D814B4B1467 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A8D0359E4D4672CE31A3B08D /* PBXTargetDependency */,
+			);
+			name = BureauTests;
+			packageProductDependencies = (
+			);
+			productName = BureauTests;
+			productReference = E403AA5AB07C404FC6BE78AB /* BureauTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		5075FDC3E20912F6DA6CF28F /* BureauMacTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B9DDBD3C4FD57C5F95CE43FE /* Build configuration list for PBXNativeTarget "BureauMacTests" */;
+			buildPhases = (
+				EDC25C3D903D0E9B0EA5C5BF /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E0F53388830A546D6960F602 /* PBXTargetDependency */,
+			);
+			name = BureauMacTests;
+			packageProductDependencies = (
+			);
+			productName = BureauMacTests;
+			productReference = 425FC617695440E9BD4EA329 /* BureauMacTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		74E93348B4E259A79EEE77D5 /* BureauMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1DF1687AC8B7677D589536DA /* Build configuration list for PBXNativeTarget "BureauMac" */;
+			buildPhases = (
+				48AC5505C781F576DE547725 /* Sources */,
+				AFCB0837A6AF702EED954291 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BureauMac;
+			packageProductDependencies = (
+				B2FFFE1A3803167928A3580B /* BureauCore */,
+				A85D34BF45EF1875C8556382 /* BureauEngine */,
+			);
+			productName = BureauMac;
+			productReference = 0BD3E8648DB2FAC22BE18FC7 /* BureauMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		87FE4BCC05B8C188EC322B1B /* BureauNotify */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3A7368040EDA94C7DF9FB52A /* Build configuration list for PBXNativeTarget "BureauNotify" */;
+			buildPhases = (
+				D3031A89E350020500CF40C9 /* Sources */,
+				5A8F7BFA79ED0322C1A24E1B /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BureauNotify;
+			packageProductDependencies = (
+				BCE32381FBCEBC9D166633A3 /* BureauCore */,
+			);
+			productName = BureauNotify;
+			productReference = A885DDA3493E0ACA49183BD9 /* BureauNotify.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		B6479FCE37F01F75BFC60D84 /* BureauWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 57383DF8FB12788505FE2FCA /* Build configuration list for PBXNativeTarget "BureauWidgets" */;
+			buildPhases = (
+				78693EEAA0C0C4996F7BD2CD /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BureauWidgets;
+			packageProductDependencies = (
+			);
+			productName = BureauWidgets;
+			productReference = 4FF10B57599D02EA30C58A87 /* BureauWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		EA659AEB1B896CBDE9E8B047 /* Bureau */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1F0605F751F768AD2F5927C7 /* Build configuration list for PBXNativeTarget "Bureau" */;
+			buildPhases = (
+				3564D5C0BAC22902E93A3F44 /* Sources */,
+				9C376C036691F98F10FAADC1 /* Frameworks */,
+				1A0791702481480EC7482467 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D83B552C460D26CB0071DDCA /* PBXTargetDependency */,
+				4B1FB937C49CFFA95B0515CB /* PBXTargetDependency */,
+			);
+			name = Bureau;
+			packageProductDependencies = (
+				88618ACB75956B8577C2A01A /* BureauCore */,
+				53D41D63E1112746FD864711 /* BureauEngine */,
+			);
+			productName = Bureau;
+			productReference = FA0DAEEB6608A94C416820AF /* Bureau.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		19CA67BA166661B8881498C9 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					07D373B18645EDE340D25A07 = {
+						DevelopmentTeam = 8G4H6268W7;
+						ProvisioningStyle = Automatic;
+					};
+					5075FDC3E20912F6DA6CF28F = {
+						DevelopmentTeam = 8G4H6268W7;
+						ProvisioningStyle = Automatic;
+					};
+					74E93348B4E259A79EEE77D5 = {
+						DevelopmentTeam = 8G4H6268W7;
+						ProvisioningStyle = Automatic;
+					};
+					87FE4BCC05B8C188EC322B1B = {
+						DevelopmentTeam = 8G4H6268W7;
+						ProvisioningStyle = Automatic;
+					};
+					B6479FCE37F01F75BFC60D84 = {
+						DevelopmentTeam = 8G4H6268W7;
+						ProvisioningStyle = Automatic;
+					};
+					EA659AEB1B896CBDE9E8B047 = {
+						DevelopmentTeam = 8G4H6268W7;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 8FDEDDF03BCAAB67270CB2CD /* Build configuration list for PBXProject "Bureau" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = FE8EA4B25F1626EF7A538B3C;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				7510DF92571618BD78E6A31B /* XCLocalSwiftPackageReference "Packages/BureauCore" */,
+				B5D6FB2C85D8406E7A5740BD /* XCLocalSwiftPackageReference "Packages/BureauEngine" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 04D69CE99717CE15B7E81EF1 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EA659AEB1B896CBDE9E8B047 /* Bureau */,
+				B6479FCE37F01F75BFC60D84 /* BureauWidgets */,
+				87FE4BCC05B8C188EC322B1B /* BureauNotify */,
+				74E93348B4E259A79EEE77D5 /* BureauMac */,
+				07D373B18645EDE340D25A07 /* BureauTests */,
+				5075FDC3E20912F6DA6CF28F /* BureauMacTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3564D5C0BAC22902E93A3F44 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				846F56F62D8D914046F053AF /* BureauApp.swift in Sources */,
+				5B22EC881B14B591DA7DA9A9 /* ListKind.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		48AC5505C781F576DE547725 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				806B7C8EA82EE1320881CE0B /* BureauMacApp.swift in Sources */,
+				B6AF23C0FA2287E1AECFA62A /* ListKind.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		78693EEAA0C0C4996F7BD2CD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				92898D1CBA932D5E0D6CC004 /* BureauWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B6104137EC975D814B4B1467 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2EB5E93E625E52F9722C004C /* BureauTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D3031A89E350020500CF40C9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				81D6070BEEB4396F5692EA40 /* NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EDC25C3D903D0E9B0EA5C5BF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5742B4069A66994D0738D8D1 /* BureauMacTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4B1FB937C49CFFA95B0515CB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 87FE4BCC05B8C188EC322B1B /* BureauNotify */;
+			targetProxy = B525FA354C321ED78B5EEFF6 /* PBXContainerItemProxy */;
+		};
+		A8D0359E4D4672CE31A3B08D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EA659AEB1B896CBDE9E8B047 /* Bureau */;
+			targetProxy = 78C4232586DC41FAE2D912F0 /* PBXContainerItemProxy */;
+		};
+		D83B552C460D26CB0071DDCA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B6479FCE37F01F75BFC60D84 /* BureauWidgets */;
+			targetProxy = 17032745F4681DACB8472937 /* PBXContainerItemProxy */;
+		};
+		E0F53388830A546D6960F602 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 74E93348B4E259A79EEE77D5 /* BureauMac */;
+			targetProxy = F628EEFD2F23085660C6FB04 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		057B62BA603BC06FC7E4AC48 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BureauNotify/BureauNotify.entitlements;
+				INFOPLIST_FILE = BureauNotify/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau.notify;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		11AF9E0955140735248238D3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BureauNotify/BureauNotify.entitlements;
+				INFOPLIST_FILE = BureauNotify/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau.notify;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		22215070606BD091A251E3F7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BureauWidgets/BureauWidgets.entitlements;
+				INFOPLIST_FILE = BureauWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		2515D23B583D276E3AB93276 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = BureauWidgets/BureauWidgets.entitlements;
+				INFOPLIST_FILE = BureauWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau.widgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		567B09E8A51A2A5742426AB3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Bureau/Bureau.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = Bureau/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau;
+				SDKROOT = iphoneos;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7B77597C5EF0392FDEBB4588 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Bureau/Bureau.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = Bureau/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau;
+				SDKROOT = iphoneos;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		7C20FA4EAD6637885FA3D414 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau.mac.tests;
+				SDKROOT = macosx;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Bureau.app/Contents/MacOS/Bureau";
+			};
+			name = Release;
+		};
+		A47C4B602AFD9F5605CDCEB8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau.tests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Bureau.app/Bureau";
+			};
+			name = Release;
+		};
+		B208193C904EB9534BF22AE9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau.tests;
+				SDKROOT = iphoneos;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Bureau.app/Bureau";
+			};
+			name = Debug;
+		};
+		DEF9CA463D930EABED945302 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				BUREAU_APP_GROUP = group.com.merimerimeri.bureau;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = 8G4H6268W7;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		E0709EDA0D83082391B9A0BA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				BUREAU_BUNDLE_ID = com.merimerimeri.bureau.mac.dev;
+				CODE_SIGN_ENTITLEMENTS = BureauMac/BureauMac.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = BureauMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUREAU_BUNDLE_ID)";
+				PRODUCT_MODULE_NAME = BureauMac;
+				PRODUCT_NAME = Bureau;
+				SDKROOT = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+			};
+			name = Release;
+		};
+		E49360C862EAC99436407036 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				BUREAU_APP_GROUP = group.com.merimerimeri.bureau;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = 8G4H6268W7;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		F27FFF6ECEF54708A05E846F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				BUREAU_BUNDLE_ID = com.merimerimeri.bureau.mac.dev;
+				CODE_SIGN_ENTITLEMENTS = BureauMac/BureauMac.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = BureauMac/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUREAU_BUNDLE_ID)";
+				PRODUCT_MODULE_NAME = BureauMac;
+				PRODUCT_NAME = Bureau;
+				SDKROOT = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+			};
+			name = Debug;
+		};
+		FB3C41FF27D92EB7B4D1F0CE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.merimerimeri.bureau.mac.tests;
+				SDKROOT = macosx;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Bureau.app/Contents/MacOS/Bureau";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1DF1687AC8B7677D589536DA /* Build configuration list for PBXNativeTarget "BureauMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F27FFF6ECEF54708A05E846F /* Debug */,
+				E0709EDA0D83082391B9A0BA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		1F0605F751F768AD2F5927C7 /* Build configuration list for PBXNativeTarget "Bureau" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				567B09E8A51A2A5742426AB3 /* Debug */,
+				7B77597C5EF0392FDEBB4588 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		3A7368040EDA94C7DF9FB52A /* Build configuration list for PBXNativeTarget "BureauNotify" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				057B62BA603BC06FC7E4AC48 /* Debug */,
+				11AF9E0955140735248238D3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		57383DF8FB12788505FE2FCA /* Build configuration list for PBXNativeTarget "BureauWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				22215070606BD091A251E3F7 /* Debug */,
+				2515D23B583D276E3AB93276 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8FDEDDF03BCAAB67270CB2CD /* Build configuration list for PBXProject "Bureau" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E49360C862EAC99436407036 /* Debug */,
+				DEF9CA463D930EABED945302 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B9DDBD3C4FD57C5F95CE43FE /* Build configuration list for PBXNativeTarget "BureauMacTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FB3C41FF27D92EB7B4D1F0CE /* Debug */,
+				7C20FA4EAD6637885FA3D414 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BF01B6DF025CC0A8F85A0C8A /* Build configuration list for PBXNativeTarget "BureauTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B208193C904EB9534BF22AE9 /* Debug */,
+				A47C4B602AFD9F5605CDCEB8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		7510DF92571618BD78E6A31B /* XCLocalSwiftPackageReference "Packages/BureauCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/BureauCore;
+		};
+		B5D6FB2C85D8406E7A5740BD /* XCLocalSwiftPackageReference "Packages/BureauEngine" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/BureauEngine;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		53D41D63E1112746FD864711 /* BureauEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BureauEngine;
+		};
+		88618ACB75956B8577C2A01A /* BureauCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BureauCore;
+		};
+		A85D34BF45EF1875C8556382 /* BureauEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BureauEngine;
+		};
+		B2FFFE1A3803167928A3580B /* BureauCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BureauCore;
+		};
+		BCE32381FBCEBC9D166633A3 /* BureauCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BureauCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 19CA67BA166661B8881498C9 /* Project object */;
+}
