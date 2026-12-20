@@ -1,0 +1,267 @@
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// A to-do's collapsed row: checkbox, title, and the small line of what else it has.
+struct TodoRow: View {
+    let todo: Todo
+    let list: ListID
+    let model: WindowModel
+    @Environment(Library.self) private var library
+    @Environment(\.undoManager) private var undoManager
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            TodoCheckbox(state: todo.state) { toggle() }
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    if showsTodayStar {
+                        Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(.yellow)
+                    }
+                    Text(todo.title.isEmpty ? "New To-Do" : todo.title)
+                        .font(.system(size: 14))
+                        .foregroundStyle(todo.isDone || todo.title.isEmpty ? .secondary : .primary)
+                        .lineLimit(1)
+                }
+                TodoMeta(todo: todo, list: list)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .modifier(RowHighlight(selected: model.selection.contains(todo.id)))
+        .contentShape(Rectangle())
+        .background(ViewProbe { [model, id = todo.id] in model.rowViews[id] = WeakView($0) })
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(todo.isDone ? .isSelected : [])
+    }
+
+    /// Anytime and projects mark what's also in Today, as Things does.
+    private var showsTodayStar: Bool {
+        guard !list.usesTodayOrder, list != .logbook, todo.isOpen else { return false }
+        return todo.when.map { $0 <= library.today } ?? false
+    }
+
+    private func toggle() {
+        if list == .trash { return }
+        library.toggleDone(todo.id, undo: undoManager)
+    }
+}
+
+/// The meta line under a title: Needs you, the agent, reminder, list, tags, checklist, repeat, notes, deadline.
+struct TodoMeta: View {
+    let todo: Todo
+    let list: ListID
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let items = parts
+        if !items.isEmpty {
+            HStack(spacing: 10) {
+                ForEach(items) { $0.view }
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+    }
+
+    private struct Part: Identifiable {
+        let id: String
+        let view: AnyView
+        init(_ id: String, _ view: some View) {
+            self.id = id
+            self.view = AnyView(view)
+        }
+    }
+
+    private var parts: [Part] {
+        let s = library.snapshot
+        let today = library.today
+        let cal = library.calendar
+        var out: [Part] = []
+        if todo.needsYou {
+            out.append(Part("needs", Text("Needs you").fontWeight(.semibold).foregroundStyle(.indigo)))
+        }
+        if let agent = todo.agentName {
+            out.append(Part("agent", AgentBadge(name: agent)))
+        }
+        if let r = todo.reminder {
+            out.append(Part("reminder", Label(DayText.time(r), systemImage: "bell").labelStyle(.tightIcon)))
+        }
+        if !list.usesTodayOrder, list != .logbook {
+            if let w = todo.when, w > today {
+                out.append(Part("when", Label(DayText.when(w, evening: todo.evening, today: today, calendar: cal), systemImage: "calendar")
+                    .labelStyle(.tightIcon)))
+            } else if todo.isSomeday, list != .someday {
+                out.append(Part("when", Label("Someday", systemImage: "archivebox").labelStyle(.tightIcon)))
+            }
+        }
+        if list.showsContext {
+            if let p = s.project(s.projectID(of: todo)) {
+                var text = p.title
+                if let h = s.heading(todo.heading) { text += " › " + h.title }
+                out.append(Part("list", Label(text, systemImage: "circle").labelStyle(.tightIcon)))
+            } else if let a = s.area(todo.area) {
+                out.append(Part("list", Label(a.title, systemImage: "cube").labelStyle(.tightIcon)))
+            }
+        }
+        for tag in todo.tags {
+            out.append(Part("tag-" + tag, TagChip(tag: tag)))
+        }
+        if !todo.checklist.isEmpty {
+            let done = todo.checklist.filter(\.done).count
+            out.append(Part("checklist", Label("\(done)/\(todo.checklist.count)", systemImage: "checklist").labelStyle(.tightIcon)))
+        }
+        if todo.isRepeating {
+            out.append(Part("repeat", Image(systemName: "repeat").help(RepeatRule(todo.repeatRule ?? .null)?.summary ?? "Repeats")))
+        }
+        if !todo.notes.isEmpty {
+            out.append(Part("notes", Image(systemName: "note.text").help("Has notes")))
+        }
+        if let d = todo.deadline, list != .logbook {
+            let due = d <= today
+            out.append(Part("deadline", Label(DayText.deadline(d, today: today, calendar: cal), systemImage: "flag.fill")
+                .labelStyle(.tightIcon)
+                .foregroundStyle(due ? Color.red : Color.secondary)
+                .fontWeight(due ? .semibold : .regular)))
+        }
+        return out
+    }
+}
+
+/// An icon and title with less room between them than the default, for the meta line.
+struct TightIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.imageScale(.small)
+            configuration.title
+        }
+    }
+}
+
+extension LabelStyle where Self == TightIconLabelStyle {
+    static var tightIcon: TightIconLabelStyle { TightIconLabelStyle() }
+}
+
+struct TagChip: View {
+    let tag: String
+
+    var body: some View {
+        Text(tag)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(.quaternary.opacity(0.6)))
+    }
+}
+
+/// Who made it: the agent's initial in its colour, and its name.
+struct AgentBadge: View {
+    let name: String
+
+    var body: some View {
+        let color = AgentStyle.color(name)
+        HStack(spacing: 4) {
+            AgentAvatar(name: name, size: 13)
+            Text(name).fontWeight(.medium).foregroundStyle(color)
+        }
+        .padding(.leading, 2)
+        .padding(.trailing, 6)
+        .padding(.vertical, 1)
+        .background(Capsule().fill(color.opacity(0.13)))
+    }
+}
+
+struct AgentAvatar: View {
+    let name: String
+    var size: CGFloat = 13
+
+    var body: some View {
+        Circle()
+            .fill(AgentStyle.color(name))
+            .frame(width: size, height: size)
+            .overlay(Text(AgentStyle.initial(name)).font(.system(size: size * 0.58, weight: .bold)).foregroundStyle(.white))
+    }
+}
+
+/// Things' checkbox: a rounded square, filled blue when done, crossed when canceled, dashed for a suggestion.
+struct TodoCheckbox: View {
+    let state: TodoState
+    var tint: Color = .blue
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                switch state {
+                case .completed:
+                    RoundedRectangle(cornerRadius: 4).fill(tint)
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
+                case .canceled:
+                    RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.45))
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .heavy)).foregroundStyle(.white)
+                case .suggested:
+                    Circle().strokeBorder(tint, style: StrokeStyle(lineWidth: 1.2, dash: [2.4, 2]))
+                default:
+                    RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary.opacity(0.7), lineWidth: 1.2)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color(nsColor: .textBackgroundColor)))
+                }
+            }
+            .frame(width: 15, height: 15)
+            .contentShape(Rectangle().inset(by: -4))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(state == .completed ? "Completed" : state == .canceled ? "Canceled" : "Complete")
+    }
+}
+
+/// The right-click menu on one or more to-dos.
+struct TodoContextMenu: View {
+    let ids: [UUID]
+    let model: WindowModel
+    @Environment(Library.self) private var library
+    @Environment(\.undoManager) private var undoManager
+
+    var body: some View {
+        let todos = ids.compactMap(library.snapshot.todo)
+        if model.list == .trash {
+            Button("Put Back") {
+                undoManager?.beginUndoGrouping()
+                for t in todos { library.restore(t.ref, undo: undoManager) }
+                undoManager?.endUndoGrouping()
+                undoManager?.setActionName("Put Back")
+            }
+        } else {
+            if ids.count == 1, let id = ids.first {
+                Button("Open") { model.open(id) }
+                Divider()
+            }
+            Button(todos.allSatisfy(\.isDone) ? "Mark as Open" : "Complete") { act { model.complete() } }
+            Button("Cancel To-Do") { act { model.complete(canceled: true) } }
+            Divider()
+            Menu("When") {
+                Button("Today") { act { model.setWhen(.day(library.today)) } }
+                Button("This Evening") { act { model.setWhen(.day(library.today, evening: true)) } }
+                Button("Tomorrow") { act { model.setWhen(.day(library.today.adding(days: 1, calendar: library.calendar))) } }
+                Button("Anytime") { act { model.setWhen(nil) } }
+                Button("Someday") { act { model.setWhen(.someday) } }
+                Divider()
+                Button("Choose…") { act { model.show(.when) } }
+            }
+            Button("Deadline…") { act { model.show(.deadline) } }
+            Button("Tags…") { act { model.show(.tags) } }
+            Button("Move…") { act { model.show(.move) } }
+            Divider()
+            Button("Duplicate") { act { model.duplicate() } }
+            Button("Delete", role: .destructive) { act { model.delete() } }
+        }
+    }
+
+    /// Acts on exactly the right-clicked rows.
+    private func act(_ body: () -> Void) {
+        model.expanded = nil
+        model.selection = Set(ids)
+        body()
+    }
+}

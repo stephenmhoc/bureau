@@ -1,0 +1,98 @@
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// Search results as the query is typed, grouped by the list each to-do lives in. Return or double-click opens one in
+/// its list.
+struct SearchResultsView: View {
+    @Bindable var model: WindowModel
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let groups = SearchGroup.make(library.search(model.searchText), library: library)
+        GeometryReader { geo in
+            let inset = max(28, (geo.size.width - 760) / 2)
+            List(selection: $model.selection) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("Results for “\(model.searchText)”").font(.system(size: 22, weight: .bold)).lineLimit(1)
+                }
+                .background(TableHighlightOff())
+                .padding(.top, 30).padding(.bottom, 6)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
+                .plainRow()
+
+                if groups.isEmpty {
+                    EmptySearch()
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 60)
+                        .plainRow()
+                }
+                ForEach(groups) { group in
+                    Label(group.title, systemImage: group.list.symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 18).padding(.bottom, 2)
+                    .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
+                        .plainRow()
+                    ForEach(group.todos) { t in
+                        TodoRow(todo: t, list: group.list == .logbook ? .logbook : .today, model: model)
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: inset - 8))
+                            .listRowSeparator(.hidden)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .contextMenu(forSelectionType: UUID.self) { ids in
+                if ids.count == 1, let id = ids.first { Button("Show in List") { model.reveal(id) } }
+            } primaryAction: { ids in
+                if let id = ids.first { model.reveal(id) }
+            }
+        }
+        .modifier(RowPopoverHost(model: model))
+    }
+}
+
+private struct EmptySearch: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").font(.system(size: 40, weight: .light)).foregroundStyle(.quaternary)
+            Text("No to-dos match.").font(.callout).foregroundStyle(.tertiary)
+        }
+    }
+}
+
+/// Results for one list.
+struct SearchGroup: Identifiable {
+    var list: ListID
+    var title: String
+    var todos: [Todo]
+    var id: ListID { list }
+
+    /// Groups results by where each to-do lives, in sidebar order, with the Logbook last.
+    static func make(_ results: [Todo], library: Library) -> [SearchGroup] {
+        let s = library.snapshot
+        let today = library.today
+        func home(_ t: Todo) -> ListID {
+            if t.isDone { return .logbook }
+            if let p = s.projectID(of: t) { return .project(p) }
+            if let a = t.area { return .area(a) }
+            if let w = t.when { return w <= today ? .today : .upcoming }
+            if t.isSomeday { return .someday }
+            return .inbox
+        }
+        var order: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday]
+        order += s.projects.filter { $0.area == nil }.map { .project($0.id) }
+        for a in s.areas {
+            order.append(.area(a.id))
+            order += s.projects.filter { $0.area == a.id }.map { .project($0.id) }
+        }
+        order.append(.logbook)
+        let byHome = Dictionary(grouping: results.filter { $0.state != .dismissed && $0.state != .suggested }, by: home)
+        return order.compactMap { id in
+            guard let todos = byHome[id], !todos.isEmpty else { return nil }
+            return SearchGroup(list: id, title: id.title(in: s), todos: todos)
+        }
+    }
+}

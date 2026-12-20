@@ -1,0 +1,81 @@
+import BureauKit
+import SwiftUI
+
+@main
+struct BureauMacApp: App {
+    @State private var model: AppModel
+    @State private var quickEntry: QuickEntryController
+
+    init() {
+        let model = AppModel(library: Self.sampleLibrary())
+        _model = State(initialValue: model)
+        _quickEntry = State(initialValue: QuickEntryController { model.library })
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                switch model.state {
+                case .ready(let library):
+                    MainWindow()
+                        .environment(library)
+                case .notConnected:
+                    ConnectPlaceholder()
+                case .failed(let reason):
+                    ContentUnavailableView("Bureau Can't Open", systemImage: "exclamationmark.triangle", description: Text(reason))
+                        .frame(minWidth: 600, minHeight: 420)
+                }
+            }
+            .environment(model)
+            .environment(quickEntry)
+        }
+        .defaultSize(width: 1100, height: 740)
+        .windowToolbarStyle(.unified)
+        .commands {
+            BureauCommands()
+            CommandGroup(after: .newItem) {
+                Button("Quick Entry") { quickEntry.show() }
+                    .keyboardShortcut(.space, modifiers: [.control, .option])
+                    .disabled(model.library == nil)
+            }
+            CommandGroup(after: .toolbar) {
+                Button("Sync Now", action: model.syncNow)
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                    .disabled(model.connection == nil)
+            }
+        }
+
+        Window("Keyboard Shortcuts", id: ShortcutsWindow.id) {
+            ShortcutsWindow()
+        }
+        .windowResizability(.contentSize)
+
+        Settings {
+            SettingsView()
+                .environment(model)
+                .environment(quickEntry)
+        }
+    }
+
+    /// DEBUG only: `-BureauSampleData YES` runs on an in-memory sample library, never the real database.
+    private static func sampleLibrary() -> Library? {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "BureauSampleData") { return SampleData.library() }
+        #endif
+        return nil
+    }
+}
+
+/// Shown until Bureau is connected to a server.
+struct ConnectPlaceholder: View {
+    var body: some View {
+        ContentUnavailableView {
+            Label("Connect Bureau", systemImage: "checkmark.circle")
+        } description: {
+            Text("Connect Bureau to your server in Settings.")
+        } actions: {
+            SettingsLink { Text("Open Settings…") }
+        }
+        .frame(minWidth: 600, minHeight: 420)
+    }
+}

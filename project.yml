@@ -22,6 +22,8 @@ packages:
     path: Packages/BureauCore
   BureauEngine:
     path: Packages/BureauEngine
+  BureauKit:
+    path: Packages/BureauKit
 
 settings:
   base:
@@ -43,6 +45,7 @@ targets:
     dependencies:
       - package: BureauCore
       - package: BureauEngine
+      - package: BureauKit
       - target: BureauWidgets
       - target: BureauNotify
     entitlements:
@@ -145,6 +148,7 @@ targets:
     dependencies:
       - package: BureauCore
       - package: BureauEngine
+      - package: BureauKit
     entitlements:
       path: BureauMac/BureauMac.entitlements
       properties:
@@ -159,6 +163,12 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
+        # To-dos dragged inside Bureau: between lists, onto the sidebar. Other apps get their titles as text.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.merimerimeri.bureau.todo-ids
+            UTTypeDescription: Bureau To-Dos
+            UTTypeConformsTo:
+              - public.data
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:

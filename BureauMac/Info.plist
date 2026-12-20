@@ -24,5 +24,18 @@
 	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Bureau To-Dos</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.merimerimeri.bureau.todo-ids</string>
+		</dict>
+	</array>
 </dict>
 </plist>

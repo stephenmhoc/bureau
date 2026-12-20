@@ -11,6 +11,7 @@ things fit together.
 |---|---|
 | `Packages/BureauCore` | Model types, operations and validation, the `Reducer`, clocks, sort keys, the line-level merge, the sync protocol and the sealed envelope. No I/O; builds on Linux. |
 | `Packages/BureauEngine` | Applies operations to SQLite through GRDB. The server and the apps run this same engine. |
+| `Packages/BureauKit` | What the apps and CLI share above the engine: the observable `Library` and Things-style lists, the parsers (When, repeat, Quick Entry), `SyncEngine`, and the Keychain connection with its `bureau://connect` setup link. Apple platforms only, so not in `test-linux.sh`. |
 | `Packages/BureauClient` | The sealed-request client, and `BureauWire`, the routes and headers shared with the server. |
 | `Server/` | `bureau-server` on Hummingbird, one Docker image on `docker-server` (`Server/Dockerfile`). |
 | `CLI/` | `bureau` and `bureau mcp` (M1, M3). |
@@ -26,7 +27,7 @@ things fit together.
 
 ```sh
 xcodegen generate                         # after changing project.yml or adding files; the .xcodeproj is committed
-(cd Packages/BureauCore && swift test)    # a package on the Mac; likewise BureauEngine, and Server
+(cd Packages/BureauCore && swift test)    # a package on the Mac; likewise BureauEngine, BureauKit, and Server
 scripts/test-linux.sh                     # every package's swift test on Linux (swift:6.2, on docker-server)
 scripts/test-linux.sh Packages/BureauCore -- --filter Merge   # one package, some tests
 scripts/test-app.sh                       # iPhone app tests in the simulator (SIM="iPhone 18 Pro")

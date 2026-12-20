@@ -1,0 +1,56 @@
+import AppKit
+import SwiftUI
+
+/// The few keys and clicks Things handles that SwiftUI can't see reliably, because a text field or the table has them
+/// first: Esc closes the open card, Space with a selection starts a to-do below it, Return opens the selected to-do,
+/// and a click outside the open card closes it.
+struct WindowEvents: ViewModifier {
+    let model: WindowModel
+    @State private var monitor: Any?
+
+    func body(content: Content) -> some View {
+        content
+            .background(ViewProbe { [model] in model.window = $0.window })
+            .onAppear {
+                guard monitor == nil else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [model] event in
+                    model.handle(event) ? nil : event
+                }
+            }
+            .onDisappear {
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+            }
+    }
+}
+
+extension WindowModel {
+    /// Returns true when the event was used up.
+    func handle(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, window.attachedSheet == nil else { return false }
+        if event.type == .leftMouseDown {
+            if isEditing, let card = cardView?.view, card.window === window {
+                let frame = card.convert(card.bounds, to: nil)
+                if !frame.contains(event.locationInWindow) { collapse() }
+            }
+            return false
+        }
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let tableHasFocus = window.firstResponder is NSTableView
+        switch event.keyCode {
+        case 53 where isEditing && popover == nil:          // Esc
+            collapse()
+            return true
+        case 49 where mods.isEmpty && !isEditing && tableHasFocus && !isSearching:   // Space
+            guard let last = orderedSelection.last else { return false }
+            newTodo(below: last)
+            return true
+        case 36 where mods.isEmpty && !isEditing && tableHasFocus:   // Return
+            guard orderedSelection.count == 1, let id = orderedSelection.first else { return false }
+            if isSearching { reveal(id) } else { open(id) }
+            return true
+        default:
+            return false
+        }
+    }
+}
