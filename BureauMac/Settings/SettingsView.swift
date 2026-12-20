@@ -8,6 +8,7 @@ struct SettingsView: View {
         TabView {
             Tab("General", systemImage: "gearshape") { GeneralSettings() }
             Tab("Sync", systemImage: "arrow.triangle.2.circlepath") { SyncSettings() }
+            Tab("Devices", systemImage: "laptopcomputer.and.iphone") { DevicesSettings() }
         }
         .scenePadding()
         .frame(width: 520)
@@ -43,8 +44,14 @@ private struct GeneralSettings: View {
 private struct SyncSettings: View {
     @Environment(AppModel.self) private var model
     @State private var link = ""
+    @State private var name = AppModel.suggestedDeviceName()
     @State private var error: String?
     @State private var confirmDisconnect = false
+
+    /// The pasted link has a setup code, so this Mac registers under a name and waits for approval.
+    private var isInvitation: Bool {
+        if case .invitation = try? SetupLink.parse(link) { true } else { false }
+    }
 
     var body: some View {
         Form {
@@ -72,11 +79,16 @@ private struct SyncSettings: View {
                         Button("Disconnect…", role: .destructive) { confirmDisconnect = true }
                     }
                 }
+            } else if let registration = model.registration {
+                RegistrationSection(registration: registration)
             } else {
                 Section {
                     TextField("Setup link", text: $link, prompt: Text("bureau://connect?…"), axis: .vertical)
                         .lineLimit(2...4)
                         .font(.body.monospaced())
+                    if isInvitation {
+                        TextField("Name for this Mac", text: $name)
+                    }
                     HStack {
                         if let error { Text(error).foregroundStyle(.red).font(.callout) }
                         Spacer()
@@ -87,7 +99,7 @@ private struct SyncSettings: View {
                 } header: {
                     Text("Connect to your Bureau server")
                 } footer: {
-                    Text("On the server's machine, run scripts/deploy.sh new-token <name-for-this-mac>, which copies a bureau:// setup link to the clipboard, and paste it here. The link holds this Mac's token: it's kept in the Keychain and nowhere else.")
+                    Text("On a device that's already set up, choose Settings › Devices › Add a Device… and paste its link here. The first device, or one replacing a lost one, uses the link from scripts/deploy.sh setup-code. This Mac's token is kept in the Keychain and nowhere else.")
                 }
             }
         }
@@ -106,11 +118,47 @@ private struct SyncSettings: View {
 
     private func connect() {
         do {
-            try model.connect(setupLink: link)
+            try model.connect(link: link, name: name)
             link = ""
             error = nil
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? "That isn't a valid setup link."
+        }
+    }
+}
+
+/// Waiting for another device to approve this Mac.
+private struct RegistrationSection: View {
+    @Environment(AppModel.self) private var model
+    let registration: AppModel.Registration
+
+    var body: some View {
+        Section {
+            switch registration {
+            case .registering:
+                HStack { ProgressView().controlSize(.small); Text("Registering…") }
+            case .waiting(let verification, let name):
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Approve “\(name)” on a device that's already set up, in Settings › Devices. Check that it shows this code:")
+                    Text(verification.prefix(3) + " " + verification.suffix(3))
+                        .font(.system(size: 34, weight: .semibold, design: .monospaced))
+                        .textSelection(.enabled)
+                        .accessibilityLabel("Verification code \(verification.map(String.init).joined(separator: " "))")
+                    HStack { ProgressView().controlSize(.small); Text("Waiting for approval…").foregroundStyle(.secondary) }
+                }
+            case .failed(let message):
+                Text(message).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                if case .failed = registration {
+                    Button("OK", action: model.cancelRegistration).keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel", action: model.cancelRegistration)
+                }
+            }
+        } header: {
+            Text("Adding this Mac")
         }
     }
 }

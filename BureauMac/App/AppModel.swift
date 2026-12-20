@@ -23,6 +23,17 @@ final class AppModel {
     private(set) var connection: Connection?
     private(set) var syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
 
+    /// Adding this Mac with a setup code: what to show while it waits for another device's approval.
+    enum Registration: Equatable {
+        case registering
+        /// Registered: the other device must approve it after checking this code.
+        case waiting(verification: String, name: String)
+        case failed(String)
+    }
+
+    private(set) var registration: Registration?
+    @ObservationIgnored private var registrationTask: Task<Void, Never>?
+
     @ObservationIgnored private var engine: SyncEngine?
     /// The replica the current library and engine use. Reconnecting to the same server as the same device keeps it.
     @ObservationIgnored private var store: ReplicaStore?
@@ -77,9 +88,82 @@ final class AppModel {
         }
     }
 
+    /// Connects with any setup link: one with a token connects at once; one with a setup code registers this Mac as
+    /// `name` and waits for approval from a device that's already set up.
+    func connect(link: String, name: String) throws {
+        switch try SetupLink.parse(link) {
+        case .connection:
+            try connect(setupLink: link)
+        case .invitation(let invitation):
+            guard connection == nil else { throw ConnectError.alreadyConnected }
+            guard DeviceName.isValid(name) else { throw ConnectError.badName }
+            register(invitation, name: name)
+        }
+    }
+
+    private func register(_ invitation: Invitation, name: String) {
+        registrationTask?.cancel()
+        registration = .registering
+        registrationTask = Task { [weak self] in
+            do {
+                let pending = try await DeviceRegistration.register(invitation, name: name, platform: .mac)
+                self?.registration = .waiting(verification: pending.verification, name: name)
+                let connection = try await DeviceRegistration.waitForApproval(pending)
+                guard let self, !Task.isCancelled else { return }
+                try self.keychain.save(connection)
+                self.registration = nil
+                self.open(connection)
+            } catch is CancellationError {
+            } catch let error as DeviceRegistration.Failure {
+                self?.registration = .failed(error.errorDescription ?? "Registration failed.")
+            } catch let error as SealedClient.Failure {
+                if case .rateLimited = error {
+                    self?.registration = .failed("The server is busy. Wait a minute and try again.")
+                } else {
+                    self?.registration = .failed("The server refused the registration.")
+                }
+            } catch {
+                Self.log.error("Registration failed: \(String(describing: error), privacy: .private)")
+                self?.registration = .failed("Couldn't reach the server.")
+            }
+        }
+    }
+
+    func cancelRegistration() {
+        registrationTask?.cancel()
+        registrationTask = nil
+        registration = nil
+    }
+
+    /// A name for this Mac the server will accept, from its own name: "Stephen's MacBook Pro" → "stephens-macbook-pro".
+    static func suggestedDeviceName() -> String {
+        let raw = (Host.current().localizedName ?? "mac").lowercased()
+        var out = ""
+        for scalar in raw.unicodeScalars {
+            if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) { out.unicodeScalars.append(scalar) }
+            else if scalar == " " || scalar == "-" || scalar == "_" || scalar == "." { if !out.hasSuffix("-") { out += "-" } }
+        }
+        let trimmed = String(out.trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(40))
+        return trimmed.isEmpty ? "mac" : trimmed
+    }
+
+    /// A client with this Mac's token, for the Devices pane.
+    func adminClient() throws -> SealedClient {
+        guard let connection else { throw ConnectError.notConnected }
+        return try connection.client()
+    }
+
     enum ConnectError: LocalizedError {
         case alreadyConnected
-        var errorDescription: String? { "Disconnect from the current server first." }
+        case badName
+        case notConnected
+        var errorDescription: String? {
+            switch self {
+            case .alreadyConnected: "Disconnect from the current server first."
+            case .badName: "Use lowercase letters, digits and dashes for this Mac's name."
+            case .notConnected: "This Mac isn't connected."
+            }
+        }
     }
 
     /// Forgets the server and the token. The replica is deleted too when `eraseLocalData`, so another device name can
