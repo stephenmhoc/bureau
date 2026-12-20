@@ -54,9 +54,11 @@ public struct LibrarySnapshot: Sendable, Equatable {
     }
 }
 
-/// The lists in the sidebar, plus areas and projects.
+/// The lists in the sidebar, plus areas and projects, and the built-in lists Things keeps out of the sidebar and
+/// only offers under View › Go To: All Projects, Deadlines and Repeating.
 public enum ListID: Hashable, Sendable, Codable {
     case inbox, today, upcoming, anytime, someday, logbook, trash
+    case allProjects, deadlines, repeating
     case area(UUID)
     case project(UUID)
 }
@@ -77,6 +79,8 @@ public struct ListSection: Identifiable, Sendable, Equatable {
     }
     public static let projectUpcoming = Kind.later("upcoming")
     public static let projectSomeday = Kind.later("someday")
+    /// Deadlines' first section: to-dos due today or overdue.
+    public static let deadlinesToday = Kind.later("today")
 
     public var kind: Kind
     public var title: String?
@@ -182,6 +186,25 @@ public extension LibrarySnapshot {
         case .trash:
             return ListContent(sections: [], suggested: [], projects: [])
 
+        case .deadlines:
+            return deadlines(todos.filter { visible($0) && $0.deadline != nil }, today: today, calendar: calendar)
+
+        case .repeating:
+            // Each series' current instance carries its rule; the next to come first, undated ones last.
+            let items = todos.filter { visible($0) && $0.isRepeating }.sorted { a, b in
+                switch (a.when, b.when) {
+                case let (x?, y?) where x != y: x < y
+                case (.some, nil): true
+                case (nil, .some): false
+                default: byKey(\.sortKey, \.id)(a, b)
+                }
+            }
+            return ListContent(sections: [ListSection(kind: .plain, title: nil, todos: items)], suggested: [], projects: [])
+
+        case .allProjects:
+            // Its rows are projects, not to-dos: `projectGroups(today:)`.
+            return ListContent(sections: [], suggested: [], projects: [])
+
         case .project(let pid):
             let all = todos.filter { visible($0) && projectID(of: $0) == pid }
             // As in Things, to-dos scheduled for later stay in place under their heading, showing their date, and
@@ -200,6 +223,29 @@ public extension LibrarySnapshot {
             return ListContent(sections: [ListSection(kind: .plain, title: nil, todos: items)], suggested: [],
                                projects: projects.filter { $0.area == aid && $0.isOpen && !$0.isSomeday })
         }
+    }
+
+    /// Deadlines, as Things lists them: by deadline, those due today or overdue under Today, the rest by month
+    /// (with the year once it isn't this one).
+    private func deadlines(_ items: [Todo], today: Day, calendar: Calendar) -> ListContent {
+        let sorted = items.sorted { a, b in a.deadline! != b.deadline! ? a.deadline! < b.deadline! : todayOrder(a, b) }
+        var sections: [ListSection] = []
+        let due = sorted.filter { $0.deadline! <= today }
+        if !due.isEmpty { sections.append(ListSection(kind: ListSection.deadlinesToday, title: "Today", todos: due)) }
+        let fmt = DateFormatter()
+        fmt.calendar = calendar
+        fmt.timeZone = calendar.timeZone
+        for t in sorted where t.deadline! > today {
+            let d = t.deadline!
+            let key = "\(d.year)-\(String(format: "%02d", d.month))"
+            if sections.last?.kind == .later(key) {
+                sections[sections.count - 1].todos.append(t)
+            } else {
+                fmt.dateFormat = d.year == today.year ? "LLLL" : "LLLL yyyy"
+                sections.append(ListSection(kind: .later(key), title: fmt.string(from: d.date(calendar: calendar)), todos: [t]))
+            }
+        }
+        return ListContent(sections: sections, suggested: [], projects: [])
     }
 
     /// The day a to-do shows on in Upcoming: its When if that's after today, otherwise its deadline if that is.

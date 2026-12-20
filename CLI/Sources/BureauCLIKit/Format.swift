@@ -251,6 +251,9 @@ public struct Printer {
             case .someday: "Someday"
             case .logbook: "Logbook"
             case .trash: "Trash"
+            case .allProjects: "All Projects"
+            case .deadlines: "Deadlines"
+            case .repeating: "Repeating"
             case .project(let p): snapshot.project(p)?.title ?? "Project"
             case .area(let a): snapshot.area(a)?.title ?? "Area"
             }
@@ -272,6 +275,9 @@ public struct Printer {
             case .someday: "someday"
             case .logbook: "logbook"
             case .trash: "trash"
+            case .allProjects: "all-projects"
+            case .deadlines: "deadlines"
+            case .repeating: "repeating"
             case .project: "project"
             case .area: "area"
             }
