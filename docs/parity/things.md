@@ -288,5 +288,8 @@ re-check every "gap" below once they merge.
       context menu; File › New Bureau Window — matches
 - [x] Checking a to-do: the box fills, the row stays about 3 seconds, then leaves for the Logbook —
       matches
-- [ ] Row, card and section animations seen in motion frame by frame — not yet compared (screenshots
-      only catch still frames)
+- [x] Rows slide into place when a done to-do leaves, a to-do moves, is deleted or is added —
+      matches. Checked frame by frame in a screen recording: they had not animated at all, because
+      the Mac's List only animates row changes made inside `withAnimation`. Row actions now run in
+      `WindowModel.animated`, and `ListSession.animating` covers rows leaving for the Logbook.
+- [ ] The checkbox's fill and the card opening, frame by frame against Things — not yet compared

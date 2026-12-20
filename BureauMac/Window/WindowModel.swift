@@ -1,3 +1,4 @@
+import AppKit
 import BureauCore
 import BureauKit
 import Foundation
@@ -101,6 +102,15 @@ final class WindowModel {
     init(library: Library) {
         self.library = library
         session = ListSession(library: library)
+        session.animating = { body in Self.animated(body) }
+    }
+
+    /// Runs a change that moves rows, adds them or takes them away inside an animation, so the list's table slides
+    /// rows into place as Things does. An `.animation(_:value:)` on the List alone isn't enough on the Mac: the table
+    /// only animates inserting and removing rows for changes made inside one. Reduce Motion turns it off.
+    static func animated<T>(_ body: () -> T) -> T {
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return withAnimation(Motion.rows(reduce: reduce)) { body() }
     }
 
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -267,38 +277,38 @@ final class WindowModel {
 
     /// ⌘K: completes, or reopens when everything targeted is already done.
     func complete(canceled: Bool = false) {
-        session.complete(targets, canceled: canceled)
+        Self.animated { session.complete(targets, canceled: canceled) }
     }
 
     /// A row's or card's checkbox.
     func toggleDone(_ id: UUID) {
-        session.toggleDone(id)
+        Self.animated { session.toggleDone(id) }
     }
 
     func setWhen(_ choice: WhenChoice?) {
         guard hasTargets else { return }
-        session.perform { library.setWhen(targets, choice, undo: undo) }
+        Self.animated { session.perform { library.setWhen(targets, choice, undo: undo) } }
     }
 
     /// ⌃] / ⌃[: the start date one day later or earlier.
     func shiftWhen(by days: Int) {
         let todos = targets.compactMap(library.snapshot.todo)
         guard !todos.isEmpty else { return }
-        group("Change When") {
+        Self.animated { group("Change When") {
             for t in todos {
                 let from = t.when ?? library.today
                 var next = from.adding(days: days, calendar: library.calendar)
                 if next < library.today { next = library.today }
                 library.setWhen([t.id], .day(next, evening: t.evening && next == library.today), undo: undo)
             }
-        }
+        } }
     }
 
     func delete() {
         let ids = targets
         guard !ids.isEmpty else { return }
         let next = neighbour(after: ids)
-        session.delete(ids)
+        Self.animated { session.delete(ids) }
         expanded = nil
         selection = next.map { [$0] } ?? []
     }
@@ -313,7 +323,7 @@ final class WindowModel {
     func duplicate() {
         let ids = targets
         guard !ids.isEmpty else { return }
-        let made = session.duplicate(ids)
+        let made = Self.animated { session.duplicate(ids) }
         expanded = nil
         selection = Set(made)
     }
@@ -321,7 +331,7 @@ final class WindowModel {
     /// ⌘↑ / ⌘↓: moves the selection one place within its section.
     func moveSelection(up: Bool) {
         guard canReorder else { return }
-        session.move(orderedSelection, up: up)
+        Self.animated { session.move(orderedSelection, up: up) }
     }
 
     var canReorder: Bool { !isSearching && session.canReorder }
@@ -354,16 +364,16 @@ final class WindowModel {
     func move(to placement: TodoPlacement) {
         let ids = targets
         guard !ids.isEmpty else { return }
-        session.perform { library.move(ids, to: placement, undo: undo) }
+        Self.animated { session.perform { library.move(ids, to: placement, undo: undo) } }
     }
 
     // MARK: Suggestions
 
     func acceptAllSuggestions() {
         let ids = content.suggested.map(\.id)
-        group("Add To-Dos") {
+        Self.animated { group("Add To-Dos") {
             for id in ids { library.accept(id, undo: undo) }
-        }
+        } }
     }
 
     // MARK: Drag and drop
@@ -379,7 +389,7 @@ final class WindowModel {
     /// To-dos dropped on a sidebar list: Today schedules them, a project moves them there, the Logbook completes them.
     @discardableResult
     func drop(_ ids: [UUID], onSidebar target: ListID) -> Bool {
-        session.drop(ids, onSidebar: target)
+        Self.animated { session.drop(ids, onSidebar: target) }
     }
 
     func dragPayload(for id: UUID) -> TodoDrag {

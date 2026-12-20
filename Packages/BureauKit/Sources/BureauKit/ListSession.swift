@@ -29,6 +29,10 @@ public final class ListSession {
     /// How long checked rows stay after the last check.
     @ObservationIgnored public var logDelay: Duration = .seconds(3)
 
+    /// Runs a change this session makes on its own, such as done rows leaving for the Logbook, so the app can
+    /// animate it. By default the change just runs.
+    @ObservationIgnored public var animating: @MainActor (() -> Void) -> Void = { $0() }
+
     @ObservationIgnored private var logTask: Task<Void, Never>?
     /// The kept rows the pending log was armed for.
     @ObservationIgnored private var keptRows: Set<UUID> = []
@@ -94,8 +98,8 @@ public final class ListSession {
         let delay = logDelay
         logTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            self?.logCompleted()
+            guard !Task.isCancelled, let self else { return }
+            self.animating { self.logCompleted() }
         }
     }
 

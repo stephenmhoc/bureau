@@ -91,7 +91,7 @@ struct TodoCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                TodoCheckbox(state: todo.state) { library.toggleDone(todo.id, undo: undoManager) }
+                TodoCheckbox(state: todo.state) { WindowModel.animated { library.toggleDone(todo.id, undo: undoManager) } }
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                 TextField("New To-Do", text: titleText, axis: .vertical)
                     .textFieldStyle(.plain)

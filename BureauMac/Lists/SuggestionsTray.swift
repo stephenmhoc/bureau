@@ -57,7 +57,7 @@ private struct SuggestionCard: View {
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             TodoCheckbox(state: .suggested, tint: todo.agentName.map(AgentStyle.color) ?? Palette.muted) {
-                library.accept(todo.id, undo: undoManager)
+                WindowModel.animated { library.accept(todo.id, undo: undoManager) }
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(todo.title).font(.system(size: 14)).foregroundStyle(Palette.ink).lineLimit(2)
@@ -65,7 +65,7 @@ private struct SuggestionCard: View {
             }
             Spacer(minLength: 8)
             Button {
-                library.dismiss(todo.id, undo: undoManager)
+                WindowModel.animated { library.dismiss(todo.id, undo: undoManager) }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .medium))
@@ -76,7 +76,7 @@ private struct SuggestionCard: View {
             .buttonStyle(.plain)
             .help("Not Now")
             .accessibilityLabel("Not Now")
-            Button { library.accept(todo.id, undo: undoManager) } label: {
+            Button { WindowModel.animated { library.accept(todo.id, undo: undoManager) } } label: {
                 Text("Add")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Palette.ink)

@@ -50,7 +50,7 @@ struct TodoRow: View {
 
     private func toggle() {
         if list == .trash { return }
-        library.toggleDone(todo.id, undo: undoManager)
+        WindowModel.animated { library.toggleDone(todo.id, undo: undoManager) }
     }
 }
 
