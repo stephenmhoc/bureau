@@ -20,6 +20,8 @@ public enum Wire {
         public static let push = "/v1/sync/push"
         public static let pull = "/v1/sync/pull"
         public static let wait = "/v1/sync/wait"
+        /// One record's history, a page at a time, for whoever may read the record.
+        public static let history = "/v1/history"
 
         // Adding a device. `register` and `claim` are the only routes that take no token: the setup code and the
         // registration's secret stand in for it.

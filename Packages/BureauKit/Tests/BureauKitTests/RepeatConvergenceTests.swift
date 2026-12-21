@@ -50,11 +50,8 @@ struct RepeatConvergenceTests {
         #expect(try phone.store.unconfirmedCount() == 0)
         #expect(try mac.store.rejected().isEmpty)
         // The phone's create of the copy reached a server that already had it. It changes nothing: the server keeps
-        // the Mac's copy and the phone shows that. Until the engine treats this refusal as the duplicate it is, it's
-        // recorded like any other.
-        let refused = try phone.store.rejected()
-        #expect(refused.allSatisfy { if case .create = $0.op.kind { $0.reason.hasSuffix("that record already exists") } else { false } })
-        #expect(refused.count <= 1)
+        // the Mac's copy and the phone shows that, without calling it a refused change.
+        #expect(try phone.store.rejected().isEmpty)
     }
 
     @Test func aDeviceThatAlreadyHasTheCopyDoesntMakeItAgain() throws {

@@ -157,6 +157,15 @@ final class AppModel {
         return try connection.client()
     }
 
+    /// Asks the server for a record's History. nil when there's no server.
+    var historyFetch: HistoryModel.Fetch? {
+        #if DEBUG
+        if connection == nil, let library, UserDefaults.standard.bool(forKey: "BureauSampleData") { return SampleData.history(of: library) }
+        #endif
+        guard let client = try? connection?.client() else { return nil }
+        return { try await client.history($0) }
+    }
+
     enum ConnectError: LocalizedError {
         case alreadyConnected
         case badName

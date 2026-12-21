@@ -265,6 +265,17 @@ All three travel as sealed requests:
 
 **How devices send note edits.** A note edit carries the text the person started from (`baseBody`), so the server merges against exactly what they saw, even when it includes their own edits the device hasn't pulled back yet. Quick successive typing collapses into one edit only while the screen still shows exactly that edit's text; once a pull has merged other changes in, the next edit goes separately. Sent edits are never merged into, and acknowledged ones stay on screen until the pull that carries them arrives. The 10,000-run convergence soak caught lost and doubled lines before this rule.
 
+### History
+
+`POST /v1/history` (sealed, like everything) reads one area's, project's, heading's or to-do's op log, newest first, a page at a time (`before` is the last page's `next`). It's read only.
+
+- **What it says.** Each entry has who, when it was made (the op's clock), when the server got it, and every field the op wrote with its outcome: `applied` (with the value it replaced), `unchanged` (the field already had that value) or `superseded` (with who made the newer change that was kept). An op that lost only some of its fields shows both parts.
+- **Where that comes from.** The log keeps each op whole with its clock, and `before` for exactly the fields it changed, but not why the others didn't change; its stored result is `superseded` even for writing the same value again. The server replays the record's ops through the reducer up to the page asked for, which gives each field's value, clock and author at the time each op arrived. Nothing extra is stored.
+- **Who may ask.** Whoever may read the record: its scope and permissions are checked as for a pull, and the same 404 answers for a record that's out of scope and one that doesn't exist. For a scoped device or agent, history starts when the record (and the project or heading it's in) last came into scope: what it said while it was somewhere private stays private, and a project or heading that has since been purged counts as private.
+- **Purged records** keep who changed which fields and when, with every value null. A scoped caller can't ask about one, since nothing is left to say where it was filed.
+- **Notes** have no history here; theirs is their revisions (M5).
+- **On devices,** `HistoryModel` and `HistoryText` in BureauKit put entries into words and add changes still in the outbox as "Not synced yet". The Mac shows it in Items › History…. History isn't stored on devices, so it needs a connection.
+
 ### Versioning
 
 Every request carries the protocol version.

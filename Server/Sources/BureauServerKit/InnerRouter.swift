@@ -106,6 +106,10 @@ public struct InnerRouter: Sendable {
                     return try Self.json(WaitResponse(changed: true, seq: seq))
                 }
                 return try Self.json(WaitResponse(changed: false, seq: await notifier.seq))
+            case Wire.Route.history:
+                let body = try JSONDecoder().decode(HistoryRequest.self, from: request.body)
+                let store = self.store
+                return try Self.json(try await blocking { try store.history(body, as: principal) })
             default:
                 return try await routeAdmin(request, caller: caller)
             }
@@ -113,6 +117,10 @@ public struct InnerRouter: Sendable {
             return Self.error(403, "revoked")
         } catch PullError.agentPaused {
             return Self.error(423, "paused")
+        } catch OpError.outOfScope where request.path == Wire.Route.history {
+            return Self.error(404, HistoryRequest.noRecord)
+        } catch OpError.invalid where request.path == Wire.Route.history {
+            return Self.error(400, "bad request body")
         } catch let error as AuthError {
             if error == .badCode || (error == .notFound && request.path == Wire.Route.claim) { failed(ip) }
             return Self.error(error.status, error.message)

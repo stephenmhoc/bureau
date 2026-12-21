@@ -159,6 +159,7 @@ struct SidebarView: View {
                         Button(a.title) { library.set(p.ref, ["area": .ref(a.id)], undo: undoManager, action: "Move Project") }
                     }
                 }
+                Button("History…") { model.showHistory(of: p.ref) }
                 Divider()
                 Button("Delete Project", role: .destructive) { model.deleteList(p.ref) }
             }
@@ -174,6 +175,7 @@ struct SidebarView: View {
                         model.renaming = RecordRef(.project, id)
                     }
                 }
+                Button("History…") { model.showHistory(of: a.ref) }
                 Divider()
                 Button("Delete Area", role: .destructive) { model.deleteList(a.ref) }
             }

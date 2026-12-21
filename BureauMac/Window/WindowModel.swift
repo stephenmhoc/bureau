@@ -95,6 +95,8 @@ final class WindowModel {
     var completingProject: UUID?
     /// Asks before deleting from the Trash for good.
     var purging: PurgeRequest?
+    /// The record whose History is shown, in a sheet.
+    var history: HistoryTarget?
     /// Bumped to ask the list to take keyboard focus back from a card.
     var listFocusRequest = 0
     /// Bumped to focus the open card's tag field (⇧⌘T) or add a checklist item (⇧⌘C).

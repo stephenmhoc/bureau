@@ -125,6 +125,7 @@ private struct MainWindowContent: View {
         .focusedSceneValue(\.windowModel, model)
         .focusedSceneValue(\.quickFind, quickFind)
         .modifier(WindowEvents(model: model, quickFind: quickFind))
+        .modifier(HistoryPresenter(model: model))
         .onAppear {
             app.reminders.openWindows += 1
             app.reminders.openMainWindow = { [openWindow] in openWindow(id: MainWindow.sceneID) }

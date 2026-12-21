@@ -134,6 +134,8 @@ struct BureauCommands: Commands {
             // No shortcut, as in Things, where ⌘I is italic in notes.
             Button("Get Info") { model?.getInfo() }
                 .disabled(!canAct || (model?.isEditing ?? true))
+            Button("History…") { model?.showHistory() }
+                .disabled(model?.historyRecord == nil)
             Button("Convert to Project…") { model?.convertToProject() }
                 .disabled(!(model?.canConvertToProject ?? false))
             Button("Remove From Project/Area") { model?.removeFromList() }
