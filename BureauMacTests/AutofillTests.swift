@@ -159,6 +159,9 @@ struct AutofillReaderTests {
         #expect(new.askedForConsent && new.asked.isEmpty)
         let refused = FakeChannel(.refused)
         #expect(read("com.apple.mail", refused) == .refused(app: "App"))
+        let late = FakeChannel(.notAsked)
+        #expect(read("com.apple.Safari", late, within: .zero) == .nothing)
+        #expect(!late.askedForConsent)
         #expect(!refused.askedForConsent && refused.asked.isEmpty)
         #expect(read("com.apple.mail", FakeChannel(.unavailable)) == .nothing)
     }
@@ -226,10 +229,18 @@ struct QuickEntryDraftTests {
         #expect(parse().title == "Call mum")
     }
 
+    @Test func undoingMakesItLiteralAgain() {
+        draft.fill(item)
+        type("")
+        type(item.title)
+        #expect(parse() == QuickEntry(title: item.title))
+    }
+
     @Test func theSameItemAgainKeepsMyEdits() {
         draft.fill(item)
         type("Mine")
         draft.fill(item)
+        draft.fill(CapturedItem(title: "(4) Meeting", links: item.links)!)
         #expect(draft.text == "Mine")
         draft.fill(CapturedItem(title: "Other", links: [])!)
         #expect(draft.text == "Other" && draft.notes.isEmpty)
@@ -250,12 +261,23 @@ struct QuickEntryShortcutsTests {
 
         #expect(!shortcuts.autofillEnabled)
         #expect(shortcuts.autofill.display == "⌃⌥⇧Space")
+        shortcuts.autofillEnabled = true
         #expect(!shortcuts.setAutofill(.quickEntry))
         #expect(!shortcuts.setQuickEntry(.autofill))
         #expect(shortcuts.quickEntry == .quickEntry && shortcuts.autofill == .autofill)
         #expect(shortcuts.setAutofill(.autofillAlternative))
         #expect(shortcuts.setQuickEntry(.autofill), "free now")
         #expect(!shortcuts.setAutofill(.autofill))
+    }
+
+    @Test func aSuggestionThatIsOffGivesWay() throws {
+        let suite = "QuickEntryShortcutsTests.off"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shortcuts = QuickEntryShortcuts(defaults: defaults)
+        #expect(shortcuts.setQuickEntry(.autofill))
+        #expect(shortcuts.autofill == .autofillAlternative)
     }
 
     @Test func theSuggestionAvoidsAnEarlierChoice() throws {

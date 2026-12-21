@@ -21,9 +21,10 @@ struct QuickEntryShortcuts {
         nonmutating set { defaults.set(newValue, forKey: Self.autofillEnabledKey) }
     }
 
-    /// False, changing nothing, when Quick Entry with Autofill has it.
+    /// False, changing nothing, when Quick Entry with Autofill has it: a mere suggestion, not turned on, gives way.
     func setQuickEntry(_ combo: HotKey.Combo) -> Bool {
-        guard combo != autofill else { return false }
+        let taken = autofillEnabled || defaults.data(forKey: Self.autofillKey) != nil
+        guard !taken || combo != autofill else { return false }
         write(combo, Self.quickEntryKey)
         return true
     }

@@ -69,6 +69,8 @@ nonisolated struct ScriptedReader {
         case .allowed: break
         case .refused: return .refused(app: app.name)
         case .notAsked:
+            // Too late to say why macOS is asking: Quick Entry has already opened.
+            guard deadline > .now else { return .nothing }
             channel.askForConsent()
             return .asking(app: app.name)
         case .unavailable: return .nothing

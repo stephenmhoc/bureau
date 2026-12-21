@@ -115,7 +115,7 @@ struct AutofillNote: Equatable {
     init?(_ result: AutofillResult) {
         switch result {
         case .captured, .nothing: return nil
-        case .privateWindow: text = "Bureau doesn't read private windows."
+        case .privateWindow: text = "This is a private window, so Bureau didn't read it."
         case .asking(let app): text = "macOS is asking whether Bureau may read from \(app). Allow it, then press the shortcut again."
         case .refused(let app):
             text = "To fill this in from \(app), allow Bureau in Privacy & Security › Automation."
@@ -177,9 +177,11 @@ final class QuickEntryDraft {
     /// The start of `text` that came from another app: a title, never #project, @tag or a date.
     private(set) var literal: String?
 
-    /// Fills in from another app. The same item again keeps what I've changed since.
+    /// Fills in from another app. The same item again keeps what I've changed since, even if its title has moved on,
+    /// as "(3) Inbox" does.
     func fill(_ item: CapturedItem) {
-        guard item != filled || text.isEmpty else { return }
+        let same = item == filled || (!item.links.isEmpty && item.links == filled?.links)
+        guard !same || text.isEmpty else { return }
         text = item.title
         notes = item.notes
         filled = item
@@ -193,9 +195,13 @@ final class QuickEntryDraft {
         literal = nil
     }
 
-    /// Emptying the field, or typing over all of it, makes the title mine.
+    /// Emptying the field, or typing over all of it, makes the title mine. Undoing that brings the other app's back.
     func textChanged() {
-        if text.count <= 1, text != literal { literal = nil }
+        if let filled, text.hasPrefix(filled.title) {
+            literal = filled.title
+        } else if text.count <= 1 {
+            literal = nil
+        }
     }
 
     /// Words added after a filled-in title are read as usual. If the filled-in part itself was edited, nothing is:
