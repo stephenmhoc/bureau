@@ -5,6 +5,7 @@ import SwiftUI
 struct ShortcutRecorder: View {
     @Binding var combo: HotKey.Combo
     let defaultCombo: HotKey.Combo
+    var recordingChanged: (Bool) -> Void = { _ in }
     @State private var recording = false
     @State private var monitor: Any?
 
@@ -21,6 +22,7 @@ struct ShortcutRecorder: View {
 
     private func start() {
         recording = true
+        recordingChanged(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             switch Int(event.keyCode) {
             case 53: stop()                                           // Esc
@@ -33,7 +35,9 @@ struct ShortcutRecorder: View {
     }
 
     private func stop() {
+        guard recording else { return }
         recording = false
+        recordingChanged(false)
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }

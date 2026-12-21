@@ -16,9 +16,7 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
-    @Environment(QuickEntryController.self) private var quickEntry
     @Environment(AppModel.self) private var model
-    @State private var combo: HotKey.Combo = .quickEntry
     @AppStorage(GeneralPreferences.logModeKey) private var logMode: ListSession.LogMode = .immediately
     @AppStorage(GeneralPreferences.badgeKey) private var badge: BadgeCount = .today
     @AppStorage(GeneralPreferences.appearanceKey) private var appearance: AppAppearance = .automatic
@@ -40,16 +38,7 @@ private struct GeneralSettings: View {
                 Text(logModeNote)
             }
             Section {
-                LabeledContent("Shortcut for Quick Entry:") {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        ShortcutRecorder(combo: $combo, defaultCombo: .quickEntry)
-                        if !quickEntry.isRegistered {
-                            Text("Another app is using this shortcut.")
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+                QuickEntryShortcutRows()
                 Picker("Quick Entry saves to:", selection: $destination) {
                     ForEach(QuickEntryDestination.allCases, id: \.self) { Text($0.title) }
                 }
@@ -73,8 +62,6 @@ private struct GeneralSettings: View {
         .scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
         .task { await model.reminders.readPermission() }
-        .onAppear { combo = quickEntry.combo }
-        .onChange(of: combo) { _, new in quickEntry.combo = new }
         .onChange(of: appearance) { _, new in new.apply() }
     }
 

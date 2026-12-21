@@ -48,6 +48,21 @@ public struct QuickEntry: Hashable, Sendable {
 ///   after "the", "a", "my" and the like stays in the title.
 /// - `#` and `@` count only at the start or after whitespace, so emails, URLs and "C#" are left alone.
 public enum QuickEntryParser {
+    /// As `parse`, but the first `literalPrefix` characters are title whatever they say, as they came from another app
+    /// rather than being typed: "Meeting #Work tomorrow" stays just that. What follows is read as usual.
+    public static func parse(_ text: String, literalPrefix: Int, containers: [String], tags: [String], today: Day, calendar: Calendar) -> QuickEntry {
+        guard literalPrefix > 0 else { return parse(text, containers: containers, tags: tags, today: today, calendar: calendar) }
+        let literal = String(text.prefix(literalPrefix))
+        // One character that means nothing to the parser stands in for it.
+        let standIn: Character = "\u{FFFC}"
+        var entry = parse(String(standIn) + text.dropFirst(literalPrefix), containers: containers, tags: tags, today: today, calendar: calendar)
+        entry.title = literal + entry.title.dropFirst()
+        entry.tokens = entry.tokens.map {
+            .init(range: ($0.range.lowerBound + literal.count - 1)..<($0.range.upperBound + literal.count - 1), kind: $0.kind)
+        }
+        return entry
+    }
+
     public static func parse(_ text: String, containers: [String], tags: [String], today: Day, calendar: Calendar) -> QuickEntry {
         let chars = Array(text)
         var claimed = [Bool](repeating: false, count: chars.count)

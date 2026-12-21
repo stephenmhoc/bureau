@@ -165,6 +165,23 @@ targets:
         com.apple.security.temporary-exception.mach-lookup.global-name:
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
+        # Quick Entry with Autofill reads from the app in front. The hardened runtime wants the first of these and the
+        # sandbox the second, which names each app (AutofillSource); macOS still asks me about each one.
+        com.apple.security.automation.apple-events: true
+        com.apple.security.temporary-exception.apple-events:
+          - com.apple.Safari
+          - com.apple.SafariTechnologyPreview
+          - com.google.Chrome
+          - com.google.Chrome.beta
+          - com.google.Chrome.dev
+          - com.google.Chrome.canary
+          - org.chromium.Chromium
+          - com.microsoft.edgemac
+          - com.brave.Browser
+          - com.vivaldi.Vivaldi
+          - com.operasoftware.Opera
+          - com.apple.mail
+          - com.apple.finder
         keychain-access-groups:
           - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
     info:
@@ -174,6 +191,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
+        NSAppleEventsUsageDescription: Quick Entry with Autofill reads the title and link of the page, message or file in front, only when you press its shortcut.
         SUFeedURL: $(BUREAU_SPARKLE_FEED_URL)
         SUPublicEDKey: $(BUREAU_SPARKLE_PUBLIC_KEY)
         SUEnableInstallerLauncherService: true
