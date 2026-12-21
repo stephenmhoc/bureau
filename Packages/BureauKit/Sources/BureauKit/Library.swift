@@ -28,6 +28,17 @@ public final class Library {
     /// made outside `reportingErrors(to:_:)`. Never contains content.
     public var lastError: String?
 
+    /// Done to-dos completed before this have gone to the Logbook, in every window. Under "Manually" and "Daily"
+    /// windows keep only what was completed since, so Log Completed holds in every window and across launches.
+    public var loggedThrough: Date? {
+        didSet { logbookDefaults?.set(loggedThrough, forKey: Self.loggedThroughKey) }
+    }
+    /// Where `loggedThrough` is kept between launches. Setting it reads the saved value back.
+    @ObservationIgnored public var logbookDefaults: UserDefaults? {
+        didSet { loggedThrough = logbookDefaults?.object(forKey: Self.loggedThroughKey) as? Date }
+    }
+    public static let loggedThroughKey = "logbookLoggedThrough"
+
     public let store: ReplicaStore
     /// Called after every local change, so sync pushes it promptly.
     @ObservationIgnored public var onLocalChange: @MainActor () -> Void = {}

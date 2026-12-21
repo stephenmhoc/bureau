@@ -205,6 +205,8 @@ final class AppModel {
             let store = try ReplicaStore(path: url.path, actor: connection.actor, node: connection.nodeID)
             let engine = SyncEngine(store: store, transport: try connection.client())
             let library = Library(store: store)
+            // Where Logbook logging got to, so Daily and Manually keep checked rows across launches.
+            library.logbookDefaults = .standard
             self.connection = connection
             self.store = store
             state = .ready(library)

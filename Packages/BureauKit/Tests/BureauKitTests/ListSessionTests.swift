@@ -111,6 +111,55 @@ struct ListSessionTests {
         #expect(titles(s).isEmpty)
     }
 
+    @Test func manuallyKeepsCheckedRowsAcrossARelaunch() throws {
+        let defaults = try #require(UserDefaults(suiteName: "bureau-test-\(UUID().uuidString)"))
+        library.logbookDefaults = defaults
+        let first = ListSession(library: library, list: .inbox)
+        first.logMode = .manually
+        let id = try #require(library.addTodo("x", at: .inbox))
+        first.toggleDone(id)
+        #expect(titles(first) == ["x"])
+
+        // A relaunch: a fresh library reads back where logging got to, then the window takes the saved mode.
+        let relaunched = Library(store: library.store)
+        relaunched.logbookDefaults = defaults
+        let second = ListSession(library: relaunched, list: .inbox)
+        #expect(second.content.allTodos.isEmpty, "Immediately until the setting is applied")
+        second.logMode = .manually
+        #expect(second.content.allTodos.map(\.title) == ["x"], "still kept after the relaunch")
+
+        second.logCompleted()
+        let third = ListSession(library: Library(store: library.store), list: .inbox)
+        third.library.logbookDefaults = defaults
+        third.logMode = .manually
+        #expect(third.content.allTodos.isEmpty, "Log Completed holds across launches")
+    }
+
+    @Test func logCompletedInOneWindowLogsInTheOthers() async throws {
+        let a = ListSession(library: library, list: .inbox)
+        let b = ListSession(library: library, list: .inbox)
+        a.logMode = .manually
+        b.logMode = .manually
+        let id = try #require(library.addTodo("x", at: .inbox))
+        a.toggleDone(id)
+        #expect(titles(a) == ["x"] && titles(b) == ["x"])
+        a.logCompleted()
+        #expect(titles(a).isEmpty)
+        for _ in 0..<50 where !titles(b).isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(titles(b).isEmpty)
+    }
+
+    @Test func dailyLeavesWhatWasLoggedByHandInTheLogbook() throws {
+        let s = ListSession(library: library, list: .inbox)
+        s.logMode = .daily
+        let id = try #require(library.addTodo("x", at: .inbox))
+        s.toggleDone(id)
+        s.logCompleted()
+        let later = ListSession(library: library, list: .inbox)
+        later.logMode = .daily
+        #expect(titles(later).isEmpty)
+    }
+
     @Test func switchingBackToImmediatelyLogsKeptRowsAfterTheWait() async throws {
         let s = ListSession(library: library, list: .inbox)
         s.logMode = .manually

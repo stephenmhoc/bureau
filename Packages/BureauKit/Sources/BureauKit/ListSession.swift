@@ -15,6 +15,9 @@ import Observation
 /// - `.manually`: until `logCompleted()` (Items › Log Completed).
 /// A row checked on another device while the list is shown stays just the same. Kept rows are those completed at or after `completedSince`, so nothing has to route checks
 /// through here: a checkbox that calls `Library.toggleDone` directly is kept just the same.
+///
+/// Every log moves `Library.loggedThrough` on. Under Daily and Manually a session never keeps rows completed before
+/// it, so Log Completed in one window clears the others, and a relaunch brings back only what was still kept.
 @MainActor
 @Observable
 public final class ListSession {
@@ -30,16 +33,27 @@ public final class ListSession {
         case immediately, daily, manually
     }
 
-    /// When done rows go. Daily brings back what was completed earlier today, as it stays until midnight; Immediately
-    /// starts the wait for rows kept by the other modes.
+    /// When done rows go. Daily brings back what was completed earlier today and not yet logged, as it stays until
+    /// midnight; Manually brings back what was completed since the last log; Immediately starts the wait for rows kept
+    /// by the other modes. Set it after `Library.logbookDefaults`, so a relaunch keeps what was kept.
     public var logMode: LogMode = .immediately {
         didSet {
             guard logMode != oldValue else { return }
             logTask?.cancel()
             logTask = nil
             keptRows = []
-            if logMode == .daily {
-                completedSince = min(completedSince, library.calendar.startOfDay(for: library.now()))
+            let midnight = library.calendar.startOfDay(for: library.now())
+            switch logMode {
+            case .immediately: break
+            case .daily:
+                // Everything completed today, less what has been logged since midnight.
+                if library.loggedThrough == nil { library.loggedThrough = midnight }
+                completedSince = min(completedSince, max(midnight, library.loggedThrough ?? midnight))
+            case .manually:
+                // Everything completed since the last log anywhere. With nothing logged yet, what was done before this
+                // session began counts as logged, here and after a relaunch.
+                if library.loggedThrough == nil { library.loggedThrough = completedSince }
+                completedSince = min(completedSince, library.loggedThrough ?? completedSince)
             }
             libraryChanged()
         }
@@ -65,17 +79,20 @@ public final class ListSession {
         self.list = list
         completedSince = .distantFuture
         shownDay = library.today
-        logCompleted()
+        log(advancingLibrary: false)
         watch()
     }
+
 
     /// The list as shown, with done rows kept.
     public var content: ListContent {
         list == .trash ? library.trash() : library.list(list, completedSince: completedSince)
     }
 
-    /// Logs the done rows now: they leave the list for the Logbook.
-    public func logCompleted() {
+    /// Logs the done rows now: they leave the list for the Logbook, in every window that keeps them.
+    public func logCompleted() { log(advancingLibrary: true) }
+
+    private func log(advancingLibrary: Bool) {
         logTask?.cancel()
         logTask = nil
         keptRows = []
@@ -85,6 +102,9 @@ public final class ListSession {
             since = latest.addingTimeInterval(1)
         }
         completedSince = since
+        if advancingLibrary, library.loggedThrough.map({ $0 < since }) ?? true {
+            library.loggedThrough = since
+        }
     }
 
     /// Re-arms after every change to the library, to log kept rows `logDelay` after the latest check (Immediately), and
@@ -93,6 +113,7 @@ public final class ListSession {
         withObservationTracking {
             _ = library.snapshot
             _ = library.today
+            _ = library.loggedThrough
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.libraryChanged()
@@ -108,6 +129,9 @@ public final class ListSession {
                 logCompleted()
                 return
             }
+        }
+        if logMode != .immediately, let logged = library.loggedThrough, logged > completedSince {
+            completedSince = logged   // logged in another window
         }
         guard logMode == .immediately else { return }
         let kept = Set(library.snapshot.todos.filter { t in t.isDone && (t.completedAt.map { $0 >= completedSince } ?? false) }.map(\.id))

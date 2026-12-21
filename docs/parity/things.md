@@ -180,7 +180,7 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
   - Daily: everything completed today stays in its lists, checked, until midnight; leaving the list doesn't log. Choosing Daily brings back what was completed earlier today.
   - Manually: checked rows stay until Items › Log Completed (⇧⌘Y), whether you leave the list or the day changes.
   - Assumption, not verified: Cultured Code's support pages don't describe what Daily and Manually do when you leave a list, so only Immediately logs then.
-  - Difference: Bureau keeps no "logged" flag, so with Manually (and Daily, for earlier days) a relaunch or a new window logs what was kept. Things keeps them until you log them.
+  - Fixed (2026-12-21): Bureau remembers on each device when it last logged (`Library.loggedThrough`, saved in the app's defaults), so with Manually or Daily a relaunch or a new window keeps what was kept, as Things does, and Log Completed in one window logs in all of them. Not synced: another device keeps its own.
 - [ ] Undo of a completion restores the item to its position — not yet compared
 - [ ] Cancelled items show a crossed checkbox and are logged separately from completed — not yet compared
 - [ ] Logbook items can be reopened (uncheck) and return to their original list — not yet compared
