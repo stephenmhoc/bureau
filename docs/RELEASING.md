@@ -230,4 +230,9 @@ BureauMac is sandboxed with the hardened runtime. Sparkle needs, and `project.ym
   `$(PRODUCT_BUNDLE_IDENTIFIER)-spks` and `-spki`, to reach it;
 - no Downloader service: the app already has `com.apple.security.network.client`.
 
+Quick Entry with Autofill sends Apple Events, which takes `com.apple.security.automation.apple-events` for the
+hardened runtime, `com.apple.security.temporary-exception.apple-events` with the bundle id of each app for the
+sandbox, and `NSAppleEventsUsageDescription`. None needs the provisioning profile.
+`scripts/macdev.entitlements` leaves these out too, so Autofill opens empty in those builds; try it in an Xcode-signed one.
+
 `scripts/macdev.entitlements`, used for ad-hoc test builds, leaves these out, since those builds never start Sparkle.

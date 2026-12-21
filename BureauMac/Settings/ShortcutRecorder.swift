@@ -5,35 +5,38 @@ import SwiftUI
 struct ShortcutRecorder: View {
     @Binding var combo: HotKey.Combo
     let defaultCombo: HotKey.Combo
-    @State private var recording = false
+    @Binding var recording: Bool
     @State private var monitor: Any?
 
     var body: some View {
         Button {
-            recording ? stop() : start()
+            recording.toggle()
         } label: {
             Text(recording ? "Type shortcut…" : combo.display)
                 .monospacedDigit()
                 .frame(minWidth: 110)
         }
-        .onDisappear(perform: stop)
+        .onChange(of: recording) { _, on in on ? listen() : stopListening() }
+        .onDisappear {
+            stopListening()
+            recording = false
+        }
     }
 
-    private func start() {
-        recording = true
+    private func listen() {
+        stopListening()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             switch Int(event.keyCode) {
-            case 53: stop()                                           // Esc
-            case 51, 117: combo = defaultCombo; stop()                // Delete
+            case 53: recording = false                                // Esc
+            case 51, 117: combo = defaultCombo; recording = false     // Delete
             default:
-                if let c = HotKey.Combo(event: event) { combo = c; stop() } else { NSSound.beep() }
+                if let c = HotKey.Combo(event: event) { combo = c; recording = false } else { NSSound.beep() }
             }
             return nil
         }
     }
 
-    private func stop() {
-        recording = false
+    private func stopListening() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }

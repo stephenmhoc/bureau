@@ -10,6 +10,9 @@ final class HotKey {
 
         /// ⌃⌥Space. Things uses ⌃Space; that clashes with input-source switching on many Macs.
         static let quickEntry = Combo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey))
+        /// ⌃⌥⇧Space, for Quick Entry with Autofill. Things uses ⌃⌥Space, which is Bureau's plain Quick Entry.
+        static let autofill = Combo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey | shiftKey))
+        static let autofillAlternative = Combo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey | cmdKey))
 
         init(keyCode: UInt32, modifiers: UInt32) {
             self.keyCode = keyCode

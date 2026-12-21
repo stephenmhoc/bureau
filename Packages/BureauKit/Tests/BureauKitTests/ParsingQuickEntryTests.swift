@@ -133,4 +133,19 @@ struct ParsingQuickEntryTests {
         #expect(q("").title == "")
         #expect(q("").when == nil)
     }
+
+    @Test func aLiteralPrefixIsNotRead() {
+        func filled(_ text: String, _ literal: String) -> QuickEntry {
+            QuickEntryParser.parse(text, literalPrefix: literal.count, containers: ["Home", "Work"], tags: ["urgent"], today: wed, calendar: cal)
+        }
+        let title = "Meeting #Work @urgent !fri tomorrow"
+        #expect(filled(title, title) == QuickEntry(title: title))
+        let e = filled(title + " #Home dec 25", title)
+        #expect(e.title == title)
+        #expect(e.container == "Home")
+        #expect(e.when == ParsedWhen(Day("2026-12-25")!))
+        #expect(e.deadline == nil && e.tags.isEmpty)
+        #expect(e.tokens == [.init(range: 36..<41, kind: .container), .init(range: 42..<48, kind: .when)])
+        #expect(filled("Plan the weekend", "").title == "Plan the weekend")
+    }
 }

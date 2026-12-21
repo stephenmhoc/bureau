@@ -11,51 +11,125 @@ import SwiftUI
 final class QuickEntryController {
     @ObservationIgnored private var panel: QuickEntryPanel?
     private var hotKey: HotKey?
+    private var autofillHotKey: HotKey?
     @ObservationIgnored private let library: () -> Library?
+    @ObservationIgnored private let reader: any FrontItemReading
+    @ObservationIgnored private var capture: Task<Void, Never>?
+    /// The panel is open beside macOS's question about the app in front.
+    @ObservationIgnored private var isAsking = false
 
-    static let comboKey = "quickEntryShortcut"
+    @ObservationIgnored let shortcuts = QuickEntryShortcuts()
 
     /// What was typed and not saved, kept for the next time the panel opens, in memory only: a to-do's title is
     /// content, and doesn't belong in a preferences file.
     @ObservationIgnored let draft = QuickEntryDraft()
+    /// Autofill's own, so it never replaces what I typed into an ordinary Quick Entry.
+    @ObservationIgnored let autofillDraft = QuickEntryDraft()
 
-    init(library: @escaping () -> Library?) {
+    init(reader: any FrontItemReading = SystemItemReader(), library: @escaping () -> Library?) {
+        self.reader = reader
         self.library = library
         // Earlier builds kept the draft in UserDefaults.
         UserDefaults.standard.removeObject(forKey: "quickEntryDraft")
         register()
     }
 
-    var combo: HotKey.Combo {
-        get {
-            UserDefaults.standard.data(forKey: Self.comboKey).flatMap { try? JSONDecoder().decode(HotKey.Combo.self, from: $0) } ?? .quickEntry
-        }
-        set {
-            UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: Self.comboKey)
-            register()
-        }
+    /// False, changing nothing, when Quick Entry with Autofill has that shortcut.
+    func setCombo(_ combo: HotKey.Combo) -> Bool {
+        defer { register() }
+        return shortcuts.setQuickEntry(combo)
+    }
+
+    /// False, changing nothing, when Quick Entry has that shortcut.
+    func setAutofillCombo(_ combo: HotKey.Combo) -> Bool {
+        defer { register() }
+        return shortcuts.setAutofill(combo)
+    }
+
+    func setAutofillEnabled(_ on: Bool) {
+        shortcuts.autofillEnabled = on
+        register()
+    }
+
+    /// While Settings records a shortcut.
+    var shortcutsPaused = false {
+        didSet { register() }
     }
 
     /// False when another app holds the shortcut.
-    var isRegistered: Bool { hotKey?.isRegistered ?? false }
+    var isRegistered: Bool { shortcutsPaused || hotKey?.isRegistered ?? false }
+    var isAutofillRegistered: Bool { shortcutsPaused || autofillHotKey?.isRegistered ?? false }
 
     private func register() {
         hotKey = nil
-        hotKey = HotKey(combo) { [weak self] in self?.toggle() }
+        autofillHotKey = nil
+        guard !shortcutsPaused else { return }
+        hotKey = HotKey(shortcuts.quickEntry) { [weak self] in self?.toggle() }
+        if shortcuts.autofillEnabled {
+            autofillHotKey = HotKey(shortcuts.autofill) { [weak self] in self?.toggleAutofill() }
+        }
     }
 
     func toggle() {
         if let panel, panel.isVisible { panel.close() } else { show() }
     }
 
-    func show() {
+    func show() { open(draft, note: nil) }
+
+    /// Opens filled in from the app in front, or as an ordinary Quick Entry when there's nothing to read there.
+    private func toggleAutofill() {
+        // Pressed again after answering macOS, it fills in rather than closes.
+        if let panel, panel.isVisible, !isAsking { panel.close(); return }
+        guard capture == nil else { return }
+        // Asked now, before the panel or anything else can come to the front.
+        guard library() != nil, let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { show(); return }
+        let app = FrontApp(pid: front.processIdentifier, bundleID: front.bundleIdentifier ?? "", name: front.localizedName ?? "this app")
+        capture = Task {
+            let result = await Autofill.capture(app, with: reader)
+            // Quick Entry was opened meanwhile.
+            guard !Task.isCancelled else { return }
+            if case .captured(let item) = result {
+                autofillDraft.fill(item)
+                open(autofillDraft, note: nil)
+            } else {
+                let asking = if case .asking = result { true } else { false }
+                open(draft, note: AutofillNote(result), asking: asking)
+            }
+        }
+    }
+
+    /// While macOS is `asking`, the keyboard stays with its question; the panel would close on losing it.
+    private func open(_ draft: QuickEntryDraft, note: AutofillNote?, asking: Bool = false) {
+        capture?.cancel()
+        capture = nil
+        isAsking = asking
         guard let library = library() else { NSApp.activate(); return }
         let panel = self.panel ?? QuickEntryPanel()
         self.panel = panel
-        panel.contentView = NSHostingView(rootView: QuickEntryView(library: library, draft: draft) { [weak panel] in panel?.close() })
+        panel.contentView = NSHostingView(rootView: QuickEntryView(library: library, draft: draft, note: note) { [weak panel] in panel?.close() })
         panel.place()
-        panel.makeKeyAndOrderFront(nil)
+        if asking { panel.orderFrontRegardless() } else { panel.makeKeyAndOrderFront(nil) }
     }
+}
+
+/// Why Quick Entry with Autofill opened empty, when there's something to do or know about it.
+struct AutofillNote: Equatable {
+    let text: String
+    var opensSettings = false
+
+    init?(_ result: AutofillResult) {
+        switch result {
+        case .captured, .nothing: return nil
+        case .privateWindow: text = "This is a private window, so Bureau didn't read it."
+        case .asking(let app): text = "macOS is asking whether Bureau may read from \(app). Allow it, then press the shortcut again."
+        case .refused(let app):
+            text = "To fill this in from \(app), allow Bureau in Privacy & Security › Automation."
+            opensSettings = true
+        }
+    }
+
+    static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!
 }
 
 final class QuickEntryPanel: NSPanel {
@@ -104,18 +178,57 @@ final class QuickEntryPanel: NSPanel {
 final class QuickEntryDraft {
     var text = ""
     var notes = ""
+    /// What Autofill put in, until it's saved or replaced.
+    private(set) var filled: CapturedItem?
+    /// The start of `text` that came from another app: a title, never #project, @tag or a date.
+    private(set) var literal: String?
+
+    /// Fills in from another app. The same item again keeps what I've changed since, even if its title has moved on,
+    /// as "(3) Inbox" does.
+    func fill(_ item: CapturedItem) {
+        let same = item == filled || (!item.links.isEmpty && item.links == filled?.links)
+        guard !same || text.isEmpty else { return }
+        text = item.title
+        notes = item.notes
+        filled = item
+        literal = item.title
+    }
+
+    func clear() {
+        text = ""
+        notes = ""
+        filled = nil
+        literal = nil
+    }
+
+    /// Emptying the field, or typing over all of it, makes the title mine. Undoing that brings the other app's back.
+    func textChanged() {
+        if let filled, text.hasPrefix(filled.title) {
+            literal = filled.title
+        } else if text.count <= 1 {
+            literal = nil
+        }
+    }
+
+    /// Words added after a filled-in title are read as usual. If the filled-in part itself was edited, nothing is:
+    /// what's left of it still isn't mine.
+    func parsed(containers: [String], tags: [String], today: Day, calendar: Calendar) -> QuickEntry {
+        guard let literal else { return QuickEntryParser.parse(text, containers: containers, tags: tags, today: today, calendar: calendar) }
+        return QuickEntryParser.parse(text, literalPrefix: text.hasPrefix(literal) ? literal.count : text.count,
+                                      containers: containers, tags: tags, today: today, calendar: calendar)
+    }
 }
 
 struct QuickEntryView: View {
     let library: Library
     @Bindable var draft: QuickEntryDraft
+    var note: AutofillNote?
     let dismiss: () -> Void
 
-    private var text: String { draft.text }
     @FocusState private var focused: Bool
 
     private var parsed: QuickEntry {
-        QuickEntryParser.parse(text, containers: containerNames, tags: library.allTags, today: library.today, calendar: library.calendar)
+        draft.parsed(containers: containerNames, tags: library.allTags, today: library.today, calendar: library.calendar)
     }
 
     private var containerNames: [String] {
@@ -133,6 +246,7 @@ struct QuickEntryView: View {
                     .font(.title3)
                     .focused($focused)
                     .onSubmit(save)
+                    .onChange(of: draft.text) { draft.textChanged() }
             }
             TextField("Notes", text: $draft.notes, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -159,6 +273,20 @@ struct QuickEntryView: View {
             }
             .padding(.leading, 30)
             .frame(minHeight: 22)
+            if let note {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(note.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if note.opensSettings {
+                        Spacer()
+                        Button("Open Settings…") { NSWorkspace.shared.open(AutofillNote.settingsURL) }
+                            .controlSize(.small)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 30)
+            }
         }
         .padding(16)
         .frame(width: 560)
@@ -213,8 +341,7 @@ struct QuickEntryView: View {
         }
         // Without a Today order of its own, it sorts after the to-dos I've arranged: the end of Today.
         guard library.addTodo(title, at: placement, fields: fields) != nil else { return }
-        draft.text = ""
-        draft.notes = ""
+        draft.clear()
         dismiss()
     }
 }
