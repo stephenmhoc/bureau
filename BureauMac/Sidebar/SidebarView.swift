@@ -48,8 +48,9 @@ struct SidebarView: View {
                         ForEach(mine) { p in projectRow(p) }
                             .onMove { from, to in moveProjects(mine, from: from, to: to, area: a.id) }
                             .onInsert(of: [.plainText]) { _, providers in insertProjects(providers, area: a.id) }
-                        // Space before the next area.
-                        Color.clear.frame(height: 6).selectionDisabled().accessibilityHidden(true)
+                        // Space before the next area. The system makes it a full row high; a section per area would be
+                        // tighter, but areas couldn't be dragged into order.
+                        Color.clear.frame(height: 1).selectionDisabled().accessibilityHidden(true)
                     } label: {
                         areaRow(a)
                     }
@@ -117,9 +118,12 @@ struct SidebarView: View {
         return SidebarRow(title: p.title.isEmpty ? "New Project" : p.title, selected: selection.wrappedValue == .project(p.id)) {
             ProgressPie(done: progress.done, total: progress.total, lineWidth: 1.6)
                 .frame(width: 13, height: 13)
+                .frame(width: 16)
         } trailing: {
             EmptyView()
         }
+        // `List` pads a disclosure group's rows by this much, besides the outline's own indent (`FlatOutline`).
+        .padding(.leading, p.area == nil ? 0 : -12)
         // Someday projects are dimmed, as in Things.
         .opacity(p.isSomeday ? 0.5 : 1)
         .tag(ListID.project(p.id))

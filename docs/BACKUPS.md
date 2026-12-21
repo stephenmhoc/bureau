@@ -24,7 +24,8 @@ idles.
 
 ## One-time setup (by hand)
 
-Nothing here is automated; run these yourself. They need a Cloudflare login with R2 access
+Done on 2026-12-21, with the `cf` CLI (the token is `bureau-backups-sidecar`, limited to this bucket). To redo it, run
+these yourself. They need a Cloudflare login with R2 access
 (`cf` CLI, or the dashboard).
 
 ### 1. The bucket
@@ -39,7 +40,7 @@ no public access (the default; leave the r2.dev domain off).
 ### 2. A lifecycle rule (backstop for the sidecar's own 30-day retention)
 
 ```sh
-cf r2 buckets lifecycle replace bureau-backups --rules '[
+cf r2 buckets lifecycle replace bureau-backups --force --rules '[
   {"id": "expire-backups", "enabled": true, "conditions": {"prefix": "bureau/"},
    "deleteObjectsTransition": {"condition": {"type": "Age", "maxAge": 3024000}},
    "abortMultipartUploadsTransition": {"condition": {"type": "Age", "maxAge": 86400}}}
@@ -72,7 +73,7 @@ The token can't list or create buckets; the sidecar never tries.
 On the Mac (`brew install age`):
 
 ```sh
-age-keygen -o bureau-backup.key        # prints "Public key: age1..."
+age-keygen -pq=false -o bureau-backup.key   # classic key: the sidecar's age 1.2 can't use post-quantum ones
 ```
 
 Put the whole file's contents (the `AGE-SECRET-KEY-1...` line) into 1Password, item

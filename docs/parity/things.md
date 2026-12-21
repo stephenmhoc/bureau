@@ -285,12 +285,13 @@ re-check every "gap" below once they merge.
       Convert to Project, Remove From Project/Area, Duplicate, New Repeating To-Do,
       New Heading with Selection, File › New Bureau Window — matches
 - [x] Trash in the sidebar; areas collapse with a disclosure triangle — matches
-- [ ] Bottom toolbar (New To-Do, When, Move, Quick Find) — gap: decide with the user (the J1 mockup
-      put + and Search in the title bar)
-- [ ] Row density (38 pt, plain grey parent text; a "Sat" chip before the title of a later to-do) —
-      gap: decide with the user (J1 uses 51 pt rows with icons and agent chips, and puts the date in
-      the second line)
-- [ ] Sidebar: no "Areas" header, bold areas, unindented projects — gap: decide with the user
+- [x] Bottom toolbar (New To-Do, When, Move, Quick Find) — deliberate difference (chosen by the user from
+      mockups, 2026-12-21): + and Search stay in the title bar, and a glass bar with When, Move, Tags and Deadline
+      floats under the list only while to-dos are selected (`SelectionBar`)
+- [x] Row density (38 pt, plain grey parent text; a "Sat" chip before the title of a later to-do) — deliberate
+      difference (chosen by the user from mockups, 2026-12-21): the roomier 51 pt rows with icons and agent chips
+- [x] Sidebar: no "Areas" header, bold areas, unindented projects — matches (chosen by the user, 2026-12-21). The gap
+      between areas is a full row, taller than Things'
 - [ ] Notes Markdown menu — deliberate difference for M1: notes formatting lands with the notes
       editor in M4
 

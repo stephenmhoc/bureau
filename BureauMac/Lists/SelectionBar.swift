@@ -14,6 +14,16 @@ struct SelectionBar: View {
     private var isShown: Bool { model.showsSelectionBar }
 
     var body: some View {
+        GeometryReader { geo in
+            // Centred on the list's column, not the whole pane.
+            bar.padding(.leading, TodoListView.leading - 8)
+                .padding(.trailing, TodoListView.trailing(width: geo.size.width))
+                .frame(width: geo.size.width)
+        }
+        .frame(height: 56)
+    }
+
+    private var bar: some View {
         ZStack {
             if isShown {
                 HStack(spacing: 2) {
@@ -31,6 +41,7 @@ struct SelectionBar: View {
                 .accessibilityLabel("Selected to-dos")
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(Motion.popover(reduce: reduceMotion), value: isShown)
     }
 
