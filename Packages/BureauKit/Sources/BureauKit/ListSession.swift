@@ -58,6 +58,9 @@ public final class ListSession {
             libraryChanged()
         }
     }
+    /// Things' "Group to-dos in the Today list by project or area" setting. It changes only how Today is shown: the
+    /// order underneath is the same `todayKey` either way, so turning it off brings back the order from before.
+    public var groupsToday = false
     /// Done to-dos completed at or after this stay where they were. Moves on as rows are logged.
     public private(set) var completedSince: Date
     /// The last change made here that couldn't be made, for this window's alert. Never contains content.
@@ -86,7 +89,7 @@ public final class ListSession {
 
     /// The list as shown, with done rows kept.
     public var content: ListContent {
-        list == .trash ? library.trash() : library.list(list, completedSince: completedSince)
+        list == .trash ? library.trash() : library.list(list, completedSince: completedSince, groupsToday: groupsToday)
     }
 
     /// Logs the done rows now: they leave the list for the Logbook, in every window that keeps them.
@@ -185,13 +188,21 @@ public final class ListSession {
         }
     }
 
-    /// Where a to-do made just below `t` goes, so it joins the same group: This Evening, the same heading, the same day.
+    /// Where a to-do made just below `t` goes, so it joins the same group: This Evening, the same heading, the same
+    /// day, or in a grouped Today the same project or area (`add` dates it today).
     public func placement(beside t: Todo) -> (placement: TodoPlacement, section: ListSection.Kind) {
         let s = library.snapshot
         let shown = content
         let sectionKind = shown.sections.first { $0.todos.contains { $0.id == t.id } }?.kind
         switch list {
-        case .today: return (.today(evening: t.evening), t.evening ? .evening : .plain)
+        case .today:
+            if t.evening { return (.today(evening: true), .evening) }
+            guard groupsToday else { return (.today(evening: false), .plain) }
+            switch s.todayGroup(of: t) {
+            case .project(let p): return (.project(p, heading: s.heading(t.heading).flatMap { $0.archived ? nil : $0.id }), .project(p))
+            case .area(let a): return (.area(a), .area(a))
+            default: return (.today(evening: false), .plain)
+            }
         case .upcoming:
             if let w = t.when, let sectionKind { return (.day(w), sectionKind) }
         case .project(let p):
@@ -206,6 +217,16 @@ public final class ListSession {
         if let a = t.area { return (.area(a), sectionKind ?? .plain) }
         if t.inInbox { return (.inbox, .plain) }
         return (.anytime, sectionKind ?? .plain)
+    }
+
+    /// Where to-dos that exist already go when pasted or moved to a new to-do's `placement`. In a grouped Today they
+    /// come into Today and keep their own project or area, as when dropped there.
+    public func placementForExisting(_ placement: TodoPlacement) -> TodoPlacement {
+        guard list == .today else { return placement }
+        switch placement {
+        case .project, .area: return .today(evening: false)
+        default: return placement
+        }
     }
 
     /// The section a to-do shows in.
@@ -236,6 +257,8 @@ public final class ListSession {
         var ids: [UUID] = []
         group(titles.count == 1 ? "New To-Do" : "New To-Dos") {
             var after = after
+            // A grouped Today's new loose to-do goes below the others, even ones with no Today key yet.
+            var above = after ?? (groupsByList(section) ? rows(of: section).last : nil)
             let nextInSection = after.flatMap { a in
                 content.sections.first { $0.kind == section }.flatMap { s in
                     s.todos.firstIndex { $0.id == a }.flatMap { i in i + 1 < s.todos.count ? s.todos[i + 1].id : nil }
@@ -251,14 +274,22 @@ public final class ListSession {
                 default: break
                 }
             }
+            // In a grouped Today a new to-do can join a project or area; it's for today all the same.
+            if list == .today {
+                switch placement {
+                case .project, .area: extra["when"] = .string(library.today.description)
+                default: break
+                }
+            }
             for title in titles {
                 guard let id = library.addTodo(title, at: place, after: after, fields: extra, undo: undo) else { continue }
                 // Today keeps its own order; put the new to-do where it was typed rather than at the end.
-                if after != nil, list.ordersByDay {
-                    library.reorder([id], after: after, before: nextInSection, today: true, section: rows(of: section), undo: undo)
+                if above != nil, list.ordersByDay {
+                    reorder([id], after: above, before: nextInSection, in: section)
                 }
                 ids.append(id)
                 after = id
+                above = id
             }
         }
         return ids
@@ -286,7 +317,7 @@ public final class ListSession {
                 if let k = t.todayKey { f["todayKey"] = .string(k) }
                 guard let id = library.addTodo(t.title, at: library.placement(of: t), after: t.id, fields: f, undo: undo) else { continue }
                 if list.ordersByDay, let kind = section(of: t.id) {
-                    library.reorder([id], after: t.id, before: next(after: t.id), today: true, section: rows(of: kind), undo: undo)
+                    reorder([id], after: t.id, before: next(after: t.id), in: kind)
                 }
                 made.append(id)
             }
@@ -334,7 +365,7 @@ public final class ListSession {
         let moving = ids.filter { id in s.todos.contains { $0.id == id } }
         group("Reorder") {
             regroup(moving.compactMap(library.snapshot.todo), into: kind, after: after, before: before)
-            library.reorder(moving, after: after, before: before, today: list.ordersByDay, section: s.todos.map(\.id), undo: undo)
+            reorder(moving, after: after, before: before, in: kind)
         }
     }
 
@@ -352,18 +383,33 @@ public final class ListSession {
     /// To-dos dropped into a section at `index` (counted among the section's rows as shown). Changing section changes
     /// what it means: This Evening sets evening, a heading moves into it, an Upcoming day or month reschedules, a
     /// project's Someday section makes them Someday.
+    ///
+    /// A grouped Today is the exception: its groups only show where to-dos belong, so a drop there never changes a
+    /// to-do's project or area. One dropped on another group stays in its own; from This Evening or another list it
+    /// comes into Today, in its own group.
     @discardableResult
     public func drop(_ ids: [UUID], into kind: ListSection.Kind, at index: Int?) -> Bool {
         guard canReorder, !ids.isEmpty, let section = content.sections.first(where: { $0.kind == kind }) else { return false }
-        let moving = ids.compactMap(library.snapshot.todo)
-        guard !moving.isEmpty else { return false }
+        var moving = ids.compactMap(library.snapshot.todo)
+        var arriving: [Todo] = []
+        if groupsByList(kind) {
+            let s = library.snapshot
+            let shown = Set(dayRows)
+            arriving = moving.filter { s.todayGroup(of: $0) != kind && !shown.contains($0.id) }
+            moving = moving.filter { s.todayGroup(of: $0) == kind }
+            // Dropped back where they were: write nothing, since the ungrouped order could change.
+            let was = section.todos.map(\.id), mine = moving.map(\.id)
+            let cut = min(index ?? was.count, was.count)
+            if was[..<cut].filter({ !mine.contains($0) }) + mine + was[cut...].filter({ !mine.contains($0) }) == was { moving = [] }
+        }
+        guard !moving.isEmpty || !arriving.isEmpty else { return false }
         let rows = section.todos
         let i = min(index ?? rows.count, rows.count)
         let before = rows[i...].first { !ids.contains($0.id) }?.id
         let after = rows[..<i].last { !ids.contains($0.id) }?.id
         group("Move") {
-            regroup(moving, into: kind, after: after, before: before)
-            library.reorder(moving.map(\.id), after: after, before: before, today: list.ordersByDay, section: rows.map(\.id), undo: undo)
+            regroup(moving + arriving, into: kind, after: after, before: before)
+            if !moving.isEmpty { reorder(moving.map(\.id), after: after, before: before, in: kind) }
         }
         return true
     }
@@ -376,7 +422,8 @@ public final class ListSession {
         case (.today, .evening):
             let ids = todos.filter { !$0.evening || ($0.when.map { $0 > today } ?? true) }.map(\.id)
             if !ids.isEmpty { library.setWhen(ids, .day(today, evening: true), undo: undo) }
-        case (.today, .plain):
+        case (.today, _):
+            // Its groups by project or area only want to-dos to be in Today: see `drop`.
             let ids = todos.filter { $0.evening || ($0.when.map { $0 > today } ?? true) }.map(\.id)
             if !ids.isEmpty { library.setWhen(ids, .day(today), undo: undo) }
         case (.project(let p), ListSection.projectSomeday):
@@ -488,6 +535,34 @@ public final class ListSession {
 
     private func rows(of kind: ListSection.Kind) -> [UUID] {
         content.sections.first { $0.kind == kind }?.todos.map(\.id) ?? []
+    }
+
+    /// Whether a section is one of a grouped Today's groups by project or area.
+    private func groupsByList(_ kind: ListSection.Kind) -> Bool { list == .today && groupsToday && kind != .evening }
+
+    /// Today's to-dos above This Evening, in the order they show ungrouped.
+    private var dayRows: [UUID] {
+        library.list(.today, completedSince: completedSince).sections.first { $0.kind == .plain }?.todos.map(\.id) ?? []
+    }
+
+    /// Puts to-dos between two neighbours in a section, in the order this list goes by. In a grouped Today they go
+    /// right beside their neighbour in the ungrouped order, so the other to-dos keep their order there too.
+    private func reorder(_ ids: [UUID], after: UUID?, before: UUID?, in kind: ListSection.Kind) {
+        guard groupsByList(kind) else {
+            library.reorder(ids, after: after, before: before, today: list.ordersByDay, section: rows(of: kind), undo: undo)
+            return
+        }
+        let day = dayRows
+        let others = day.filter { !ids.contains($0) }
+        var after = after, before = before
+        if let i = after.flatMap(others.firstIndex(of:)) {
+            before = i + 1 < others.count ? others[i + 1] : nil
+        } else if let i = before.flatMap(others.firstIndex(of:)) {
+            after = i > 0 ? others[i - 1] : nil
+        } else {
+            return   // alone in its group: its place in Today stands
+        }
+        library.reorder(ids, after: after, before: before, today: true, section: day, undo: undo)
     }
 
     private func next(after id: UUID) -> UUID? {

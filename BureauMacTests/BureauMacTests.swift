@@ -121,6 +121,30 @@ struct WindowModelTests {
         #expect(library.list(.today).sections.first { $0.kind == .evening }?.todos.map(\.title) == ["a", "b"])
     }
 
+    @Test func groupedTodayPrintsMovesOnAndTakesNewToDos() throws {
+        let p = try #require(library.addProject("Garden", area: nil))
+        let today: Fields = ["when": .string(library.today.description)]
+        let dig = try #require(library.addTodo("dig", at: .project(p), fields: today))
+        let loose = try #require(library.addTodo("loose", at: .today(evening: false)))
+        model.go(to: .today)
+        model.groupsToday = true
+        #expect(model.visibleTodos.map(\.id) == [loose, dig])
+        #expect(PrintList.attributedText(for: model).string.contains("loose\n\nGarden\n☐  dig\n"))
+
+        // Deleting moves the selection across the header.
+        model.selection = [loose]
+        model.delete()
+        #expect(model.selection == [dig])
+
+        // Ungrouping while a to-do is typed into a group keeps it.
+        model.newTodo(below: dig)
+        model.draftTitleChanged("rake")
+        model.groupsToday = false
+        #expect(model.draft == nil)
+        #expect(titles(.today) == ["dig", "rake"])
+        #expect(library.snapshot.todos.first { $0.title == "rake" }?.project == p)
+    }
+
     @Test func droppingOnAnUpcomingDayReschedules() throws {
         let tomorrow = library.today.adding(days: 1, calendar: library.calendar)
         let later = library.today.adding(days: 3, calendar: library.calendar)

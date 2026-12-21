@@ -1,0 +1,229 @@
+import BureauCore
+import BureauEngine
+import Foundation
+import Testing
+@testable import BureauKit
+
+/// Today with "Group to-dos in the Today list by project or area" on.
+@MainActor
+struct GroupedTodayTests {
+    let library: Library
+    let session: ListSession
+    let work: UUID, home: UUID
+    /// In no area, in Work and in Home.
+    let solo: UUID, site: UUID, garden: UUID
+
+    init() throws {
+        library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+        work = try #require(library.addArea("Work"))
+        home = try #require(library.addArea("Home"))
+        garden = try #require(library.addProject("Garden", area: home))
+        site = try #require(library.addProject("Site", area: work))
+        solo = try #require(library.addProject("Solo", area: nil))
+        session = ListSession(library: library, list: .today)
+        session.groupsToday = true
+    }
+
+    /// A to-do for today; without a Today key, as one from the CLI, unless `keyed`.
+    @discardableResult
+    func add(_ title: String, _ place: TodoPlacement, keyed: Bool = true, evening: Bool = false) throws -> UUID {
+        var f: Fields = ["when": .string(library.today.description)]
+        if evening { f["evening"] = true }
+        if keyed {
+            let last = library.snapshot.todos.compactMap(\.todayKey).max()
+            f["todayKey"] = .string(try SortKey.between(last, nil))
+        }
+        return try #require(library.addTodo(title, at: place, fields: f))
+    }
+
+    var groups: [String] {
+        session.content.sections.filter { !$0.todos.isEmpty }
+            .map { "\($0.title ?? "-"): " + $0.todos.map(\.title).joined(separator: " ") }
+    }
+    var flat: [String] { library.list(.today).allTodos.map(\.title) }
+
+    @Test func groupsFollowTheSidebar() throws {
+        try add("g", .project(garden))
+        try add("h", .area(home))
+        try add("w", .area(work))
+        try add("s", .project(site))
+        try add("o", .project(solo))
+        try add("l", .anytime)
+        try add("e", .project(site), evening: true)
+        #expect(groups == ["-: l", "Solo: o", "Work: w", "Site: s", "Home: h", "Garden: g", "This Evening: e"])
+        #expect(session.content.count == library.badge(.today))
+        session.groupsToday = false
+        #expect(groups == ["-: g h w s o l", "This Evening: e"])
+    }
+
+    @Test func anAreaWithNothingOfItsOwnHasNoHeader() throws {
+        try add("s", .project(site))
+        #expect(groups == ["Site: s"])
+        #expect(session.content.sections.map(\.kind) == [.plain, .project(site)], "loose is there for new to-dos")
+    }
+
+    @Test func aToDoWhoseProjectIsGoneStillShows() throws {
+        try add("s", .project(site))
+        library.delete(RecordRef(.project, site))
+        #expect(groups == ["-: s"])
+    }
+
+    @Test func movingWithinAGroupKeepsTheOthersOrderUngrouped() throws {
+        try add("s1", .project(site))
+        try add("g1", .project(garden))
+        try add("s2", .project(site), keyed: false)
+        try add("g2", .project(garden), keyed: false)
+        let s3 = try add("s3", .project(site), keyed: false)
+        let before = flat
+        session.move([s3], up: true)
+        #expect(groups == ["Site: s1 s3 s2", "Garden: g1 g2"])
+        #expect(flat.filter { $0 != "s3" } == before.filter { $0 != "s3" })
+        session.move([s3], up: true)
+        session.move([s3], up: true)
+        #expect(groups == ["Site: s3 s1 s2", "Garden: g1 g2"], "stops at the top of its group")
+        session.move([s3], up: false)
+        #expect(groups == ["Site: s1 s3 s2", "Garden: g1 g2"])
+        #expect(library.snapshot.todo(s3)?.project == site)
+        library.reload()
+        #expect(groups == ["Site: s1 s3 s2", "Garden: g1 g2"])
+    }
+
+    @Test func draggingWithinAGroupReorders() throws {
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        session.undo = undo
+        let a = try add("s1", .project(site))
+        try add("g1", .project(garden))
+        try add("s2", .project(site))
+        try add("s3", .project(site))
+        let before = flat
+        undo.beginUndoGrouping()
+        #expect(session.drop([a], into: .project(site), at: 2))
+        undo.endUndoGrouping()
+        #expect(groups == ["Site: s2 s1 s3", "Garden: g1"])
+        undo.undo()
+        #expect(flat == before)
+    }
+
+    @Test func draggingToAnotherGroupChangesNothing() throws {
+        let s = try add("s", .project(site))
+        try add("g", .project(garden))
+        let due = try #require(library.addTodo("due", at: .area(work), fields: ["deadline": .string(library.today.description)]))
+        let before = library.snapshot
+        for kind in [ListSection.Kind.project(garden), .plain] {
+            #expect(!session.drop([s], into: kind, at: 0))
+            #expect(!session.drop([due], into: kind, at: 0))
+        }
+        #expect(library.snapshot == before)
+    }
+
+    @Test func aMixedDragMovesOnlyTheGroupsOwn() throws {
+        try add("s1", .project(site))
+        let s2 = try add("s2", .project(site))
+        let g = try add("g", .project(garden))
+        #expect(session.drop([s2, g], into: .project(site), at: 0))
+        #expect(groups == ["Site: s2 s1", "Garden: g"])
+    }
+
+    @Test func draggingBetweenTheDayAndThisEvening() throws {
+        let s = try add("s", .project(site))
+        try add("g", .project(garden))
+        #expect(session.drop([s], into: .evening, at: 0) == false, "no evening section to drop on yet")
+        try add("e", .area(home), evening: true)
+        #expect(session.drop([s], into: .evening, at: 0))
+        #expect(groups == ["Garden: g", "This Evening: s e"])
+        #expect(session.drop([s], into: .project(garden), at: 0))
+        #expect(groups == ["Site: s", "Garden: g", "This Evening: e"], "back for the day, in its own project")
+    }
+
+    @Test func fromAnotherListItComesIntoTodayInItsOwnGroup() throws {
+        try add("g", .project(garden))
+        let s = try #require(library.addTodo("s", at: .project(site)))
+        #expect(session.drop([s], into: .project(garden), at: 0))
+        #expect(groups == ["Site: s", "Garden: g"])
+    }
+
+    @Test func newToDosJoinTheGroupTheyAreMadeIn() throws {
+        let h = try #require(library.addHeading("H", project: site))
+        let s1 = try add("s1", .project(site, heading: h))
+        try add("g1", .project(garden))
+        try add("s2", .project(site), keyed: false)
+        let p = session.placement(beside: try #require(library.snapshot.todo(s1)))
+        #expect(p.placement == .project(site, heading: h))
+        let made = session.add(["n1", "n2"], at: p.placement, after: s1, section: p.section)
+        #expect(groups == ["Site: s1 n1 n2 s2", "Garden: g1"])
+        let n = try #require(library.snapshot.todo(made[0]))
+        #expect(n.when == library.today && n.heading == h)
+
+        let w = try add("w", .area(work))
+        let q = session.placement(beside: try #require(library.snapshot.todo(w)))
+        session.add(["w2"], at: q.placement, after: w, section: q.section)
+        #expect(groups == ["Work: w w2", "Site: s1 n1 n2 s2", "Garden: g1"])
+
+        // ⌘N with nothing selected: loose, at the top.
+        let d = try #require(session.defaultPlacement)
+        session.add(["new"], at: d.placement, section: d.section)
+        #expect(groups.first == "-: new")
+    }
+
+    @Test func droppingBackInPlaceChangesNothing() throws {
+        let s1 = try add("s1", .project(site))
+        let g = try add("g", .project(garden))
+        try add("s2", .project(site))
+        let before = library.snapshot
+        #expect(!session.drop([s1], into: .project(site), at: 0))
+        #expect(!session.drop([s1], into: .project(site), at: 1))
+        #expect(!session.drop([g], into: .project(garden), at: 0))
+        #expect(library.snapshot == before)
+    }
+
+    @Test func aLoneToDoFromThisEveningKeepsItsPlaceInToday() throws {
+        try add("g", .project(garden))
+        try add("h", .area(home))
+        let e = try add("e", .anytime, evening: true)
+        #expect(session.drop([e], into: .plain, at: 0))
+        #expect(groups == ["-: e", "Home: h", "Garden: g"])
+        #expect(flat == ["g", "h", "e"])
+    }
+
+    @Test func aNewLooseToDoGoesBelowOnesWithNoKey() throws {
+        try add("l", .anytime, keyed: false)
+        try add("s", .project(site))
+        let d = try #require(session.defaultPlacement)
+        session.add(["n1", "n2"], at: d.placement, section: d.section)
+        #expect(groups == ["-: l n1 n2", "Site: s"])
+    }
+
+    @Test func newToDoInThisEveningGetsNoProject() throws {
+        let e = try add("e", .project(site), evening: true)
+        let p = session.placement(beside: try #require(library.snapshot.todo(e)))
+        #expect(p.placement == .today(evening: true) && p.section == .evening)
+    }
+
+    @Test func existingToDosKeepTheirProjectWhenPasted() {
+        #expect(session.placementForExisting(.project(site)) == .today(evening: false))
+        #expect(session.placementForExisting(.area(work)) == .today(evening: false))
+        #expect(session.placementForExisting(.today(evening: true)) == .today(evening: true))
+        session.list = .anytime
+        #expect(session.placementForExisting(.project(site)) == .project(site))
+    }
+
+    @Test func duplicatesGoBelowInTheGroup() throws {
+        let s1 = try add("s1", .project(site))
+        try add("g1", .project(garden))
+        try add("s2", .project(site))
+        session.duplicate([s1])
+        #expect(groups == ["Site: s1 s1 s2", "Garden: g1"])
+        #expect(flat == ["s1", "s1", "g1", "s2"])
+    }
+
+    @Test func checkedRowsStayInTheirPlace() throws {
+        let s1 = try add("s1", .project(site))
+        try add("g1", .project(garden))
+        try add("s2", .project(site))
+        session.toggleDone(s1)
+        #expect(groups == ["Site: s1 s2", "Garden: g1"])
+        session.logCompleted()
+        #expect(groups == ["Site: s2", "Garden: g1"])
+    }
+}

@@ -22,6 +22,7 @@ private struct GeneralSettings: View {
     @AppStorage(GeneralPreferences.logModeKey) private var logMode: ListSession.LogMode = .immediately
     @AppStorage(GeneralPreferences.badgeKey) private var badge: BadgeCount = .today
     @AppStorage(GeneralPreferences.appearanceKey) private var appearance: AppAppearance = .automatic
+    @AppStorage(GeneralPreferences.groupTodayKey) private var groupToday = false
     @AppStorage(GeneralPreferences.quickEntryDestinationKey) private var destination: QuickEntryDestination = .inbox
 
     var body: some View {
@@ -36,6 +37,8 @@ private struct GeneralSettings: View {
                 Picker("Appearance:", selection: $appearance) {
                     ForEach(AppAppearance.allCases, id: \.self) { Text($0.title) }
                 }
+                Toggle("Group to-dos in the Today list by project or area", isOn: $groupToday)
+                    .toggleStyle(.checkbox)
             } footer: {
                 Text(logModeNote)
             }

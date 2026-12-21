@@ -61,6 +61,22 @@ final class WindowModel {
         get { session.lastError }
         set { session.lastError = newValue }
     }
+    /// Today grouped by project or area, as Settings › General chooses.
+    var groupsToday: Bool {
+        get { session.groupsToday }
+        set {
+            // A new to-do being typed belongs to a section that may not be there afterwards.
+            if newValue != session.groupsToday, list == .today, draft != nil { commitDraft() }
+            session.groupsToday = newValue
+        }
+    }
+
+    /// Whether a row in `list` names its project or area: not under a header that does.
+    func showsContext(of todo: Todo, in list: ListID) -> Bool {
+        if list == .today, groupsToday, !isSearching, !todo.evening { return false }
+        return list.showsContext
+    }
+
     var selection: Set<UUID> = []
     /// The to-do open as a card. Opening and closing one animate, inside `withAnimation`, since the table only animates
     /// rows changed inside one.

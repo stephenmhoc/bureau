@@ -694,12 +694,26 @@ private struct SectionHeaderRow: View {
         case .month:
             Text(header.title).font(.system(size: 20, weight: .bold))
         case .group(let symbol):
-            Label { Text(header.title) } icon: { Image(systemName: symbol).foregroundStyle(.secondary) }
-                .font(.system(size: 14, weight: .semibold))
+            // A project's or area's name opens it, as in Things.
+            Button { if let target { model.go(to: target) } } label: {
+                Label { Text(header.title) } icon: { Image(systemName: symbol).foregroundStyle(.secondary) }
+                    .font(.system(size: 14, weight: .semibold))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         case .logbook:
             Text(header.title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The project or area a group's header opens.
+    private var target: ListID? {
+        switch section.kind {
+        case .project(let id): .project(id)
+        case .area(let id): .area(id)
+        default: nil
         }
     }
 
