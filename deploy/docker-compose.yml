@@ -23,10 +23,12 @@ services:
       BUREAU_WAIT_SECONDS: "50"
       BUREAU_TRUSTED_PROXIES: tunnel
       BUREAU_PUBLIC_URL: https://bureau.merimerimeri.com
+      BUREAU_RELEASES_DIR: /releases/mac   # the Mac update feed and DMGs, public by design (docs/RELEASING.md)
       LOG_LEVEL: info
     volumes:
       - ./data:/data
       - ./secrets:/secrets:ro
+      - ./releases:/releases:ro
     networks: [bureau]
     deploy:
       resources:

@@ -79,7 +79,8 @@ print("TUNNEL_TOKEN=" + v)' | ssh "$HOST" "umask 077; cat > '$DIR/secrets/tunnel
 
 deploy() {
   scp -q deploy/docker-compose.yml "$HOST:$DIR/docker-compose.yml"
-  ssh "$HOST" "cd '$DIR' && docker compose up -d --force-recreate --quiet-pull"
+  # Made by us, not by Docker as root, so `release-mac.sh publish` can copy into it. Readable by the server's user.
+  ssh "$HOST" "cd '$DIR' && mkdir -p releases/mac && chmod 755 releases releases/mac && docker compose up -d --force-recreate --quiet-pull"
 }
 
 key_config() {

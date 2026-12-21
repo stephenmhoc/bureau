@@ -11,6 +11,7 @@ import Foundation
 /// - `BUREAU_TRUSTED_PROXIES`: comma-separated IPs, CIDR ranges or host names whose `CF-Connecting-IP` is believed,
 ///   such as `tunnel` (the cloudflared service). Empty: rate limits use the connection's own address.
 /// - `BUREAU_RATE_IP`, `BUREAU_RATE_CALLER`, `BUREAU_RATE_FAILURES`, `BUREAU_RATE_REGISTER`: see `RateLimits`.
+/// - `BUREAU_RELEASES_DIR`: the folder `GET /mac/<file>` serves the Mac update feed and disk images from. Unset: 404.
 /// - `BUREAU_DB`: SQLite path. Default `bureau.sqlite`.
 /// - `PORT` (default 8080), `BUREAU_HOST` (default 0.0.0.0), `BUREAU_WAIT_SECONDS` (default 50).
 public struct ServerConfig: Sendable {
@@ -24,10 +25,12 @@ public struct ServerConfig: Sendable {
     public var maxBodyBytes: Int
     public var trustedProxies: TrustedProxies
     public var rateLimits: RateLimits
+    public var releasesDirectory: String?
 
     public init(keys: KeyRing, devices: DeviceRegistry, databasePath: String? = nil, host: String = "0.0.0.0", port: Int = 8080,
                 waitTimeout: Duration = .seconds(50), replayWindow: TimeInterval = 300, maxBodyBytes: Int = 8 << 20,
-                trustedProxies: TrustedProxies = .none, rateLimits: RateLimits = RateLimits()) {
+                trustedProxies: TrustedProxies = .none, rateLimits: RateLimits = RateLimits(),
+                releasesDirectory: String? = nil) {
         self.keys = keys
         self.devices = devices
         self.databasePath = databasePath
@@ -38,6 +41,7 @@ public struct ServerConfig: Sendable {
         self.maxBodyBytes = maxBodyBytes
         self.trustedProxies = trustedProxies
         self.rateLimits = rateLimits
+        self.releasesDirectory = releasesDirectory
     }
 
     public static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) throws -> ServerConfig {
@@ -77,6 +81,7 @@ public struct ServerConfig: Sendable {
                             databasePath: env["BUREAU_DB"] ?? "bureau.sqlite", host: env["BUREAU_HOST"] ?? "0.0.0.0",
                             port: port, waitTimeout: wait,
                             trustedProxies: try TrustedProxies((env["BUREAU_TRUSTED_PROXIES"] ?? "").split(separator: ",").map(String.init)),
-                            rateLimits: try RateLimits.fromEnvironment(env))
+                            rateLimits: try RateLimits.fromEnvironment(env),
+                            releasesDirectory: env["BUREAU_RELEASES_DIR"].flatMap { $0.isEmpty ? nil : $0 })
     }
 }

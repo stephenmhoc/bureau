@@ -42,8 +42,8 @@ public struct BureauRequestContext: RequestContext, RemoteAddressRequestContext 
     }
 }
 
-/// The outer HTTP surface. Only three things are reachable without the envelope: the public key config, the
-/// sealed endpoint itself, and a health check that says nothing.
+/// The outer HTTP surface. Only four things are reachable without the envelope: the public key config, the sealed
+/// endpoint itself, a health check that says nothing, and the Mac app's public update files under `/mac/`.
 public func buildRouter(_ parts: ServerParts) -> Router<BureauRequestContext> {
     let router = Router(context: BureauRequestContext.self)
     let keys = parts.config.keys
@@ -58,6 +58,10 @@ public func buildRouter(_ parts: ServerParts) -> Router<BureauRequestContext> {
     router.get(RouterPath(stringLiteral: Wire.Outer.keyConfig)) { _, _ in
         Response(status: .ok, headers: [.contentType: Wire.Outer.keyConfigType, .cacheControl: "no-store"],
                  body: .init(byteBuffer: ByteBuffer(bytes: keyConfig)))
+    }
+
+    if let directory = parts.config.releasesDirectory {
+        Releases(directory: directory).register(on: router, limiter: limiters.perIP, proxies: proxies)
     }
 
     router.post(RouterPath(stringLiteral: Wire.Outer.sealed)) { request, context -> Response in

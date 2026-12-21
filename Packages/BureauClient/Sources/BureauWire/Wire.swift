@@ -8,6 +8,8 @@ public enum Wire {
         public static let keyConfig = "/key-config"
         public static let sealed = "/x"
         public static let health = "/healthz"
+        /// The Mac app's public update feed and disk images (`GET /mac/<file>`), outside the envelope by design.
+        public static let macReleases = "/mac"
         public static let keyConfigType = "application/ohttp-keys"
         public static let requestType = "message/ohttp-req"
         public static let responseType = "message/ohttp-res"

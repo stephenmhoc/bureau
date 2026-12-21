@@ -81,7 +81,7 @@ Apple's APNs servers see only an opaque item id; see [Notifications](#notificati
 
 **Settled by the M0 spike** (`Server/`, `Packages/BureauClient`):
 
-- **Only three paths are reachable from outside:** `GET /healthz` (returns `ok` and nothing else), `GET /key-config` and `POST /x`. Inner paths return 404 from outside.
+- **Only four paths are reachable from outside:** `GET /healthz` (returns `ok` and nothing else), `GET /key-config`, `POST /x`, and `GET /mac/<file>`, the Mac app's update feed and disk images (`appcast.xml` and `Bureau*.dmg` only, no listings). Those update files are public by design and carry their own signatures, so they need no envelope; Cloudflare does see who downloads updates. Inner paths return 404 from outside.
 - **`/key-config` returns one bare key config**, not the RFC 9540 list. Devices never trust it: they pin the key config shown at setup, which `scripts/deploy.sh key-config` reads over SSH, and compare fingerprints.
 - **A broken, tampered or unknown-key envelope gets an unsealed 400 with no body.** Every other answer, errors included, is sealed: 401 for a bad token, 409 for a replay, 423 for a paused agent, 426 for an old protocol version.
 - **Replay protection** uses the `bureau-time` and `bureau-request-id` inner headers. Seen ids are kept in memory for 10 minutes, so a restart forgets them; operation ids still make pushes idempotent. Persisting them is part of M1.
@@ -527,6 +527,7 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 - **Observability.**
   - Logs contain no note text, titles, search queries or keys.
   - `/healthz` is public but returns only `ok`.
+  - `/mac/` is public and serves only the signed update feed and DMGs from a read-only folder.
   - Sentry runs only in the apps, under Quill's rules.
 - **Uptime.** A home outage stops sync and Nightly, but devices keep working offline. A small VPS is the fallback if that becomes a problem.
 

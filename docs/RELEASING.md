@@ -94,27 +94,28 @@ delete the file. Losing it means every installed copy refuses all later updates,
 download a new DMG by hand. Never change the key of a shipped app. To move it to another Mac:
 `generate_keys --account bureau -f bureau-sparkle.key`.
 
-### 5. Hosting (not set up yet)
+### 5. Hosting
 
-**Recommendation: serve the feed and DMGs from the Bureau server, at `https://bureau.merimerimeri.com/mac/`.**
-The feed URL is already `https://bureau.merimerimeri.com/mac/appcast.xml` (`BUREAU_SPARKLE_FEED_URL` in
-`project.yml`), and `release-mac.sh publish` copies the files over SSH to `docker-server:/opt/bureau/releases/mac/`.
+The feed and DMGs are served by the Bureau server at `https://bureau.merimerimeri.com/mac/`: the feed URL is
+`https://bureau.merimerimeri.com/mac/appcast.xml` (`BUREAU_SPARKLE_FEED_URL` in `project.yml`), and
+`release-mac.sh publish` copies the files over SSH to `docker-server:/opt/bureau/releases/mac/`.
 
 Why not a GitHub release, as Quill does: `stephenmhoc/bureau` is private, and a private repository's release assets
 need a GitHub token to download, which Sparkle doesn't send. A separate public repository would work, but adds a
 second place to look after for one person's app, and these files need no trust in the host: Sparkle checks the
 EdDSA signature and macOS checks the Developer ID signature and the notarization ticket.
 
-What's still needed on the server side, by hand, before the first `publish`:
+How it's served:
 
-1. A read-only static route in `bureau-server` for `GET /mac/<file>`, serving `/releases/mac` (only `appcast.xml`
-   and `Bureau*.dmg`, no listings), and a `./releases:/releases:ro` volume in `deploy/docker-compose.yml`. The tunnel
-   already sends every path on `bureau.merimerimeri.com` to the server, so Cloudflare needs no change.
-2. Update `docs/ARCHITECTURE.md`, which says only `/healthz`, `/key-config` and `POST /x` are reachable from
-   outside: `/mac/` becomes a fourth, public path. The DMG and the feed are public by design, so this doesn't touch
-   the rule that Cloudflare sees only ciphertext for everything private, though it does see who downloads updates.
-3. `scripts/deploy.sh up`, then check `curl -I https://bureau.merimerimeri.com/mac/appcast.xml` after the first
-   publish.
+- `bureau-server` answers `GET` and `HEAD /mac/<file>` from `BUREAU_RELEASES_DIR` (`Server/Sources/BureauServerKit/Releases.swift`).
+  It serves only `appcast.xml`, `Bureau.dmg` and `Bureau-<version>.dmg`, only regular files (no links), with no
+  listings; anything else is a 404. The feed and `Bureau.dmg` are `no-cache`; versioned DMGs are cached for good.
+  Downloads share the per-address rate limit's rules, in their own bucket.
+- `deploy/docker-compose.yml` mounts `/opt/bureau/releases` read-only at `/releases`, and `scripts/deploy.sh up`
+  creates `releases/mac` first, so the folder belongs to the deploy user rather than to Docker's root.
+- The tunnel already sends every path on `bureau.merimerimeri.com` to the server, so Cloudflare needs no change.
+
+After the first `publish`, check `curl -I https://bureau.merimerimeri.com/mac/appcast.xml`.
 
 ## Releasing a version
 
