@@ -148,6 +148,10 @@ enum SampleLaunchOptions {
         if d.integer(forKey: "BureauSampleOpen") > 0, d.integer(forKey: "BureauSampleOpen") <= rows.count {
             model.open(rows[d.integer(forKey: "BureauSampleOpen") - 1].id)
         }
+        // `-BureauSampleSelect 3`: the third row selected, as after a click.
+        if d.integer(forKey: "BureauSampleSelect") > 0, d.integer(forKey: "BureauSampleSelect") <= rows.count {
+            model.selection = [rows[d.integer(forKey: "BureauSampleSelect") - 1].id]
+        }
         if let q = d.string(forKey: "BureauSampleSearch") {
             model.searchPresented = true
             model.searchText = q

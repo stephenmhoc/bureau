@@ -151,6 +151,8 @@ final class WindowModel {
     var hasTargets: Bool { !targets.isEmpty }
     /// A card or new to-do is being typed in; shortcuts that would steal text editing keys (⌘⌫, ⌘↑) stand down.
     var isEditing: Bool { expanded != nil || draft != nil }
+    /// The floating When, Move, Tags and Deadline bar: while to-dos are selected, except in the Trash.
+    var showsSelectionBar: Bool { !isSearching && !isEditing && list != .trash && !orderedSelection.isEmpty }
 
     // MARK: Navigation
 

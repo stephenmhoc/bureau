@@ -2,8 +2,8 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// The sidebar: the system's, with the built-in lists and their counts, then Areas with their projects, each area
-/// collapsing under its disclosure triangle. Rows take dropped to-dos; areas and projects reorder by drag, and a
+/// The sidebar: the system's, laid out as Things': Inbox, then Today to Someday, then Logbook and Trash, then projects
+/// with no area, then each area in bold with its projects lined up under it, collapsing under its disclosure triangle. Rows take dropped to-dos; areas and projects reorder by drag, and a
 /// project dragged into another area moves there. The sync status and a New List button sit at the bottom.
 struct SidebarView: View {
     let model: WindowModel
@@ -35,10 +35,10 @@ struct SidebarView: View {
         let s = library.snapshot
         let loose = s.projects.filter { $0.area == nil && $0.isOpen }
         List(selection: selection) {
+            Section { row(.inbox).background(FlatOutline()) }
+            Section { ForEach([ListID.today, .upcoming, .anytime, .someday], id: \.self) { id in row(id) } }
+            Section { ForEach([ListID.logbook, .trash], id: \.self) { id in row(id) } }
             Section {
-                ForEach([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook, .trash], id: \.self) { id in row(id) }
-            }
-            Section("Areas") {
                 ForEach(loose) { p in projectRow(p) }
                     .onMove { from, to in moveProjects(loose, from: from, to: to, area: nil) }
                     .onInsert(of: [.plainText]) { _, providers in insertProjects(providers, area: nil) }
@@ -48,6 +48,8 @@ struct SidebarView: View {
                         ForEach(mine) { p in projectRow(p) }
                             .onMove { from, to in moveProjects(mine, from: from, to: to, area: a.id) }
                             .onInsert(of: [.plainText]) { _, providers in insertProjects(providers, area: a.id) }
+                        // Space before the next area.
+                        Color.clear.frame(height: 6).selectionDisabled().accessibilityHidden(true)
                     } label: {
                         areaRow(a)
                     }
@@ -127,7 +129,7 @@ struct SidebarView: View {
     }
 
     private func areaRow(_ a: Area) -> some View {
-        SidebarRow(title: a.title.isEmpty ? "New Area" : a.title, selected: selection.wrappedValue == .area(a.id)) {
+        SidebarRow(title: a.title.isEmpty ? "New Area" : a.title, selected: selection.wrappedValue == .area(a.id), weight: .bold) {
             Image(systemName: areaSymbol(a.title))
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.metaIcon)
@@ -259,9 +261,7 @@ struct SidebarView: View {
 private struct SidebarRow<Icon: View, Trailing: View>: View {
     let title: String
     let selected: Bool
-    var height: CGFloat = 0
-    var leading: CGFloat = 0
-    var color: Color = .primary
+    var weight: Font.Weight? = nil
     @ViewBuilder let icon: Icon
     @ViewBuilder let trailing: Trailing
 
@@ -269,12 +269,38 @@ private struct SidebarRow<Icon: View, Trailing: View>: View {
         HStack(spacing: 8) {
             icon
             Text(title)
-                .foregroundStyle(color)
+                .fontWeight(weight)
                 .lineLimit(1)
             Spacer(minLength: 4)
             trailing
         }
-        .padding(.leading, leading)
+    }
+}
+
+/// Lines an area's projects up with the area, as Things does, by turning off the indent of the outline under the
+/// sidebar's `List`. Place it in one row's background.
+private struct FlatOutline: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ nsView: NSView, context: Context) { (nsView as? Probe)?.flatten() }
+
+    private final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            flatten()
+        }
+
+        func flatten() {
+            DispatchQueue.main.async { [weak self] in
+                var view = self?.superview
+                while let v = view {
+                    if let outline = v as? NSOutlineView {
+                        if outline.indentationPerLevel != 0 { outline.indentationPerLevel = 0 }
+                        return
+                    }
+                    view = v.superview
+                }
+            }
+        }
     }
 }
 

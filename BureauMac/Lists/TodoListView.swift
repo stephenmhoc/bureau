@@ -105,7 +105,7 @@ struct TodoListView: View {
                         .plainRow()
                 }
 
-                Color.clear.frame(height: 40).plainRow()
+                Color.clear.frame(height: SelectionBar.clearance).plainRow()
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)

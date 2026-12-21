@@ -107,6 +107,7 @@ private struct MainWindowContent: View {
                         .id(model.list)
                 }
             }
+            .overlay(alignment: .bottom) { SelectionBar(model: model) }
             .frame(minWidth: 460)
             .background(Palette.pane.ignoresSafeArea())
             .toolbar { toolbar }
@@ -197,8 +198,8 @@ private struct MainWindowContent: View {
         }
     }
 
-    /// Right-aligned glass capsules, as in the mockups: New To-Do, then a 180pt search field. When and Move live in
-    /// the menus, shortcuts and context menus.
+    /// Right-aligned glass capsules, as in the mockups: New To-Do, then a 180pt search field. When, Move,
+    /// Tags and Deadline are in the bar that appears with a selection (`SelectionBar`).
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarSpacer(.flexible)

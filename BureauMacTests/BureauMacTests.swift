@@ -55,6 +55,21 @@ struct WindowModelTests {
         #expect(model.showInListTarget == nil, "already there")
     }
 
+    @Test func theSelectionBarShowsOnlyForSelectedRows() throws {
+        let library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+        let id = try #require(library.addTodo("Water the plants", at: .inbox))
+        let model = WindowModel(library: library)
+        model.go(to: .inbox)
+        #expect(!model.showsSelectionBar)
+        model.selection = [id]
+        #expect(model.showsSelectionBar)
+        model.open(id)
+        #expect(!model.showsSelectionBar, "an open card has its own buttons")
+        model.expanded = nil
+        model.selection = [UUID()]
+        #expect(!model.showsSelectionBar, "a selection that isn't in the list doesn't count")
+    }
+
     @Test func pastedListMarkersAreDropped() {
         #expect(WindowModel.strippingListMarker("- milk") == "milk")
         #expect(WindowModel.strippingListMarker("- [ ] eggs") == "eggs")
