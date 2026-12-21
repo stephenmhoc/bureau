@@ -69,6 +69,10 @@ struct CLITests {
 
         #expect(Resolve.list("Inbox", in: s) == .success(.builtin(.inbox)))
         #expect(Resolve.list("LOGBOOK", in: s) == .success(.builtin(.logbook)))
+        #expect(Resolve.list("deadlines", in: s) == .success(.builtin(.deadlines)))
+        #expect(Resolve.list("Repeating", in: s) == .success(.builtin(.repeating)))
+        // Never a place to add to.
+        #expect(Resolve.list("deadlines", in: s, builtins: false) == .failure(.none))
         // Case-insensitive; an open project wins over a finished one with the same name.
         #expect(Resolve.list("GARDEN", in: s).map(\.listID) == .success(.project(garden)))
         #expect(Resolve.list("pers", in: s).map(\.listID) == .success(.area(personal)))

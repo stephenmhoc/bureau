@@ -61,6 +61,7 @@ public enum ResolveFailure: Error, Equatable {
 public enum Resolve {
     public static let builtins: [String: ListID] = [
         "inbox": .inbox, "today": .today, "upcoming": .upcoming, "anytime": .anytime, "someday": .someday, "logbook": .logbook,
+        "deadlines": .deadlines, "repeating": .repeating,
     ]
 
     /// A built-in list by name, or a project or area by id, by name (case-insensitive), or else by a unique name prefix.
