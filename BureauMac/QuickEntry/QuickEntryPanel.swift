@@ -15,6 +15,8 @@ final class QuickEntryController {
     @ObservationIgnored private let library: () -> Library?
     @ObservationIgnored private let reader: any FrontItemReading
     @ObservationIgnored private var capture: Task<Void, Never>?
+    /// The panel is open beside macOS's question about the app in front.
+    @ObservationIgnored private var isAsking = false
 
     @ObservationIgnored let shortcuts = QuickEntryShortcuts()
 
@@ -76,7 +78,8 @@ final class QuickEntryController {
 
     /// Opens filled in from the app in front, or as an ordinary Quick Entry when there's nothing to read there.
     private func toggleAutofill() {
-        if let panel, panel.isVisible { panel.close(); return }
+        // Pressed again after answering macOS, it fills in rather than closes.
+        if let panel, panel.isVisible, !isAsking { panel.close(); return }
         guard capture == nil else { return }
         // Asked now, before the panel or anything else can come to the front.
         guard library() != nil, let front = NSWorkspace.shared.frontmostApplication,
@@ -90,20 +93,23 @@ final class QuickEntryController {
                 autofillDraft.fill(item)
                 open(autofillDraft, note: nil)
             } else {
-                open(draft, note: AutofillNote(result))
+                let asking = if case .asking = result { true } else { false }
+                open(draft, note: AutofillNote(result), asking: asking)
             }
         }
     }
 
-    private func open(_ draft: QuickEntryDraft, note: AutofillNote?) {
+    /// While macOS is `asking`, the keyboard stays with its question; the panel would close on losing it.
+    private func open(_ draft: QuickEntryDraft, note: AutofillNote?, asking: Bool = false) {
         capture?.cancel()
         capture = nil
+        isAsking = asking
         guard let library = library() else { NSApp.activate(); return }
         let panel = self.panel ?? QuickEntryPanel()
         self.panel = panel
         panel.contentView = NSHostingView(rootView: QuickEntryView(library: library, draft: draft, note: note) { [weak panel] in panel?.close() })
         panel.place()
-        panel.makeKeyAndOrderFront(nil)
+        if asking { panel.orderFrontRegardless() } else { panel.makeKeyAndOrderFront(nil) }
     }
 }
 

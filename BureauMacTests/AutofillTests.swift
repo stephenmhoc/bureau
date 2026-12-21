@@ -23,7 +23,7 @@ struct AutofillTextTests {
     }
 
     @Test(arguments: ["javascript:alert(1)", "data:text/html,x", "chrome://settings", "about:blank", "bureau://connect?x", "ftp://a/b", "",
-                      "example.com", "https://", "file://server/share", "https://example.com/\nhttps://evil.example", "/Users/me/file"])
+                      "example.com", "https://", "message:", "message://", "message://me:secret@example.com/x", "file://server/share", "https://example.com/\nhttps://evil.example", "/Users/me/file"])
     func otherLinksAreDropped(_ link: String) { #expect(AutofillText.link(link) == nil) }
 
     @Test func aLinkThatIsTooLongIsDropped() {

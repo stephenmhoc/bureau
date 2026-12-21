@@ -6,9 +6,12 @@ struct QuickEntryShortcutRows: View {
     @State private var combo: HotKey.Combo = .quickEntry
     @State private var autofillCombo: HotKey.Combo = .autofill
     @State private var autofillEnabled = false
-    @State private var clash: Clash?
+    /// The one that was refused, having the other's shortcut.
+    @State private var clash: Shortcut?
+    /// The one being recorded. Only one at a time, as each listens to every key.
+    @State private var recorded: Shortcut?
 
-    private enum Clash { case quickEntry, autofill }
+    private enum Shortcut { case quickEntry, autofill }
 
     var body: some View {
         LabeledContent("Shortcut for Quick Entry:") {
@@ -16,7 +19,7 @@ struct QuickEntryShortcutRows: View {
                 ShortcutRecorder(combo: Binding { combo } set: { new in
                     clash = quickEntry.setCombo(new) ? nil : .quickEntry
                     reload()
-                }, defaultCombo: .quickEntry, recordingChanged: recording)
+                }, defaultCombo: .quickEntry, recording: recording(.quickEntry))
                 if clash == .quickEntry {
                     problem("Quick Entry with Autofill has that shortcut.")
                 } else if !quickEntry.isRegistered {
@@ -25,12 +28,18 @@ struct QuickEntryShortcutRows: View {
             }
         }
         .onAppear(perform: reload)
+        // The current shortcuts would otherwise open Quick Entry instead of being recorded.
+        .onChange(of: recorded) { _, now in
+            if now != nil { clash = nil }
+            quickEntry.shortcutsPaused = now != nil
+        }
+        .onDisappear { quickEntry.shortcutsPaused = false }
         LabeledContent {
             VStack(alignment: .trailing, spacing: 4) {
                 ShortcutRecorder(combo: Binding { autofillCombo } set: { new in
                     clash = quickEntry.setAutofillCombo(new) ? nil : .autofill
                     reload()
-                }, defaultCombo: quickEntry.shortcuts.defaultAutofill, recordingChanged: recording)
+                }, defaultCombo: quickEntry.shortcuts.defaultAutofill, recording: recording(.autofill))
                     .disabled(!autofillEnabled)
                 if clash == .autofill {
                     problem("Quick Entry has that shortcut.")
@@ -40,6 +49,7 @@ struct QuickEntryShortcutRows: View {
             }
         } label: {
             Toggle("Enable shortcut for Quick Entry with Autofill", isOn: Binding { autofillEnabled } set: { new in
+                if !new, recorded == .autofill { recorded = nil }
                 quickEntry.setAutofillEnabled(new)
                 reload()
             })
@@ -52,10 +62,10 @@ struct QuickEntryShortcutRows: View {
         Text(text).font(.caption).foregroundStyle(.red)
     }
 
-    /// The current shortcuts would otherwise open Quick Entry instead of being recorded.
-    private func recording(_ on: Bool) {
-        if on { clash = nil }
-        quickEntry.shortcutsPaused = on
+    private func recording(_ shortcut: Shortcut) -> Binding<Bool> {
+        Binding { recorded == shortcut } set: { on in
+            if on { recorded = shortcut } else if recorded == shortcut { recorded = nil }
+        }
     }
 
     private func reload() {

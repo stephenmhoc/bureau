@@ -69,7 +69,8 @@ nonisolated enum AutofillText {
         case "file":
             guard ["", "localhost"].contains(parts.host ?? ""), parts.path.hasPrefix("/") else { return nil }
         case "message":
-            // What looks like a user name there is the start of the message's id.
+            // What looks like a user name there is the start of the message's id, but there's never a password.
+            guard parts.password == nil, raw.dropFirst("message:".count).contains(where: { $0 != "/" }) else { return nil }
             return raw
         default:
             return nil

@@ -193,8 +193,11 @@ private nonisolated struct SystemAppleEvents: AppleEventChannel {
     }
 
     private static func permission(_ target: NSAppleEventDescriptor, ask: Bool) -> OSStatus {
-        guard let address = target.aeDesc else { return OSStatus(procNotFound) }
-        return AEDeterminePermissionToAutomateTarget(address, AEEventClass(kAECoreSuite), AEEventID(kAEGetData), ask)
+        // The address points inside `target`, which must outlive the call.
+        withExtendedLifetime(target) {
+            guard let address = target.aeDesc else { return OSStatus(procNotFound) }
+            return AEDeterminePermissionToAutomateTarget(address, AEEventClass(kAECoreSuite), AEEventID(kAEGetData), ask)
+        }
     }
 
     private struct NoAnswer: Error {}
