@@ -117,9 +117,10 @@ public final class Library {
     /// Call when the day may have changed, such as after the Mac wakes.
     public func refreshDay() { dayTick += 1 }
 
-    /// A list as Things shows it. `keep` and `completedSince` keep done to-dos in place; see `LibrarySnapshot.list`.
-    public func list(_ id: ListID, keep: Set<UUID> = [], completedSince: Date? = nil) -> ListContent {
-        snapshot.list(id, today: today, calendar: calendar, keep: keep, completedSince: completedSince)
+    /// A list as Things shows it. `keep` and `completedSince` keep done to-dos in place, and `groupsToday` groups Today
+    /// by project or area; see `LibrarySnapshot.list`.
+    public func list(_ id: ListID, keep: Set<UUID> = [], completedSince: Date? = nil, groupsToday: Bool = false) -> ListContent {
+        snapshot.list(id, today: today, calendar: calendar, keep: keep, completedSince: completedSince, groupsToday: groupsToday)
     }
 
     public func badge(_ id: ListID) -> Int { snapshot.badge(id, today: today) }

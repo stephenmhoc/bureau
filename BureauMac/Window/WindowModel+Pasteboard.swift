@@ -53,7 +53,7 @@ extension WindowModel {
             groupUndo(copied.count == 1 ? "Paste To-Do" : "Paste To-Dos") {
                 made = Self.animated {
                     let copies = session.duplicate(copied)
-                    library.move(copies, to: place.placement, undo: undo)
+                    library.move(copies, to: session.placementForExisting(place.placement), undo: undo)
                     return copies
                 }
             }
@@ -76,7 +76,7 @@ extension WindowModel {
     func moveCopiedTodosHere() {
         guard canMoveHere, let place = pastePlacement else { return }
         let ids = copiedTodos
-        Self.animated { library.move(ids, to: place.placement, undo: undo) }
+        Self.animated { library.move(ids, to: session.placementForExisting(place.placement), undo: undo) }
         expanded = nil
         selection = Set(ids)
     }

@@ -478,6 +478,9 @@ struct DraftCard: View {
         case .today(let evening): return evening ? ("This Evening", "moon.fill") : ("Today", "star.fill")
         case .someday: return ("Someday", "archivebox")
         case .day(let day): return (DayText.when(day, today: model.library.today, calendar: model.library.calendar), "calendar")
+        case .project, .area:
+            // In a group of Today, it's for today.
+            return model.list == .today ? ("Today", "star.fill") : nil
         default: return nil
         }
     }

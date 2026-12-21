@@ -17,6 +17,8 @@ struct MainWindow: View {
     @SceneStorage("window.list") private var savedList = ""
     /// Settings › General › Move completed items to Logbook.
     @AppStorage(GeneralPreferences.logModeKey) private var logMode: ListSession.LogMode = .immediately
+    /// Settings › General › Group to-dos in the Today list by project or area.
+    @AppStorage(GeneralPreferences.groupTodayKey) private var groupToday = false
 
     var body: some View {
         Group {
@@ -30,6 +32,7 @@ struct MainWindow: View {
             guard model == nil else { return }
             let m = WindowModel(library: library)
             m.session.logMode = logMode
+            m.groupsToday = groupToday
             let key = savedList.isEmpty ? (opening ?? "") : savedList
             if let id = ListID(storageKey: key), id.exists(in: library.snapshot) { m.go(to: id) }
             model = m
@@ -38,6 +41,7 @@ struct MainWindow: View {
             if let list { savedList = list.storageKey }
         }
         .onChange(of: logMode) { _, mode in model?.session.logMode = mode }
+        .onChange(of: groupToday) { _, on in model?.groupsToday = on }
     }
 }
 

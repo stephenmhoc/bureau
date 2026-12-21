@@ -30,7 +30,7 @@ struct TodoRow: View {
                     }
                 }
                 .frame(minHeight: 20)
-                TodoMeta(todo: todo, list: list)
+                TodoMeta(todo: todo, list: list, showsContext: model.showsContext(of: todo, in: list))
             }
             Spacer(minLength: 0)
         }
@@ -66,6 +66,8 @@ struct TodoRow: View {
 struct TodoMeta: View {
     let todo: Todo
     let list: ListID
+    /// Whether it names the to-do's project or area.
+    let showsContext: Bool
     @Environment(Library.self) private var library
 
     var body: some View {
@@ -111,7 +113,7 @@ struct TodoMeta: View {
                 out.append(Part("when", Label("Someday", systemImage: "archivebox").labelStyle(.tightIcon)))
             }
         }
-        if list.showsContext {
+        if showsContext {
             if let p = s.project(s.projectID(of: todo)) {
                 var text = p.title
                 if let h = s.heading(todo.heading) { text += " › " + h.title }

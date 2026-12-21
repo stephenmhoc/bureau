@@ -53,8 +53,8 @@ enum PrintList {
                 let box = t.state == .completed ? "☑" : t.state == .canceled ? "☒" : "☐"
                 var line = "\(box)  \(t.title.isEmpty ? "New To-Do" : t.title)"
                 var meta: [String] = []
-                if let p = s.projectID(of: t), let title = s.project(p)?.title, model.list != .project(p) { meta.append(title) }
-                else if let a = t.area, let title = s.area(a)?.title, model.list != .area(a) { meta.append(title) }
+                if let p = s.projectID(of: t), let title = s.project(p)?.title, model.list != .project(p), section.kind != .project(p) { meta.append(title) }
+                else if let a = t.area, let title = s.area(a)?.title, model.list != .area(a), section.kind != .area(a) { meta.append(title) }
                 if let d = t.deadline { meta.append("Deadline \(d.description)") }
                 if !meta.isEmpty { line += "  —  " + meta.joined(separator: ", ") }
                 add(line, .systemFont(ofSize: 12))

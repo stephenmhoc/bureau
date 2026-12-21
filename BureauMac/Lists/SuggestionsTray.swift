@@ -61,7 +61,7 @@ private struct SuggestionCard: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(todo.title).font(.system(size: 14)).foregroundStyle(Palette.ink).lineLimit(2)
-                TodoMeta(todo: todo, list: .today)
+                TodoMeta(todo: todo, list: .today, showsContext: true)
             }
             Spacer(minLength: 8)
             Button {

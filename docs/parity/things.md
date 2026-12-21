@@ -373,7 +373,14 @@ Things › Settings › General and Quick Entry, observed hands-on, against Bure
 - [x] Move completed items to Logbook: Immediately / Daily / Manually — matches (see section 12)
 - [ ] Badge count: None / Today / Today + Inbox — built; not yet seen on screen (see section 15)
 - [x] Appearance: Automatic / Light / Dark — matches (see section 17)
-- [ ] Group to-dos in the Today list by project or area — not built. Today's sections and order (`todayKey`) would need a grouped layout in BureauKit's lists and the Mac's rows, which is more than a setting.
+- [ ] Group to-dos in the Today list by project or area — built (Mac), not yet compared side by side. A checkbox in Settings › General, off by default (key `groupTodayByProjectOrArea`), applied to every open window at once; Bureau's iPhone app has no such setting yet.
+  - From Cultured Code's docs: the setting is in Settings › General, groups by project or area, and syncs to the other devices; This Evening is its own section at the bottom; Anytime puts loose to-dos first and follows the sidebar's order. Bureau's setting is per Mac and doesn't sync, like its other General settings (a gap).
+  - Assumed, to check in Things: grouped Today uses Anytime's order (loose to-dos with no header, then projects in no area, then each area and its projects); an area with no to-dos of its own in Today gets no header, even when its projects do; clicking a header opens the project or area (Anytime's and Someday's headers now do too, being the same header).
+  - This Evening isn't grouped inside: one section, each row naming its project or area. Rows under a group's header don't repeat it. The docs don't say what Things does.
+  - Dragging and ⌘↑/⌘↓ reorder within a group and are kept in Today's one order (`todayKey`), beside the neighbour, so nothing else moves when the setting is turned off. ⌘↑/⌘↓ stop at the group's ends.
+  - Dragging never changes a to-do's project or area: a drop on another group does nothing. From This Evening or another list, a to-do dropped on any group comes into Today under its own project or area. This is the cautious choice; Things may move it to that project.
+  - ⌘N with nothing selected makes a loose to-do at the top, with no project. ⌘N or Space with a to-do selected, and pasted text, make to-dos below it in its group: its project (and heading) or area, dated today. In This Evening they get no project, as ungrouped. To-dos copied in Bureau, pasted or moved here, keep their own project.
+  - Counts, the badge and the tray of agents' suggestions don't change; the tag filter hides groups with nothing left; printing and copying follow the groups.
 - [x] Text Size slider — deliberate difference: Bureau follows the system text size rather than keeping its own.
 - [x] Enable shortcut for Quick Entry (⌃Space) — Bureau has the shortcut recorder, with no on/off checkbox (see section 1)
 - [ ] Enable shortcut for Quick Entry with Autofill (⌃⌥Space) — not built (see section 1)

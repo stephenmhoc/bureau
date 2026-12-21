@@ -114,8 +114,10 @@ public extension LibrarySnapshot {
     ///   - keep: done to-dos that stay where they were for now, so a checked item doesn't vanish under the pointer.
     ///   - completedSince: likewise keeps every to-do completed or canceled at or after this time. A window sets it,
     ///     so its own checks and those made elsewhere while it shows the list stay until it logs them (`ListSession`).
+    ///   - groupsToday: Today's to-dos under their project or area rather than in one run, as Things' "Group to-dos in
+    ///     the Today list by project or area" does. This Evening stays one section.
     func list(_ id: ListID, today: Day, calendar: Calendar = .current, keep: Set<UUID> = [],
-              completedSince: Date? = nil) -> ListContent {
+              completedSince: Date? = nil, groupsToday: Bool = false) -> ListContent {
         let visible = { (t: Todo) in
             t.isOpen || keep.contains(t.id)
                 || (t.isDone && completedSince.map { since in t.completedAt.map { $0 >= since } ?? false } ?? false)
@@ -134,7 +136,7 @@ public extension LibrarySnapshot {
             }.sorted(by: todayOrder)
             let day = items.filter { !$0.evening }
             let evening = items.filter(\.evening)
-            var sections = [ListSection(kind: .plain, title: nil, todos: day)]
+            var sections = groupsToday ? todayGroups(day) : [ListSection(kind: .plain, title: nil, todos: day)]
             if !evening.isEmpty { sections.append(ListSection(kind: .evening, title: "This Evening", todos: evening)) }
             return ListContent(sections: sections, suggested: suggested, projects: [])
 
@@ -291,6 +293,31 @@ public extension LibrarySnapshot {
         case (nil, .some): false
         default: a.sortKey != b.sortKey ? a.sortKey < b.sortKey : a.id.uuidString < b.id.uuidString
         }
+    }
+
+    /// The section a to-do shows in when Today is grouped: its project, its area when it has no project, or neither.
+    /// One whose project or area is gone falls back to the next, so it still shows.
+    func todayGroup(of t: Todo) -> ListSection.Kind {
+        if let p = project(projectID(of: t)) { return .project(p.id) }
+        if let a = area(t.area) { return .area(a.id) }
+        return .plain
+    }
+
+    /// Today grouped, in sidebar order: loose to-dos (always there, maybe empty, for new ones), projects in no area,
+    /// then each area followed by its projects. Only groups with to-dos show, and each keeps the order given.
+    private func todayGroups(_ items: [Todo]) -> [ListSection] {
+        let groups = Dictionary(grouping: items, by: todayGroup(of:))
+        func sections(in area: UUID?) -> [ListSection] {
+            projects.filter { self.area($0.area)?.id == area }.compactMap { p in
+                groups[.project(p.id)].map { ListSection(kind: .project(p.id), title: p.title, todos: $0, area: area) }
+            }
+        }
+        var out = [ListSection(kind: .plain, title: nil, todos: groups[.plain] ?? [])] + sections(in: nil)
+        for a in areas {
+            if let mine = groups[.area(a.id)] { out.append(ListSection(kind: .area(a.id), title: a.title, todos: mine)) }
+            out += sections(in: a.id)
+        }
+        return out
     }
 
     /// Anytime and Someday, in sidebar order as Things shows them: loose to-dos, then projects in no area, then each

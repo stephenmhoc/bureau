@@ -4,12 +4,13 @@ import Observation
 import SwiftUI
 import UserNotifications
 
-/// Settings › General, as Things has them: when completed items go to the Logbook, the Dock badge, the appearance and
-/// where Quick Entry saves. Kept in UserDefaults under these keys; the views read them with `@AppStorage`.
+/// Settings › General, as Things has them: when completed items go to the Logbook, the Dock badge, the appearance,
+/// whether Today is grouped and where Quick Entry saves. Kept in UserDefaults under these keys; the views read them with `@AppStorage`.
 enum GeneralPreferences {
     static let logModeKey = "moveCompletedToLogbook"
     static let badgeKey = "badgeCount"
     static let appearanceKey = "appearance"
+    static let groupTodayKey = "groupTodayByProjectOrArea"
     static let quickEntryDestinationKey = "quickEntrySavesTo"
 
     static var badge: BadgeCount { read(badgeKey) ?? .today }
