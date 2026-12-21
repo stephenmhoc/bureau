@@ -201,7 +201,7 @@ public final class ReplicaStore: @unchecked Sendable {
                     let op = try JSON.decode(Op.self, text)
                     // Two devices that both complete a repeating to-do offline create its next copy with the same
                     // derived id. The server keeps the first; the second create is a duplicate, not a lost change.
-                    if case .create = op.kind, reason == "that record already exists" {
+                    if case .create = op.kind, reason.hasSuffix("that record already exists") {
                         try db.execute(sql: "DELETE FROM outbox WHERE op_id = ?", arguments: [id.uuidString])
                         try rebuild(op.record, db)
                         continue
@@ -344,6 +344,14 @@ public final class ReplicaStore: @unchecked Sendable {
     /// Ops made here that the server hasn't confirmed yet, acknowledged or not.
     public func unconfirmedCount() throws -> Int {
         try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM outbox") ?? 0 }
+    }
+
+    /// Changes made here to one record that the server hasn't answered yet, newest first, for its History.
+    public func unsent(for ref: RecordRef) throws -> [Op] {
+        try db.read { db in
+            try String.fetchAll(db, sql: "SELECT op FROM outbox WHERE type = ? AND id = ? AND acked_seq IS NULL ORDER BY local DESC",
+                                arguments: [ref.type.rawValue, ref.id.uuidString]).map { try JSON.decode(Op.self, $0) }
+        }
     }
 
     public func rejected() throws -> [(op: Op, code: String, reason: String)] {

@@ -11,6 +11,7 @@ enum SampleData {
         guard let store = try? ReplicaStore(actor: .user(device: "sample"), node: "sample") else { return nil }
         let library = Library(store: store)
         fill(library)
+        markSynced(library)
         return library
     }
 
@@ -130,7 +131,8 @@ enum SampleData {
 
 /// Debug launch arguments for looking at a particular state, e.g. for screenshots:
 /// `-BureauSampleList upcoming|inbox|…|project:Q1 Roadmap`, `-BureauSampleOpen 2` (open the second row),
-/// `-BureauSampleSearch "review"`, `-BureauSamplePopover when` (on the first row).
+/// `-BureauSampleSearch "review"`, `-BureauSamplePopover when` (on the first row), `-BureauSampleHistory YES` (the
+/// first row's History).
 @MainActor
 enum SampleLaunchOptions {
     static func apply(to model: WindowModel) {
@@ -167,6 +169,7 @@ enum SampleLaunchOptions {
             }
         }
         if d.bool(forKey: "BureauSampleNew") { model.newTodo() }
+        if d.bool(forKey: "BureauSampleHistory"), let first = rows.first { model.showHistory(of: first.ref) }
         if let typed = d.string(forKey: "BureauSampleType") {
             // Keys typed into the window as if from the keyboard, through the same event path (Type Travel).
             Task { @MainActor in

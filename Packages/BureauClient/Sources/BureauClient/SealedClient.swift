@@ -50,6 +50,12 @@ public struct SealedClient: Sendable {
         try await call(Wire.Route.wait, WaitRequest(since: since), timeout: 120)
     }
 
+    /// One record's history, newest change first. A record the server doesn't have, or that this device can't see,
+    /// answers 404 with `HistoryRequest.noRecord`.
+    public func history(_ request: HistoryRequest) async throws -> HistoryResponse {
+        try await call(Wire.Route.history, request, timeout: 20)
+    }
+
     // MARK: Sealed exchange
 
     func call<In: Encodable, Out: Decodable>(_ path: String, _ body: In, timeout: TimeInterval = 60) async throws -> Out {

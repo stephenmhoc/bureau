@@ -33,6 +33,7 @@ scripts/test-linux.sh Packages/BureauCore -- --filter Merge   # one package, som
 scripts/test-app.sh                       # iPhone app tests in the simulator (SIM="iPhone 18 Pro")
 scripts/test-mac.sh                       # Mac app tests, ad-hoc signed on the .dev identity
 scripts/testenv.sh up|status|logs|down|destroy   # the test bureau-server on docker-server
+scripts/test-journeys.sh                  # M1's end-to-end journeys against it: brings it up, runs them, takes it down
 (cd CLI && swift build && swift test)     # the `bureau` CLI (Mac only for now); .build/debug/bureau --help
 scripts/deploy.sh up|status|logs|new-token <device> [--print]|key-config   # production server + tunnel; new-token copies a setup link (no restart)
 scripts/deploy.sh up --tag v1.2.3|backup-now|setup-code   # deploy GHCR images; take a backup now; docs/BACKUPS.md
@@ -55,7 +56,8 @@ to `http://localhost:2380`. Test credentials go to `.dev/testenv.env` (gitignore
   partitioned, then sync, and must end up identical without losing anything. This is the main
   defence against sync bugs; a change to operations, the reducer or sync must keep it passing.
 - **Packages must pass on the Mac and on Linux** (`scripts/test-linux.sh`) before a commit.
-- **End to end:** a few journeys per milestone against a real server from `testenv/`, no mocks.
+- **End to end:** a few journeys per milestone against a real server from `testenv/`, no mocks
+  (`JourneyTests` in BureauKit; run them with `scripts/test-journeys.sh`). The server's data stays between runs.
 - **UI:** iPhone and Mac UI tests with screenshots checked by eye. Keep them to journeys that would
   really hurt if they broke, not controls, layouts or settings.
 - Tests run locally only. GitHub Actions only builds and publishes; don't add CI testing there.

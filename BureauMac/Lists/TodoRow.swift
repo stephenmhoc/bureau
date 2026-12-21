@@ -338,6 +338,7 @@ struct TodoContextMenu: View {
                 undoManager?.endUndoGrouping()
                 undoManager?.setActionName("Put Back")
             }
+            historyButton
             Divider()
             Button("Delete Immediately…", role: .destructive) { model.askToDeleteImmediately(ids) }
         } else {
@@ -360,10 +361,15 @@ struct TodoContextMenu: View {
             Button("Deadline…") { act { model.show(.deadline) } }
             Button("Tags…") { act { model.show(.tags) } }
             Button("Move…") { act { model.show(.move) } }
+            historyButton
             Divider()
             Button("Duplicate To-Do") { act { model.duplicate() } }
             Button("Delete", role: .destructive) { act { model.delete() } }
         }
+    }
+
+    @ViewBuilder private var historyButton: some View {
+        if ids.count == 1, let id = ids.first { Button("History…") { model.showHistory(of: RecordRef(.todo, id)) } }
     }
 
     /// Acts on exactly the right-clicked rows.

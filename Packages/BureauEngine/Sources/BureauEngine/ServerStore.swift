@@ -356,7 +356,7 @@ public final class ServerStore: Sendable {
 
     // MARK: Rows
 
-    private func load(_ ref: RecordRef, _ db: Database) throws -> RecordState? {
+    func load(_ ref: RecordRef, _ db: Database) throws -> RecordState? {
         try Row.fetchOne(db, sql: "SELECT * FROM record WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString]).map(Self.state)
     }
 
