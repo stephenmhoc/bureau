@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bureau Mac design choices</title>
+<meta name="claude:search" content="Mockups of a Mac to-do app window for three open design decisions: where the toolbar goes, how dense the rows are, and how the sidebar is styled. Switches change one live window; close-ups below compare the three options for each decision.">
+<style>
+:root{color-scheme:light dark;
+--desk:light-dark(#C9D3DC,#20262C);--ink:light-dark(#1D1D1F,#F2F1EE);--page-muted:light-dark(#3F4951,#AEB8C0);
+--pane:light-dark(#FCFBF9,#1F1E1D);--side:light-dark(#EDEAE6,#2A2928);--muted:light-dark(#5F5B55,#A8A39B);--metaicon:light-dark(#6E6A64,#9A958E);
+--proj:light-dark(#3F3B36,#D9D6D0);--checkb:light-dark(#AEA79B,#7A756E);--checkf:light-dark(#FFFFFF,#2A2928);--needs:light-dark(#3B37A8,#A9A6F5);
+--due:light-dark(#B3261E,#FF6B61);--eve:light-dark(#4B47C9,#8F8BF0);--tray:light-dark(#F1EFEB,#2B2A28);--trow:light-dark(#FFFFFF,#363432);
+--link:light-dark(#0060D0,#4DA3FF);--pill:light-dark(rgba(0,0,0,.07),rgba(255,255,255,.12));--sel:light-dark(rgba(0,0,0,.08),rgba(255,255,255,.12));
+--rowsel:light-dark(#D5E6FB,#26425F);--sep:light-dark(#E5E2DC,#3A3836);--glass:light-dark(rgba(255,255,255,.82),rgba(72,70,68,.82));--rim:light-dark(rgba(0,0,0,.12),rgba(255,255,255,.18));
+--blue:#007AFF}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--desk);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:28px 20px 64px}
+h1{font-size:34px;line-height:1.1;margin:0 0 6px;letter-spacing:-.01em}
+h2{font-size:26px;line-height:1.15;margin:0 0 6px}
+main>p,section>p{margin:0 0 18px;max-width:68ch;color:var(--page-muted)}
+fieldset{border:0;margin:0;padding:0}
+legend{padding:0;font-size:14px;font-weight:600;margin-bottom:6px}
+.controls{display:flex;flex-wrap:wrap;gap:14px 24px;margin-bottom:16px;align-items:end}
+.seg{display:flex;flex-wrap:wrap;gap:3px;background:var(--pill);border-radius:14px;padding:3px}
+.seg label{position:relative;display:flex}
+.seg input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+.seg span{padding:9px 14px;border-radius:11px;font-size:14px;line-height:20px;min-height:38px}
+.seg input:checked+span{background:var(--pane);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.seg input:focus-visible+span{outline:3px solid var(--blue);outline-offset:1px}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+.presets button{font:600 14px/20px inherit;font-family:inherit;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--rim);background:transparent;color:var(--ink);cursor:pointer}
+.presets button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.presets button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+section{margin-top:56px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+figure{margin:0}
+figcaption{margin-top:12px;font-size:15px;line-height:1.45}
+figcaption b{display:block;font-size:17px}
+figcaption em{font-style:normal;font-weight:600;color:var(--link)}
+.crop{overflow:hidden;border-radius:14px;box-shadow:0 0 0 .5px var(--rim),0 8px 24px rgba(0,0,0,.14);background:var(--pane)}
+@media(max-width:860px){.three{grid-template-columns:minmax(0,1fr)}h1{font-size:30px}}
+
+/* The app. Sizes are the Mac app's points. */
+.fit{overflow:hidden}
+.app{width:1100px;height:740px;display:flex;border-radius:24px;overflow:hidden;background:var(--pane);box-shadow:0 0 0 .5px var(--rim);position:relative;font-size:13px;line-height:18px;color:var(--ink)}
+.frame{border-radius:24px;box-shadow:0 20px 60px rgba(0,0,0,.28)}
+.side{flex:none;width:232px;background:var(--side);padding:56px 10px 40px;position:relative}
+.lights{position:absolute;left:18px;top:18px;display:flex;gap:8px}.lights i{width:14px;height:14px;border-radius:7px;background:#FF5F57}.lights i+i{background:#FEBC2E}.lights i+i+i{background:#28C840}
+.side div.l{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px}
+.side .l.on{background:var(--sel);font-weight:600}
+.side .n{margin-left:auto;color:var(--muted);font-weight:400}
+.side .r{margin-left:auto;background:#C4342B;color:#fff;font-weight:600;border-radius:8px;padding:0 6px;font-size:11px;line-height:16px}
+.side .r+.n{margin-left:0}
+.side .head{font-size:11px;font-weight:600;color:var(--muted);padding:14px 10px 4px}
+.side .foot{position:absolute;left:20px;right:16px;bottom:10px;display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.side .area{font-weight:400}.side .p{color:var(--proj)}
+.s-now .p{padding-left:32px!important}
+.s-things .area,.s-mix .area{font-weight:700;margin-top:12px}
+.s-things .l{height:28px!important}.s-things .gap,.s-mix .gap{margin-top:14px}
+.s-mix .l{height:30px!important}.s-mix .p{padding-left:32px!important}
+.main{flex:1;position:relative;padding:62px 44px 0}
+.top{position:absolute;right:16px;top:10px;display:flex;gap:10px}
+.g{background:var(--glass);box-shadow:0 0 0 .5px var(--rim),0 4px 14px rgba(0,0,0,.12);border-radius:20px;height:36px;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--ink)}
+.g.c{width:36px}.g.s{width:180px;justify-content:flex-start;padding:0 12px;color:var(--muted)}
+.title{display:flex;align-items:center;gap:10px;font-size:26px;line-height:32px;font-weight:700;margin-bottom:10px}
+.tags{display:flex;gap:6px;margin-bottom:8px;padding-left:6px}.tags span{border-radius:11px;padding:2px 10px;background:var(--pill);font-size:12px}.tags span:first-child{background:var(--muted);color:var(--pane);font-weight:600}
+.list{width:611px;margin:0 auto}
+.row{display:flex;gap:10px;padding:7px 8px 0;border-radius:8px;height:51px}
+.row.on{background:var(--rowsel)}
+.row .b{flex:1}.row .t{font-size:14px;line-height:19px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.row .m{display:flex;align-items:center;gap:10px;font-size:11px;line-height:16px;color:var(--muted);margin-top:2px;white-space:nowrap}
+.row .m span{display:inline-flex;align-items:center;gap:4px}
+.box{flex:none;width:17px;height:17px;margin-top:1px;border-radius:5px;border:1.5px solid var(--checkb);background:var(--checkf)}
+.dl{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);line-height:19px;white-space:nowrap}.dl.d{color:var(--due);font-weight:600}
+.bd{border-radius:9px;padding:0 7px 0 2px!important;font-weight:600;gap:4px!important}
+.bd i{font-style:normal;width:13px;height:13px;border-radius:7px;color:#fff;font-size:8px;line-height:13px;text-align:center}
+.nd{font-weight:600;color:var(--needs)}
+.tag{background:var(--pill);border-radius:8px;padding:0 6px;font-size:11px;line-height:16px;color:var(--muted)}
+.chip{background:var(--pill);border-radius:5px;padding:0 5px;font-size:11px;line-height:17px;font-weight:600;color:var(--muted)}
+.tight .row{height:38px;padding-top:2px;gap:9px}.tight .t{line-height:18px}.tight .m{margin-top:0;line-height:15px;gap:7px}
+.tight .box{width:14px;height:14px;border-radius:4px;margin-top:2px}.tight .bd{line-height:14px}
+.eve{display:flex;align-items:center;gap:6px;font-weight:600;margin:12px 8px 5px}
+.tray{background:var(--tray);border-radius:12px;padding:6px;margin-top:14px}.tray .h{display:flex;gap:8px;padding:3px 8px 7px;align-items:center}.tray .h b+span{color:var(--muted)}.tray .h u{margin-left:auto;text-decoration:none;color:var(--link);font-weight:600}
+.sg{display:flex;align-items:center;gap:10px;background:var(--trow);border-radius:9px;padding:7px 10px;margin-top:4px}.sg .o{width:17px;height:17px;border-radius:9px;border:1.5px dashed var(--checkb)}.sg .b{flex:1}.sg small{display:block;font-size:11px;line-height:15px;color:var(--muted)}.sg .add{background:var(--pill);border-radius:13px;padding:4px 12px;font-weight:600}
+.bar{position:absolute;left:0;right:0;bottom:0;height:46px;display:flex;align-items:center;justify-content:center;gap:76px;background:var(--pane);border-top:.5px solid var(--sep);color:var(--muted)}
+.bar span{display:flex;align-items:center;gap:6px}
+.float{position:absolute;left:0;right:0;bottom:16px;display:flex;justify-content:center}
+.float .g{height:40px;padding:0 8px;gap:2px;border-radius:20px}.float .g span{display:flex;align-items:center;gap:6px;padding:0 12px;font-weight:500}
+svg{flex:none;display:block}
+.crop .side{width:auto;padding:12px 10px;border-radius:0}
+.crop .list{width:auto;padding:12px 8px}
+.strip{height:300px;position:relative;overflow:hidden}.strip .main{height:300px;padding:62px 14px 0}.strip .list{padding:0}
+</style>
+</head>
+<body>
+<main>
+<h1>Three choices for the Mac app</h1>
+<p>Sample to-dos in Bureau’s own colours and sizes. Change any switch and the window follows.</p>
+<div class="controls">
+  <fieldset><legend>Start from</legend><div class="presets" id="presets"></div></fieldset>
+  <div id="segs" style="display:contents"></div>
+</div>
+<div class="frame fit" id="hero"></div>
+
+<section><h2>Where the toolbar goes</h2><p>“Renew passport” is selected in each one, because that is when When and Move matter.</p><div class="three" id="c-bar"></div></section>
+<section><h2>How dense the rows are</h2><p>The same four to-dos. The last one is scheduled for Saturday, so it shows where a later date goes.</p><div class="three" id="c-rows"></div></section>
+<section><h2>How the sidebar looks</h2><p>All three keep the system sidebar and its material. Only the grouping, weight and indent change.</p><div class="three" id="c-side"></div></section>
+</main>
+<script>
+{
+const P={plus:'<path d="M8 3v10M3 8h10"/>',search:'<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>',cal:'<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11"/>',move:'<path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5"/>',flag:'<path d="M4 14V3h8l-2 3 2 3H4" fill="currentColor"/>',tag:'<path d="M3 3h5l5 5-5 5-5-5z"/>',
+inbox:'<path d="M2.5 9l2-5.5h7l2 5.5v4h-11zM2.5 9h3l1 1.5h3l1-1.5h3"/>',star:'<path fill="currentColor" d="M8 1.8l1.9 4 4.3.5-3.2 3 .9 4.3L8 11.4l-3.9 2.2.9-4.3-3.2-3 4.3-.5z"/>',box:'<rect x="2.5" y="3" width="11" height="3" rx="1"/><path d="M3.5 6v7h9V6M6.5 8.5h3"/>',layers:'<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M2.5 6h11"/>',check:'<path d="M3 8.5l3.2 3.2L13 5"/>',trash:'<path d="M3 4.5h10M6 4.5V3h4v1.5M4.2 4.5l.6 8.5h6.4l.6-8.5"/>',
+work:'<rect x="2.5" y="5" width="11" height="8" rx="1.5"/><path d="M6 5V3.5h4V5M2.5 8.5h11"/>',home:'<path d="M2.5 8L8 3l5.5 5M4 7v6h8V7"/>',clock:'<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>',moon:'<path fill="currentColor" d="M6 2.5a5.7 5.7 0 107.5 7.5A6 6 0 016 2.5z"/>',ring:'<circle cx="8" cy="8" r="5.2"/>',note:'<rect x="3.5" y="2.5" width="9" height="11" rx="1.5"/><path d="M6 6h4M6 8.5h4"/>'};
+const ic=(n,s=16,c='currentColor')=>`<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color:${c}" aria-hidden="true">${P[n]}</svg>`;
+const pie=(f,s=15)=>{const a=2*Math.PI*f,x=8+3.6*Math.sin(a),y=8-3.6*Math.cos(a);return `<svg width="${s}" height="${s}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="#007AFF" stroke-width="1.5"/>${f?`<path d="M8 8V4.4A3.6 3.6 0 ${f>.5?1:0} 1 ${x} ${y}z" fill="#007AFF"/>`:''}</svg>`};
+const agents={Nightly:['N','#4B47C9','light-dark(#E9E8FA,#37355F)','var(--needs)'],'Claude Code':['C','#A8481A','light-dark(#FBE6DA,#523020)','light-dark(#8F3A12,#FFB48F)']};
+const badge=n=>{const[a,c,b,t]=agents[n];return `<span class="bd" style="background:${b};color:${t}"><i style="background:${c}">${a}</i>${n}</span>`};
+
+const today=[
+ {t:'Rotate the staging API token',p:'Blog',a:'Nightly',needs:1,dl:'2 days left'},
+ {t:'Roadmap review, bring the Q1 draft',p:'Q1 Roadmap',time:'10:30am'},
+ {t:'Renew passport',p:'Personal',area:'home',tag:'errand',dl:'today',due:1,on:1},
+ {t:'Finish the post about switching tools',p:'Blog',note:1},
+ {t:'Expense report for December',p:'Work',area:'work',dl:'1 day ago',due:1}];
+const evening=[{t:'Clean up offsite notes',p:'Work',area:'work'},{t:'Call Mom about the holidays',p:'Personal',area:'home'}];
+const sample=[today[0],{...today[2],on:0},today[1],{t:'Book the offsite venue',p:'Offsite Planning',later:'Sat'}];
+
+function row(r,mode,sel){
+ const parentIcon=r.area?ic(r.area,12,'var(--metaicon)'):ic('ring',11,'var(--metaicon)');
+ const roomy=mode==='now',plain=mode==='things';
+ const title=`${!roomy&&r.later?`<span class="chip">${r.later}</span>`:''}${r.t}${!roomy&&r.note?ic('note',12,'var(--metaicon)'):''}${!roomy&&r.time?ic('clock',12,'var(--metaicon)'):''}${!roomy&&r.tag?`<span class="tag">${r.tag}</span>`:''}`;
+ const meta=roomy
+  ?`${r.needs?'<span class="nd">Needs you</span>':''}${r.a?badge(r.a):''}${r.time?`<span>${ic('clock',12)}${r.time}</span>`:''}${r.later?`<span>${ic('cal',12)}${r.later}</span>`:''}<span>${parentIcon}${r.p}</span>${r.tag?`<span class="tag">${r.tag}</span>`:''}${r.note?`<span>${ic('note',12)}</span>`:''}`
+  :plain?`<span>${r.p}${r.a?`, from ${r.a}`:''}</span>`
+  :`<span>${r.p}</span>${r.a?badge(r.a):''}${r.needs?'<span class="nd">Needs you</span>':''}`;
+ return `<div class="row${sel&&r.on?' on':''}"><span class="box"></span><div class="b"><div class="t">${title}</div><div class="m">${meta}</div></div>${r.dl?`<span class="dl${r.due?' d':''}">${ic('flag',11)}${r.dl}</span>`:''}</div>`;
+}
+const rows=(d,mode,sel=1)=>`<div class="${mode==='now'?'':'tight'}">${d.map(r=>row(r,mode,sel)).join('')}</div>`;
+
+const lists=[['inbox','Inbox','#007AFF','<span class="n">3</span>'],['star','Today','#E8A317','<span class="r">2</span><span class="n">7</span>'],['cal','Upcoming','#E5352B',''],['layers','Anytime','#1E9E8E',''],['box','Someday','#A07A2C',''],['check','Logbook','#2E9E4B',''],['trash','Trash','var(--metaicon)','']];
+const areas=[['work','Work',[['Q1 Roadmap',.35],['Website Refresh',.6],['Offsite Planning',0]]],['home','Personal',[['Blog',.5],['Spring Garden',0]]]];
+function side(mode,full){
+ const gaps=mode==='now'?[]:['Today','Logbook'];
+ return `<div class="side s-${mode}">${full?'<div class="lights"><i></i><i></i><i></i></div>':''}
+ ${lists.map(([i,n,c,x])=>`<div class="l${n==='Today'?' on':''}${gaps.includes(n)?' gap':''}">${ic(i,16,c)}${n}${x}</div>`).join('')}
+ ${mode==='now'?'<div class="head">Areas</div>':''}
+ ${areas.map(([i,n,ps])=>`<div class="l area">${ic(i,16,'var(--metaicon)')}${n}</div>${ps.map(([p,f])=>`<div class="l p">${pie(f)}${p}</div>`).join('')}`).join('')}
+ ${full?`<div class="foot"><span>Synced just now</span>${ic('plus',14)}</div>`:''}</div>`;
+}
+const top_='<div class="top"><div class="g c">'+ic('plus')+'</div><div class="g s">'+ic('search',14)+'Search</div></div>';
+const bars={
+ now:top_,
+ things:`<div class="bar"><span>${ic('plus',18)}</span><span>${ic('cal',18)}</span><span>${ic('move',18)}</span><span>${ic('search',18)}</span></div>`,
+ mix:top_+`<div class="float"><div class="g"><span>${ic('cal',15)}When</span><span>${ic('move',15)}Move</span><span>${ic('tag',15)}Tags</span><span>${ic('flag',13)}Deadline</span></div></div>`};
+const head=`<div class="title">${ic('star',26,'#E8A317')}Today</div>`;
+const tags='<div class="tags"><span>All</span><span>errand</span></div>';
+function app(s){
+ return `<div class="app">${side(s.side,1)}<div class="main"><div class="list">${head}${tags}${rows(today,s.rows)}<div class="eve">${ic('moon',14,'var(--eve)')}This Evening</div>${rows(evening,s.rows)}
+ <div class="tray"><div class="h"><b>1 from agents</b><span>won’t reorder your list</span><u>Add All</u></div><div class="sg"><span class="o"></span><div class="b">Merge PR #412 once CI passes<small>Claude Code, Website Refresh</small></div><span class="add">Add</span></div></div></div>${bars[s.bar]}</div></div>`;
+}
+
+const choices={
+ bar:['Toolbar',{now:['Title bar','As it is now. Add and Search sit at the top right, and everything else is in menus and shortcuts. Quiet, but When and Move are hidden from the mouse.'],things:['Bottom bar','What Things does. New To-Do, When, Move and Quick Find are always in the same place under the list. Costs 46 points of height.'],mix:['Bar on selection','Add and Search stay at the top. A glass bar with When, Move, Tags and Deadline appears only while a to-do is selected, and covers the last rows of a long list.']},'things'],
+ rows:['Rows',{now:['Roomy','As it is now: 51 points a row, with an icon for the project, coloured agent badges and dates on the second line.'],things:['Things','38 points a row. The project is plain grey text, and a later date is a chip before the title. A reminder shows as a clock without its time. Agents are plain text too, so they are easier to miss.'],mix:['Things with badges','The same 38 points, chips and grey text, but agent badges and “Needs you” keep their colour. About a third more to-dos fit than today.']},'mix'],
+ side:['Sidebar',{now:['Header and indent','As it is now: an “Areas” header, areas in regular weight, projects indented under them.'],things:['Things','No header. Area names are bold, projects line up with everything else, and the lists sit in three groups.'],mix:['Bold and indented','No header and bold areas like Things, with projects still indented to show what belongs where.']},'things']};
+const state={bar:'things',rows:'mix',side:'things'};
+const presets={'My suggestion':{bar:'things',rows:'mix',side:'things'},'As it is now':{bar:'now',rows:'now',side:'now'},'Same as Things':{bar:'things',rows:'things',side:'things'}};
+const $=i=>document.getElementById(i);
+
+$('presets').innerHTML=Object.keys(presets).map((n,i)=>`<button type="button" id="preset-${i}">${n}</button>`).join('');
+$('segs').innerHTML=Object.entries(choices).map(([k,[n,o]])=>`<fieldset><legend>${n}</legend><div class="seg">${Object.entries(o).map(([v,[l]])=>`<label><input type="radio" name="${k}" id="${k}-${v}" value="${v}"><span>${l}</span></label>`).join('')}</div></fieldset>`).join('');
+
+function fit(el){const a=el.querySelector('.app');if(!a)return;const z=el.clientWidth/1100;a.style.transform=`scale(${z})`;a.style.transformOrigin='0 0';el.style.height=740*z+'px';el.style.borderRadius=24*z+'px'}
+function draw(){
+ $('hero').innerHTML=app(state);fit($('hero'));
+ for(const k in state)$(`${k}-${state[k]}`).checked=true;
+ Object.values(presets).forEach((p,i)=>$('preset-'+i).setAttribute('aria-pressed',Object.keys(p).every(k=>p[k]===state[k])));
+}
+Object.values(presets).forEach((p,i)=>$('preset-'+i).addEventListener('click',()=>{Object.assign(state,p);draw()}));
+$('segs').addEventListener('change',e=>{state[e.target.name]=e.target.value;draw()});
+
+const crops={
+ bar:v=>`<div class="app strip" style="width:auto;border-radius:0;box-shadow:none;display:block"><div class="main"><div class="list">${head}${rows(today.slice(1,v==='mix'?4:5),'mix')}</div>${bars[v]}</div></div>`,
+ rows:v=>`<div class="app" style="width:auto;height:228px;border-radius:0;box-shadow:none;display:block"><div class="list">${rows(sample,v,0)}</div></div>`,
+ side:v=>`<div class="app" style="width:auto;height:500px;border-radius:0;box-shadow:none;display:block;background:var(--side)">${side(v)}</div>`};
+for(const k in choices)$('c-'+k).innerHTML=Object.entries(choices[k][1]).map(([v,[l,d]])=>`<figure><div class="crop">${crops[k](v)}</div><figcaption><b>${l}</b>${choices[k][2]===v?'<em>My suggestion.</em> ':''}${d}</figcaption></figure>`).join('');
+draw();
+const ro=new ResizeObserver(()=>fit($('hero')));ro.observe($('hero'));
+}
+</script>
+</body>
+</html>
