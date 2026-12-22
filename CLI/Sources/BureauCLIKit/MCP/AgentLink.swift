@@ -3,6 +3,9 @@ import BureauCore
 import BureauEngine
 import BureauKit
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// What an agent needs of the server. `SealedClient` is the real one.
 public protocol AgentTransport: SyncTransport, RevisionSource {
@@ -17,11 +20,15 @@ public enum AgentKey {
     ///   config, base64), nothing else is needed; without them, the server this Mac's CLI is connected to.
     /// - Otherwise the key `bureau mcp key` saved.
     public static func load(_ env: CLIEnvironment, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Connection {
-        guard let key = environment["BUREAU_KEY"], !key.isEmpty else {
+        guard let key = environment["BUREAU_KEY"] else {
+            #if canImport(Security)
             do {
                 if let saved = try env.agentKeychain.load() { return saved }
             } catch { throw CLIError.failure("Couldn't read the agent's key from the Keychain (\(error)).") }
             throw CLIError(.notConnected, "No agent key. Save one with `bureau mcp key`, or set BUREAU_KEY.")
+            #else
+            throw CLIError(.notConnected, "No agent key. Set BUREAU_KEY, with BUREAU_SERVER and BUREAU_SERVER_KEY.")
+            #endif
         }
         return try connection(key: key, env, environment: environment)
     }
@@ -44,10 +51,14 @@ public enum AgentKey {
                 return c
             } catch { throw CLIError.usage("BUREAU_SERVER or BUREAU_SERVER_KEY isn't valid.") }
         }
+        #if canImport(Security)
         let device: Connection?
         do { device = try env.keychain.load() } catch { throw CLIError.failure("Couldn't read this Mac's connection from the Keychain (\(error)).") }
         guard let device else { throw CLIError(.notConnected, "Which server? Run `bureau connect` first, or set BUREAU_SERVER and BUREAU_SERVER_KEY.") }
         return Connection(serverURL: device.serverURL, keyConfig: device.keyConfig, token: key, deviceName: name)
+        #else
+        throw CLIError(.notConnected, "Which server? Set BUREAU_SERVER and BUREAU_SERVER_KEY.")
+        #endif
     }
 }
 
@@ -62,12 +73,29 @@ public final class AgentLink {
     private var clock = HybridClock(node: Connection.newNodeID())
 
     public init(transport: any AgentTransport, session: String) throws {
+        #if os(Linux)
+        // Foundation stops the process at the first date without it, and today is the owner's, not this machine's.
+        guard FileManager.default.fileExists(atPath: (ProcessInfo.processInfo.environment["TZDIR"] ?? "/usr/share/zoneinfo") + "/Etc/UTC") else {
+            throw CLIError.failure("There's no time zone data here. Install tzdata.")
+        }
+        #endif
         (self.transport, self.session) = (transport, session)
-        library = Library(store: try ReplicaStore(actor: .agent(agent: "agent", session: session), node: clock.node))
+        library = Library(store: try ReplicaStore(actor: .agent(agent: "agent", session: session), node: clock.node), observes: false)
     }
 
     /// One session to a process, which is one conversation in Claude Code.
     public static func newSession() -> String { "mcp-" + Connection.newNodeID() }
+
+    /// For one command of many: `BUREAU_SESSION`, or the conversation Claude Code runs it in, so that what a run did can
+    /// be undone together. Otherwise a session of its own.
+    public static func commandSession(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+        for name in ["BUREAU_SESSION", "CLAUDE_CODE_SESSION_ID"] {
+            guard let id = environment[name], (1...64).contains(id.utf8.count),
+                  id.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0)) }) else { continue }
+            return id
+        }
+        return "cli-" + Connection.newNodeID()
+    }
 
     public var store: ReplicaStore { library.store }
 
@@ -76,11 +104,13 @@ public final class AgentLink {
     public func identify() async throws -> AgentSelf {
         let now = try await reaching { try await self.transport.agentSelf() }
         me = now
+        // Its owner's day, wherever this runs, or UTC's if nobody has said, which is what the server goes by then.
+        library.calendar.timeZone = now.timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
         return now
     }
 
     public func refresh() async throws {
-        var restarted = false
+        var restarted = false, applied = false
         while true {
             let request = try store.nextPull(limit: 500)
             let page = try await reaching { try await self.transport.pull(request) }
@@ -90,7 +120,10 @@ public final class AgentLink {
                 restarted = true
                 continue
             }
+            // Nothing new, as most times: the library needn't be read again.
+            if !applied, !page.more, page.records.isEmpty, page.hidden.isEmpty, (page.purged ?? []).isEmpty, page.cursor == request.since, request.since > 0 { return library.refreshDay() }
             try store.apply(page)
+            applied = true
             if !page.more { break }
         }
         library.reload()
@@ -131,7 +164,9 @@ public final class AgentLink {
     }
 }
 
+#if canImport(Security)
 public extension CLIEnvironment {
     /// The agent's key, kept apart from the device's own connection.
     var agentKeychain: ConnectionKeychain { ConnectionKeychain(service: keychainService + ".agent") }
 }
+#endif

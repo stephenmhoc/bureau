@@ -1,6 +1,9 @@
 import BureauClient
 import BureauCore
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Adding this device to a server with a setup code: register, show the verification code, wait for an owner device
 /// to approve, then keep the token it hands out.

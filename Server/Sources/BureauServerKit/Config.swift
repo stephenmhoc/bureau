@@ -12,6 +12,8 @@ import Foundation
 ///   such as `tunnel` (the cloudflared service). Empty: rate limits use the connection's own address.
 /// - `BUREAU_RATE_IP`, `BUREAU_RATE_CALLER`, `BUREAU_RATE_FAILURES`, `BUREAU_RATE_REGISTER`: see `RateLimits`.
 /// - `BUREAU_RELEASES_DIR`: the folder `GET /mac/<file>` serves the Mac update feed and disk images from. Unset: 404.
+/// - `BUREAU_TIME_ZONE`: whose day limits and Nightly go by, such as `Europe/London`, until Settings has a time zone
+///   (`BureauServer admin time-zone`, or an app). Default UTC.
 /// - `BUREAU_DB`: SQLite path. Default `bureau.sqlite`.
 /// - `BUREAU_BLOBS`: the folder for encrypted images and files. Default: `blobs`, next to the database.
 /// - `BUREAU_BLOBS_MAX_MB`: how much it may hold. Default 5000. Uploads are also refused when the disk is nearly full.
@@ -31,11 +33,13 @@ public struct ServerConfig: Sendable {
     /// nil: no images or files.
     public var blobsDirectory: String?
     public var maxBlobBytes: Int
+    public var timeZone: TimeZone?
 
     public init(keys: KeyRing, devices: DeviceRegistry, databasePath: String? = nil, host: String = "0.0.0.0", port: Int = 8080,
                 waitTimeout: Duration = .seconds(50), replayWindow: TimeInterval = 300, maxBodyBytes: Int = 8 << 20,
                 trustedProxies: TrustedProxies = .none, rateLimits: RateLimits = RateLimits(),
-                releasesDirectory: String? = nil, blobsDirectory: String? = nil, maxBlobBytes: Int = 5_000_000_000) {
+                releasesDirectory: String? = nil, blobsDirectory: String? = nil, maxBlobBytes: Int = 5_000_000_000,
+                timeZone: TimeZone? = nil) {
         self.keys = keys
         self.devices = devices
         self.databasePath = databasePath
@@ -49,6 +53,13 @@ public struct ServerConfig: Sendable {
         self.releasesDirectory = releasesDirectory
         self.blobsDirectory = blobsDirectory
         self.maxBlobBytes = maxBlobBytes
+        self.timeZone = timeZone
+    }
+
+    public static func timeZone(_ env: [String: String]) throws -> TimeZone? {
+        guard let name = env["BUREAU_TIME_ZONE"], !name.isEmpty else { return nil }
+        guard let zone = TimeZone(identifier: name) else { throw ConfigError("BUREAU_TIME_ZONE must be a name like Europe/London") }
+        return zone
     }
 
     public static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) throws -> ServerConfig {
@@ -97,6 +108,6 @@ public struct ServerConfig: Sendable {
                             trustedProxies: try TrustedProxies((env["BUREAU_TRUSTED_PROXIES"] ?? "").split(separator: ",").map(String.init)),
                             rateLimits: try RateLimits.fromEnvironment(env),
                             releasesDirectory: env["BUREAU_RELEASES_DIR"].flatMap { $0.isEmpty ? nil : $0 },
-                            blobsDirectory: blobs, maxBlobBytes: maxBlobs * 1_000_000)
+                            blobsDirectory: blobs, maxBlobBytes: maxBlobs * 1_000_000, timeZone: try timeZone(env))
     }
 }

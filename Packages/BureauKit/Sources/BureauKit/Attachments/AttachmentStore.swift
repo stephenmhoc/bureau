@@ -1,3 +1,4 @@
+#if canImport(Darwin)
 import BureauClient
 import BureauCore
 import BureauEngine
@@ -382,3 +383,4 @@ struct AttachmentFiles: Sendable {
         }
     }
 }
+#endif

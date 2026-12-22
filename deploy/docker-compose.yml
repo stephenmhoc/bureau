@@ -24,6 +24,7 @@ services:
       BUREAU_TRUSTED_PROXIES: tunnel
       BUREAU_PUBLIC_URL: https://bureau.merimerimeri.com
       BUREAU_RELEASES_DIR: /releases/mac   # the Mac update feed and DMGs, public by design (docs/RELEASING.md)
+      BUREAU_TIME_ZONE: ${BUREAU_TIME_ZONE:-}   # only until Settings has one: `BureauServer admin time-zone`
       LOG_LEVEL: info
     volumes:
       - ./data:/data

@@ -243,7 +243,7 @@ The first slice that goes from the server all the way to the Mac.
   - `agents/nightly/PROMPT.md`, written to resist prompt injection;
   - the cloud environment, which installs the Linux `bureau` binary;
   - a committed `.mcp.json`;
-  - `BUREAU_KEY` stored as an environment secret;
+  - `BUREAU_KEY` as a variable of that environment, since a network secret can't reach inside the seal;
   - the domain added to the network allowlist;
   - a cap of 3 flags per run;
   - the server's 7am check for a missed run.

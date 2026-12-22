@@ -3,6 +3,7 @@ import BureauCore
 import BureauEngine
 import BureauServerKit
 import Foundation
+import Logging
 import Testing
 
 /// History through the sealed endpoint: owner devices, agents within and outside their scope, and errors.
@@ -89,8 +90,63 @@ import Testing
             let scout = h.client(url, device: "scout", token: key)
             await #expect(throws: missing) { try await scout.revisions(RevisionsRequest(note: note.id)) }
             await #expect(throws: missing) { try await client.revisions(RevisionsRequest(note: UUID.v7())) }
-            #expect(try await scout.agentSelf() == AgentSelf(name: "scout", permissions: [.readTodos], scope: .all))
+            let me = try await scout.agentSelf()
+            #expect(me.name == "scout" && me.permissions == [.readTodos] && me.scope == .all)
             await #expect(throws: SealedClient.Failure.server(status: 403, error: "only for an agent's key")) { try await client.agentSelf() }
+        }
+    }
+}
+
+/// Agents' daily limits through the sealed endpoint.
+@Suite struct LimitRoutes {
+    @Test func anOwnerSetsThemAndTheAgentSeesThem() async throws {
+        let h = try Harness()
+        try await h.run { url in
+            let owner = h.client(url, device: "mac")
+            let request = CreateAgentKeyRequest(name: "scout", permissions: [.readTodos, .suggestTodos, .flagNeedsYou], scope: .all)
+            let agent = SealedClient(baseURL: url, keyConfig: h.parts.config.keys.config, token: try await owner.createAgentKey(request).key, agentSession: "s")
+            #expect(try await agent.agentSelf().limits == .standard)
+            let few = AgentLimits(suggestions: 1, needsYou: 0)
+            try await owner.setLimits(agent: "scout", few)
+            func suggest(_ title: String) async throws -> OpResult? {
+                let op = Op(actor: .agent(agent: "scout", session: "s"), record: RecordRef(.todo, .v7()), kind: .create(["title": .string(title), "state": "suggested"]),
+                            clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: 0, node: "a"))
+                return try await agent.push(PushRequest(ops: [op])).results[op.id]
+            }
+            #expect(try await suggest("one")?.seq != nil)
+            #expect(try await suggest("two") == .rejected(code: "limit_reached", reason: "limit reached: suggestions"))
+            let me = try await agent.agentSelf()
+            #expect(me.limits == few && me.today?.suggestions == 1 && me.today?.blockedSuggestions == 1 && me.timeZone == nil)
+            try h.parts.store.setTimeZone(try #require(TimeZone(identifier: "Europe/London")))
+            #expect(try await agent.agentSelf().timeZone == "Europe/London")
+            let shown = try #require(try await owner.devices().agents.first)
+            #expect(shown.limits == few && shown.today == me.today)
+
+            // Another key keeps them; asking for others there is refused, and an agent can't set any.
+            _ = try await owner.createAgentKey(request)
+            #expect(try await owner.devices().agents.first?.limits == few)
+            var other = request
+            other.limits = .standard
+            let differs = other
+            await #expect(throws: SealedClient.Failure.self) { try await owner.createAgentKey(differs) }
+            await #expect(throws: SealedClient.Failure.self) { try await agent.setLimits(agent: "scout", .standard) }
+            await #expect(throws: SealedClient.Failure.self) { try await owner.setLimits(agent: "scout", AgentLimits(suggestions: -1, needsYou: 0)) }
+            await #expect(throws: SealedClient.Failure.self) { try await owner.setLimits(agent: "nobody", .standard) }
+        }
+    }
+
+    @Test func aNightWithoutAnEntryReachesTheDevices() async throws {
+        let h = try Harness(), logger = Logger(label: "test"), due = try #require(Nightly.due("2027-03-02", in: .gmt))
+        #expect(await !h.parts.checkNightly(logger: logger, now: due + 60), "no such agent")
+        _ = try h.parts.auth.createAgentKey(CreateAgentKeyRequest(name: Nightly.agent, permissions: [.writeJournal], scope: Scope(journal: true)), now: due - 86_400)
+        try h.parts.auth.setPaused(agent: Nightly.agent, true)
+        #expect(await !h.parts.checkNightly(logger: logger, now: due + 60))
+        try h.parts.auth.setPaused(agent: Nightly.agent, false)
+        #expect(await h.parts.checkNightly(logger: logger, now: due + 60))
+        try await h.run { url in
+            let phone = try Harness.replica("phone")
+            try await sync(phone, h.client(url, device: "phone"))
+            #expect(try phone.records().contains { $0.fields["kind"] == "journal" && $0.createdBy == .system(job: "nightly-check") })
         }
     }
 }

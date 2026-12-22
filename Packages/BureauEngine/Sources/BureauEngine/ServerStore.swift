@@ -81,8 +81,11 @@ public enum PullError: Error, Equatable {
 /// The server's database: the record of truth, the op log, and every note revision.
 public final class ServerStore: Sendable {
     public let db: DatabaseQueue
+    /// Whose day it is while Settings names no time zone.
+    let fallbackZone: TimeZone?
 
-    public init(path: String? = nil) throws {
+    public init(path: String? = nil, timeZone: TimeZone? = nil) throws {
+        fallbackZone = timeZone
         var config = Configuration()
         config.foreignKeysEnabled = true
         // `BureauServer admin …` and the backup job open the same file from other processes; wait for their locks.
@@ -164,7 +167,40 @@ public final class ServerStore: Sendable {
                 CREATE INDEX revision_note ON revision(note_id, id);
                 """)
         }
+        m.registerMigration("v4 limits") { db in
+            // How much each agent has used of its daily limits, and how often it was refused. Counts only.
+            try db.execute(sql: """
+                CREATE TABLE agent_usage (
+                    agent TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    used INTEGER NOT NULL DEFAULT 0,
+                    blocked INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (agent, day, kind)
+                ) WITHOUT ROWID;
+                """)
+        }
+        m.registerMigration("v5 references") { db in
+            // What each record refers to, for finding what refers to one. Without these, every new record reads them all.
+            for key in Self.referenceKeys {
+                try db.execute(sql: "CREATE INDEX record_\(key) ON record(\(Self.reference(key))) WHERE \(Self.reference(key)) IS NOT NULL")
+            }
+            // What agents and the server's own jobs did lately, which every note I ever wrote would otherwise be read for.
+            try db.execute(sql: "CREATE INDEX oplog_agents ON oplog(at) WHERE actor LIKE 'agent/%'")
+            try db.execute(sql: "CREATE INDEX oplog_nightly ON oplog(at) WHERE actor = 'system/nightly-check'")
+        }
         return m
+    }
+
+    static let referenceKeys = ["project", "heading", "owner", "from", "to"]
+    /// A reference as it's indexed: written in lowercase, compared that way whatever wrote it. A query finds the index
+    /// only by the same expression.
+    static func reference(_ key: String) -> String { "lower(json_extract(fields, '$.\(key)'))" }
+    /// Records that refer to one, for a WHERE clause; give it `referenceArguments`.
+    static let refersTo = "(" + referenceKeys.map { "\(reference($0)) = ?" }.joined(separator: " OR ") + ")"
+    static func referenceArguments(_ ref: RecordRef) -> StatementArguments {
+        let id = ref.id.uuidString.lowercased(), text = ref.description.lowercased()
+        return [id, id, text, text, text]
     }
 
     /// Rejections that may succeed later, so they aren't remembered against the op id.
@@ -192,6 +228,9 @@ public final class ServerStore: Sendable {
                     }
                     result = applied!
                 } catch let error as OpError {
+                    if case .limitReached(let what) = error, let agent = op.actor.agentName, let kind = AgentLimits.Kind(rawValue: what) {
+                        try count(agent, kind, blocked: true, now: now, db)
+                    }
                     result = .rejected(code: error.code, reason: error.description)
                 }
                 if result.seq != nil, !sessionNoted {
@@ -250,6 +289,10 @@ public final class ServerStore: Sendable {
         }
 
         try refuseRepeat(op, now: now, db)
+        let limited = AgentLimits.kind(of: op, existing: existing?.fields)
+        if let limited, case .agent(let policy, _) = principal {
+            guard try usage(of: policy.name, now: now, db)[limited] < policy.limits[limited] else { throw OpError.limitReached(limited.rawValue) }
+        }
         switch op.kind {
         case .review:
             guard let existing else { throw OpError.notFound }
@@ -265,6 +308,7 @@ public final class ServerStore: Sendable {
         }
 
         let committed = try commit(op, outcome, isNew: existing == nil, now: now, db)
+        if let limited, limited == .suggestions || outcome.before["needsYou"] != nil, let agent = op.actor.agentName { try count(agent, limited, blocked: false, now: now, db) }
         if outcome.before[Schema.purged] != nil { try purgeAttachments(of: op.record, clock: op.clock, now: now, db) }
         // Added on a device that hadn't heard its note was deleted for good.
         if case .create(let f) = op.kind, op.record.type == .attachment, let owner = f["owner"]?.string.flatMap(Schema.parseRef),
@@ -339,14 +383,7 @@ public final class ServerStore: Sendable {
     private func touchDependents(of ref: RecordRef, seq: Int64, _ db: Database) throws {
         var queue = [ref], seen: Set<RecordRef> = [ref]
         while let next = queue.popLast() {
-            // References are written in lowercase; compare that way whatever wrote them.
-            let id = next.id.uuidString.lowercased(), refText = next.description.lowercased()
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT type, id FROM record
-                WHERE lower(json_extract(fields, '$.project')) = ? OR lower(json_extract(fields, '$.heading')) = ?
-                   OR lower(json_extract(fields, '$.owner')) = ? OR lower(json_extract(fields, '$.from')) = ?
-                   OR lower(json_extract(fields, '$.to')) = ?
-                """, arguments: [id, id, refText, refText, refText])
+            let rows = try Row.fetchAll(db, sql: "SELECT type, id FROM record WHERE \(Self.refersTo)", arguments: Self.referenceArguments(next))
             for row in rows {
                 guard let type = RecordType(rawValue: row["type"]), let rid = UUID(uuidString: row["id"]) else { continue }
                 let dep = RecordRef(type, rid)

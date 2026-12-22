@@ -1,8 +1,8 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
-/// `bureau`, the command-line client. M1 is Mac only, since it reads and writes through BureauKit (Apple platforms):
-/// its own replica, synced with the server as a device of its own, its token in the Keychain.
+/// `bureau`, the command-line client. On a Mac it's a device of its own, with a replica synced through BureauKit and its
+/// token in the Keychain. On Linux, for cloud agents, it acts only as the agent whose key is in `BUREAU_KEY`.
 let package = Package(
     name: "BureauCLI",
     platforms: [.macOS(.v26)],

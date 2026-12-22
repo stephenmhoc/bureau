@@ -1,10 +1,15 @@
 import BureauClient
 import BureauCore
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 #if os(macOS)
 import LocalAuthentication
 #endif
+#if canImport(Security)
 import Security
+#endif
 
 /// Everything a device needs to talk to its server. Kept whole in one Keychain item, never in a file or a log.
 public struct Connection: Codable, Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
@@ -196,6 +201,7 @@ fileprivate extension Data {
     }
 }
 
+#if canImport(Security)
 /// Keeps the `Connection` in the Keychain: one generic-password item, readable after first unlock, on this device only.
 public struct ConnectionKeychain: Sendable {
     public enum Failure: Error, Equatable {
@@ -315,3 +321,4 @@ public struct ConnectionKeychain: Sendable {
         }
     }
 }
+#endif

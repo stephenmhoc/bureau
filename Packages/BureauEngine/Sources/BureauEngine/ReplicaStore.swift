@@ -514,6 +514,17 @@ public final class ReplicaStore: @unchecked Sendable {
         try db.read { try viewState(ref, $0) }
     }
 
+    /// Records with a change since a time, deleted ones too, without decoding the rest.
+    public func records(of types: Set<RecordType>, changedSince millis: UInt64) throws -> [RecordState] {
+        try db.read { db in
+            let names = types.map(\.rawValue).sorted(), since = HLC(millis: millis, counter: 0, node: "").description
+            return try String.fetchCursor(db, sql: """
+                SELECT state FROM view WHERE type IN (\(names.map { _ in "?" }.joined(separator: ", ")))
+                    AND EXISTS (SELECT 1 FROM json_each(state, '$.clocks') WHERE value >= ?)
+                """, arguments: StatementArguments(names) + [since]).map { try JSON.decode(RecordState.self, $0) }.reduce(into: []) { $0.append($1) }
+        }
+    }
+
     public func records(_ type: RecordType? = nil, includeDeleted: Bool = true) throws -> [RecordState] {
         try db.read { db in
             var sql = "SELECT state FROM view WHERE 1"

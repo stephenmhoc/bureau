@@ -87,6 +87,10 @@ public final class AuthStore: Sendable {
             // Requests that would do something again if they were replayed after a restart; see `isFirstUse`.
             try db.execute(sql: "CREATE TABLE seen_request (id TEXT PRIMARY KEY, at REAL NOT NULL) WITHOUT ROWID")
         }
+        m.registerMigration("auth-v3 limits") { db in
+            // Null: `AgentLimits.standard`.
+            try db.execute(sql: "ALTER TABLE agent ADD COLUMN limits TEXT")
+        }
         return m
     }
 
@@ -130,7 +134,7 @@ public final class AuthStore: Sendable {
                           rateKey: "device/\(id)", isOwner: scope.everything)
         }
         if let row = try db.read({ try Row.fetchOne($0, sql: """
-            SELECT k.id, k.last_used, a.name, a.scope, a.permissions, a.paused FROM agent_key k JOIN agent a ON a.name = k.agent
+            SELECT k.id, k.last_used, a.name, a.scope, a.permissions, a.limits, a.paused FROM agent_key k JOIN agent a ON a.name = k.agent
             WHERE k.key_hash = ? AND a.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?)
             """, arguments: [hash, t]) }) {
             let keyID: String = row["id"]
@@ -140,7 +144,7 @@ public final class AuthStore: Sendable {
             let name: String = row["name"]
             let permissions = Set(try Self.decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)))
             let policy = AgentPolicy(name: name, permissions: permissions, scope: try Self.decode(Scope.self, row["scope"]),
-                                     paused: row["paused"])
+                                     limits: try Self.limits(row), paused: row["paused"])
             return Caller(principal: .agent(policy, session: session ?? "default"), deviceID: nil, rateKey: "agent/\(name)",
                           isOwner: false)
         }
@@ -280,7 +284,8 @@ public final class AuthStore: Sendable {
                 AgentInfo(name: row["name"], scope: try Self.decode(Scope.self, row["scope"]),
                           permissions: try Self.decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)),
                           paused: row["paused"], createdAt: Self.date(row["created_at"])!, lastUsed: Self.date(row["last_used"]),
-                          keys: row["keys"], expiresAt: Self.date(row["expires_at"]))
+                          keys: row["keys"], expiresAt: Self.date(row["expires_at"]),
+                          limits: try Self.limits(row))
             }
             let pending = try Row.fetchAll(db, sql: """
                 SELECT * FROM registration WHERE status = 'pending' AND expires_at > ? ORDER BY created_at
@@ -359,19 +364,21 @@ public final class AuthStore: Sendable {
     public func createAgentKey(_ request: CreateAgentKeyRequest, now: Date = Date()) throws -> AgentKeyResponse {
         guard DeviceName.isValid(request.name) else { throw AuthError.invalid("agent names are lowercase letters, digits and dashes") }
         if let expires = request.expiresAt, expires <= now { throw AuthError.invalid("that expiry has passed") }
+        if let limits = request.limits, !limits.isValid { throw AuthError.invalid(Self.badLimits) }
         let key = Self.randomToken(prefix: "bur_")
         let t = now.timeIntervalSince1970
         try db.write { db in
-            if let agent = try Row.fetchOne(db, sql: "SELECT scope, permissions FROM agent WHERE name = ? AND revoked_at IS NULL",
+            if let agent = try Row.fetchOne(db, sql: "SELECT scope, permissions, limits FROM agent WHERE name = ? AND revoked_at IS NULL",
                                             arguments: [request.name]) {
                 guard try Self.decode(Scope.self, agent["scope"]) == request.scope,
-                      Set(try Self.decode([String].self, agent["permissions"])) == Set(request.permissions.map(\.rawValue))
+                      Set(try Self.decode([String].self, agent["permissions"])) == Set(request.permissions.map(\.rawValue)),
+                      try request.limits == nil || request.limits == Self.limits(agent)
                 else { throw AuthError.agentDiffers }
             } else {
                 try db.execute(sql: "DELETE FROM agent WHERE name = ?", arguments: [request.name])
-                try db.execute(sql: "INSERT INTO agent (name, scope, permissions, paused, created_at) VALUES (?, ?, ?, 0, ?)",
+                try db.execute(sql: "INSERT INTO agent (name, scope, permissions, limits, paused, created_at) VALUES (?, ?, ?, ?, 0, ?)",
                                arguments: [request.name, try Self.encode(request.scope),
-                                           try Self.encode(request.permissions.map(\.rawValue).sorted()), t])
+                                           try Self.encode(request.permissions.map(\.rawValue).sorted()), try request.limits.map(Self.encode), t])
             }
             try db.execute(sql: "INSERT INTO agent_key (id, agent, key_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
                            arguments: [UUID().uuidString, request.name, Self.hash(key), t, request.expiresAt?.timeIntervalSince1970])
@@ -385,6 +392,38 @@ public final class AuthStore: Sendable {
             try db.execute(sql: "UPDATE agent SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL", arguments: [now.timeIntervalSince1970, name])
             guard db.changesCount > 0 else { throw AuthError.notFound }
             try db.execute(sql: "DELETE FROM agent_key WHERE agent = ?", arguments: [name])
+        }
+    }
+
+    static let badLimits = "limits are 0 to 1000 a day"
+
+    private static func limits(_ agent: Row) throws -> AgentLimits {
+        try (agent["limits"] as String?).map { try decode(AgentLimits.self, $0) } ?? .standard
+    }
+
+    public func agentLimits() throws -> [String: AgentLimits] {
+        try db.read { db in
+            Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT name, limits FROM agent WHERE revoked_at IS NULL").map { ($0["name"], try Self.limits($0)) })
+        }
+    }
+
+    public func setLimits(agent name: String, _ limits: AgentLimits) throws {
+        guard limits.isValid else { throw AuthError.invalid(Self.badLimits) }
+        try db.write { db in
+            try db.execute(sql: "UPDATE agent SET limits = ? WHERE name = ? AND revoked_at IS NULL", arguments: [try Self.encode(limits), name])
+            guard db.changesCount > 0 else { throw AuthError.notFound }
+        }
+    }
+
+    /// Agents with a key that hasn't expired, that aren't paused, and when each was first made.
+    public func workingAgents(now: Date = Date()) throws -> [String: Date] {
+        let t = now.timeIntervalSince1970
+        return try db.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT name, created_at FROM agent a WHERE revoked_at IS NULL AND paused = 0
+                    AND EXISTS (SELECT 1 FROM agent_key WHERE agent = a.name AND (expires_at IS NULL OR expires_at > ?))
+                """, arguments: [t])
+            return Dictionary(uniqueKeysWithValues: rows.map { ($0["name"], Date(timeIntervalSince1970: $0["created_at"])) })
         }
     }
 
@@ -493,7 +532,7 @@ public enum AuthError: Error, Equatable {
         case .badCode: "that setup code isn't valid; make a new one"
         case .tooManyPending: "too many devices are waiting for approval"
         case .nameTaken: "a device already has that name"
-        case .agentDiffers: "that agent already exists with other permissions or lists; ask for the same ones, or revoke it first"
+        case .agentDiffers: "that agent already exists with other permissions, lists or limits; ask for the same ones, or revoke it first"
         case .notFound: "not found"
         case .forbidden(let m), .invalid(let m): m
         }

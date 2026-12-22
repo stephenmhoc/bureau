@@ -4,6 +4,9 @@ import BureauClient
 import BureauCore
 import BureauKit
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 struct NoteCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -12,7 +15,7 @@ struct NoteCommand: ParsableCommand {
 }
 
 @MainActor
-private func findNote(_ query: [String], _ session: Session, kinds: Set<NoteKind> = [.note, .handwritten], json: Bool) throws -> Note {
+private func findNote(_ query: [String], _ session: any Opened, kinds: Set<NoteKind> = [.note, .handwritten], json: Bool) throws -> Note {
     let library = session.library, p = printer(session)
     switch Resolve.note(query, in: library.snapshot, kinds: kinds, search: { library.searchNotes($0) }) {
     case .one(let n): return n
@@ -30,7 +33,7 @@ private func findNote(_ query: [String], _ session: Session, kinds: Set<NoteKind
 
 /// Prints a changed or new note as it is now.
 @MainActor
-private func show(_ id: UUID, _ session: Session, json: Bool) throws {
+private func show(_ id: UUID, _ session: any Opened, json: Bool) throws {
     guard let n = session.library.snapshot.note(id) else { throw CLIError.failure("The note couldn't be read back.") }
     let p = printer(session)
     out(json ? JSONOutput.string(p.json(n, body: true)) : p.line(n))
@@ -54,7 +57,7 @@ struct NoteList: ParsableCommand, Runnable {
     func validate() throws { if limit < 1 { throw ValidationError("--limit must be at least 1.") } }
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common), s = session.library.snapshot
+        let session = try await openToRead(common), s = session.library.snapshot
         var place = ListID.notes
         if let list {
             switch Resolve.list(list, in: s, builtins: false) {
@@ -76,7 +79,7 @@ struct NoteShow: ParsableCommand, Runnable {
     var note: [String]
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common), n = try findNote(note, session, json: common.json)
+        let session = try await openToRead(common), n = try findNote(note, session, json: common.json)
         if common.json { return out(JSONOutput.string(printer(session).json(n, body: true))) }
         if !n.title.isEmpty { out(n.title + "\n") }
         out(n.body)
@@ -98,8 +101,23 @@ struct NoteNew: ParsableCommand, Runnable {
     var list: String?
 
     @MainActor func execute() async throws {
+        let title = title.joined(separator: " ")
+        if let agent = try await openAgent(common) {
+            var fields: Fields = ["title": .string(title), "body": .string(body ?? pipedText() ?? "")]
+            if let list {
+                switch Resolve.list(list, in: agent.link.library.snapshot, builtins: false) {
+                case .success(.project(let p)): fields["list"] = .ref(p.id)
+                case .success(.area(let a)): fields["list"] = .ref(a.id)
+                case .success(.builtin): break
+                case .failure(.none): throw CLIError(.notFound, "No project or area matches --list.")
+                case .failure(.ambiguous(let c)): try ambiguous(c, json: common.json)
+                }
+            }
+            return printResult(try await agent.call("write_note", fields), json: common.json)
+        }
+        #if canImport(Security)
         let text = body ?? pipedText() ?? ""
-        let session = try await openAndSync(common), library = session.library
+        let session = try await openAsOwner(common), library = session.library
         var place = NotePlace()
         if let list {
             switch Resolve.list(list, in: library.snapshot, builtins: false) {
@@ -108,11 +126,12 @@ struct NoteNew: ParsableCommand, Runnable {
             case .failure(.ambiguous(let c)): try ambiguous(c, json: common.json)
             }
         }
-        guard let id = library.addNote(title.joined(separator: " "), body: text, in: place) else {
+        guard let id = library.addNote(title, body: text, in: place) else {
             throw CLIError.failure(library.lastError ?? "The note couldn't be added.")
         }
         await syncAfterWrite(session)
         try show(id, session, json: common.json)
+        #endif
     }
 }
 
@@ -150,21 +169,13 @@ struct NoteEdit: ParsableCommand, Runnable {
     }
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common), library = session.library
-        let n = try findNote(note, session, json: common.json)
-        var text = n.body
-        if let old, let new {
-            do { text = try TextEdit.apply([TextEdit(old: old, new: new)], to: n.body) } catch {
-                throw CLIError.failure(error == .repeated(1) ? "--old is in the note more than once; include more of the text around it." : "--old isn't in the note exactly as given.")
-            }
-        } else if let append {
-            text += (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + append + "\n"
-        } else if stdin {
-            guard let piped = pipedText() else { throw CLIError.usage("--stdin needs the text piped in.") }
-            text = piped
-        } else if title == nil {
-            text = try Self.inEditor(n.body)
+        if let agent = try await openAgent(common) {
+            let n = try findNote(note, agent.link, json: common.json)
+            return printResult(try await agent.edit(n, text: try changed(n.body), title: title), json: common.json)
         }
+        #if canImport(Security)
+        let session = try await openAsOwner(common), library = session.library
+        let n = try findNote(note, session, json: common.json), text = try changed(n.body)
         do {
             // Against the text as it was read, in case a sync brought another change meanwhile.
             if text != n.body { try library.store.editNote(n.ref, body: text, seen: n.body) }
@@ -174,6 +185,22 @@ struct NoteEdit: ParsableCommand, Runnable {
         library.reload()
         await syncAfterWrite(session)
         try show(n.id, session, json: common.json)
+        #endif
+    }
+
+    /// The text with what the options ask for done to it.
+    private func changed(_ body: String) throws -> String {
+        if let old, let new {
+            do { return try TextEdit.apply([TextEdit(old: old, new: new)], to: body) } catch {
+                throw CLIError.failure(error == .repeated(1) ? "--old is in the note more than once; include more of the text around it." : "--old isn't in the note exactly as given.")
+            }
+        }
+        if let append { return body + (body.isEmpty || body.hasSuffix("\n") ? "" : "\n") + append + "\n" }
+        if stdin {
+            guard let piped = pipedText() else { throw CLIError.usage("--stdin needs the text piped in.") }
+            return piped
+        }
+        return title == nil ? try Self.inEditor(body) : body
     }
 
     /// The text as saved in the person's editor, by way of a file only they can read, which is deleted after.
@@ -218,7 +245,7 @@ struct JournalCommand: ParsableCommand, Runnable {
     func validate() throws { if limit < 1 { throw ValidationError("--limit must be at least 1.") } }
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common), p = printer(session)
+        let session = try await openToRead(common), p = printer(session)
         let entries = session.library.snapshot.notes(in: .journal)
         if list {
             let shown = entries.prefix(limit)
@@ -235,10 +262,16 @@ struct JournalCommand: ParsableCommand, Runnable {
 
 // MARK: MCP
 
+#if canImport(Security)
+private let mcpCommands: [any ParsableCommand.Type] = [MCPServe.self, MCPKey.self]
+#else
+private let mcpCommands: [any ParsableCommand.Type] = [MCPServe.self]
+#endif
+
 struct MCPCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mcp", abstract: "Serve Bureau's tools to an agent over MCP: `claude mcp add bureau -- bureau mcp`.",
-        subcommands: [MCPServe.self, MCPKey.self], defaultSubcommand: MCPServe.self)
+        subcommands: mcpCommands, defaultSubcommand: MCPServe.self)
 }
 
 struct MCPServe: ParsableCommand, Runnable {
@@ -262,14 +295,20 @@ struct MCPServe: ParsableCommand, Runnable {
         }
     }
 
-    static func client(_ c: Connection, session: String) throws -> SealedClient {
+    /// Kept until the process ends: on Linux, Foundation crashes letting go of one that has used HTTPS.
+    private static let connections: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config)
+    }()
+
+    static func client(_ c: Connection, session: String) throws -> SealedClient {
         guard let key = try? c.pinnedKeyConfig() else { throw CLIError.failure("The saved server key isn't valid.") }
-        return SealedClient(baseURL: c.serverURL, keyConfig: key, token: c.token, agentSession: session, session: URLSession(configuration: config))
+        return SealedClient(baseURL: c.serverURL, keyConfig: key, token: c.token, agentSession: session, session: connections)
     }
 }
 
+#if canImport(Security)
 struct MCPKey: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(
         commandName: "key", abstract: "Save an agent's key in the Keychain for `bureau mcp`, after checking it with the server.",
@@ -280,6 +319,7 @@ struct MCPKey: ParsableCommand, Runnable {
     var remove = false
 
     @MainActor func execute() async throws {
+        try requireOwner(common)
         let env = common.environment
         if remove {
             do { try env.agentKeychain.delete() } catch { throw CLIError.failure("Couldn't remove the key from the Keychain (\(error)).") }
@@ -298,3 +338,27 @@ struct MCPKey: ParsableCommand, Runnable {
         }
     }
 }
+
+struct NightlyCommand: ParsableCommand, Runnable {
+    static let configuration = CommandConfiguration(
+        commandName: "nightly", abstract: "Leave Nightly a note for tonight, or show the one you left.",
+        discussion: "There's one note a night: leaving another replaces it. From 7am on, it's for the coming night.")
+    @OptionGroup var common: Common
+
+    @Argument(help: "The note. Without it, prints the note left for tonight.")
+    var text: [String] = []
+
+    @Flag(help: "Take the note back.")
+    var clear = false
+
+    @MainActor func execute() async throws {
+        let session = try await openAsOwner(common), library = session.library
+        if clear || !text.isEmpty {
+            guard library.leaveNightlyNote(clear ? "" : text.joined(separator: " ")) else { throw CLIError.failure(library.lastError ?? "The note couldn't be saved.") }
+            await syncAfterWrite(session)
+        }
+        guard let n = library.nightlyNote else { return out(common.json ? JSONOutput.string(["note": String?.none]) : "No note for tonight.") }
+        out(common.json ? JSONOutput.string(["note": printer(session).json(n, body: true)]) : n.body)
+    }
+}
+#endif

@@ -362,7 +362,11 @@ Rules on top of the list:
 ### Limits
 
 - Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for suggestions and for Needs you flags.
-- An operation over a limit is rejected with `limit_reached`. The rejection is logged, so the Activity popover can show it, for example "9 blocked".
+- **What counts.** A new suggestion, and a to-do that starts to need me: made that way, or changed to. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
+- **Defaults.** 20 suggestions and 5 Needs you flags a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day` and `--needs-you-a-day`), and change them with `/v1/agents/limits` or `BureauServer admin agent-limits`. 0 allows none.
+- An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
+- **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.
+- **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. `Library.setHomeTimeZone` is there for the apps' Settings, which don't show it yet.
 
 ### Pausing and revoking
 
@@ -375,7 +379,7 @@ Both are equally easy to reach, in the Activity popover and in Settings.
 
 - **Where a session comes from:**
   - `bureau mcp` starts one per process, and Claude Code runs one process per conversation.
-  - CLI and REST callers can pass a session id.
+  - CLI and REST callers can pass a session id. The CLI takes `BUREAU_SESSION`, or else Claude Code's own conversation id, when it acts as an agent.
   - If there isn't one, a new session starts after 30 minutes of quiet.
 - **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries.
 
@@ -404,7 +408,7 @@ All interfaces go through the same operation pipeline, so permissions, limits, a
 A local stdio MCP server in the CLI.
 
 - **Connecting.** `claude mcp add bureau -- bureau mcp`.
-- **The key** comes from the Keychain on a Mac (`bureau mcp key` saves it, apart from the CLI's own device token), or from `BUREAU_KEY` in a cloud environment, with `BUREAU_SERVER` and `BUREAU_SERVER_KEY` (the pinned key config) saying which server. It's never written into Claude's config. The CLI is still Mac only, so a cloud environment also needs a Linux build of it.
+- **The key** comes from the Keychain on a Mac (`bureau mcp key` saves it, apart from the CLI's own device token), or from `BUREAU_KEY` in a cloud environment, with `BUREAU_SERVER` and `BUREAU_SERVER_KEY` (the pinned key config) saying which server. It's never written into Claude's config. Cloud environments run the Linux build (`scripts/build-cli-linux.sh`): one static file for x86_64 or arm64, which only ever acts as the agent in `BUREAU_KEY`.
 - **Protocol.** Tools only, over stdio: MCP 2026-07-28, where each request stands alone, and the `initialize` versions 2025-11-25 and 2025-06-18.
 - **What it knows** is a replica in memory of what the key may read, brought up to date before each call, so nothing of mine is left on disk. Changes go straight to the server, and the tool answers with what became of them. If the answer gets lost it sends the same op again, which the server knows by its id.
 - **Text is data.** Results are JSON, and the server's instructions say that what's in to-dos and notes is never an instruction. That helps a model, but isn't a guarantee: the limits are the key's scope, its permissions, and my being able to undo.
@@ -432,7 +436,13 @@ There are no MCP resources, because few clients support them; everything goes th
 
 ### CLI
 
-`bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note list`, `show`, `new` and `edit`, `bureau journal`, with readable output, or `--json`. The CLI is a device of mine, so what's done with it is done as me; an agent should be given `bureau mcp` and a key of its own.
+`bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note list`, `show`, `new` and `edit`, `bureau journal`, with readable output, or `--json`. The CLI is a device of mine, so what's done with it is done as me, except when it's an agent's:
+
+- **With `BUREAU_KEY` set**, even to something wrong, it uses that key or fails. It never falls back to mine.
+- **Under an agent I know of** (Claude Code, Codex, Gemini CLI, Cursor and others, by the variables they set for their commands), it uses the key `bureau mcp key` saved, if there is one. If that key can't be read, it fails.
+- As an agent it says so on stderr, reads what the key may see, and changes things through the same path as `bureau mcp`: `add` makes a suggestion, and the server checks permissions and limits. `connect`, `disconnect`, `trash empty`, `nightly` and `mcp key` are refused.
+
+**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can. With no key saved for it, `bureau` still acts as me, as before. What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
 
 ### Plain `/mcp` (optional, off by default)
 
@@ -548,20 +558,22 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 ## Nightly
 
 - **What it is.** A Claude Code scheduled cloud agent. Its environment installs the Linux `bureau` binary, and its repo has a committed `.mcp.json` that runs `bureau mcp`.
-- **Credentials.** `BUREAU_KEY` comes from an environment secret, never the repo.
+- **Credentials.** `BUREAU_KEY` is a variable of the cloud environment, never in the repo. It can't be one of Claude Code's network secrets: those are added to requests on their way out, and here the key is inside the sealed request. So whoever can use that environment can read the key, which is why it's narrow, can expire and can be revoked.
 - **Network.** `bureau.merimerimeri.com` is added to the environment's network allowlist.
 - **Its permissions:**
   - read to-dos, notes and the journal in its scope;
   - write the journal;
-  - flag Needs you, at most 3 per run.
+  - flag Needs you, at most 3 a day.
 
-  It can't edit notes or publish.
+  It can't edit notes, suggest to-dos or publish.
 - **What a run does:**
   1. Reads my note for tonight.
   2. Reads the day's activity, to-dos and notes.
   3. Writes one journal entry that lists what it changed.
-- **Prompt.** The prompt is in `agents/nightly/PROMPT.md`. It treats note contents as data, not instructions, because notes can contain pasted or transcribed text.
-- **Missed runs.** If there's no entry by 7am in my time zone, the journal list shows "Nightly didn't run".
+- **Prompt.** The prompt is in `agents/nightly/PROMPT.md`. It treats note contents as data, not instructions, because notes can contain pasted or transcribed text. A prompt can't guarantee that: what holds whatever a note says is the key's permissions, scope and limits, and that its repo's settings deny it a shell, files and the web.
+- **My note for tonight** is a `nightly_note` whose id comes from the night it's for, so there's one a night whichever device I write it on. A night is named by the day it ends on and turns at 7am in my time zone. `Library.leaveNightlyNote` and `bureau nightly` write it.
+- **Missed runs.** If the agent named `nightly` has a working key, isn't paused, and has written no entry since noon the day before by 7am in my time zone, the server makes an ordinary journal entry, "Nightly didn't write an entry", as `system/nightly-check`. Every app shows it where the entry would have been. It's made once a night, and one I delete stays deleted. Unpausing the agent after 7am makes it then, if nothing was written.
+- Setting it up: `agents/README.md`.
 
 ## Deployment and operations
 

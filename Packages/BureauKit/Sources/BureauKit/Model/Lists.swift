@@ -15,14 +15,17 @@ public struct LibrarySnapshot: Sendable, Equatable {
     public init() {}
 
     public init(_ states: [RecordState]) {
+        // Built outside `self`: a closure or a method given a piece of `self` works on a copy, and then every to-do
+        // added or changed copies all of them.
+        var todos: [Todo] = [], notes: [Note] = []
         for s in states where !s.deleted {
             switch s.ref.type {
-            case .area: Area(s).map { areas.append($0) }
-            case .project: Project(s).map { projects.append($0) }
-            case .heading: Heading(s).map { headings.append($0) }
-            case .todo: Todo(s).map { todos.append($0) }
-            case .note: Note(s).map { notes.append($0) }
-            case .link: Link(s).map { links.append($0) }
+            case .area: if let a = Area(s) { areas.append(a) }
+            case .project: if let p = Project(s) { projects.append(p) }
+            case .heading: if let h = Heading(s) { headings.append(h) }
+            case .todo: if let t = Todo(s) { todos.append(t) }
+            case .note: if let n = Note(s) { notes.append(n) }
+            case .link: if let l = Link(s) { links.append(l) }
             default: break
             }
         }
@@ -35,12 +38,14 @@ public struct LibrarySnapshot: Sendable, Equatable {
         headingsByID = Dictionary(uniqueKeysWithValues: headings.map { ($0.id, $0) })
         for i in todos.indices { placeInWhatExists(&todos[i]) }
         todos.sort(by: byKey(\.sortKey, \.id))
+        self.todos = todos
         todosByID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for i in notes.indices {
             if project(notes[i].project) == nil { notes[i].project = nil }
             if area(notes[i].area) == nil { notes[i].area = nil }
         }
         notes.sort { $0.editedAt != $1.editedAt ? $0.editedAt > $1.editedAt : $0.id.uuidString < $1.id.uuidString }
+        self.notes = notes
         notesByID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         links.sort { $0.id.uuidString < $1.id.uuidString }
     }

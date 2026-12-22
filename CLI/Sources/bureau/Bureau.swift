@@ -1,5 +1,6 @@
 import ArgumentParser
 import BureauCLIKit
+import BureauCore
 import BureauKit
 import Foundation
 
@@ -23,6 +24,10 @@ enum Main {
             report(error, json: json)
             exit(error.exitCode)
         } catch {
+            if let refused = error as? ToolFailure {
+                report(CLIError.failure(refused.message), json: json)
+                exit(1)
+            }
             let code = Bureau.exitCode(for: error)
             if code == .success { Bureau.exit(withError: error) }   // help and --version
             if code == .validationFailure {
@@ -47,6 +52,13 @@ protocol Runnable {
     @MainActor func execute() async throws
 }
 
+/// Commands that only make sense as me. None of them are in the Linux build, which only ever acts as an agent.
+#if canImport(Security)
+private let ownerCommands: [any ParsableCommand.Type] = [NightlyCommand.self, TrashCommand.self, Connect.self, Disconnect.self]
+#else
+private let ownerCommands: [any ParsableCommand.Type] = []
+#endif
+
 struct Bureau: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "bureau",
@@ -56,7 +68,7 @@ struct Bureau: ParsableCommand {
             time). Ids are shown short, as their last 8 hex digits; the full id, or any unique tail of 4 or more of its \
             digits, works anywhere an id does. Put a # before a short tail that's also a word or a number ('#feed'). Exit codes: 0 ok, 1 error, 2 usage, 3 not connected.
             """,
-        subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, NoteCommand.self, JournalCommand.self, MCPCommand.self, Status.self, TrashCommand.self, Connect.self, Disconnect.self],
+        subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, NoteCommand.self, JournalCommand.self, MCPCommand.self, Status.self] + ownerCommands,
         defaultSubcommand: Today.self
     )
 }
@@ -78,9 +90,55 @@ func out(_ text: String) { print(text) }
 
 func warn(_ text: String) { FileHandle.standardError.write(Data("bureau: \(text)\n".utf8)) }
 
-/// Opens the replica and syncs, warning on stderr when that fails.
+/// What a command reads from: my replica, or what an agent's key may see.
 @MainActor
-func openAndSync(_ common: Common) async throws -> Session {
+protocol Opened {
+    var library: Library { get }
+}
+extension AgentLink: Opened {}
+
+/// The agent this command must act as, with what it can see up to date; nil when it acts as me.
+@MainActor
+func openAgent(_ common: Common) async throws -> AgentTools? {
+    guard case .agent(let connection) = try Acting.now(common.environment) else { return nil }
+    let session = AgentLink.commandSession()
+    let link = try AgentLink(transport: try MCPServe.client(connection, session: session), session: session)
+    warn("acting as the agent \(try await link.identify().name).")
+    try await link.refresh()
+    return AgentTools(link)
+}
+
+/// For commands that only read.
+@MainActor
+func openToRead(_ common: Common) async throws -> any Opened {
+    if let agent = try await openAgent(common) { return agent.link }
+    return try await openAsOwner(common)
+}
+
+/// Prints what an agent's change made.
+func printResult(_ value: Value, json: Bool) {
+    if json { return out(JSONOutput.string(value)) }
+    guard case .object(let f) = value else { return }
+    if let id = f["id"]?.string.flatMap(UUID.init(uuidString:)) { out(ShortID.of(id)) }
+    if let title = f["title"]?.string { out("  " + title) }
+    if let message = f["message"]?.string { out("  " + message) }
+    if let left = f["left_today"]?.int { out("  \(left) more today.") }
+}
+
+#if canImport(Security)
+extension Session: Opened {}
+
+/// Refuses when this must act as an agent: these commands change what I alone may.
+func requireOwner(_ common: Common) throws {
+    guard case .owner = try Acting.now(common.environment) else {
+        throw CLIError.failure("Only the owner can do that, and this is running as an agent.")
+    }
+}
+
+/// Opens my replica and syncs, warning on stderr when that fails. Never for an agent, whichever command asks.
+@MainActor
+func openAsOwner(_ common: Common) async throws -> Session {
+    try requireOwner(common)
     let session = try Session.open(common.environment)
     let outcome = await session.sync()
     if case .unauthorized = outcome {
@@ -97,9 +155,13 @@ func syncAfterWrite(_ session: Session) async {
     let outcome = await session.sync()
     if let w = outcome.warning { warn("\(w); the change is saved here and will sync next time.") }
 }
+#else
+@MainActor
+func openAsOwner(_ common: Common) async throws -> any Opened { throw CLIError.notConnected }
+#endif
 
 @MainActor
-func printer(_ session: Session) -> Printer {
+func printer(_ session: any Opened) -> Printer {
     Printer(snapshot: session.library.snapshot, today: session.library.today, calendar: session.library.calendar)
 }
 
@@ -127,7 +189,7 @@ struct Today: ParsableCommand, Runnable {
     @OptionGroup var common: Common
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common)
+        let session = try await openToRead(common)
         let p = printer(session)
         let r = p.render(.builtin(.today), session.library.list(.today))
         out(common.json ? JSONOutput.string(r.json) : r.text)
@@ -151,7 +213,7 @@ struct ListCommand: ParsableCommand, Runnable {
     }
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common)
+        let session = try await openToRead(common)
         let s = session.library.snapshot
         let target: ListTarget
         switch Resolve.list(name.joined(separator: " "), in: s) {
@@ -193,15 +255,19 @@ struct Add: ParsableCommand, Runnable {
     var tags: [String] = []
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common)
-        let library = session.library
         let request = AddRequest(text: text.joined(separator: " "), notes: notes, list: list, when: when, deadline: deadline, tags: tags)
-        let plan: AddPlan
-        do {
-            plan = try AddPlanner.plan(request, snapshot: library.snapshot, tags: library.allTags, today: library.today, calendar: library.calendar)
-        } catch let a as AmbiguousList {
-            try ambiguous(a.candidates, json: common.json)
+        func plan(_ library: Library) throws -> AddPlan {
+            do {
+                return try AddPlanner.plan(request, snapshot: library.snapshot, tags: library.allTags, today: library.today, calendar: library.calendar)
+            } catch let a as AmbiguousList { try ambiguous(a.candidates, json: common.json) }
         }
+        if let agent = try await openAgent(common) {
+            return printResult(try await agent.suggest(try plan(agent.link.library)), json: common.json)
+        }
+        #if canImport(Security)
+        let session = try await openAsOwner(common)
+        let library = session.library
+        let plan = try plan(library)
         guard let id = library.addTodo(plan.title, at: plan.placement, fields: plan.fields) else {
             throw CLIError.failure(library.lastError ?? "The to-do couldn't be added.")
         }
@@ -214,6 +280,7 @@ struct Add: ParsableCommand, Runnable {
             out(ShortID.of(id))
             if let t = library.snapshot.todo(id) { out("  " + p.line(t)) }
         }
+        #endif
     }
 }
 
@@ -230,7 +297,14 @@ struct Done: ParsableCommand, Runnable {
     }
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common)
+        if let agent = try await openAgent(common) {
+            guard case .one(let t) = Resolve.todo(query, in: agent.link.library.snapshot, search: { agent.link.library.search($0) }) else {
+                throw CLIError(.notFound, "Not exactly one to-do matches; use an id.")
+            }
+            return printResult(try await agent.call("complete_todo", ["id": .ref(t.id)]), json: common.json)
+        }
+        #if canImport(Security)
+        let session = try await openAsOwner(common)
         let library = session.library
         let p = printer(session)
         switch Resolve.todo(query, in: library.snapshot, search: { library.search($0) }) {
@@ -258,6 +332,7 @@ struct Done: ParsableCommand, Runnable {
             let done = library.snapshot.todo(t.id) ?? t
             if common.json { out(JSONOutput.string(printer(session).json(done))) } else { out(printer(session).line(done)) }
         }
+        #endif
     }
 }
 
@@ -277,7 +352,7 @@ struct Find: ParsableCommand, Runnable {
     }
 
     @MainActor func execute() async throws {
-        let session = try await openAndSync(common)
+        let session = try await openToRead(common)
         let found = Array(session.library.search(words.joined(separator: " "), limit: .max)
             .filter { $0.state != .dismissed }.prefix(limit))
         let p = printer(session)
@@ -321,6 +396,16 @@ struct Status: ParsableCommand, Runnable {
     @OptionGroup var common: Common
 
     @MainActor func execute() async throws {
+        if case .agent(let c) = try Acting.now(common.environment) {
+            let me = try await AgentLink(transport: try MCPServe.client(c, session: AgentLink.commandSession()), session: "status").identify()
+            if common.json { return out(JSONOutput.string(me)) }
+            out("Server:    \(c.serverURL.host() ?? c.serverURL.absoluteString)")
+            out("Agent:     \(me.name)")
+            out("May:       \(me.permissions.map(\.rawValue).sorted().joined(separator: ", "))")
+            if let l = me.limits, let t = me.today { out("Today:     \(t.suggestions) of \(l.suggestions) suggestions, \(t.needsYou) of \(l.needsYou) Needs you flags") }
+            return
+        }
+        #if canImport(Security)
         let session: Session
         do { session = try Session.open(common.environment) } catch let e as CLIError where e.code == .notConnected {
             if common.json { out(JSONOutput.string(StatusJSON(connected: false))) } else { out("Not connected.") }
@@ -341,9 +426,11 @@ struct Status: ParsableCommand, Runnable {
             out("Unsent:    \(session.unsent)")
             if session.refused > 0 { out("Refused:   \(session.refused) (changes the server didn't accept)") }
         }
+        #endif
     }
 }
 
+#if canImport(Security)
 struct Connect: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(
         abstract: "Connect this Mac's CLI to a server as a device of its own.",
@@ -369,6 +456,7 @@ struct Connect: ParsableCommand, Runnable {
     var refusedLink: String?
 
     @MainActor func execute() async throws {
+        try requireOwner(common)
         if refusedLink != nil { throw CLIError.usage(SetupLinkInput.argumentRefused) }
         let setupLink = try SetupLinkInput.read()
         let link: SetupLink
@@ -447,7 +535,7 @@ struct EmptyTrash: ParsableCommand, Runnable {
 
     @MainActor func execute() async throws {
         guard yes else { throw CLIError.usage("Emptying the Trash can't be undone. Run `bureau trash empty --yes` to do it.") }
-        let session = try await openAndSync(common)
+        let session = try await openAsOwner(common)
         let library = session.library
         let count = library.trashCount
         if count > 0 {
@@ -473,6 +561,7 @@ struct Disconnect: ParsableCommand, Runnable {
     var force = false
 
     @MainActor func execute() async throws {
+        try requireOwner(common)
         let env = common.environment
         guard let connection = try? env.keychain.load() else { throw CLIError.notConnected }
         try await Session.checkNothingUnsent(connection, environment: env, force: force)
@@ -487,3 +576,4 @@ struct Disconnect: ParsableCommand, Runnable {
         }
     }
 }
+#endif

@@ -175,6 +175,9 @@ public enum Schema {
         ],
     ]
 
+    /// The one settings record's id.
+    public static let settings = RecordRef(.settings, UUID(uuidString: "5E771465-0000-4000-8000-000000000001")!)
+
     public static func spec(_ type: RecordType, _ field: String) -> FieldSpec? {
         fields[type]?.first { $0.name == field }
     }

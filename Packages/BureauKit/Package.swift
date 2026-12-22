@@ -2,7 +2,8 @@
 import PackageDescription
 
 /// What the Mac and iPhone apps share above the engine: typed records, the built-in lists, the library the views
-/// observe, the sync engine, credentials, and the parsers for Quick Entry and repeating to-dos. Apple platforms only.
+/// observe, the sync engine, credentials, and the parsers for Quick Entry and repeating to-dos. Apple platforms;
+/// on Linux only what `bureau mcp` needs, without sync, the Keychain or images.
 let package = Package(
     name: "BureauKit",
     platforms: [.macOS(.v26), .iOS(.v26)],

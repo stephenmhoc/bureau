@@ -115,6 +115,10 @@ public struct InnerRouter: Sendable {
                     return (results, try store.currentSeq())
                 }
                 await notifier.advance(to: seq)
+                let over = results.values.count { if case .rejected(OpError.limitReached("").code, _) = $0 { true } else { false } }
+                if over > 0, case .agent(let policy, _) = principal {
+                    logger.notice("agent refused: over its daily limit", metadata: ["agent": "\(policy.name)", "count": "\(over)"])
+                }
                 return try Self.json(PushResponse(results: results))
             case Wire.Route.pull:
                 let body = try JSONDecoder().decode(PullRequest.self, from: request.body)
@@ -143,7 +147,10 @@ public struct InnerRouter: Sendable {
                 guard case .agent(let policy, _) = principal else { return Self.error(403, "only for an agent's key") }
                 if policy.revoked { throw PullError.revoked }
                 if policy.paused { throw PullError.agentPaused }
-                return try Self.json(AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope))
+                let store = self.store
+                let (today, zone) = try await blocking { (try store.usage(of: policy.name), try store.timeZone()) }
+                return try Self.json(AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope, limits: policy.limits,
+                                               today: today, timeZone: zone?.identifier))
             case Wire.Route.uploadTicket, Wire.Route.downloadTicket:
                 guard let blobs else { return Self.error(404, "not found") }
                 let body = try JSONDecoder().decode(BlobTicketRequest.self, from: request.body)
@@ -205,7 +212,8 @@ public struct InnerRouter: Sendable {
     /// Managing devices and agents: owner devices only. An agent or a scoped device gets 403.
     private func routeAdmin(_ request: BinaryHTTP.Request, caller: AuthStore.Caller) async throws -> BinaryHTTP.Response {
         let adminRoutes: Set<String> = [Wire.Route.invite, Wire.Route.devices, Wire.Route.approve, Wire.Route.deny,
-                                        Wire.Route.revokeDevice, Wire.Route.createAgentKey, Wire.Route.revokeAgent, Wire.Route.pauseAgent]
+                                        Wire.Route.revokeDevice, Wire.Route.createAgentKey, Wire.Route.revokeAgent, Wire.Route.pauseAgent,
+                                        Wire.Route.agentLimits]
         guard adminRoutes.contains(request.path) else { return Self.error(404, "not found") }
         guard caller.isOwner, let me = caller.deviceID else {
             return Self.error(403, "only a device with the whole library can manage devices")
@@ -215,7 +223,12 @@ public struct InnerRouter: Sendable {
         case Wire.Route.invite:
             return try Self.json(try await blocking { try auth.invite(by: me) })
         case Wire.Route.devices:
-            return try Self.json(try await blocking { try auth.list(caller: me) })
+            let store = self.store
+            return try Self.json(try await blocking {
+                var all = try auth.list(caller: me)
+                for i in all.agents.indices { all.agents[i].today = try store.usage(of: all.agents[i].name) }
+                return all
+            })
         case Wire.Route.approve:
             let r = try decoder.decode(ApproveRequest.self, from: body)
             try await blocking { try auth.approve(r) }
@@ -236,6 +249,9 @@ public struct InnerRouter: Sendable {
             let r = try decoder.decode(AgentNameRequest.self, from: body)
             try await blocking { try auth.revoke(agent: r.name) }
             logger.info("agent revoked", metadata: ["agent": "\(r.name)"])
+        case Wire.Route.agentLimits:
+            let r = try decoder.decode(AgentLimitsRequest.self, from: body)
+            try await blocking { try auth.setLimits(agent: r.name, r.limits) }
         case Wire.Route.pauseAgent:
             let r = try decoder.decode(PauseAgentRequest.self, from: body)
             try await blocking { try auth.setPaused(agent: r.name, r.paused) }

@@ -43,6 +43,11 @@ extension SealedClient {
         let _: Acknowledged = try await call(Wire.Route.revokeAgent, AgentNameRequest(name: name))
     }
 
+    /// Counts from the next op on: what the agent has used today still counts.
+    public func setLimits(agent name: String, _ limits: AgentLimits) async throws {
+        let _: Acknowledged = try await call(Wire.Route.agentLimits, AgentLimitsRequest(name: name, limits: limits))
+    }
+
     public func setPaused(agent name: String, _ paused: Bool) async throws {
         let _: Acknowledged = try await call(Wire.Route.pauseAgent, PauseAgentRequest(name: name, paused: paused))
     }

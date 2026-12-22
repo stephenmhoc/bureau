@@ -164,6 +164,30 @@ signing in and checks they're the ones built. It makes the tag, too.
 
 Logs are in `build/release/` (`archive.log`, `export.log`, `cli.log`). A rejected notarization prints Apple's log.
 
+## The Linux CLI
+
+Cloud agents need `bureau` for Linux: `bureau mcp` and the commands an agent may use, as one static file. It uses
+the system's certificates and time zone data (`ca-certificates` and `tzdata`), and no libraries. It has no Keychain and no commands that act as me; its key comes only from `BUREAU_KEY`.
+
+```sh
+scripts/build-cli-linux.sh          # x86_64 and arm64, in Docker on docker-server, into CLI/.build/linux
+scripts/build-cli-linux.sh clean    # deletes its images and folder there
+```
+
+It pins the Swift image, the static SDK and SQLite by version and checksum, and runs each binary in a container
+without a network (x86_64 in an empty one, arm64 under emulation).
+
+Publishing is by hand, and hasn't been done yet. The tag starts with `cli-`, so it doesn't build server images, and the
+release must not be "latest", or the Mac app would look for its updates there:
+
+```sh
+git tag cli-v0.1.0 && git push origin cli-v0.1.0
+gh release create cli-v0.1.0 --latest=false --title "bureau for Linux 0.1.0" --notes "For cloud agents: agents/README.md" \
+  CLI/.build/linux/bureau-linux-x86_64 CLI/.build/linux/bureau-linux-aarch64 CLI/.build/linux/SHA256SUMS
+```
+
+Then put the version and the x86_64 sum in the environment's copy of `agents/nightly/setup.sh`.
+
 ## The CLI and the Keychain
 
 **The problem.** The `bureau` CLI keeps its connection (server, pinned key, device token) in the Keychain. Built

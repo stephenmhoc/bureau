@@ -209,21 +209,17 @@ extension ServerStore {
                 AND COALESCE(json_extract(op, '$.kind.review.decision'), '') != 'undo')
             """, arguments: [ref.type.rawValue, ref.id.uuidString, seq, last, theirs]) ?? false
         if touched { return true }
-        let id = ref.id.uuidString.lowercased(), text = ref.description.lowercased()
-        return try Bool.fetchOne(db, sql: """
-            SELECT EXISTS (SELECT 1 FROM record WHERE deleted = 0 AND created_by != ? AND
-                (lower(json_extract(fields, '$.project')) = ? OR lower(json_extract(fields, '$.heading')) = ? OR lower(json_extract(fields, '$.owner')) = ?
-                 OR lower(json_extract(fields, '$.from')) = ? OR lower(json_extract(fields, '$.to')) = ?))
-            """, arguments: [theirs, id, id, text, text, text]) ?? false
+        return try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM record WHERE \(Self.refersTo) AND deleted = 0 AND created_by != ?)",
+                                 arguments: Self.referenceArguments(ref) + [theirs]) ?? false
     }
 
     // MARK: Duplicates
 
-    /// A model that times out tries again: the same suggestion from the same session within ten minutes is the first one.
+    /// A model that times out tries again: the same to-do or note from the same session within ten minutes is the first one.
     func refuseRepeat(_ op: Op, now: Date, _ db: Database) throws {
-        guard op.actor.isAgent, op.record.type == .todo, case .create(let fields) = op.kind else { return }
-        let recent = try Row.fetchAll(db, sql: "SELECT record_id, op FROM oplog WHERE session = ? AND actor = ? AND record_type = 'todo' AND at > ?",
-                                      arguments: [op.actor.sessionID, op.actor.description, Self.millis(now) - 600_000])
+        guard op.actor.isAgent, [.todo, .note].contains(op.record.type), case .create(let fields) = op.kind else { return }
+        let recent = try Row.fetchAll(db, sql: "SELECT record_id, op FROM oplog WHERE session = ? AND actor = ? AND record_type = ? AND at > ?",
+                                      arguments: [op.actor.sessionID, op.actor.description, op.record.type.rawValue, Self.millis(now) - 600_000])
         for row in recent {
             if case .create(fields) = try JSON.decode(Op.self, row["op"]).kind, let first = UUID(uuidString: row["record_id"]) { throw OpError.duplicate(first) }
         }
