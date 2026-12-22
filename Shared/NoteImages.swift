@@ -21,9 +21,9 @@ nonisolated extension NSAttributedString.Key {
 @MainActor
 enum NoteImages {
     /// Above and below an image.
-    static func margin(_ size: CGFloat) -> CGFloat { (size * 0.4).rounded() }
+    nonisolated static func margin(_ size: CGFloat) -> CGFloat { (size * 0.4).rounded() }
     /// The room for a file's symbol, before its name.
-    static func symbolRoom(_ size: CGFloat) -> CGFloat { size * 1.35 }
+    nonisolated static func symbolRoom(_ size: CGFloat) -> CGFloat { size * 1.35 }
 
     private nonisolated static let pattern = try! NSRegularExpression(
         pattern: #"(!?)\[([^\]\n]*)\]\(bureau://attachment/([0-9a-f]{8}-[0-9a-f-]{27})\)"#, options: .caseInsensitive)
