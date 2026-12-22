@@ -155,7 +155,7 @@ docker compose up -d --force-recreate       # with the new docker-compose.yml
 docker exec bureau-server ls /secrets       # devices.json and server.key, nothing else
 ```
 
-Nothing suggests either was read. To be sure, make a new R2 token and refresh the tunnel's token.
+Nobody has checked whether either was ever read. To be sure, make a new R2 token and refresh the tunnel's token.
 
 ## The monthly restore drill
 

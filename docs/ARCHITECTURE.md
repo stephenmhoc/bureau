@@ -84,7 +84,7 @@ Apple's APNs servers see only an opaque item id; see [Notifications](#notificati
 - **Only four paths are reachable from outside:** `GET /healthz` (returns `ok` and nothing else), `GET /key-config`, `POST /x`, and `GET /mac/<file>`, the Mac app's update feed and disk images (`appcast.xml` and `Bureau*.dmg` only, no listings). Those update files are public by design and carry their own signatures, so they need no envelope; Cloudflare does see who downloads updates. Inner paths return 404 from outside.
 - **`/key-config` returns one bare key config**, not the RFC 9540 list. Devices never trust it: they pin the key config shown at setup, which `scripts/deploy.sh key-config` reads over SSH, and compare fingerprints.
 - **A broken, tampered or unknown-key envelope gets an unsealed 400 with no body.** Every other answer, errors included, is sealed: 401 for a bad token, 409 for a replay, 423 for a paused agent, 426 for an old protocol version.
-- **Replay protection** uses the `bureau-time` and `bureau-request-id` inner headers. Seen ids are kept in memory for 10 minutes, so a restart forgets them; operation ids still make pushes idempotent. Persisting them is part of M1.
+- **Replay protection** uses the `bureau-time` and `bureau-request-id` inner headers. Seen ids are kept in memory for 10 minutes, and in the database too for requests that would do something again; operation ids make pushes idempotent.
 - **Tokens** are `bud_` plus 32 random bytes, and the server stores only their SHA-256 hashes.
 - **Proved end to end** on 2026-12-20: from the Mac and from the iPhone Simulator, through the real tunnel, a sealed push, pull and a full 50-second wait (`ClientRemoteSmoke` in `Packages/BureauClient`).
 
