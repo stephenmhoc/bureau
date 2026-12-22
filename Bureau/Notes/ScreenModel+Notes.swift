@@ -57,11 +57,10 @@ extension ScreenModel {
                 let all = library.snapshot.noteSections(in: shown, today: library.today, calendar: library.calendar).flatMap(\.notes).map(\.id)
                 if let i = all.firstIndex(of: id) { next = i + 1 < all.count ? all[i + 1] : i > 0 ? all[i - 1] : nil }
             }
-            note?.stopEditing()
+            // Left before it goes, or its page would say for a moment that another device deleted it, and could stay there.
+            if let next { openNote(next) } else { closeNote() }
         }
         Self.animated { library.deleteNotes([id], undo: undo) }
-        guard noteID == id else { return }
-        if let next { openNote(next) } else { closeNote() }
     }
 
     func move(_ notes: [UUID], to place: NotePlace) {

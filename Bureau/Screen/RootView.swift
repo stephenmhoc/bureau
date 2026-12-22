@@ -133,7 +133,7 @@ struct MainView: View {
             // Nothing behind the lists can be reached while they cover it.
             .accessibilityHidden(!isWide && model.showsSidebar)
         }
-        .background(Palette.pane.ignoresSafeArea())
+        .background((model.shown == .journal ? Palette.night : Palette.pane).ignoresSafeArea())
         .overlay {
             if !isWide { drawer }
         }

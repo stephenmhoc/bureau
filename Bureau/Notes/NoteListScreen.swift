@@ -227,12 +227,13 @@ struct NotesPane: View {
                 if beside {
                     HStack(spacing: 0) {
                         NoteListScreen(model: model, list: list, fillsWindow: false, hidesSidebar: hidesSidebar, isBeside: true).frame(width: 330)
-                        Rectangle().fill(list == .journal ? Color.white.opacity(0.08) : Palette.separator).frame(width: 0.5).ignoresSafeArea()
+                        Rectangle().fill(list == .journal ? Color.white.opacity(0.1) : Palette.separator).frame(width: 0.5).ignoresSafeArea()
                         ZStack {
                             (list == .journal ? Palette.night : Palette.pane).ignoresSafeArea()
                             if let note = model.note {
                                 NoteScreen(model: model, editor: note, back: nil).id(note.id).transition(.opacity.animation(.easeOut(duration: 0.12)))
-                            } else {
+                            } else if !model.library.snapshot.notes(in: list).isEmpty {
+                                // An empty list says so itself, once.
                                 Glyph(list.symbol, size: 72).foregroundStyle(Palette.metaIcon.opacity(0.35)).accessibilityHidden(true)
                             }
                         }

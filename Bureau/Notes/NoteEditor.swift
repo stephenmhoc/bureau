@@ -492,9 +492,16 @@ final class NotePage: UIView {
     /// Keeps the line being typed above the format bar.
     func revealCaret() {
         guard view.isFirstResponder, let end = view.selectedTextRange?.end else { return }
-        let caret = view.caretRect(for: end)
-        guard caret.minY.isFinite, !caret.isNull else { return }
-        view.scrollRectToVisible(caret.insetBy(dx: 0, dy: -12), animated: false)
+        // In a long note the first answer is a guess, which gets better as the text around it is laid out.
+        for _ in 0..<6 {
+            let caret = view.caretRect(for: end), was = view.contentOffset.y
+            guard caret.minY.isFinite, !caret.isNull else { return }
+            let top = was + view.contentInset.top, bottom = was + view.bounds.height - view.contentInset.bottom
+            if caret.minY - 12 < top { view.contentOffset.y = max(caret.minY - 12, 0) - view.contentInset.top }
+            else if caret.maxY + 12 > bottom { view.contentOffset.y = caret.maxY + 12 - view.bounds.height + view.contentInset.bottom }
+            if view.contentOffset.y == was { return }
+            view.layoutIfNeeded()
+        }
     }
 
     // MARK: Focus

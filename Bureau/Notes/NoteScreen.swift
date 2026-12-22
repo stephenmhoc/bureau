@@ -27,7 +27,7 @@ struct NoteScreen: View {
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
                     // Text fades out under the buttons.
-                    LinearGradient(stops: [.init(color: pane, location: 0), .init(color: pane.opacity(0.92), location: 0.55), .init(color: pane.opacity(0), location: 1)],
+                    LinearGradient(stops: [.init(color: pane, location: 0), .init(color: pane.opacity(0.97), location: 0.72), .init(color: pane.opacity(0), location: 1)],
                                    startPoint: .top, endPoint: .bottom)
                         .frame(height: safe.top + barHeight + 14).ignoresSafeArea().allowsHitTesting(false)
                 }
@@ -63,8 +63,8 @@ struct NoteScreen: View {
                 Spacer(minLength: 0)
                 if let note {
                     Menu {
-                        NoteMenu(note: note, model: model)
                         Section { Button("Find in Note", systemImage: "magnifyingglass") { editor.find() } }
+                        NoteMenu(note: note, model: model)
                     } label: { GlassCircle(symbol: "ellipsis") }
                         .buttonStyle(.plain)
                         .accessibilityLabel("More")
@@ -75,11 +75,11 @@ struct NoteScreen: View {
         .containerCornerOffset(.leading, sizeToFit: true)
         .overlay {
             let shows = editor.isScrolled || isNight
-            Text(isNight ? "Agent Journal" : note?.displayTitle ?? "").font(.headline).foregroundStyle(Palette.ink).lineLimit(1)
+            Text(isNight ? "Agent Journal" : note?.displayTitle ?? "").font(.headline).foregroundStyle(Palette.ink).lineLimit(1).accessibilityHidden(true)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .padding(.leading, back == nil ? 56 : 112).padding(.trailing, 56)
-                .opacity(shows ? 1 : 0).offset(y: shows ? 0 : 8).blur(radius: shows ? 0 : 4).accessibilityHidden(!shows)
-                .accessibilityHidden(true).allowsHitTesting(false)
+                .opacity(shows ? 1 : 0).offset(y: shows ? 0 : 8).blur(radius: shows ? 0 : 4)
+                .allowsHitTesting(false)
         }
         .padding(.horizontal, fillsWindow ? 16 : 18)
         .offset(y: fillsWindow ? -4 : 3)

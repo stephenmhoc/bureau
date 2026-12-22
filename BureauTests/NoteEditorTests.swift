@@ -133,6 +133,15 @@ struct NoteEditorTests {
         #expect(library.trashCount == 0)
     }
 
+    @Test func deletingABlankNoteLeavesNothingBehind() throws {
+        model.newNote()
+        let id = try #require(model.noteID)
+        model.deleteNote(id)
+        #expect(model.note == nil)
+        #expect(library.trashCount == 0)
+        #expect(model.session.lastError == nil)
+    }
+
     @Test func tickingLeavesTheCursorAndTheKeyboard() throws {
         let e = try open("- [ ] Milk\n- [ ] Bread\n")
         e.view.selectedRange = NSRange(location: 8, length: 0)
@@ -166,6 +175,19 @@ struct NoteEditorTests {
         e.view.insertText("!")
         e.session.save()
         #expect(body(e) == "one!")
+    }
+
+    /// A long note isn't all laid out, so where its last line is can only be guessed at first.
+    @Test func theCursorIsOnScreenAtTheEndOfALongNote() async throws {
+        let e = try open(String(repeating: "## A heading\n\nSome words that go on for long enough to need a second line on a phone.\n\n- one\n", count: 1000))
+        e.view.selectedRange = NSRange(location: e.view.text.utf16.count, length: 0)
+        e.view.becomeFirstResponder()
+        e.page.covered.bottom = 300
+        e.page.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(600))
+        let caret = e.view.caretRect(for: try #require(e.view.selectedTextRange?.end))
+        let seen = e.view.bounds.inset(by: e.view.contentInset)
+        #expect(seen.contains(CGPoint(x: caret.midX, y: caret.midY)), "the cursor is at \(caret.midY), and \(seen.minY) to \(seen.maxY) shows")
     }
 
     /// A long note takes a key in about 6 ms here, unoptimised. The limit only catches it becoming slow to type in.
