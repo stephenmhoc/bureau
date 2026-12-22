@@ -110,13 +110,14 @@ private struct Unfold: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let p = progress
+        // It rises ahead of its growing, to stay in front of the keyboard coming up behind it.
+        let p = progress, up = p < 1 ? 1 - pow(1 - p, 3) : p
         content
             .opacity(button == .zero ? p : min(1, max(0, p * 2 - 0.7)))
             // The words ride on the card.
             .visualEffect { [button] words, geo in
                 let f = geo.frame(in: .global), l = button == .zero ? 0 : 1 - p
-                return words.offset(x: (button.minX - f.minX) * l, y: (button.midY - f.midY) * l)
+                return words.offset(x: (button.minX - f.minX) * l, y: (button.midY - f.midY) * (button == .zero ? 0 : 1 - up))
             }
             .background {
                 if p == 1 || button == .zero {
@@ -132,7 +133,7 @@ private struct Unfold: ViewModifier, Animatable {
                             .overlay { shape.strokeBorder(Palette.rim, lineWidth: 0.5).opacity(min(1, max(0, p))) }
                             .shadow(color: .black.opacity(0.16), radius: 15, y: 10)
                             .frame(width: max(1, width), height: max(1, height))
-                            .position(x: (f.midX * p + button.midX * l) - f.minX, y: (f.midY * p + button.midY * l) - f.minY)
+                            .position(x: (f.midX * p + button.midX * l) - f.minX, y: (f.midY * up + button.midY * (1 - up)) - f.minY)
                     }
                 }
             }

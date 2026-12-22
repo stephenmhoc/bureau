@@ -101,6 +101,9 @@ struct ListScreen: View {
                 .allowsHitTesting(shows)
                 .accessibilityHidden(!shows)
                 .padding(.trailing, 26).padding(.bottom, bottomGap)
+                // It waits in its corner, behind the keyboard, rather than riding on it.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .ignoresSafeArea(.keyboard)
         }
         .toolbarVisibility(.hidden, for: .navigationBar)
         .background { SwipeBackEnabler() }
@@ -451,10 +454,10 @@ private struct ListMenu: View {
                 Button("Complete Project", systemImage: "checkmark") {
                     model.completeProject(id)
                 }
-                Button("Delete Project", systemImage: "trash", role: .destructive) { model.session.deleteList(RecordRef(.project, id)) }
+                Button("Delete Project", systemImage: "trash", role: .destructive) { model.flushEdits(); model.session.deleteList(RecordRef(.project, id)) }
             }
             if case .area(let id) = model.session.list {
-                Button("Delete Area", systemImage: "trash", role: .destructive) { model.session.deleteList(RecordRef(.area, id)) }
+                Button("Delete Area", systemImage: "trash", role: .destructive) { model.flushEdits(); model.session.deleteList(RecordRef(.area, id)) }
             }
         } label: { GlassCircle(symbol: "ellipsis") }
             .buttonStyle(.plain)

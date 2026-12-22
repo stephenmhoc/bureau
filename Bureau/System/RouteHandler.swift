@@ -42,9 +42,8 @@ extension ScreenModel {
         case .add(let title, let notes, let list):
             if let list, exists(list) { go(to: list) }
             newTodo()
-            guard !title.isEmpty || !notes.isEmpty else { filledDraft = nil; return }
-            updateDraft { ($0.title, $0.notes) = (title, notes) }
-            filledDraft = draft
+            // Not into one that's still there because it couldn't be saved.
+            if let draft, draft.isEmpty { draft.fill(title: title, notes: notes) }
         }
     }
 

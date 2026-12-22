@@ -71,7 +71,7 @@ final class GestureTests: XCTestCase {
 
     func testAddingWithATap() {
         add.tap()
-        let field = app.textFields.firstMatch, keyboard = app.keyboards.firstMatch
+        let field = app.textViews["Title"].firstMatch, keyboard = app.keyboards.firstMatch
         XCTAssert(field.waitForExistence(timeout: 3))
         pause(1)
         if keyboard.exists { XCTAssertLessThan(field.frame.maxY, keyboard.frame.minY, "the keyboard covers the new to-do") }
@@ -104,7 +104,7 @@ final class GestureTests: XCTestCase {
         pause()
         XCTAssertFalse(row("Roadmap review").exists, "it's still in Today")
         app.typeKey("n", modifierFlags: .command)
-        XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 3))
+        XCTAssert(app.textViews["Title"].firstMatch.waitForExistence(timeout: 3))
         pause(1)
         app.typeText("Typed all of it\n")
         XCTAssert(row("Typed all of it").waitForExistence(timeout: 3))

@@ -15,7 +15,7 @@ struct Glyph: View {
         "plus": "plus", "magnifyingglass": "search", "calendar": "cal", "arrow.right": "move", "flag": "flag", "flag.fill": "flag",
         "tag": "tag", "tray": "inbox", "star": "star", "star.fill": "star", "archivebox": "box", "menubar.rectangle": "layers",
         "checkmark": "check", "trash": "trash", "briefcase": "work", "house": "home", "clock": "clock", "moon.fill": "moon",
-        "circle": "ring", "sidebar.left": "sidebar", "chevron.left": "back", "ellipsis": "more", "checklist": "list",
+        "circle": "ring", "sidebar.left": "sidebar", "chevron.left": "back", "ellipsis": "more", "checklist": "list", "list.bullet": "list",
         "note.text": "note", "square.stack": "stack",
     ]
 
