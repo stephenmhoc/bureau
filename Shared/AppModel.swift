@@ -273,6 +273,14 @@ final class AppModel {
         return { try await client.history($0) }
     }
 
+    /// Where a note's revisions come from. nil when there's no server.
+    var revisionSource: (any RevisionSource)? {
+        #if DEBUG
+        if connection == nil, let library, UserDefaults.standard.bool(forKey: "BureauSampleData") { return SampleRevisions(library: library) }
+        #endif
+        return try? connection?.client()
+    }
+
     enum ConnectError: LocalizedError {
         case alreadyConnected
         case otherKey
