@@ -54,7 +54,7 @@ struct Bureau: ParsableCommand {
         discussion: """
             Each command syncs with the server first (if it can't, it warns and uses the local copy; changes go next \
             time). Ids are shown short, as their last 8 hex digits; the full id, or any unique tail of 4 or more of its \
-            digits, works anywhere an id does. Exit codes: 0 ok, 1 error, 2 usage, 3 not connected.
+            digits, works anywhere an id does. Put a # before a short tail that's also a word or a number ('#feed'). Exit codes: 0 ok, 1 error, 2 usage, 3 not connected.
             """,
         subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, Status.self, TrashCommand.self, Connect.self, Disconnect.self],
         defaultSubcommand: Today.self
@@ -352,11 +352,17 @@ struct Connect: ParsableCommand, Runnable {
             from Add a Device… in the Mac app's Settings › Devices (a setup code: the CLI registers as --name and waits \
             until you approve it there), or from `scripts/deploy.sh new-token <device>`, which copies a link with a \
             token to the clipboard. It's never taken as an argument, which would keep it in your shell history.
+
+            Connecting as another device or to another server deletes the old local copy, so it's refused while \
+            changes there haven't reached the server, unless --force.
             """)
     @OptionGroup var common: Common
 
     @Option(help: "This device's name when the link has a setup code: lowercase letters, digits and dashes.")
     var name: String?
+
+    @Flag(help: "Connect even if changes made as the previous device haven't been sent; they're lost.")
+    var force = false
 
     /// Only to refuse it: a link given here would already be in the shell history and `ps`.
     @Argument(help: .hidden)
@@ -369,34 +375,22 @@ struct Connect: ParsableCommand, Runnable {
         do { link = try SetupLink.parse(setupLink) } catch let e as Connection.SetupLinkError {
             throw CLIError.usage(e.description)
         }
+        let env = common.environment
+        let previous = try? env.keychain.load()
         let connection: Connection
         switch link {
         case .connection(let c):
             connection = c
         case .invitation(let invitation):
+            // Before the setup code is used up. It's checked again below, under the name the approval gave.
+            if let previous, previous.serverURL != invitation.serverURL || previous.deviceName != deviceName(for: invitation) {
+                try await Session.checkNothingUnsent(previous, environment: env, force: force)
+            }
             connection = try await register(invitation)
         }
-        let env = common.environment
-        let previous = try? env.keychain.load()
-        if let previous, previous.serverURL == connection.serverURL, previous.deviceName == connection.deviceName {
-            // Same replica: keep its node id so this device's clock carries on.
-        } else if let previous {
-            Session.deleteData(for: previous, environment: env)
-        }
-        var fresh = connection
-        if let previous, previous.serverURL == connection.serverURL, previous.deviceName == connection.deviceName {
-            fresh.nodeID = previous.nodeID
-        }
-        let session = try Session(fresh, environment: env)
-        let outcome = await session.sync()
-        switch outcome {
-        case .unauthorized, .updateRequired:
-            throw CLIError(.notConnected, "\(outcome.warning!) Nothing was saved.")
-        default: break
-        }
-        do { try env.keychain.save(fresh) } catch {
-            throw CLIError.failure("Couldn't save the connection in the Keychain (\(error)).")
-        }
+        let (session, outcome) = try await Session.connect(connection, replacing: previous, environment: env, force: force,
+                                                           save: env.keychain.save)
+        let fresh = session.connection
         if let w = outcome.warning { warn("\(w); connected anyway, and it will sync when the server can be reached.") }
         let count = session.library.snapshot.todos.count
         if common.json {
@@ -408,10 +402,14 @@ struct Connect: ParsableCommand, Runnable {
         }
     }
 
+    private func deviceName(for invitation: Invitation) -> String {
+        name ?? invitation.suggestedName ?? "cli-" + (Host.current().localizedName ?? "mac").lowercased()
+            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII }.map(String.init).joined().prefix(30)
+    }
+
     /// Registers with a setup code, shows the verification code on stderr and waits for approval.
     @MainActor private func register(_ invitation: Invitation) async throws -> Connection {
-        let name = self.name ?? invitation.suggestedName ?? "cli-" + (Host.current().localizedName ?? "mac").lowercased()
-            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII }.map(String.init).joined().prefix(30)
+        let name = deviceName(for: invitation)
         guard DeviceName.isValid(name) else { throw CLIError.usage("--name takes lowercase letters, digits and dashes.") }
         do {
             let pending = try await DeviceRegistration.register(invitation, name: name, platform: .cli)
@@ -477,13 +475,7 @@ struct Disconnect: ParsableCommand, Runnable {
     @MainActor func execute() async throws {
         let env = common.environment
         guard let connection = try? env.keychain.load() else { throw CLIError.notConnected }
-        if !force, let session = try? Session(connection, environment: env) {
-            _ = await session.sync()
-            let unsent = session.unsent
-            if unsent > 0 {
-                throw CLIError.failure("\(unsent) change\(unsent == 1 ? " hasn't" : "s haven't") reached the server yet. Try again online, or use --force.")
-            }
-        }
+        try await Session.checkNothingUnsent(connection, environment: env, force: force)
         do { try env.keychain.delete() } catch {
             throw CLIError.failure("Couldn't remove the connection from the Keychain (\(error)).")
         }

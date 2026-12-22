@@ -1,6 +1,7 @@
 import BureauCore
 import BureauEngine
 import BureauKit
+import CryptoKit
 import Foundation
 import Testing
 @testable import BureauCLIKit
@@ -47,7 +48,9 @@ struct CLITests {
         #expect(ShortID.hex("0c1d-2e3f4a5b") == "0c1d2e3f4a5b")
         #expect(ShortID.hex("a5b") == nil)          // too short
         #expect(ShortID.hex("milk") == nil)         // not hex
-        #expect(ShortID.hex("cafe") == "cafe")      // hex words are tried as ids first
+        #expect(ShortID.hex("cafe") == nil && ShortID.hex("2027") == nil)   // more likely words
+        #expect(ShortID.hex("#cafe") == "cafe" && ShortID.hex("#2027") == "2027")
+        #expect(ShortID.hex("4a5b") == "4a5b" && ShortID.hex("deadbeef") == "deadbeef")
         #expect(ShortID.matches(id, "0c1d2e3f4a5b"))
         #expect(ShortID.matches(id, ShortID.full(id).filter(\.isHexDigit)))
         #expect(!ShortID.matches(id, "0193a1b2"))   // the timestamp head isn't an id
@@ -105,6 +108,57 @@ struct CLITests {
         #expect(oat.title == "Buy oat milk")
         // An id still finds a done one.
         #expect(Resolve.todo([ShortID.of(milk)], in: s(), search: search) == .one(library.snapshot.todo(milk)!))
+    }
+
+    /// `bureau done feed` completes "Feed the cat", never whatever has an id ending in feed.
+    @Test func aWordIsSearchedForBeforeItsAnID() throws {
+        let other = UUID(uuidString: "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3FFEED")!
+        _ = try library.store.perform(.create(["title": "Something else", "state": "open"]), on: RecordRef(.todo, other))
+        library.reload()
+        let search = { (q: String) in library.search(q) }
+        #expect(Resolve.todo(["feed"], in: library.snapshot, search: search) == .none)
+        let cat = try add("Feed the cat")
+        #expect(Resolve.todo(["feed"], in: library.snapshot, search: search) == .one(library.snapshot.todo(cat)!))
+        #expect(Resolve.todo(["#feed"], in: library.snapshot, search: search) == .one(library.snapshot.todo(other)!))
+    }
+
+    // MARK: Connecting
+
+    /// Changes that never reached the old server outlive a new connection, unless forced.
+    @Test func connectingElsewhereKeepsUnsentChanges() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "bureau-cli-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let env = CLIEnvironment(keychainService: "unused", environment: ["BUREAU_CLI_DATA_DIR": dir.path, "BUREAU_CLI_SYNC_TIMEOUT": "2"])
+        // Nothing listens on port 9, so every sync finds the server offline.
+        let key = Envelope.KeyConfig(keyID: 1, publicKey: Curve25519.KeyAgreement.PrivateKey().publicKey).encoded
+        func connection(_ name: String, port: Int = 9) -> Connection {
+            Connection(serverURL: URL(string: "http://127.0.0.1:\(port)")!, keyConfig: key, token: "bud_test", deviceName: name)
+        }
+        let old = connection("old")
+        do { _ = try #require(Session(old, environment: env).library.addTodo("Only here", at: .inbox)) }
+
+        var saved: [String] = []
+        await #expect(throws: CLIError.self) {
+            _ = try await Session.connect(connection("new"), replacing: old, environment: env, force: false) { saved.append($0.deviceName) }
+        }
+        await #expect(throws: CLIError.self) {
+            _ = try await Session.connect(connection("old", port: 10), replacing: old, environment: env, force: true) { saved.append($0.deviceName) }
+        }
+        // Not when it can't be saved, either.
+        struct NoKeychain: Error {}
+        await #expect(throws: CLIError.self) {
+            _ = try await Session.connect(connection("new"), replacing: old, environment: env, force: true) { _ in throw NoKeychain() }
+        }
+        #expect(saved.isEmpty)
+        #expect(try Session(old, environment: env).library.snapshot.todos.map(\.title) == ["Only here"])
+
+        // The same device again, with a new token, keeps its copy.
+        let again = try await Session.connect(connection("old"), replacing: old, environment: env, force: false) { saved.append($0.nodeID) }
+        #expect(saved == [old.nodeID] && again.session.unsent == 1)
+
+        _ = try await Session.connect(connection("new"), replacing: old, environment: env, force: true) { _ in }
+        #expect(!FileManager.default.fileExists(atPath: env.replicaURL(old).path))
+        #expect(FileManager.default.fileExists(atPath: env.replicaURL(connection("new")).path))
     }
 
     // MARK: add → placement
