@@ -119,7 +119,7 @@ extension LibraryTests {
         library.emptyTrash()
         library.reopen(id)
         library.complete(id)
-        #expect(openCopies().count == 1)
+        #expect(openCopies().map(\.id) == [UUID.derived(from: copy.id, "after-purge")])
         library.reopen(id)
         #expect(openCopies().map(\.id) == [id])
     }

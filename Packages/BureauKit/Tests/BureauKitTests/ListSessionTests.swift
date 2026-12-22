@@ -331,10 +331,11 @@ struct ListSessionTests {
     }
 
     @Test func aCopyInTodayGoesJustBelow() throws {
-        let ids = ["a", "b", "c"].map { library.addTodo($0, at: .today(evening: false))! }
+        let ids = ["a", "b", "c"].map { library.addTodo($0, at: .inbox)! }
+        library.setWhen([ids[1], ids[0], ids[2]], .day(today))   // Today's order isn't the list's
         let s = ListSession(library: library, list: .today)
-        s.duplicate([ids[0]])
-        #expect(titles(s) == ["a", "a", "b", "c"])
+        s.duplicate([ids[1]])
+        #expect(titles(s) == ["b", "b", "a", "c"])
     }
 
     @Test func aToDoCompletedOnAFastClockDoesntLogTheNextCheck() throws {
