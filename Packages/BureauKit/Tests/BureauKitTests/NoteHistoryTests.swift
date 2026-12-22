@@ -79,4 +79,44 @@ struct LocalRevisions: RevisionSource {
         #expect(model.items.map(\.id) == [3, 2, 1, 0] && model.items.map(\.review) == [nil, .kept, .undone, nil] && model.items.allSatisfy { !$0.isWaiting })
         #expect(library.agentSessions().map(\.agent) == ["scout"] && model.unreviewedSessions.isEmpty)
     }
+
+    /// Older pages come slowly, or not at all.
+    private struct SlowPages: RevisionSource {
+        let real: LocalRevisions
+        let fails: Bool
+        func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse {
+            if request.before != nil {
+                try await Task.sleep(for: .milliseconds(30))
+                if fails { throw URLError(.notConnectedToInternet) }
+            }
+            return try await real.revisions(request)
+        }
+        func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try await real.revision(request) }
+    }
+
+    @Test(arguments: [false, true]) func undoingAllReachesOlderPagesOrUndoesNothing(offline: Bool) async throws {
+        let server = try ServerStore(), mac = try SyncDevice("mac", server: server), library = Library(store: mac.store)
+        let note = try #require(library.addNote("Plan", body: "0\n")), ref = RecordRef(.note, note)
+        await mac.engine.syncNow()
+        let policy = AgentPolicy(name: "scout", permissions: [.readNotes, .editMyNotes], scope: .all)
+        for i in 1...7 {
+            let op = Op(actor: .agent(agent: "scout", session: "s\(i / 4)"), record: ref, kind: .noteEdit(baseRevision: Int64(i - 1), body: "\(i)\n"),
+                        clock: HLC(millis: HybridClock.systemMillis(), counter: 0, node: "agent"))
+            #expect(try server.push([op], as: .agent(policy, session: "s\(i / 4)"))[op.id]?.seq != nil)
+        }
+        await mac.engine.syncNow()
+        library.reload()
+        let source = SlowPages(real: LocalRevisions(server: server, principal: .device(name: "mac", scope: .all)), fails: offline)
+        let model = NoteHistoryModel(note: note, library: library, pageSize: 2, source: source)
+        await model.load()
+        #expect(model.items.count == 2)
+        // The list is reading the next page as it's asked for.
+        async let scrolling: Void = model.loadMore()
+        while !model.isLoadingMore { await Task.yield() }
+        let done = await model.undoRemaining(ofAgent: "scout")
+        await scrolling
+        #expect(done == !offline)
+        let waiting = try mac.store.pending().count
+        #expect(waiting == (offline ? 0 : 7) && model.items.count { $0.review == .undone } == waiting)
+    }
 }

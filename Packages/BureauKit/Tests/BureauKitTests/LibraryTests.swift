@@ -1,6 +1,7 @@
 import BureauCore
 import BureauEngine
 import Foundation
+import Observation
 import Testing
 @testable import BureauKit
 
@@ -187,6 +188,24 @@ extension LibraryTests {
         library.addTodo("Review the roadmap again", at: .inbox)
         #expect(library.search("roadmap").map(\.title) == ["Review the roadmap again", "Roadmap review"])
     }
+}
+
+private final class Told: @unchecked Sendable { var isTold = false }
+
+/// The time zone in Settings: this device's until one is chosen here or arrives.
+@MainActor @Test func theHomeTimeZoneShowsAsItChanges() throws {
+    let library = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+    #expect(library.chosenTimeZone == nil && library.homeTimeZone == library.calendar.timeZone)
+    #expect(library.setHomeTimeZone(TimeZone(identifier: "Asia/Tokyo")!))
+    #expect(library.chosenTimeZone?.identifier == "Asia/Tokyo")
+    let ops = try library.store.pending()
+    try library.store.acknowledge(Dictionary(uniqueKeysWithValues: ops.map { ($0.id, .applied(seq: 8)) }))
+    try library.store.apply(PullResponse(records: [RecordState(ref: Schema.settings, fields: ["timeZone": "Europe/Paris"], clocks: [:], deleted: false,
+                                                               createdBy: .user(device: "phone"), updatedBy: .user(device: "phone"), seq: 9)], cursor: 9, more: false))
+    let told = Told()
+    withObservationTracking { _ = library.homeTimeZone } onChange: { told.isTold = true }
+    library.reload()
+    #expect(library.homeTimeZone.identifier == "Europe/Paris" && told.isTold)
 }
 
 /// The note I leave Nightly.

@@ -169,6 +169,22 @@ public final class NoteHistoryModel {
         for item in items where item.revision.actor == session && item.revision.kind == .edit && item.review == .unreviewed { undo(item.id) }
     }
 
+    /// Undoes every change of an agent to this note that I haven't kept or undone, those on pages not read yet too.
+    /// Returns false, having undone nothing, when the older ones can't be read.
+    public func undoRemaining(ofAgent agent: String) async -> Bool {
+        // As the server counts them, before decisions still on their way there.
+        let wanted = library.snapshot.note(note)?.unreviewed ?? 0
+        while hasMore, items.count(where: { $0.revision.kind == .edit && $0.revision.review == .unreviewed }) < wanted {
+            guard !Task.isCancelled else { return false }
+            // The list may be reading them already.
+            if isLoadingMore { try? await Task.sleep(for: .milliseconds(50)); continue }
+            await loadMore()
+            if phase != .loaded { return false }
+        }
+        for session in unreviewedSessions where session.agentName == agent { undoRemaining(of: session) }
+        return true
+    }
+
     private static func isCancellation(_ error: any Error) -> Bool {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
