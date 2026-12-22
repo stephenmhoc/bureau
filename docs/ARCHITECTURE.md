@@ -164,7 +164,11 @@ Notes on the fields:
 - the activity feed;
 - blob tickets.
 
-A record out of scope is indistinguishable from one that doesn't exist.
+A record out of scope is indistinguishable from one that doesn't exist, in words as well as in codes.
+
+**Where a record counts as filed** (`Placing`): in every place it names, and a scoped caller must have all of them. An attachment or a link is where what it belongs to is, and an agent also needs permission to read that. Something under a heading, note or other owner that's missing or purged is nowhere anyone can tell, so only a caller with everything has it: it isn't Unfiled. Agents may set the same few fields when they make a record as when they change one.
+
+**New things on a limited device.** Each pull tells a device its own scope. On one without Unfiled, a to-do or project made with no list goes to its first area, or else its first project (`Library.unfiledHome`), since the server would refuse it in the Inbox.
 
 ## Operations and sync
 
@@ -198,6 +202,13 @@ The server applies each operation in one short transaction:
    - `rejected(reason)`
 
 Because operations carry ids, a retry is safe.
+
+**What a device does with a refusal** (`ReplicaStore`):
+
+- **A refused create is never dropped.** The record stays in view, only on that device, with the refusal beside it. Changing it, such as moving it to a list the device syncs, sends it again whole; so does a change to the device's scope. The Mac says how many changes didn't sync at the foot of the sidebar, which opens the list of them, with Move to, Copy and Delete.
+- **Other refused changes** are undone in the view and listed there too, to try again, copy or dismiss. A refused purge fetches everything again, since the content was already gone here.
+- **A clock that was ahead** isn't a refusal. The server answers "clock is too far ahead", and the device holds those ops and everything after them, stamps them again from its corrected clock with new ids, in the same order, and sends them once more. Until the clock is right the engine says so and tries again later. Devices ignore clocks from others more than 10 minutes ahead, so one bad clock doesn't spread.
+- **A push over the server's 8 MB** goes again in halves. One change too big by itself is refused.
 
 ### Conflict rules
 
@@ -261,7 +272,7 @@ All three travel as sealed requests:
 - **Wait.** A long poll that returns when `seq` passes the device's cursor.
 - **Pages never split a sequence number.** Moving a project, heading or note gives every record placed under it the same new `seq`, so scoped devices add or drop them on their next pull.
 
-**What a scoped device can learn about records outside its scope** (a deliberate, small leak to my own devices): `wait` wakes on any change, and an incremental pull names the type and id of changed records it can no longer see, so it can drop them. A pull from zero names none. Neither carries any content.
+**What a scoped device can learn about records outside its scope** (a deliberate, small leak to my own devices): `wait` wakes on any change, and an incremental pull names the type and id of changed records it can no longer see, so it can drop them. A pull from zero names none, on any page, except what changed while it was under way: its first page gives the newest `seq` (`head`), and the device sends it back with the later ones (`startedAt`). Older apps don't, and later pages still name records to them. It never names agents, devices, sessions or settings, which a scoped device can't have had. Those that were purged are also listed as `purged`, so the device drops unsent changes to them instead of keeping their text to show. None of it carries any content.
 
 **How devices send note edits.** A note edit carries the text the person started from (`baseBody`), so the server merges against exactly what they saw, even when it includes their own edits the device hasn't pulled back yet. Quick successive typing collapses into one edit only while the screen still shows exactly that edit's text; once a pull has merged other changes in, the next edit goes separately. Sent edits are never merged into, and acknowledged ones stay on screen until the pull that carries them arrives. The 10,000-run convergence soak caught lost and doubled lines before this rule.
 
@@ -442,18 +453,23 @@ OAuth for claude.ai connectors is out of scope for v1. The key model leaves room
 - **Recovery and the first device.** `BureauServer admin issue-setup-code` (`scripts/deploy.sh setup-code`) makes an owner code that lives 30 minutes and approves at once with the whole library, replacing an active device of the same name. It prints the setup link to the terminal of whoever ran it, never to the server's log.
 - **Fallback.** `BureauServer admin new-token <device>` (`scripts/deploy.sh new-token`) writes a whole-library device token straight into the database. The old `devices.json` is imported once at start for servers set up before M1; a name the database already knows, revoked or not, is left alone.
 - **Agent keys.** `bur_` plus 32 random bytes, made by an owner device (`create-key`) or `BureauServer admin new-agent-key`. An agent has a scope and permissions; a key can expire; revoking an agent deletes its keys; pausing it answers 423. Agents send `bureau-session` so their ops are signed `agent/<name>/<session>`.
-- **Last seen** is written at most once a minute per device or key.
+  Another key for an agent that exists must ask for the permissions and scope it has; anything else is refused with 409, so a key can't quietly get more than was asked for.
+- **Last seen** is written at most once a minute per device or key. If that can't be written, the request goes on.
+- **When the database fails** the answer is a sealed 503, never 401, and nothing is counted against the address: a 401 signs a device out.
+- **`new-token` for a device whose approval is still unclaimed** ends that registration, so whoever holds its secret can't claim the new token's wider access.
+- **Replays.** Request ids are remembered in memory for 10 minutes. The routes without a token have their own list, with a cap, so filling it can't shut anyone else out. Requests that manage devices and agents, `register` and `claim` are remembered in the database too, so a restart doesn't let them through twice; sync requests aren't, since repeating one changes nothing.
+- **Connecting the CLI elsewhere.** `bureau connect` deletes the old replica only after the new connection is saved, and refuses while changes there haven't reached the old server unless `--force`.
 
 **Rate limiting** (`RateLimit.swift`). Token buckets, in memory:
 
 | Limit | Default | Counted |
 |---|---|---|
 | Per address | 120 burst, 240 a minute | every `POST /x`, before the envelope is opened |
-| Failures per address | 10 burst, 2 a minute | wrong tokens, setup codes and claim secrets; once empty, the address is refused outright |
+| Failures per address | 10 burst, 2 a minute | wrong tokens, setup codes and claim secrets, and nonsense sent to `register` or `claim`; once empty, the address is refused outright |
 | Registrations per address | 5 burst, 1 a minute | `register` |
 | Per device or agent | 240 burst, 240 a minute | every authenticated sealed request |
 
-The address is `CF-Connecting-IP` only when the connection comes from a trusted proxy (`BUREAU_TRUSTED_PROXIES`: IPs, CIDR ranges or host names; production trusts the compose service `tunnel`), and the connection's own address otherwise. Limits before the envelope answer an unsealed 429 with `Retry-After`; limits after it answer a sealed 429 with a `retry-after` header. Clients wait at least that long: the sync engine uses it as the floor of its next backoff, and registration polling slows down to it. Each limit can be changed with `BUREAU_RATE_IP`, `BUREAU_RATE_FAILURES`, `BUREAU_RATE_REGISTER` and `BUREAU_RATE_CALLER` (`burst/per-minute`).
+The address is `CF-Connecting-IP` only when the connection comes from a trusted proxy (`BUREAU_TRUSTED_PROXIES`: IPs, CIDR ranges or host names; production trusts the compose service `tunnel`), and the connection's own address otherwise. An IPv6 address counts as its /64. While `tunnel` can't be looked up, its last address stands. Limits before the envelope answer an unsealed 429 with `Retry-After`; limits after it answer a sealed 429 with a `retry-after` header. Clients wait at least that long: the sync engine uses it as the floor of its next backoff, and registration polling slows down to it. Each limit can be changed with `BUREAU_RATE_IP`, `BUREAU_RATE_FAILURES`, `BUREAU_RATE_REGISTER` and `BUREAU_RATE_CALLER` (`burst/per-minute`).
 
 ## Notifications, widgets and system integration
 
@@ -523,10 +539,10 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 ## Deployment and operations
 
 - **Host.** `bureau-server` runs as a Docker image on `docker-server`, behind its own Cloudflare Tunnel (`bureau`, remotely managed) at `bureau.merimerimeri.com`.
-  - `scripts/deploy.sh up` builds the image on the host from the checkout, makes missing secrets there and starts `deploy/docker-compose.yml` in `/opt/bureau`. `scripts/deploy.sh up --tag <tag>` uses the images GitHub Actions publishes on each tag instead. There's no CI testing, following Quill.
+  - `scripts/deploy.sh up` builds the image on the host from the checkout, makes missing secrets there and starts `deploy/docker-compose.yml` in `/opt/bureau`. `scripts/deploy.sh up --tag <tag>` uses the images GitHub Actions publishes on each tag instead. It takes a backup first, keeps the version it replaces, and fails if the server doesn't answer afterwards; `scripts/deploy.sh rollback` goes back. There's no CI testing, following Quill.
   - Two containers on a private network: the server, which publishes no host port, and `cloudflared`. The tunnel is the only way in. The backup sidecar has its own network and reads the data directory read-only.
   - All run with `cap_drop: [ALL]`, `no-new-privileges` and a read-only root filesystem; the server runs as uid 10001 with a `tmpfs` for SQLite's temporary files.
-  - Secrets live in `/opt/bureau/secrets` (mode 600): the server key, device token hashes and the tunnel token, which `deploy.sh` fetches with the `cf` CLI and writes straight to the host.
+  - Secrets live in `/opt/bureau/secrets` (mode 600): the server key, device token hashes and the tunnel token, which `deploy.sh` fetches with the `cf` CLI and writes straight to the host. The server's container gets only the first two. The rest are root's, read by Compose alone.
 - **Backups never trust the storage provider.**
   1. Every hour the `bureau-backup` sidecar (`deploy/backup`) takes a `VACUUM INTO` snapshot through a read-only mount and checks its integrity.
   2. It encrypts the snapshot and a manifest of record counts with `age` to a recipient key whose private half is kept off the box, in 1Password.
