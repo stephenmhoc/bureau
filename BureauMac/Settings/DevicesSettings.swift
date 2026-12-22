@@ -60,9 +60,8 @@ struct DevicesSettings: View {
         // Polls while the pane is open, so a device registering elsewhere shows up for approval.
         .task(id: model.connection?.token) {
             guard model.connection != nil else { return }
-            while !Task.isCancelled {
-                await reload()
-                try? await Task.sleep(for: .seconds(adding ? 2 : 5))
+            while !Task.isCancelled, let wait = await reload() {
+                try? await Task.sleep(for: max(wait, .seconds(adding ? 2 : 5)))
             }
         }
         .sheet(isPresented: $adding) {
@@ -93,13 +92,21 @@ struct DevicesSettings: View {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
     }
 
-    private func reload() async {
+    /// Returns how long to leave the server alone at least, or nil when asking again won't change its answer.
+    @discardableResult
+    private func reload() async -> Duration? {
         do {
             let fresh = try await model.adminClient().devices()
             if fresh != list { list = fresh }
             error = nil
+            return .zero
         } catch {
             self.error = Self.describe(error)
+            switch error {
+            case SealedClient.Failure.server(let status, _) where status == 401 || status == 403: return nil
+            case SealedClient.Failure.rateLimited(let after): return .seconds(after ?? 30)
+            default: return .zero
+            }
         }
     }
 
@@ -270,15 +277,24 @@ private struct AddDeviceSheet: View {
                     .textSelection(.enabled)
                 HStack {
                     Button(copied ? "Copied" : "Copy Link") {
+                        // Clipboard managers leave what's marked this way out of their history (nspasteboard.org).
+                        let item = NSPasteboardItem()
+                        item.setString(link, forType: .string)
+                        for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+                            item.setString("", forType: .init(mark))
+                        }
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(link, forType: .string)
+                        NSPasteboard.general.writeObjects([item])
                         copied = true
                     }
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         let left = max(0, Int(invite.expiresAt.timeIntervalSince(context.date)))
-                        Text(left > 0 ? "Works once, for \(left / 60):\(String(format: "%02d", left % 60))" : "Expired")
-                            .monospacedDigit()
-                            .foregroundStyle(left > 0 ? Color.secondary : Color.red)
+                        HStack {
+                            Text(left > 0 ? "Works once, for \(left / 60):\(String(format: "%02d", left % 60))" : "Expired")
+                                .monospacedDigit()
+                                .foregroundStyle(left > 0 ? Color.secondary : Color.red)
+                            if left == 0 { Button("New Code") { Task { await makeCode() } } }
+                        }
                     }
                 }
                 let arrived = pending.filter { !(earlier ?? []).contains($0.id) }
@@ -306,7 +322,15 @@ private struct AddDeviceSheet: View {
         .frame(width: 440)
         .task {
             earlier = Set(pending.map(\.id))
-            do { invite = try await model.adminClient().invite() } catch { self.error = DevicesSettings.describe(error) }
+            await makeCode()
+        }
+    }
+
+    private func makeCode() async {
+        copied = false
+        do { invite = try await model.adminClient().invite() } catch {
+            invite = nil
+            self.error = DevicesSettings.describe(error)
         }
     }
 }
@@ -361,6 +385,13 @@ private struct ApproveSheet: View {
                         }
                         Toggle("Journal", isOn: $journal)
                         Toggle("Unfiled notes and to-dos (Inbox, Today without a list)", isOn: $unfiled)
+                        if !unfiled {
+                            Text(areas.isEmpty && projects.isEmpty
+                                ? "Without Unfiled or a list, nothing made on this device can sync."
+                                : "Without Unfiled, this device doesn't get your Inbox, and new to-dos made on it with no list go to its first list instead.")
+                                .foregroundStyle(.secondary)
+                                .font(.callout)
+                        }
                     }
                 }
                 if !everything {

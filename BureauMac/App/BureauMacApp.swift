@@ -25,7 +25,13 @@ struct BureauMacApp: App {
                 case .notConnected:
                     ConnectPlaceholder()
                 case .failed(let reason):
-                    ContentUnavailableView("Bureau Can't Open", systemImage: "exclamationmark.triangle", description: Text(reason))
+                    ContentUnavailableView {
+                        Label("Bureau Can't Open", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(reason)
+                    } actions: {
+                        Button("Try Again", action: model.reopen)
+                    }
                         .frame(minWidth: 600, minHeight: 420)
                 }
             }

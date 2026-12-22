@@ -55,17 +55,22 @@ final class AppModel {
             if UserDefaults.standard.bool(forKey: "BureauSampleNotify") { reminders.attach(library) }
             return
         }
-        do {
-            if let saved = try keychain.load() { open(saved) }
-        } catch {
-            Self.log.error("Couldn't read the saved connection: \(String(describing: error), privacy: .private)")
-            state = .failed("Bureau couldn't read its saved connection from the Keychain.")
-        }
+        reopen()
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.library?.refreshDay()
                 if let engine = self?.engine { Task { await engine.kick() } }
             }
+        }
+    }
+
+    /// Opens the saved connection's library, at launch and to try again after a failure.
+    func reopen() {
+        do {
+            if let saved = try keychain.load() { open(saved) } else { state = .notConnected }
+        } catch {
+            Self.log.error("Couldn't read the saved connection: \(String(describing: error), privacy: .private)")
+            state = .failed("Bureau couldn't read its saved connection from the Keychain.")
         }
     }
 
@@ -180,18 +185,33 @@ final class AppModel {
     }
 
     /// Forgets the server and the token. The replica is deleted too when `eraseLocalData`, so another device name can
-    /// start clean; changes not yet sent are lost.
-    func disconnect(eraseLocalData: Bool) {
-        let old = engine, previous = engineHandoff
-        engineHandoff = Task { await previous?.value; await old?.stop() }
+    /// start clean; changes not yet sent are lost. Returns false, changing nothing, when the token can't be removed.
+    @discardableResult
+    func disconnect(eraseLocalData: Bool) -> Bool {
+        do { try keychain.delete() } catch {
+            Self.log.error("Couldn't remove the saved connection: \(String(describing: error), privacy: .private)")
+            return false
+        }
+        let old = engine, previous = engineHandoff, replica = eraseLocalData ? connection.map(Self.replicaURL) : nil
+        engineHandoff = Task {
+            await previous?.value
+            await old?.stop()
+            // A sync that was still finishing may have left a journal, with content, after the erase below.
+            if let replica, self.store == nil { Self.erase(replica) }
+        }
         engine = nil
         store = nil
         statusTask?.cancel()
-        try? keychain.delete()
-        if eraseLocalData, let connection { try? FileManager.default.removeItem(at: Self.replicaURL(connection)) }
+        syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
+        if let replica { Self.erase(replica) }
         connection = nil
         state = .notConnected
         reminders.detach()
+        return true
+    }
+
+    private static func erase(_ replica: URL) {
+        for suffix in ["", "-journal", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: replica.path + suffix) }
     }
 
     func syncNow() {

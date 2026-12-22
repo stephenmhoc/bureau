@@ -364,11 +364,26 @@ private nonisolated struct PieWedge: Shape {
 /// The sync line at the bottom of the sidebar: a 7pt dot and 11pt text, as in the mockups.
 struct SyncStatusView: View {
     @Environment(AppModel.self) private var model: AppModel?
+    @State private var showsRefused = false
 
     var body: some View {
         Group {
             if let model, model.connection != nil {
-                SyncStatusLabel(status: model.syncStatus)
+                if model.syncStatus.rejectedCount > 0 {
+                    Button { showsRefused = true } label: {
+                        SyncStatusLabel(status: model.syncStatus).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show What Didn't Sync")
+                    .popover(isPresented: $showsRefused, arrowEdge: .top) {
+                        Form { RejectedChangesSection() }
+                            .formStyle(.grouped)
+                            .frame(width: 480)
+                            .frame(minHeight: 160, maxHeight: 420)
+                    }
+                } else {
+                    SyncStatusLabel(status: model.syncStatus)
+                }
             } else {
                 Label {
                     Text("Not connected")

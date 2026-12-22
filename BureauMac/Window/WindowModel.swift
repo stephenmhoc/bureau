@@ -286,6 +286,8 @@ final class WindowModel {
     @discardableResult
     func add(_ titles: [String], like d: TodoDraft, notes: String = "", keepOpen: Bool = false) -> [UUID] {
         let ids = session.add(titles, at: d.placement, after: d.after, section: d.section, notes: notes)
+        // This device doesn't sync the Inbox, so they went to a list it does: follow them there.
+        if list == .inbox, let home = library.unfiledHome { go(to: home) }
         if keepOpen, let first = ids.first {
             expanded = first
         } else {

@@ -99,6 +99,11 @@ private struct SyncSettings: View {
                     if model.syncStatus.unconfirmed > 0 {
                         LabeledContent("Waiting to send", value: "\(model.syncStatus.unconfirmed) changes")
                     }
+                    if model.syncStatus.phase == .unauthorized {
+                        linkField
+                    } else if let error {
+                        Text(error).foregroundStyle(.red).font(.callout)
+                    }
                 } footer: {
                     Text("Every request is sealed to this server's key before it leaves the Mac, so the network in between sees only ciphertext.")
                 }
@@ -119,19 +124,7 @@ private struct SyncSettings: View {
                 RegistrationSection(registration: registration)
             } else {
                 Section {
-                    TextField("Setup link", text: $link, prompt: Text("bureau://connect?…"), axis: .vertical)
-                        .lineLimit(2...4)
-                        .font(.body.monospaced())
-                    if isInvitation {
-                        TextField("Name for this Mac", text: $name)
-                    }
-                    HStack {
-                        if let error { Text(error).foregroundStyle(.red).font(.callout) }
-                        Spacer()
-                        Button("Connect", action: connect)
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(link.isEmpty)
-                    }
+                    linkField
                 } header: {
                     Text("Connect to your Bureau server")
                 } footer: {
@@ -141,15 +134,37 @@ private struct SyncSettings: View {
         }
         .formStyle(.grouped)
         .confirmationDialog("Disconnect this Mac from the server?", isPresented: $confirmDisconnect) {
-            Button("Disconnect and Erase This Mac's Copy", role: .destructive) { model.disconnect(eraseLocalData: true) }
-            Button("Disconnect, Keep the Copy") { model.disconnect(eraseLocalData: false) }
+            Button("Disconnect and Erase This Mac's Copy", role: .destructive) { disconnect(erase: true) }
+            Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
         } message: {
-            if model.syncStatus.unconfirmed > 0 {
-                Text("\(model.syncStatus.unconfirmed) changes haven't reached the server yet. Erasing loses them.")
+            let onlyHere = model.syncStatus.unconfirmed + model.syncStatus.rejectedCount
+            if onlyHere > 0 {
+                Text(onlyHere == 1 ? "1 change hasn't reached the server. Erasing loses it." : "\(onlyHere) changes haven't reached the server. Erasing loses them.")
             } else {
                 Text("Everything is on the server. You can connect again with a new setup link.")
             }
         }
+    }
+
+    /// Pasting a setup link: to connect, or to replace a token the server no longer accepts with a new one for this Mac.
+    @ViewBuilder private var linkField: some View {
+        TextField(model.connection == nil ? "Setup link" : "New setup link", text: $link, prompt: Text("bureau://connect?…"), axis: .vertical)
+            .lineLimit(2...4)
+            .font(.body.monospaced())
+        if isInvitation, model.connection == nil {
+            TextField("Name for this Mac", text: $name)
+        }
+        HStack {
+            if let error { Text(error).foregroundStyle(.red).font(.callout) }
+            Spacer()
+            Button("Connect", action: connect)
+                .keyboardShortcut(.defaultAction)
+                .disabled(link.isEmpty)
+        }
+    }
+
+    private func disconnect(erase: Bool) {
+        error = model.disconnect(eraseLocalData: erase) ? nil : "Bureau couldn't remove its token from the Keychain, so it's still connected."
     }
 
     private func connect() {
@@ -199,9 +214,10 @@ private struct RegistrationSection: View {
     }
 }
 
-/// Changes the server refused: what each was and why, with a way to send it again where that could work, and to
-/// dismiss it once seen.
-private struct RejectedChangesSection: View {
+/// Changes the server refused, in Settings and behind the sidebar's sync line: what each was and why. Something it
+/// refused to create is still here, so it can move to a list this Mac syncs; other changes can be sent again where that
+/// could work, or dismissed.
+struct RejectedChangesSection: View {
     @Environment(AppModel.self) private var model
     @State private var changes: [RejectedChange] = []
     @State private var retryError: String?
@@ -211,14 +227,37 @@ private struct RejectedChangesSection: View {
             ForEach(changes) { change in
                 LabeledContent {
                     HStack {
+                        let lists = change.kept ? model.library?.syncedLists(for: change.record.type) ?? [] : []
+                        if !lists.isEmpty {
+                            Menu("Move to") {
+                                ForEach(lists.indices, id: \.self) { i in
+                                    Button(lists[i].title.isEmpty ? "Untitled" : lists[i].title) {
+                                        model.library?.refile(change.record, to: lists[i].placement)
+                                    }
+                                }
+                            }
+                            .fixedSize()
+                        }
                         if change.canRetry {
                             Button("Try Again") { retry(change) }
                         }
-                        Button("Dismiss") { model.dismissRejected([change.id]) }
+                        if !change.text.isEmpty {
+                            Button("Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(change.text, forType: .string)
+                            }
+                        }
+                        if change.kept {
+                            // To the Trash, not gone: this is its only copy.
+                            Button("Delete") { model.library?.delete(change.record) }
+                        } else {
+                            Button("Dismiss") { model.dismissRejected([change.id]) }
+                        }
                     }
                     .controlSize(.small)
                 } label: {
-                    Text(Self.title(change))
+                    Text(change.title.map { "\(Self.title(change)): “\($0)”" } ?? Self.title(change))
+                        .lineLimit(2)
                     Text(change.reason + " " + change.made.formatted(.relative(presentation: .named)))
                 }
             }
@@ -229,16 +268,18 @@ private struct RejectedChangesSection: View {
             HStack {
                 Text("Refused by the server")
                 Spacer()
-                if changes.count > 1 {
-                    Button("Dismiss All") { model.dismissRejected(changes.map(\.id)) }
+                let done = changes.filter { !$0.kept }
+                if done.count > 1 {
+                    Button("Dismiss All") { model.dismissRejected(done.map(\.id)) }
                         .controlSize(.small)
                 }
             }
         } footer: {
             Text("These changes made on this Mac didn't reach the server, so they're not on your other devices.")
+                .fixedSize(horizontal: false, vertical: true)
         }
         .onAppear(perform: reload)
-        .onChange(of: model.syncStatus.rejectedCount) { reload() }
+        .onChange(of: model.syncStatus) { reload() }
     }
 
     private func reload() { changes = model.rejectedChanges() }
@@ -299,6 +340,7 @@ struct SyncStatusLabel: View {
 
     private var color: Color {
         switch status.phase {
+        case .idle where status.rejectedCount > 0, .syncing where status.rejectedCount > 0: .orange
         case .idle: status.lastSynced == nil ? .secondary : .green
         case .syncing: .blue
         case .offline: .orange
@@ -307,7 +349,10 @@ struct SyncStatusLabel: View {
     }
 
     private func text(now: Date) -> String {
+        let refused = status.rejectedCount == 0 ? nil : status.rejectedCount == 1 ? "1 change didn't sync" : "\(status.rejectedCount) changes didn't sync"
         switch status.phase {
+        case .idle where refused != nil, .syncing where refused != nil: return refused!
+        case .offline where refused != nil: return "Offline, " + refused!
         case .syncing: return "Syncing…"
         case .offline: return status.unconfirmed > 0 ? "Offline, \(status.unconfirmed) changes waiting" : "Offline"
         case .unauthorized: return "The server no longer accepts this Mac"
