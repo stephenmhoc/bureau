@@ -77,7 +77,7 @@ private struct EditorSource: ViewModifier {
 
     func body(content: Content) -> some View {
         let measured = content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.cardFrames[kind] = $0 }
-        if let kind, let namespace { measured.matchedTransitionSource(id: kind, in: namespace) } else { measured }
+        if let kind, let namespace { measured.matchedTransitionSource(id: kind, in: namespace) { $0.clipShape(.rect(cornerRadius: 16)) } } else { measured }
     }
 }
 

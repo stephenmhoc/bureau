@@ -9,32 +9,59 @@ struct ChecklistEditor: View {
     @State private var drag: ItemDrag?
     @State private var heights: [UUID: CGFloat] = [:]
 
+    /// An item being moved. The rows keep their places in the layout until it has landed and only their offsets change,
+    /// so nothing pulls the item away from the finger when it passes another.
     private struct ItemDrag: Equatable {
         var id: UUID
+        /// The rows as they were laid out when it was picked up.
+        var order: [UUID]
+        var from: Int
+        var to: Int
         var offset: CGFloat = 0
-        /// How far its new place in the list has already moved it.
-        var moved: CGFloat = 0
+        var isLifted = true
+        /// Tells a drag that has landed from one that began while it was landing.
+        var token = UUID()
+    }
+
+    /// The items in the order they're laid out in: for a moment after a drop, not yet the new one.
+    private var laidOut: [ChecklistItem] {
+        let items = card.checklist
+        guard let drag, drag.order.count == items.count else { return items }
+        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let kept = drag.order.compactMap { byID[$0] }
+        return kept.count == items.count ? kept : items
+    }
+
+    private func height(_ id: UUID) -> CGFloat { heights[id] ?? 38 }
+
+    /// How far a row is from its place in the layout.
+    private func offset(_ id: UUID) -> CGFloat {
+        guard let drag, let i = drag.order.firstIndex(of: id), laidOut.map(\.id) == drag.order else { return 0 }
+        if id == drag.id { return drag.offset }
+        if i > drag.from, i <= drag.to { return -height(drag.id) }
+        if i < drag.from, i >= drag.to { return height(drag.id) }
+        return 0
     }
 
     var body: some View {
         // Read here, not in the rows' closure, which doesn't run again when only the cursor moves.
-        let items = card.checklist, focus = card.focus
+        let items = laidOut, focus = card.focus
         let isEditing = if case .item = focus { true } else { drag != nil }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(items) { item in
                 row(item, isFocused: focus == .item(item.id), movesOn: focus != nil, hasHandle: isEditing && items.count > 1)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[item.id] = $0 }
-                    .offset(y: drag?.id == item.id ? drag!.offset - drag!.moved : 0)
+                    .offset(y: offset(item.id))
                     .zIndex(drag?.id == item.id ? 1 : 0)
                     .transition(EditMotion.arrival)
             }
         }
-        .sensoryFeedback(.selection, trigger: drag.map { d in card.checklist.firstIndex { $0.id == d.id } })
+        .sensoryFeedback(.selection, trigger: drag?.to)
         .sensoryFeedback(.impact(weight: .light), trigger: card.checklist.count(where: \.done))
     }
 
     private func row(_ item: ChecklistItem, isFocused: Bool, movesOn: Bool, hasHandle: Bool) -> some View {
-        let lifted = drag?.id == item.id
+        let lifted = drag?.id == item.id && drag?.isLifted == true
         return HStack(alignment: .top, spacing: 12) {
             Button { card.toggleItem(item.id) } label: { ItemCircle(done: item.done) }
                 .buttonStyle(.plain)
@@ -95,26 +122,43 @@ struct ChecklistEditor: View {
         card.settled()
     }
 
-    /// The item follows the finger while the others make room.
+    /// The item follows the finger while the others make room, then settles into the gap.
     private func reorder(_ id: UUID) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .onChanged { g in
-                guard let now = card.checklist.firstIndex(where: { $0.id == id }) else { return }
-                if drag == nil { withAnimation(EditMotion.check) { drag = ItemDrag(id: id) } }
+                if drag?.id != id || drag?.isLifted != true {
+                    let order = card.checklist.map(\.id)
+                    guard let from = order.firstIndex(of: id) else { return }
+                    withAnimation(EditMotion.check) { drag = ItemDrag(id: id, order: order, from: from, to: from) }
+                }
                 drag?.offset = g.translation.height
                 guard let d = drag else { return }
-                let gap = d.offset - d.moved, by = gap > 0 ? 1 : -1
-                guard card.checklist.indices.contains(now + by) else { return }
-                let next = heights[card.checklist[now + by].id] ?? 38
-                guard abs(gap) > next * 0.6 else { return }
-                card.moveItem(id, to: now + by)
-                // The row's own place moves by its neighbour's height, so it stays under the finger.
-                withAnimation(EditMotion.rows) { drag?.moved += CGFloat(by) * next }
+                let to = place(d).to
+                if to != d.to { withAnimation(EditMotion.rows) { drag?.to = to } }
             }
             .onEnded { _ in
-                withAnimation(EditMotion.rows) { drag = nil }
+                guard let d = drag, d.id == id else { return }
+                card.moveItem(id, to: d.to)
                 card.settled()
+                withAnimation(EditMotion.rows) {
+                    drag?.isLifted = false
+                    drag?.offset = place(d).offset
+                } completion: {
+                    // The layout takes the new order as the offsets go, which looks the same.
+                    if drag?.token == d.token { drag = nil }
+                }
             }
+    }
+
+    /// Where an item would land: past every row it covers more than half of. And how far that is from where it was.
+    private func place(_ d: ItemDrag) -> (to: Int, offset: CGFloat) {
+        let by = d.offset > 0 ? 1 : -1
+        var to = d.from, sum: CGFloat = 0
+        while d.order.indices.contains(to + by), abs(d.offset) > sum + height(d.order[to + by]) / 2 {
+            to += by
+            sum += height(d.order[to])
+        }
+        return (to, sum * CGFloat(by))
     }
 }
 
