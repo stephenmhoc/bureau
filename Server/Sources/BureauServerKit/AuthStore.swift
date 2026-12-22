@@ -116,8 +116,8 @@ public final class AuthStore: Sendable {
         public var isOwner: Bool
     }
 
-    /// Finds the device or agent key for a bearer token. Agents act under `session`, or `default`. nil means the token
-    /// is wrong; throwing, that the database couldn't be read. Failing to note when it was last seen is neither.
+    /// Finds the device or agent key for a bearer token. Agents act under `session`; for one that names none
+    /// the store chooses. nil means the token is wrong; throwing, that the database couldn't be read. Failing to note when it was last seen is neither.
     public func caller(forToken token: String, session: String? = nil, now: Date = Date()) throws -> Caller? {
         guard !token.isEmpty, token.utf8.count <= 512 else { return nil }
         let hash = Self.hash(token)
@@ -145,7 +145,7 @@ public final class AuthStore: Sendable {
             let permissions = Set(try Self.decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)))
             let policy = AgentPolicy(name: name, permissions: permissions, scope: try Self.decode(Scope.self, row["scope"]),
                                      limits: try Self.limits(row), paused: row["paused"])
-            return Caller(principal: .agent(policy, session: session ?? "default"), deviceID: nil, rateKey: "agent/\(name)",
+            return Caller(principal: .agent(policy, session: session ?? ServerStore.noSession), deviceID: nil, rateKey: "agent/\(name)",
                           isOwner: false)
         }
         return nil

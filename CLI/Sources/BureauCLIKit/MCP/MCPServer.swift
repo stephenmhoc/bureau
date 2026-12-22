@@ -6,8 +6,14 @@ import Foundation
 public protocol ToolHost: AnyObject {
     var instructions: String { get }
     func tools() async throws -> [Tool]
+    /// Whether there's a tool by that name now. Asked before every call, so it needn't be asked of the server.
+    func offers(_ name: String) async throws -> Bool
     /// Throws `ToolFailure` for anything the model should read and act on.
     func call(_ name: String, _ arguments: Fields) async throws -> Value
+}
+
+public extension ToolHost {
+    func offers(_ name: String) async throws -> Bool { try await tools().contains { $0.name == name } }
 }
 
 public struct Tool: Sendable {
@@ -128,8 +134,8 @@ public final class MCPServer {
             default: throw RPCError(code: -32602, message: "Arguments must be an object")
             }
             // A tool the key's permissions don't allow is as unknown as one that was never there.
-            guard try await host.tools().contains(where: { $0.name == name }) else { throw RPCError(code: -32602, message: "Unknown tool") }
             do {
+                guard try await host.offers(name) else { throw RPCError(code: -32602, message: "Unknown tool") }
                 let value = try await host.call(name, arguments)
                 return ["content": .array([.object(["type": "text", "text": .string(Self.json(value))])]), "structuredContent": value, "isError": false]
             } catch let e as ToolFailure {

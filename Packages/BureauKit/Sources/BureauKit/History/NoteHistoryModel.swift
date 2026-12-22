@@ -178,7 +178,8 @@ public final class NoteHistoryModel {
 public struct AgentSession: Identifiable, Hashable, Sendable {
     public struct Skipped: Hashable, Sendable {
         public var record: RecordRef
-        /// `kept`, `changed since` or `conflicts with later changes`.
+        /// `kept`, `changed since`, `conflicts with later changes` or `built on by a later session` (of the same agent:
+        /// undo that one first, then this one again).
         public var reason: String
     }
 

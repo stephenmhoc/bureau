@@ -43,7 +43,7 @@ public struct RecordState: Codable, Sendable, Equatable {
 }
 
 extension Op.Kind {
-    var isCreate: Bool { if case .create = self { true } else { false } }
+    public var isCreate: Bool { if case .create = self { true } else { false } }
 }
 
 /// Applies one op to one record. The server and every device run this same function, which is what makes
@@ -66,6 +66,23 @@ public enum Reducer {
 
     /// - Parameter bodyAt: the note body at a server revision, for three-way merges.
     public static func reduce(_ op: Op, _ existing: RecordState?, bodyAt: (Int64) -> String?) throws(OpError) -> Outcome {
+        var out = try apply(op, existing, bodyAt: bodyAt)
+        // `discarded` hides a deleted record even from the Trash. A note with words in its text or title is never hidden, whichever of
+        // throwing it away and writing in it came first; it's an ordinary deletion then.
+        if out.state.ref.type == .note, !out.state.purged, out.state.fields[Schema.discarded] == true,
+           [Schema.body, "title"].contains(where: { out.state.fields[$0]?.string?.contains { !$0.isWhitespace } == true }) { bringBack(&out, op) }
+        return out
+    }
+
+    /// Takes `discarded` off, as part of an op that didn't name it.
+    private static func bringBack(_ out: inout Outcome, _ op: Op) {
+        guard let was = out.state.fields.removeValue(forKey: Schema.discarded) else { return }
+        out.state.clocks[Schema.discarded] = max(op.clock, out.state.clocks[Schema.discarded] ?? .zero)
+        // Set by this very op, nothing has changed.
+        if out.before.removeValue(forKey: Schema.discarded) == nil { out.before[Schema.discarded] = was }
+    }
+
+    private static func apply(_ op: Op, _ existing: RecordState?, bodyAt: (Int64) -> String?) throws(OpError) -> Outcome {
         // A purged record absorbs everything: whatever its clock, no op writes to it again, so a late edit from an
         // offline device can't bring any of it back. Recreating it is still refused below, like any existing id.
         if let existing, existing.purged, !op.kind.isCreate {
@@ -100,7 +117,9 @@ public enum Reducer {
                     state.updatedBy = op.actor
                 }
             }
-            return Outcome(state: state, before: before, conflicts: 0, restored: false)
+            var out = Outcome(state: state, before: before, conflicts: 0, restored: false)
+            if !wantDeleted, before[Schema.deleted] != nil, op.clock > (state.clocks[Schema.discarded] ?? .zero) { bringBack(&out, op) }
+            return out
 
         case .purge:
             guard let state = existing else { throw .notFound }
@@ -138,7 +157,9 @@ public enum Reducer {
             }
             state.clocks[Schema.body] = max(op.clock, state.clocks[Schema.body] ?? .zero)
             if !before.isEmpty || merged.conflicts > 0 { state.updatedBy = op.actor }
-            return Outcome(state: state, before: before, conflicts: merged.conflicts, restored: restored)
+            var out = Outcome(state: state, before: before, conflicts: merged.conflicts, restored: restored)
+            bringBack(&out, op)
+            return out
 
         case .review(let revision, let decision):
             guard var state = existing else { throw .notFound }

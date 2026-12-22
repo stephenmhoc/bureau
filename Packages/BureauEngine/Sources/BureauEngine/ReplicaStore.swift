@@ -210,6 +210,7 @@ public final class ReplicaStore: @unchecked Sendable {
             try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
             try forgetRejected(ref, db)
             try rebuild(ref, db)
+            try dropAttachments(of: ref, db)
             return op
         }
         try forgetContent(of: ref, db)
@@ -219,7 +220,24 @@ public final class ReplicaStore: @unchecked Sendable {
         }
         try enqueue(op, db)
         try rebuild(ref, db)
+        try dropAttachments(of: ref, db)
         return op
+    }
+
+    /// What was attached to something deleted for good, and never sent, goes with it, or its bytes would still be
+    /// uploaded. The server decides about what it has or may have.
+    private func dropAttachments(of owner: RecordRef, _ db: Database) throws {
+        let ids = try String.fetchAll(db, sql: """
+            SELECT id FROM (SELECT id FROM outbox WHERE type = 'attachment' UNION SELECT id FROM rejected WHERE type = 'attachment') a
+            WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.type = 'attachment' AND o.id = a.id AND (o.sent = 1 OR o.acked_seq IS NOT NULL))
+              AND NOT EXISTS (SELECT 1 FROM snapshot s WHERE s.type = 'attachment' AND s.id = a.id)
+            """)
+        for ref in ids.compactMap(UUID.init(uuidString:)).map({ RecordRef(.attachment, $0) }) {
+            guard try viewState(ref, db)?.fields["owner"]?.string.flatMap(Schema.parseRef) == owner else { continue }
+            try db.execute(sql: "DELETE FROM outbox WHERE type = 'attachment' AND id = ?", arguments: [ref.id.uuidString])
+            try forgetRejected(ref, db)
+            try rebuild(ref, db)
+        }
     }
 
     private func enqueue(_ op: Op, _ db: Database) throws {
@@ -346,13 +364,43 @@ public final class ReplicaStore: @unchecked Sendable {
     private func resendRefused(changed ref: RecordRef, _ db: Database) throws {
         guard try snapshot(ref, db) == nil, let refused = try refusedCreates(db).first(where: { $0.op.record == ref }) else { return }
         try resend(ref, code: refused.code, reason: refused.reason, db)
-        if [.area, .project, .heading].contains(ref.type) { try resendAllRefused(db) }
+        switch ref.type {
+        case .area, .project, .heading:
+            try resendAllRefused(db)
+            try requeue(db) { $0.record != ref }
+        // What belongs to it: its images, and links to and from it. One already waiting to go again goes after it.
+        case .note, .todo:
+            try resendAllRefused(db) { Self.belongs($0, to: ref) }
+            try requeue(db) { Self.belongs($0, to: ref) }
+        default: break
+        }
     }
 
-    /// Sends every record the server refused to create again, lists before what's in them.
-    private func resendAllRefused(_ db: Database) throws {
+    /// Whether an op makes an attachment of `ref`, or a link to or from it.
+    private static func belongs(_ op: Op, to ref: RecordRef) -> Bool {
+        guard case .create(let f) = op.kind else { return false }
+        return ["owner", "from", "to"].contains { f[$0]?.string.flatMap(Schema.parseRef) == ref }
+    }
+
+    /// Moves records that no push has taken yet to the end of the outbox, after what they may need, lists first.
+    private func requeue(_ db: Database, matching: (Op) -> Bool) throws {
+        let creates = try String.fetchAll(db, sql: """
+            SELECT op FROM outbox o WHERE sent = 0 AND NOT EXISTS (SELECT 1 FROM outbox s WHERE s.type = o.type AND s.id = o.id AND (s.sent = 1 OR s.acked_seq IS NOT NULL))
+            ORDER BY local
+            """).map { try JSON.decode(Op.self, $0) }.filter { $0.kind.isCreate && matching($0) }
+        for op in creates.sorted(by: Self.listsFirst) where try viewState(op.record, db)?.deleted == false {
+            try resend(op.record, code: "", reason: "", db)
+        }
+    }
+
+    private static func listsFirst(_ a: Op, _ b: Op) -> Bool {
         func rank(_ op: Op) -> Int { RecordType.allCases.firstIndex(of: op.record.type) ?? 0 }
-        let refused = try refusedCreates(db).sorted { (rank($0.op), $0.op.clock) < (rank($1.op), $1.op.clock) }
+        return (rank(a), a.clock) < (rank(b), b.clock)
+    }
+
+    /// Sends every record the server refused to create again, or those `matching`, lists before what's in them.
+    private func resendAllRefused(_ db: Database, matching: (Op) -> Bool = { _ in true }) throws {
+        let refused = try refusedCreates(db).filter { matching($0.op) }.sorted { Self.listsFirst($0.op, $1.op) }
         for r in refused { try resend(r.op.record, code: r.code, reason: r.reason, db) }
     }
 

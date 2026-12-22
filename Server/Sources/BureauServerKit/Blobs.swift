@@ -152,7 +152,7 @@ public actor BlobService {
     /// Deletes what nothing needs any more. Returns how many files went.
     func sweep(now: Date = Date()) async throws -> Int {
         let store = store, files = files
-        let gone = try await blocking { try store.sweepBlobs(files: files.all, now: now, remove: files.remove) }
+        let gone = try await blocking { try store.sweepBlobs(files: files.all, size: files.size, now: now, remove: files.remove) }
         // It may have purged attachments, which devices should hear about.
         await notifier.advance(to: try await blocking { try store.currentSeq() })
         return gone

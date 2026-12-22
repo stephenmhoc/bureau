@@ -191,6 +191,18 @@ extension LibraryTests {
 
 /// The note I leave Nightly.
 @MainActor @Suite struct NightlyNotes {
+    /// Settings are for devices with the whole library: another's would only be refused.
+    @Test func aDeviceWithPartOfTheLibraryMakesNoSettings() throws {
+        for scope in [Scope.all, Scope(areas: [.v7()], journal: true)] {
+            let store = try ReplicaStore(actor: .user(device: "work"), node: "work")
+            try store.apply(PullResponse(records: [], hidden: [], cursor: 1, more: false, scope: scope))
+            let library = Library(store: store)
+            library.leaveNightlyNote("look at this")
+            #expect(library.nightlyNote?.body == "look at this")
+            #expect(try (store.record(Schema.settings) != nil) == scope.everything)
+        }
+    }
+
     let library = Library(store: try! ReplicaStore(actor: .user(device: "mac"), node: "mac"))
 
     @Test func thereIsOneANightAndItCanBeTakenBack() throws {

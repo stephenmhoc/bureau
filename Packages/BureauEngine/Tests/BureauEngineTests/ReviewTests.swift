@@ -128,7 +128,7 @@ import Testing
             try Row.fetchAll($0, sql: "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM revision WHERE note_id = 'x' AND kind = 'edit' AND review = 'unreviewed'")
                 .map { $0["detail"] as String }.joined()
         }
-        #expect(plan.contains("USING INDEX revision_note"))
+        #expect(plan.contains("INDEX revision_waiting"))
     }
 
     @Test func anImageAnotherNoteShowsOutlivesItsOwn() throws {
@@ -137,7 +137,7 @@ import Testing
             try mac.store.perform(.create(["owner": .string(a.description), "blob": testBlob, "key": testKey, "size": 3, "mime": "image/png"]), on: ref)
         }
         try sync(mac)
-        try act(.noteEdit(baseRevision: 0, body: body + "![](bureau://attachment/\(image.id.uuidString.lowercased()))\n"), on: b)
+        try mac.store.editNote(b, body: body + "![](bureau://attachment/\(image.id.uuidString.lowercased()))\n")
         try mac.store.perform(.delete, on: a)
         try mac.store.perform(.purge, on: a)
         try sync(mac)

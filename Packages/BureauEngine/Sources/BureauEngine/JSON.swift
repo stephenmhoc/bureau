@@ -65,6 +65,16 @@ enum Placing {
         }
     }
 
+    /// Whether every scope that has something at `there` also has what's at `here`, so whoever sees the one could see the other.
+    static func reveals(_ there: [Scope.Placement], nothingBeyond here: [Scope.Placement]) -> Bool {
+        here.allSatisfy { h in
+            there.contains { t in
+                // A whole area takes in its projects. The other way round, a project can be had without its area.
+                t == h || t.isUnknown || (!t.isJournal && !h.isJournal && !h.isUnknown && t.project == nil && t.area != nil && t.area == h.area)
+            }
+        }
+    }
+
     /// Records only a device with access to everything may see or write: they configure the whole library.
     /// Agents never see them.
     static let wholeLibraryTypes: Set<RecordType> = [.agent, .device, .settings, .session]

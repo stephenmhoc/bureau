@@ -32,7 +32,8 @@ public extension Library {
                 if let state, !state.deleted { try store.perform(.delete, on: ref) }
                 return
             }
-            if try store.record(Schema.settings) == nil {
+            // Settings are the whole library's, so a device with only part of it can't make them.
+            if try store.record(Schema.settings) == nil, try store.scope()?.everything ?? true {
                 try store.perform(.create(["timeZone": .string(homeTimeZone.identifier)]), on: Schema.settings)
             }
             guard let state else {

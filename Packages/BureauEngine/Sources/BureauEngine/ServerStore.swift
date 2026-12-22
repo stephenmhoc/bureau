@@ -92,6 +92,7 @@ public final class ServerStore: Sendable {
         config.busyMode = .timeout(10)
         db = if let path { try DatabaseQueue(path: path, configuration: config) } else { try DatabaseQueue(configuration: config) }
         try Self.migrator.migrate(db)
+        try catchUp()
     }
 
     static var migrator: DatabaseMigrator {
@@ -189,7 +190,74 @@ public final class ServerStore: Sendable {
             try db.execute(sql: "CREATE INDEX oplog_agents ON oplog(at) WHERE actor LIKE 'agent/%'")
             try db.execute(sql: "CREATE INDEX oplog_nightly ON oplog(at) WHERE actor = 'system/nightly-check'")
         }
+        m.registerMigration("v6 mentions") { db in
+            // Which attachments each kept version of a note shows, or none of them could be found without reading every text.
+            try db.execute(sql: """
+                CREATE TABLE mention (
+                    attachment TEXT NOT NULL,
+                    revision INTEGER NOT NULL REFERENCES revision(id) ON DELETE CASCADE,
+                    PRIMARY KEY (attachment, revision)
+                ) WITHOUT ROWID;
+                CREATE INDEX mention_revision ON mention(revision);
+                -- What's waiting for me, which every change to a note counts.
+                CREATE INDEX revision_waiting ON revision(note_id, kind) WHERE review = 'unreviewed';
+                """)
+            // Normally empty: what an older server left without a review.
+            try db.execute(sql: "CREATE INDEX revision_missed ON revision(id) WHERE \(Self.isMissed)")
+            for row in try Self.unnoted(db) { try Self.noteMentions(in: row["body"], revision: row["id"], db) }
+            try Self.countWhatWasWaiting(db)
+        }
         return m
+    }
+
+    /// An agent's change, or a conflict copy, that an older server wrote without marking it for review.
+    private static let isMissed = "review IS NULL AND (kind = 'conflict' OR (actor LIKE 'agent/%' AND rev > 0))"
+
+    /// Revisions that show attachments, from after the last one noted.
+    private static func unnoted(_ db: Database) throws -> [Row] {
+        try Row.fetchAll(db, sql: """
+            SELECT id, body FROM revision WHERE id > (SELECT COALESCE(MAX(revision), 0) FROM mention) AND body LIKE '%\(AttachmentLink.prefix)%'
+            """)
+    }
+
+    /// After a rollback, an older server may have written to the database for a while, and it knows nothing of what later
+    /// migrations added. They won't run again, so what it left out is made up here, at every start; mostly nothing.
+    private func catchUp() throws {
+        let missed = "SELECT EXISTS (SELECT 1 FROM revision WHERE \(Self.isMissed))"
+        guard try db.read({ try !Self.unnoted($0).isEmpty || Bool.fetchOne($0, sql: missed) ?? false }) else { return }
+        try db.write { db in
+            for row in try Self.unnoted(db) { try Self.noteMentions(in: row["body"], revision: row["id"], db) }
+            try db.execute(sql: "UPDATE revision SET review = 'unreviewed' WHERE \(Self.isMissed)")
+            if db.changesCount > 0 { try Self.countWhatWasWaiting(db) }
+        }
+    }
+
+    /// Notes whose revisions were there before `unreviewed` and `conflicts` were: each gets its counts, as a change of
+    /// the server's own, so that it has a seq devices haven't seen.
+    private static func countWhatWasWaiting(_ db: Database) throws {
+        let notes = try String.fetchAll(db, sql: "SELECT DISTINCT note_id FROM revision WHERE review = 'unreviewed' ORDER BY note_id")
+        var seq = try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0
+        let now = Date()
+        for id in notes {
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM record WHERE type = 'note' AND id = ?", arguments: [id]) else { continue }
+            var note = try state(row)
+            let had = note.fields
+            guard !note.purged else { continue }
+            try countWaiting(&note, db)
+            guard note.fields != had else { continue }
+            seq += 1
+            let op = Op(actor: .system(job: "upgrade"), record: note.ref, kind: .set([:]), clock: HLC(millis: UInt64(millis(now)), counter: 0, node: "server"))
+            try db.execute(sql: """
+                INSERT INTO oplog (seq, op_id, actor, record_type, record_id, op, before, result, at) VALUES (?, ?, ?, 'note', ?, ?, '{}', ?, ?)
+                """, arguments: [seq, op.id.uuidString, op.actor.description, id, JSON.encode(op), JSON.encode(OpResult.applied(seq: seq)), millis(now)])
+            try db.execute(sql: "UPDATE record SET fields = ?, seq = ? WHERE type = 'note' AND id = ?", arguments: [JSON.encode(note.fields), seq, id])
+        }
+    }
+
+    static func noteMentions(in body: String, revision: Int64, _ db: Database) throws {
+        for id in AttachmentLink.ids(in: body) {
+            try db.execute(sql: "INSERT OR IGNORE INTO mention (attachment, revision) VALUES (?, ?)", arguments: [id.uuidString, revision])
+        }
     }
 
     static let referenceKeys = ["project", "heading", "owner", "from", "to"]
@@ -211,9 +279,11 @@ public final class ServerStore: Sendable {
     public func push(_ ops: [Op], as principal: Principal, now: Date = Date()) throws -> [UUID: OpResult] {
         try db.write { db in
             var results: [UUID: OpResult] = [:], sessionNoted = false
-            for op in ops {
+            let caller = try currentSession(of: principal, now: now, db)
+            for signed in ops {
+                let op = principal.owns(signed.actor) ? signed.signed(by: caller.actor) : signed
                 if let row = try Row.fetchOne(db, sql: "SELECT actor, result FROM op_result WHERE op_id = ?", arguments: [op.id.uuidString]) {
-                    results[op.id] = row["actor"] == op.actor.description && principal.owns(op.actor)
+                    results[op.id] = row["actor"] == signed.actor.description && principal.owns(signed.actor)
                         ? try JSON.decode(OpResult.self, row["result"])
                         : .rejected(code: "invalid", reason: "invalid: op id already used")
                     continue
@@ -223,7 +293,7 @@ public final class ServerStore: Sendable {
                     // An op of several steps, such as undoing a session, happens whole or not at all.
                     var applied: OpResult?
                     try db.inSavepoint {
-                        applied = try apply(op, as: principal, now: now, db)
+                        applied = try apply(op, as: caller, now: now, db)
                         return .commit
                     }
                     result = applied!
@@ -239,7 +309,7 @@ public final class ServerStore: Sendable {
                 }
                 if case .rejected(let code, _) = result, Self.temporaryCodes.contains(code) {} else {
                     try db.execute(sql: "INSERT INTO op_result (op_id, actor, result) VALUES (?, ?, ?)",
-                                   arguments: [op.id.uuidString, op.actor.description, JSON.encode(result)])
+                                   arguments: [op.id.uuidString, signed.actor.description, JSON.encode(result)])
                 }
                 results[op.id] = result
             }
@@ -247,8 +317,10 @@ public final class ServerStore: Sendable {
         }
     }
 
-    private func apply(_ op: Op, as principal: Principal, now: Date, _ db: Database) throws -> OpResult {
-        try OpValidator.validate(op)
+    private func apply(_ sent: Op, as principal: Principal, now: Date, _ db: Database) throws -> OpResult {
+        try OpValidator.validate(sent)
+        // What an agent read is what the server gave it, so it's looked up, not taken from the agent.
+        let op = sent.actor.isAgent ? sent.withoutBaseBody : sent
         guard principal.owns(op.actor) else { throw OpError.forbidden("ops must be signed as yourself") }
         let nowMillis = UInt64(max(0, now.timeIntervalSince1970 * 1000))
         guard op.clock.millis <= nowMillis + HybridClock.maxSkewMillis, op.clock.counter < UInt32.max / 2 else {
@@ -283,7 +355,8 @@ public final class ServerStore: Sendable {
         guard inScope(after) else { throw OpError.outOfScope }
 
         if case .agent(let policy, _) = principal {
-            let current = existing.map { ExistingRecord(fields: $0.fields, createdBy: $0.createdBy, deleted: $0.deleted) }
+            let current = try existing.map { ExistingRecord(fields: $0.fields, createdBy: $0.createdBy, deleted: $0.deleted,
+                                                                  changedByOthers: try changed(op.record, byOthersThan: policy.name, db)) }
             let placement = Placing.placements(of: op.record, fields: after, lookup: lookup).first ?? .init()
             try AccessCheck.check(op, agent: policy, existing: current, placement: placement)
         }
@@ -303,13 +376,20 @@ public final class ServerStore: Sendable {
         default: break
         }
 
+        // A version from before the caller could see the note is as unknown to it as one that never was.
+        var floor = HistoryFloor()
+        if case .noteEdit(let base, _, nil) = op.kind, base != existing?.revision, !scope.everything { floor = try historyFloor(op.record, scope: scope, db) }
         let outcome = try Reducer.reduce(op, existing) { rev in
-            try? String.fetchOne(db, sql: "SELECT body FROM revision WHERE note_id = ? AND rev = ?", arguments: [op.record.id.uuidString, rev])
+            guard rev >= 0, let row = try? Self.revisionRow(note: op.record.id.uuidString, id: rev, db), (try? Self.revision(row, floor)) != nil else { return nil }
+            return row["body"]
+        }
+        if case .noteEdit = op.kind, op.actor.isAgent, !outcome.state.purged {
+            try AccessCheck.checkMerged(outcome.state.fields[Schema.body]?.string ?? "", was: existing?.fields[Schema.body]?.string ?? "")
         }
 
         let committed = try commit(op, outcome, isNew: existing == nil, now: now, db)
-        if let limited, limited == .suggestions || outcome.before["needsYou"] != nil, let agent = op.actor.agentName { try count(agent, limited, blocked: false, now: now, db) }
-        if outcome.before[Schema.purged] != nil { try purgeAttachments(of: op.record, clock: op.clock, now: now, db) }
+        if let limited, limited != .needsYou || outcome.before["needsYou"] != nil, let agent = op.actor.agentName { try count(agent, limited, blocked: false, now: now, db) }
+        if outcome.before[Schema.purged] != nil, let existing { try purgeAttachments(of: existing, clock: op.clock, now: now, db) }
         // Added on a device that hadn't heard its note was deleted for good.
         if case .create(let f) = op.kind, op.record.type == .attachment, let owner = f["owner"]?.string.flatMap(Schema.parseRef),
            try load(owner, db)?.purged == true {
@@ -319,8 +399,10 @@ public final class ServerStore: Sendable {
     }
 
     /// Writes what the reducer made of an op: the record, its revision, and the op log entry.
-    /// - Parameter conflictText: what to keep as a conflict copy when it isn't the text of a note edit.
-    func commit(_ op: Op, _ reduced: Reducer.Outcome, isNew: Bool, conflictText: String? = nil, now: Date, _ db: Database) throws -> (state: RecordState, result: OpResult) {
+    /// - Parameters:
+    ///   - conflictText: what to keep as a conflict copy when it isn't the text of a note edit.
+    ///   - undoing: the session this op of mine undoes a change of, noted in the log where an agent's op has its session.
+    func commit(_ op: Op, _ reduced: Reducer.Outcome, isNew: Bool, conflictText: String? = nil, undoing: Actor? = nil, now: Date, _ db: Database) throws -> (state: RecordState, result: OpResult) {
         var outcome = reduced
         let seq = (try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0) + 1
         outcome.state.seq = seq
@@ -338,7 +420,7 @@ public final class ServerStore: Sendable {
                 let incoming: String? = if case .noteEdit(_, let text, _) = op.kind { text } else { conflictText }
                 if let incoming { try insertRevision(op.record.id, rev: nil, kind: "conflict", body: incoming, actor: op.actor, seq: seq, db) }
             }
-            if !outcome.state.purged { try countWaiting(&outcome.state, db) }
+            if !outcome.state.purged { try Self.countWaiting(&outcome.state, db) }
         }
 
         let result: OpResult = if outcome.conflicts > 0 { .merged(seq: seq, conflicts: outcome.conflicts) }
@@ -348,7 +430,7 @@ public final class ServerStore: Sendable {
         try db.execute(sql: """
             INSERT INTO oplog (seq, op_id, actor, session, record_type, record_id, op, before, result, at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, arguments: [seq, op.id.uuidString, op.actor.description, op.actor.sessionID, op.record.type.rawValue,
+            """, arguments: [seq, op.id.uuidString, op.actor.description, op.actor.sessionID ?? undoing.map { "undo/\($0)" }, op.record.type.rawValue,
                              // An op that arrives for a purged record changes nothing, and its content isn't kept.
                              op.record.id.uuidString, JSON.encode(outcome.state.purged ? op.redacted : op), JSON.encode(outcome.before), JSON.encode(result),
                              Int64(now.timeIntervalSince1970 * 1000)])
@@ -398,6 +480,7 @@ public final class ServerStore: Sendable {
         let review = kind == "conflict" || (actor.isAgent && rev != 0) ? Revision.Review.unreviewed.rawValue : nil
         try db.execute(sql: "INSERT INTO revision (note_id, rev, kind, body, actor, seq, review) VALUES (?, ?, ?, ?, ?, ?, ?)",
                        arguments: [note.uuidString, rev, kind, body, actor.description, seq, review])
+        try Self.noteMentions(in: body, revision: db.lastInsertedRowID, db)
     }
 
     // MARK: Pull

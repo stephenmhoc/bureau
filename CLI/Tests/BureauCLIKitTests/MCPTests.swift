@@ -17,22 +17,34 @@ final class LocalServer: AgentTransport, @unchecked Sendable {
     var policy: AgentPolicy
     let session: String
     var pushes = 0, losesNextAnswer = false
+    /// Every request, in order.
+    var requests: [String] = [], isRevoked = false
+    private func note(_ what: String) throws {
+        requests.append(what)
+        if isRevoked { throw SealedClient.Failure.server(status: 401, error: "unauthorized") }
+    }
 
     init(_ store: ServerStore, _ policy: AgentPolicy, session: String) { (self.store, self.policy, self.session) = (store, policy, session) }
 
     var principal: Principal { .agent(policy, session: session) }
     func push(_ request: PushRequest) async throws -> PushResponse {
         pushes += 1
+        try note("push")
         let response = PushResponse(results: try store.push(request.ops, as: principal))
         if losesNextAnswer { losesNextAnswer = false; throw URLError(.networkConnectionLost) }
         return response
     }
-    func pull(_ request: PullRequest) async throws -> PullResponse { try store.pull(request, as: principal) }
+    func pull(_ request: PullRequest) async throws -> PullResponse {
+        try note("pull")
+        do { return try store.pull(request, as: principal) } catch PullError.agentPaused { throw SealedClient.Failure.server(status: 423, error: "paused") }
+    }
     func wait(since: Int64) async throws -> WaitResponse { fatalError() }
     func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { try store.revisions(request, as: principal) }
     func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try store.revision(request, as: principal) }
-    func agentSelf() async throws -> AgentSelf { 
-        AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope, limits: policy.limits,
+    func agentSelf() async throws -> AgentSelf {
+        try note("me")
+        if policy.paused { throw SealedClient.Failure.server(status: 423, error: "paused") }
+        return AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope, limits: policy.limits,
                   today: try store.usage(of: policy.name), timeZone: try store.timeZone()?.identifier)
     }
 }
@@ -42,6 +54,7 @@ struct MCPTests {
     let store: ServerStore
     let server: LocalServer
     let mcp: MCPServer
+    let link: AgentLink
     /// The owner's device.
     let mac: ReplicaStore
 
@@ -50,7 +63,8 @@ struct MCPTests {
     init(_ permissions: Set<Permission>, scope: Scope = .all) throws {
         store = try ServerStore()
         server = LocalServer(store, AgentPolicy(name: "scout", permissions: permissions, scope: scope), session: "s1")
-        mcp = MCPServer(host: AgentTools(try AgentLink(transport: server, session: "s1")))
+        link = try AgentLink(transport: server, session: "s1")
+        mcp = MCPServer(host: AgentTools(link))
         mac = try ReplicaStore(actor: .user(device: "mac"), node: "mac")
     }
 
@@ -213,11 +227,40 @@ struct MCPTests {
         #expect(try store.usage(of: "scout").blockedNeedsYou == 1)
     }
 
+    @Test func asksTheServerNoMoreThanItNeeds() async throws {
+        _ = try await call("today")
+        server.requests = []
+        _ = try await call("today")
+        #expect(server.requests == ["pull"])
+        server.requests = []
+        #expect(try await call("suggest_todo", ["title": "a"])["left_today"] == 19)
+        #expect(server.requests == ["push", "pull"])
+        #expect(try await call("write_journal", ["title": "t", "body": "b"])["left_today"] == 19)
+        // Paused, and then revoked, it hears of it on the very next call, whichever that is.
+        server.policy.paused = true
+        for (tool, arguments) in [("today", [:]), ("suggest_todo", ["title": "b"]), ("write_note", ["title": "t", "body": "b"])] as [(String, Fields)] {
+            #expect(try await call(tool, arguments)["error"]?.string?.contains("paused") == true, "\(tool)")
+        }
+        server.policy.paused = false
+        _ = try await call("today")
+        server.isRevoked = true
+        #expect(try await call("suggest_todo", ["title": "c"])["error"]?.string?.contains("key") == true)
+        #expect(try await call("today")["error"]?.string?.contains("key") == true)
+    }
+
+    @Test func newNotesHaveADailyLimitToo() async throws {
+        server.policy.limits = AgentLimits(suggestions: 1, needsYou: 1, notes: 1)
+        #expect(try await call("write_note", ["title": "t", "body": "b"])["left_today"] == 0)
+        #expect(try await call("write_journal", ["title": "t", "body": "b"])["error"]?.string?.contains("new notes and journal entries") == true)
+        #expect(try await call("write_note", ["title": "t", "body": .string(String(repeating: "x", count: AgentLimits.maxTextBytes + 1))])["error"]?.string?.contains("too long") == true)
+    }
+
     @Test func todayIsTheOwnersWhereverItRuns() async throws {
         // Always a different day from the one here for part of the day, and from each other for all but an hour of it.
         for name in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
             let zone = try #require(TimeZone(identifier: name))
             try store.setTimeZone(zone)
+            try await link.identify()   // or it hears of it within a minute
             #expect(try await call("suggest_todo", ["title": .string(name), "deadline": "today"])["deadline"] == .string(LocalDay.of(Date(), in: zone)))
         }
     }

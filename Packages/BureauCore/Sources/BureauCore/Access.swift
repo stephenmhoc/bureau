@@ -63,21 +63,40 @@ public struct Scope: Codable, Sendable, Hashable {
 
 /// How many times in one of my days an agent may ask for my attention. The server counts, whatever key or session it used.
 public struct AgentLimits: Codable, Sendable, Hashable {
-    public enum Kind: String, Codable, Sendable, CaseIterable { case suggestions, needsYou = "needs_you" }
+    public enum Kind: String, Codable, Sendable, CaseIterable { case suggestions, needsYou = "needs_you", notes }
 
     public var suggestions: Int
     public var needsYou: Int
-    public init(suggestions: Int, needsYou: Int) { (self.suggestions, self.needsYou) = (suggestions, needsYou) }
+    /// New notes and journal entries together. Edits aren't counted: each can be undone.
+    public var notes: Int
+    public init(suggestions: Int, needsYou: Int, notes: Int = 20) { (self.suggestions, self.needsYou, self.notes) = (suggestions, needsYou, notes) }
 
     /// For an agent I set none for. Needs you is lower because it interrupts.
     public static let standard = AgentLimits(suggestions: 20, needsYou: 5)
-    public var isValid: Bool { (0...1000).contains(suggestions) && (0...1000).contains(needsYou) }
+    public var isValid: Bool { Kind.allCases.allSatisfy { (0...1000).contains(self[$0]) } }
+    /// The longest text an agent may write in one field, about 40,000 words. A longer one of mine it may edit, but not
+    /// make longer.
+    public static let maxTextBytes = 256 << 10
 
-    public subscript(_ kind: Kind) -> Int { kind == .suggestions ? suggestions : needsYou }
+    public subscript(_ kind: Kind) -> Int {
+        switch kind {
+        case .suggestions: suggestions
+        case .needsYou: needsYou
+        case .notes: notes
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(suggestions: try c.decode(Int.self, forKey: .suggestions), needsYou: try c.decode(Int.self, forKey: .needsYou),
+                  notes: try c.decodeIfPresent(Int.self, forKey: .notes) ?? Self.standard.notes)
+    }
 
     /// What an op by an agent counts as: a new suggestion, or a to-do that starts to need me.
     public static func kind(of op: Op, existing: Fields?) -> Kind? {
-        guard op.actor.isAgent, op.record.type == .todo else { return nil }
+        guard op.actor.isAgent else { return nil }
+        if op.record.type == .note { return op.kind.isCreate ? .notes : nil }
+        guard op.record.type == .todo else { return nil }
         switch op.kind {
         case .create(let f): return f["needsYou"]?.bool == true ? .needsYou : f["state"] == "suggested" ? .suggestions : nil
         case .set(let f): return f["needsYou"]?.bool == true && existing?["needsYou"]?.bool != true ? .needsYou : nil
@@ -94,13 +113,29 @@ public struct AgentUsage: Codable, Sendable, Hashable {
     public var needsYou: Int
     public var blockedSuggestions: Int
     public var blockedNeedsYou: Int
-    public init(day: String, suggestions: Int = 0, needsYou: Int = 0, blockedSuggestions: Int = 0, blockedNeedsYou: Int = 0) {
+    public var notes: Int
+    public var blockedNotes: Int
+    public init(day: String, suggestions: Int = 0, needsYou: Int = 0, blockedSuggestions: Int = 0, blockedNeedsYou: Int = 0, notes: Int = 0, blockedNotes: Int = 0) {
         self.day = day
-        (self.suggestions, self.needsYou) = (suggestions, needsYou)
-        (self.blockedSuggestions, self.blockedNeedsYou) = (blockedSuggestions, blockedNeedsYou)
+        (self.suggestions, self.needsYou, self.notes) = (suggestions, needsYou, notes)
+        (self.blockedSuggestions, self.blockedNeedsYou, self.blockedNotes) = (blockedSuggestions, blockedNeedsYou, blockedNotes)
     }
 
-    public subscript(_ kind: AgentLimits.Kind) -> Int { kind == .suggestions ? suggestions : needsYou }
+    public subscript(_ kind: AgentLimits.Kind) -> Int {
+        switch kind {
+        case .suggestions: suggestions
+        case .needsYou: needsYou
+        case .notes: notes
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func count(_ key: CodingKeys) throws -> Int { try c.decodeIfPresent(Int.self, forKey: key) ?? 0 }
+        self.init(day: try c.decode(String.self, forKey: .day), suggestions: try count(.suggestions), needsYou: try count(.needsYou),
+                  blockedSuggestions: try count(.blockedSuggestions), blockedNeedsYou: try count(.blockedNeedsYou),
+                  notes: try count(.notes), blockedNotes: try count(.blockedNotes))
+    }
 }
 
 /// An agent's standing: its permissions, scope and whether it's paused.
@@ -127,10 +162,13 @@ public struct ExistingRecord: Sendable {
     public var fields: Fields
     public var createdBy: Actor
     public var deleted: Bool
-    public init(fields: Fields, createdBy: Actor, deleted: Bool) {
+    /// Someone other than the agent that made it, or a job of the server's, has changed it: accepted it, say.
+    public var changedByOthers: Bool
+    public init(fields: Fields, createdBy: Actor, deleted: Bool, changedByOthers: Bool = false) {
         self.fields = fields
         self.createdBy = createdBy
         self.deleted = deleted
+        self.changedByOthers = changedByOthers
     }
 }
 
@@ -145,6 +183,37 @@ public enum AccessCheck {
     /// permission. Not `published`, whatever its permissions: agents can't publish, or say that something was.
     static let agentNoteFields: Set<String> = ["title", "area", "project", "readAt"]
 
+    /// The field an agent has written too much in, unless it had as much already.
+    private static func longText(in op: Op, existing: ExistingRecord?) -> String? {
+        let written: Fields = switch op.kind {
+        case .create(let f), .set(let f): f
+        case .noteEdit(_, let body, _): [Schema.body: .string(body)]
+        default: [:]
+        }
+        return written.keys.sorted().first { key in
+            let size = bytes(written[key])
+            return size > AgentLimits.maxTextBytes && size > bytes(existing?.fields[key])
+        }
+    }
+
+    /// About what a value takes as JSON.
+    private static func bytes(_ value: Value?) -> Int {
+        switch value {
+        case .string(let s)?: s.utf8.count
+        case .array(let a)?: a.reduce(0) { $0 + 3 + bytes($1) }
+        case .object(let o)?: o.reduce(0) { $0 + 6 + $1.key.utf8.count + bytes($1.value) }
+        case nil: 0
+        default: 5
+        }
+    }
+
+    static func tooLong(_ field: String) -> OpError { .invalid("\(field) is too long: agents can write at most \(AgentLimits.maxTextBytes >> 10) KB") }
+
+    /// Checks what an agent's edit made of a note's text: merged, many short ones could make a long one.
+    public static func checkMerged(_ body: String, was: String) throws(OpError) {
+        if body.utf8.count > max(AgentLimits.maxTextBytes, was.utf8.count) { throw tooLong(Schema.body) }
+    }
+
     /// Decides whether an agent may apply an operation. `placement` is where the record is (or would be) filed.
     public static func check(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?, placement: Scope.Placement) throws(OpError) {
         guard !agent.revoked else { throw .forbidden("key revoked") }
@@ -153,6 +222,7 @@ public enum AccessCheck {
         let p = agent.permissions
         let madeIt = existing.map { $0.createdBy.agentName == agent.name } ?? false
         if case .create = op.kind, existing != nil { throw .forbidden("that record already exists") }
+        if let tooLong = longText(in: op, existing: existing) { throw Self.tooLong(tooLong) }
         let isJournal = [NoteKind.journal.rawValue, NoteKind.nightlyNote.rawValue].contains(existing?.fields["kind"]?.string ?? "")
 
         switch (op.record.type, op.kind) {
@@ -176,22 +246,28 @@ public enum AccessCheck {
             }
 
         case (.todo, .set(let f)):
-            guard let existing else { throw .notFound }
+            guard let existing, !existing.deleted else { throw .notFound }
             let assigned = existing.fields["assignee"]?.string == agent.name
             guard madeIt || assigned else { throw .forbidden("only to-dos it made or was assigned") }
             // Its key may have been replaced by one that only reads.
             guard !p.isDisjoint(with: [.suggestTodos, .flagNeedsYou, .completeTodos]) else { throw .forbidden("can't change to-dos") }
             for key in f.keys where !agentTodoFields.contains(key) { throw .forbidden("agents can't change \(key)") }
+            // What it suggested is mine once I've accepted or changed it. It may still say it's done, or flag it.
+            if existing.changedByOthers, !assigned {
+                guard f.keys.allSatisfy(["state", "needsYou"].contains) else { throw .forbidden("that to-do is the owner's now") }
+                if f["needsYou"] != nil, !p.contains(.flagNeedsYou) { throw .forbidden("can't flag Needs you") }
+            }
             if let state = f["state"]?.string {
                 guard state == "completed", p.contains(.completeTodos) else { throw .forbidden("agents can only complete to-dos") }
             }
             if f["needsYou"]?.bool == true, !p.contains(.flagNeedsYou) { throw .forbidden("can't flag Needs you") }
 
-        case (.todo, .delete) where existing == nil, (.note, .set) where existing == nil, (.note, .delete) where existing == nil:
+        case (.todo, .delete) where existing?.deleted ?? true, (.note, .set) where existing?.deleted ?? true, (.note, .delete) where existing?.deleted ?? true:
             throw .notFound
 
         case (.todo, .delete):
             guard madeIt, !p.isDisjoint(with: [.suggestTodos, .flagNeedsYou]) else { throw .forbidden("only to-dos it made") }
+            guard existing?.changedByOthers != true else { throw .forbidden("that to-do is the owner's now") }
 
         case (.note, .create(let f)):
             if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }

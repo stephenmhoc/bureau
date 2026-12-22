@@ -185,4 +185,41 @@ func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false
         #expect(try await store.data(for: id) == store.data(for: first.attachment.id))
         #expect(store.adopt(text, into: second) == text)
     }
+
+    /// Copied from another note while its picture was still on the device it was added on.
+    @Test func aPastedImageThatIsNowhereYetWaitsForIt() async throws {
+        let store = try open(), blob = try Blob.seal(picture(30, 20, .png)), theirs = RecordRef(.attachment, .v7())
+        try library.store.perform(.create(["owner": .string(RecordRef(.note, note).description), "blob": .string(blob.id), "key": .string(blob.key),
+                                           "size": .int(Int64(blob.ciphertext.count - Blob.overhead)), "mime": "image/png"]), on: theirs)
+        let copy = try #require(library.addNote("Copy"))
+        let id = try #require(AttachmentLink.ids(in: store.adopt(AttachmentLink.markdown(theirs.id), into: copy)).first)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect([.waiting, .uploading].contains(store.state(of: id)))
+        // The other device sends it, and the server then has it for both.
+        server.state.withLock { $0.blobs[theirs.id] = blob.ciphertext; $0.blobs[id] = blob.ciphertext }
+        try await syncEventually("noticing") { store.state(of: id) == .stored }
+        #expect(server.state.withLock { $0.uploads } == 0)
+    }
+
+    @Test func anOldServerIsAskedAgainLater() async throws {
+        server.fail(SealedClient.Failure.server(status: 404, error: "not found"))
+        let store = try AttachmentStore(library: library, folder: folder.appending(path: "later"), transport: server, configuration: {
+            var c = AttachmentStore.Configuration(); c.firstRetry = .milliseconds(5); c.serverUpdateRetry = .milliseconds(80); return c
+        }())
+        let id = try await store.addImage(picture(30, 20, .png), to: note).attachment.id
+        try await syncEventually("the refusal") { if case .failed = store.state(of: id) { true } else { false } }
+        server.fail(nil)
+        try await syncEventually("the upload") { store.state(of: id) == .stored }
+    }
+
+    @Test func aPictureOfANoteDeletedForGoodIsNotSent() async throws {
+        server.fail(URLError(.notConnectedToInternet))
+        let store = try open(), id = try await store.addImage(picture(30, 20, .png), to: note).attachment.id
+        try library.store.perform(.delete, on: RecordRef(.note, note))
+        try library.store.perform(.purge, on: RecordRef(.note, note))
+        server.fail(nil)
+        store.kick()
+        try await syncEventually("giving it up") { !store.isSending }
+        #expect(server.state.withLock { $0.uploads } == 0 && store.state(of: id) == .stored && store.attachment(id) == nil)
+    }
 }
