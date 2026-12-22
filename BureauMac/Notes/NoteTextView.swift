@@ -235,6 +235,7 @@ final class NoteTextView: NSTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        if window == nil { editor?.files.release() }
         if let window { NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: window) }
         guard let window, wantsFocus else { return }
         wantsFocus = false

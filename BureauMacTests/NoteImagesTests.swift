@@ -78,6 +78,31 @@ struct NoteImagesTests {
         }
     }
 
+    @Test func typingOverTheSelectionAnImageWasToReplaceKeepsWhatWasTyped() async throws {
+        try await inWindow { model, _ in
+            let e = try editor("one two three", model)
+            e.focusText()
+            e.page.setSelectedRange(NSRange(location: 4, length: 3))
+            e.add([.image(png())], at: e.page.selectedRange())
+            for c in "xyz" { e.page.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            try await until { e.text.contains(AttachmentLink.prefix) }
+            #expect(e.text.contains("xyz three") && e.text.hasPrefix("one "))
+        }
+    }
+
+    @Test func aPageOfManyImagesLoadsThemAllAndSettles() async throws {
+        try await inWindow { model, _ in
+            let e = try editor("", model), store = try #require(e.files.store)
+            var body = ""
+            for _ in 0..<20 { body += try await store.addImage(png(40, 6), to: e.id).markdown + "\n" }
+            e.insert(text: body, at: NSRange())
+            try await settle(800)
+            let shown = e.page.shownFileIDs()
+            #expect(shown.count > 10)
+            for id in shown { if case .ready = e.files.picture(id, size: CGSize(width: 40, height: 6), scale: 1) {} else { Issue.record("not loaded") } }
+        }
+    }
+
     @Test func aFileIsAChipInTheTextAndTextBeatsAPictureOfIt() async throws {
         try await inWindow { model, _ in
             let e = try editor("See .", model)
@@ -88,6 +113,8 @@ struct NoteImagesTests {
             let id = try #require(AttachmentLink.ids(in: e.text).first)
             #expect(e.text == "See [Agenda 1.pdf](\(AttachmentLink.url(id))).")
             #expect(NoteFiles.name("../a/b", e.files.record(id)) == "a b.pdf")
+            e.move(id, to: 0)
+            #expect(e.text == "[Agenda 1.pdf](\(AttachmentLink.url(id)))See .")
             let p = pasteboard { $0.setString("1\t2", forType: .string); $0.setData(png(), forType: .png) }
             defer { p.releaseGlobally() }
             #expect(!e.page.pasteFiles(from: p))
@@ -108,8 +135,12 @@ struct NoteImagesTests {
             // ⌫ below it selects it instead of joining the lines; a second takes it away, with its line.
             e.page.deleteBackward(nil)
             #expect(e.page.selectedRange() == range && e.page.selectedImage?.id == id)
-            e.moveSelectedImage(to: (e.text as NSString).length)
+            let before = e.text
+            e.move(id, to: (e.text as NSString).length)
             #expect(e.text == "one\ntwo\nthree\n\(md)\n")
+            e.undo()
+            #expect(e.text == before)
+            e.redo()
             range = try image(e).range
             e.page.setSelectedRange(range)
             // Return goes on below.

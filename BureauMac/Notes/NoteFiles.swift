@@ -26,6 +26,8 @@ final class NoteFiles {
     private var records: [UUID: Attachment] = [:]
     private var missing: Set<UUID> = []
     private var pictures: [UUID: Picture] = [:]
+    /// How large a picture is being loaded, so drawing again meanwhile doesn't load it again.
+    private var loading: [UUID: Int] = [:]
     /// Most recently drawn last.
     private var drawn: [UUID] = []
     private static let kept = 16
@@ -74,7 +76,9 @@ final class NoteFiles {
         missing = []
         // What couldn't be loaded gets another go now and then, as syncing works again.
         pictures = pictures.filter { if case .failed(_, let at) = $0.value { at > Date(timeIntervalSinceNow: -30) } else { true } }
-        if was.contains(where: { record($0) != nil }) { editor?.restyleFiles() }
+        let arrived = was.filter { record($0) != nil }
+        for id in arrived { pictures[id] = nil }
+        if !arrived.isEmpty { editor?.restyleFiles() }
         redraw()
     }
 
@@ -92,37 +96,57 @@ final class NoteFiles {
         let now = pictures[id]
         switch now {
         case .ready(_, _, let has)? where has >= pixels: return now!
-        case .failed?, .loading?: return now!
+        case .failed?: return now!
         default: break
         }
         if now == nil { pictures[id] = .loading }
-        Task { await load(id, pixels: pixels) }
+        if loading[id] ?? 0 < pixels {
+            loading[id] = pixels
+            Task { await load(id, pixels: pixels) }
+        }
         // A larger one is on its way; the one there is does until then.
         return now ?? .loading
     }
 
-    func load(_ id: UUID, pixels: Int) async {
+    private func load(_ id: UUID, pixels: Int) async {
+        defer { if loading[id] == pixels { loading[id] = nil } }
         do {
             guard let store else { throw AttachmentStore.Failure.offline }
             guard let image = try await store.thumbnail(for: id, maxPixels: pixels) else { throw AttachmentStore.Failure.notAnImage }
+            // The note has been left, or a larger one came first.
+            guard isPrinting || editor?.page.window != nil else { pictures[id] = nil; return }
+            if case .ready(_, _, let has)? = pictures[id], has > pixels { return }
             let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
             pictures[id] = .ready(NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)), opaque: opaque, pixels: pixels)
         } catch {
             if case .ready? = pictures[id] { return }
             pictures[id] = .failed(Self.words(error), at: Date())
         }
-        // Only a screenful or two stays in memory.
-        while drawn.count > Self.kept { pictures[drawn.removeFirst()] = nil }
+        // Only what's on screen and a little more stays in memory.
+        if !isPrinting, drawn.count > Self.kept {
+            let shown = editor?.page.shownFileIDs() ?? [], out = Set(drawn.filter { !shown.contains($0) }.prefix(drawn.count - Self.kept))
+            drawn.removeAll(where: out.contains)
+            for id in out { pictures[id] = nil }
+        }
         redraw()
     }
 
     /// Everything a note shows, before it's printed. What can't be loaded prints as an empty frame.
     func loadAll(in text: String, scale: CGFloat) async {
         isPrinting = true
-        for id in AttachmentLink.ids(in: text) where record(id)?.isImage == true {
+        let ids = AttachmentLink.ids(in: text).filter { record($0)?.isImage == true }
+        // All of them are in memory at once, so many are a little less sharp.
+        let scale = ids.count > 20 ? min(scale, 2) : scale
+        for id in ids {
             let size = shape(id)
             await load(id, pixels: Int((max(size.width, size.height) * scale / 256).rounded(.up)) * 256)
         }
+    }
+
+    /// The page isn't showing: what it drew can be read again from this Mac.
+    func release() {
+        pictures = pictures.filter { if case .failed = $0.value { true } else { false } }
+        drawn = []
     }
 
     static func words(_ error: any Error) -> String { (error as? AttachmentStore.Failure)?.description ?? "This couldn’t be opened." }

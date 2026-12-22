@@ -83,10 +83,33 @@ extension NoteTextView {
 
     func redrawFiles() { for spot in shownFiles() { setNeedsDisplay(spot.rect.insetBy(dx: -5, dy: -5)) } }
 
+    func shownFileIDs() -> Set<UUID> { Set(shownFiles().map(\.id)) }
+
+    /// Where an image or file is now. The text can change while a menu is open or something is dragged.
+    func spot(of id: UUID, near location: Int? = nil) -> NoteFileSpot? {
+        guard let storage = textStorage else { return nil }
+        var found: [NoteFileSpot] = []
+        let whole = NSRange(location: 0, length: storage.length)
+        storage.enumerateAttribute(.noteImage, in: whole) { value, range, _ in
+            if let image = value as? NoteImage, image.id == id { found.append(NoteFileSpot(id: id, words: image.alt, isImage: true, range: range, rect: .zero)) }
+        }
+        storage.enumerateAttribute(.noteFile, in: whole) { value, range, _ in
+            if value as? UUID == id { found.append(NoteFileSpot(id: id, words: (string as NSString).substring(with: range), isImage: false, range: range, rect: .zero)) }
+        }
+        return found.min { abs($0.range.location - (location ?? 0)) < abs($1.range.location - (location ?? 0)) }
+    }
+
+    /// All of a file's Markdown, around the words that are shown.
+    func linkRange(_ spot: NoteFileSpot) -> NSRange {
+        let s = string as NSString, from = spot.range.location - (spot.range.location > 1 && s.character(at: spot.range.location - 2) == 33 ? 2 : 1)
+        let end = s.range(of: ")", range: NSRange(location: NSMaxRange(spot.range), length: s.length - NSMaxRange(spot.range)))
+        return NSRange(location: from, length: (end.location == NSNotFound ? NSMaxRange(spot.range) : NSMaxRange(end)) - from)
+    }
+
     /// VoiceOver can't see what's only drawn.
     func fileElements() -> [Any] {
         shownFiles().map { spot in
-            let e = NSAccessibilityElement()
+            let e = NoteFileElement(spot, in: self)
             e.setAccessibilityParent(self)
             e.setAccessibilityRole(spot.isImage ? .image : .button)
             e.setAccessibilityLabel(spot.words.isEmpty ? "Image" : spot.words)
@@ -94,6 +117,10 @@ extension NoteTextView {
             if let window { e.setAccessibilityFrame(window.convertToScreen(convert(spot.rect, to: nil))) }
             return e
         }
+    }
+
+    func pressFile(_ spot: NoteFileSpot) {
+        if editor?.files.problem(spot.id) != nil { editor?.files.retry(spot.id) } else { quickLook(spot) }
     }
 
     // MARK: The mouse
@@ -124,8 +151,8 @@ extension NoteTextView {
     }
 
     private func drag(_ spot: NoteFileSpot, _ event: NSEvent) {
-        guard let editor else { return }
-        let promise = NoteFilePromise.make(spot, files: editor.files, markdown: spot.isImage ? (string as NSString).substring(with: spot.range) : nil)
+        guard let editor, let now = self.spot(of: spot.id, near: spot.range.location) else { return }
+        let promise = NoteFilePromise.make(spot, files: editor.files, markdown: (string as NSString).substring(with: now.isImage ? now.range : linkRange(now)))
         let item = NSDraggingItem(pasteboardWriter: promise), image = marks.dragImage(spot.id)
         var frame = spot.rect
         // Small enough to see where it's going.
@@ -222,7 +249,7 @@ extension NoteTextView {
     @objc private func deleteFile(_ item: NSMenuItem) { editor?.deleteSelectedImage() }
     /// The words between the brackets, ready to be typed: what VoiceOver says and what shows where the image can't.
     @objc private func describeFile(_ item: NSMenuItem) {
-        guard let spot = item.representedObject as? NoteFileSpot else { return }
+        guard let old = item.representedObject as? NoteFileSpot, let spot = spot(of: old.id, near: old.range.location) else { return }
         window?.makeFirstResponder(self)
         let bracket = (string as NSString).range(of: "[", range: spot.range)
         guard bracket.location != NSNotFound else { return }
@@ -253,7 +280,11 @@ extension NoteTextView {
     }
 
     override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        if NoteFileItem.types.contains(type) { return pasteFiles(from: pasteboard) }
+        if NoteFileItem.types.contains(type) {
+            if pasteFiles(from: pasteboard) { return true }
+            // A picture of the text that comes with it, such as a spreadsheet's cells.
+            return pasteboard.availableType(from: [.string]) != nil && super.readSelection(from: pasteboard, type: .string)
+        }
         return super.readSelection(from: pasteboard, type: type)
     }
 
@@ -270,7 +301,7 @@ extension NoteTextView {
         let pasteboard = info.draggingPasteboard, to = NSRange(location: characterIndexForInsertion(at: convert(info.draggingLocation, from: nil)), length: 0)
         guard isEditable, !hasMarkedText(), let editor else { return super.performDragOperation(info) }
         if let markdown = pasteboard.string(forType: .noteImage) {
-            if info.draggingSource as? NSView === self { editor.moveSelectedImage(to: to.location) } else { editor.insert(text: markdown, at: to) }
+            if info.draggingSource as? NSView === self { AttachmentLink.ids(in: markdown).first.map { editor.move($0, to: to.location) } } else { editor.insert(text: markdown, at: to) }
         } else if info.draggingSource as? NSView !== self, let text = pasteboard.string(forType: .string), text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil {
             editor.insert(text: text, at: to)
         } else if holdsFiles(pasteboard) {
@@ -289,11 +320,19 @@ extension NoteTextView {
         let folder = NoteOpened.folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let queue = OperationQueue(), place = editor.keepPlace(place)
+        // Read into the note, the copies go.
+        var left = receivers.reduce(0) { $0 + max(1, $1.fileTypes.count) }
+        func finished() {
+            left -= 1
+            guard left == 0 else { return }
+            editor.forgetPlace(place)
+            try? FileManager.default.removeItem(at: folder)
+        }
         for receiver in receivers {
             receiver.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { url, error in
                 let failed = error != nil
                 Task { @MainActor in
-                    if failed { editor.problem = "That couldn’t be added." } else { editor.add([.file(url)], at: editor.place(place)) }
+                    if failed { editor.problem = "That couldn’t be added."; finished() } else { editor.add([.file(url)], at: editor.place(place), then: finished) }
                 }
             }
         }
@@ -338,7 +377,8 @@ final class NoteFileWriter: NSObject, NSFilePromiseProviderDelegate {
         Task {
             do {
                 guard let store = files.store else { throw AttachmentStore.Failure.offline }
-                try await store.data(for: spot.id).write(to: url)
+                let data = try await store.data(for: spot.id)
+                try await Task.detached { try data.write(to: url) }.value
                 completionHandler(nil)
             } catch { completionHandler(error) }
         }
@@ -347,14 +387,41 @@ final class NoteFileWriter: NSObject, NSFilePromiseProviderDelegate {
     func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { .main }
 }
 
+/// An image or file as VoiceOver finds it: pressing it opens it, or tries again. Made each time it's asked for, so the
+/// same one is known by what it shows.
+nonisolated final class NoteFileElement: NSAccessibilityElement {
+    private let id: UUID
+    private let location: Int
+    private let press: @MainActor @Sendable () -> Void
+
+    @MainActor init(_ spot: NoteFileSpot, in page: NoteTextView) {
+        (id, location) = (spot.id, spot.range.location)
+        press = { [weak page] in page?.pressFile(spot) }
+        super.init()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let press = press
+        MainActor.assumeIsolated { press() }
+        return true
+    }
+    override func isEqual(_ other: Any?) -> Bool { (other as? NoteFileElement).map { $0.id == id && $0.location == location } ?? false }
+    override var hash: Int { id.hashValue }
+}
+
 /// What Quick Look's panel is showing.
 final class NoteQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = NoteQuickLook()
     var url: URL?
     private(set) var id: UUID?
     private var frame: NSRect?
+    private var last: URL?
 
-    func show(_ url: URL, id: UUID, from frame: NSRect?) { (self.url, self.id, self.frame) = (url, id, frame) }
+    func show(_ url: URL, id: UUID, from frame: NSRect?) { 
+        // The last one's decrypted copy isn't needed any more.
+        if let old = self.url ?? last, old != url { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
+        (self.url, self.id, self.frame, last) = (url, id, frame, url)
+    }
 
     /// The page takes the panel, or gives it up.
     func control(_ takes: Bool) {

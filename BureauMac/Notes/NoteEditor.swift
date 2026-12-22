@@ -251,8 +251,10 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         if page.textStorage?.length == text.utf16.count { history.close() }
         showMarks()
         if files.selection != page.selectedRange() {
+            // A cursor moving about changes nothing on an image.
+            let shows = files.selection.length > 0 || page.selectedRange().length > 0
             files.selection = page.selectedRange()
-            files.redraw()
+            if shows { files.redraw() }
         }
         updateFormat()
     }
@@ -343,7 +345,9 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         let was = isApplying
         isApplying = true
         defer { isApplying = was }
+        let anchor = firstLineShown()
         styleFiles(around: NSRange(location: 0, length: page.textStorage?.length ?? 0))
+        if let anchor { scroll(to: anchor.character, offset: anchor.offset) }
     }
 
     private func isImage(_ range: NSRange) -> Bool {
@@ -453,17 +457,21 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         guard !places.isEmpty else { return }
         places = places.mapValues { r in
             let a = change.moved(r.location), b = change.moved(NSMaxRange(r))
-            return NSRange(location: a, length: max(0, b - a))
+            // Words that were to be replaced have been written over since, and what's there now isn't to go.
+            let isTouched = change.location < NSMaxRange(r) && change.location + change.removed.utf16.count > r.location || change.location > r.location && change.location < NSMaxRange(r)
+            return NSRange(location: a, length: isTouched ? 0 : max(0, b - a))
         }
     }
 
+    func forgetPlace(_ key: UUID) { places[key] = nil }
+
     /// Adds images and files where the cursor was or they were dropped, once they've been encrypted. Writing goes on
     /// meanwhile, and they still land in the right place.
-    func add(_ items: [NoteFileItem], at range: NSRange) {
-        guard isEditable, let store = files.store else { return }
+    func add(_ items: [NoteFileItem], at range: NSRange, then done: @escaping () -> Void = {}) {
+        guard isEditable, let store = files.store else { return done() }
         let key = keepPlace(range)
         Task {
-            defer { places[key] = nil }
+            defer { places[key] = nil; done() }
             var made: [(markdown: String, isImage: Bool)] = [], why: String?
             for item in items {
                 do { made.append(try await item.add(to: store, note: id)) } catch { why = (error as? AttachmentStore.Failure)?.description ?? "That couldn’t be added." }
@@ -495,15 +503,16 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     }
 
     /// On lines of their own, going on below.
-    private func insertLines(_ new: String, at range: NSRange, name: String) {
+    private func insertLines(_ new: String, at range: NSRange, name: String) { put(lines(new, in: text, at: range), at: range, name: name) }
+
+    private func lines(_ new: String, in text: String, at range: NSRange) -> TextEdit {
         let s = text as NSString, at = min(range.location, s.length), to = min(NSMaxRange(range), s.length)
         var start = 0, contents = 0, end = 0
         s.getLineStart(&start, end: nil, contentsEnd: nil, for: NSRange(location: at, length: 0))
         s.getLineStart(nil, end: &end, contentsEnd: &contents, for: NSRange(location: to, length: 0))
         let isBlank = s.substring(with: NSRange(location: start, length: at - start)).allSatisfy(\.isWhitespace)
         let lead = isBlank ? "" : "\n", from = isBlank ? start : at, tail = to < contents || end == contents ? "\n" : ""
-        put(TextEdit(NSRange(location: from, length: to - from), lead + new + tail, selection: NSRange(location: from + (lead + new).utf16.count + (tail.isEmpty ? end - contents : 1), length: 0)),
-            at: range, name: name)
+        return TextEdit(NSRange(location: from, length: to - from), lead + new + tail, selection: NSRange(location: from + (lead + new).utf16.count + (tail.isEmpty ? end - contents : 1), length: 0))
     }
 
     /// The cursor follows what's put where it is; anywhere else, it stays with what's being written.
@@ -527,16 +536,18 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         return TextEdit(NSRange(location: before.location, length: NSMaxRange(line) - before.location), "", selection: NSRange(location: before.location, length: 0))
     }
 
-    /// An image dragged to another place in its own note.
-    func moveSelectedImage(to location: Int) {
-        guard let image = page.selectedImage else { return }
-        let s = text as NSString, markdown = s.substring(with: image.range), line = s.lineRange(for: image.range)
-        guard location < line.location || location > NSMaxRange(line) else { return }
-        let key = keepPlace(NSRange(location: location, length: 0))
-        defer { places[key] = nil }
-        apply(removing(image.range), name: "Move Image")
-        page.setSelectedRange(place(key))
-        insertLines(markdown, at: place(key), name: "Move Image")
+    /// An image or a file dragged to another place in its own note, as one step in Undo.
+    func move(_ id: UUID, to location: Int) {
+        guard let spot = page.spot(of: id) else { return }
+        let s = text as NSString, range = spot.isImage ? spot.range : page.linkRange(spot), markdown = s.substring(with: range)
+        let whole = spot.isImage ? s.lineRange(for: range) : range
+        guard location < whole.location || location > NSMaxRange(whole) else { return }
+        let out = spot.isImage ? removing(range) : TextEdit(range, "")
+        let without = s.replacingCharacters(in: out.range, with: out.text)
+        let to = NoteHistory.Change(location: out.range.location, removed: s.substring(with: out.range), inserted: out.text).moved(location)
+        let back = spot.isImage ? lines(markdown, in: without, at: NSRange(location: to, length: 0)) : TextEdit(NSRange(location: to, length: 0), markdown, selection: NSRange(location: to + markdown.utf16.count, length: 0))
+        guard let change = NoteHistory.Change(from: text, to: (without as NSString).replacingCharacters(in: back.range, with: back.text)) else { return }
+        apply(TextEdit(change.removedRange, change.inserted, selection: back.selection), name: spot.isImage ? "Move Image" : "Move File")
     }
 
     /// File › Insert Image… and Insert File….

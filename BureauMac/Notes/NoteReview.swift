@@ -68,7 +68,9 @@ final class NoteReview {
         case .failed? where !again: return
         default: break
         }
-        do { changes[id] = .loaded(try await history.diff(for: id)) } catch is CancellationError {} catch {
+        do { changes[id] = .loaded(try await history.diff(for: id)) } catch {
+            // The card scrolled away, or History was opened meanwhile: it's asked for again when it's needed.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             changes[id] = .failed("This change couldn’t be loaded.")
         }
     }
@@ -93,7 +95,13 @@ final class NoteReview {
     func undoRemaining(of agent: String) async {
         editor?.flush()
         let count = library.snapshot.note(history.note)?.unreviewed ?? 0
-        while history.hasMore, history.phase == .loaded, history.items.count(where: { $0.revision.kind == .edit && $0.review == .unreviewed }) < count { await history.loadMore() }
+        // As the server counts them, before decisions still on their way there.
+        while history.items.count(where: { $0.revision.kind == .edit && $0.revision.review == .unreviewed }) < count {
+            let had = history.items.count
+            await history.loadMore()
+            // Nothing more, no connection, or already loading.
+            if history.items.count <= had { break }
+        }
         for session in history.unreviewedSessions where session.agentName == agent { history.undoRemaining(of: session) }
         mark()
     }
