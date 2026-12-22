@@ -144,7 +144,7 @@ public struct Limiters: Sendable {
 ///
 /// Trusted proxies are IP addresses, CIDR ranges or host names (such as the compose service `tunnel`), from
 /// `BUREAU_TRUSTED_PROXIES`. Host names are looked up again every 30 seconds, so a restarted `cloudflared` with a new
-/// address is picked up.
+/// address is picked up. While a name can't be found, its last addresses stand, and it's tried again every 3 seconds.
 public final class TrustedProxies: Sendable {
     struct Network: Sendable, Equatable {
         var address: [UInt8]
@@ -164,9 +164,12 @@ public final class TrustedProxies: Sendable {
 
     let networks: [Network]
     let hostnames: [String]
-    private let resolved = Mutex<(addresses: Set<[UInt8]>, at: Double)>(([], -.infinity))
+    private let resolved = Mutex<(addresses: Set<[UInt8]>, due: Double)>(([], -.infinity))
+    private let lookup: @Sendable (String) -> [[UInt8]]
 
-    public init(_ entries: [String]) throws {
+    public convenience init(_ entries: [String]) throws { try self.init(entries, lookup: Self.lookup) }
+
+    init(_ entries: [String], lookup: @escaping @Sendable (String) -> [[UInt8]]) throws {
         var networks: [Network] = [], hostnames: [String] = []
         for raw in entries.map({ $0.trimmingCharacters(in: .whitespaces) }) where !raw.isEmpty {
             let parts = raw.split(separator: "/", maxSplits: 1).map(String.init)
@@ -183,33 +186,48 @@ public final class TrustedProxies: Sendable {
         }
         self.networks = networks
         self.hostnames = hostnames
+        self.lookup = lookup
     }
 
     public static let none = try! TrustedProxies([])
 
     public var isEmpty: Bool { networks.isEmpty && hostnames.isEmpty }
 
-    /// The address to rate-limit: `CF-Connecting-IP` from a trusted proxy, otherwise the peer's own address.
-    public func clientAddress(peer: String?, forwarded: String?) -> String {
+    /// The address to rate-limit: `CF-Connecting-IP` from a trusted proxy, otherwise the peer's own address. One spelling
+    /// per address, and for IPv6 its /64, which is what one customer gets: they can pick any address in it.
+    public func clientAddress(peer: String?, forwarded: String?) async -> String {
         guard let peer else { return "unknown" }
-        guard let forwarded, let peerIP = Self.parseIP(peer), isTrusted(peerIP) else { return peer }
-        let candidate = forwarded.trimmingCharacters(in: .whitespaces)
-        return Self.parseIP(candidate) != nil ? candidate : peer
+        guard let peerIP = Self.parseIP(peer) else { return peer }
+        guard let forwarded, let ip = Self.parseIP(forwarded.trimmingCharacters(in: .whitespaces)), await isTrusted(peerIP)
+        else { return Self.bucket(peerIP) }
+        return Self.bucket(ip)
     }
 
-    func isTrusted(_ ip: [UInt8], now: Double = RateLimiter.now()) -> Bool {
+    private static func bucket(_ ip: [UInt8]) -> String {
+        if ip.count == 4 { return ip.map(String.init).joined(separator: ".") }
+        return stride(from: 0, to: 8, by: 2).map { String(UInt16(ip[$0]) << 8 | UInt16(ip[$0 + 1]), radix: 16) }.joined(separator: ":") + "::/64"
+    }
+
+    func isTrusted(_ ip: [UInt8], now: Double = RateLimiter.now()) async -> Bool {
         if networks.contains(where: { $0.contains(ip) }) { return true }
         guard !hostnames.isEmpty else { return false }
-        return addresses(now: now).contains(ip)
+        return await addresses(now: now).contains(ip)
     }
 
-    private func addresses(now: Double) -> Set<[UInt8]> {
-        let current = resolved.withLock { $0 }
-        if now - current.at < 30 { return current.addresses }
-        // getaddrinfo blocks, but only for a name on the compose network's own DNS, and at most every 30 seconds.
-        let fresh = Set(hostnames.flatMap(Self.lookup))
-        resolved.withLock { $0 = (fresh, now) }
-        return fresh
+    private func addresses(now: Double) async -> Set<[UInt8]> {
+        let (known, isDue) = resolved.withLock { state in
+            let isDue = now >= state.due
+            // One request looks the names up; the others use the last answer meanwhile, if there is one.
+            if isDue, !state.addresses.isEmpty { state.due = now + 3 }
+            return (state.addresses, isDue)
+        }
+        guard isDue else { return known }
+        let hostnames = hostnames, lookup = lookup
+        let fresh = (try? await blocking { Set(hostnames.flatMap(lookup)) }) ?? []
+        return resolved.withLock { state in
+            state = fresh.isEmpty ? (state.addresses, now + 3) : (fresh, now + 30)
+            return state.addresses
+        }
     }
 
     static func lookup(_ host: String) -> [[UInt8]] {

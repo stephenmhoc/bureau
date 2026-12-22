@@ -235,17 +235,17 @@ import FoundationNetworking
         #expect(throws: ConfigError.self) { try RateLimits.fromEnvironment(["BUREAU_RATE_CALLER": "fast"]) }
     }
 
-    @Test func connectingIPOnlyFromTrustedProxies() throws {
+    @Test func connectingIPOnlyFromTrustedProxies() async throws {
         let proxies = try TrustedProxies(["172.16.0.0/12", "fd00::/8", "localhost"])
-        #expect(proxies.clientAddress(peer: "172.20.0.5", forwarded: "203.0.113.9") == "203.0.113.9")
-        #expect(proxies.clientAddress(peer: "::ffff:172.20.0.5", forwarded: "2001:db8::1") == "2001:db8::1")
-        #expect(proxies.clientAddress(peer: "fd12::1", forwarded: "203.0.113.9") == "203.0.113.9")
-        #expect(proxies.clientAddress(peer: "127.0.0.1", forwarded: "203.0.113.9") == "203.0.113.9")
+        #expect(await proxies.clientAddress(peer: "172.20.0.5", forwarded: "203.0.113.9") == "203.0.113.9")
+        #expect(await proxies.clientAddress(peer: "::ffff:172.20.0.5", forwarded: "2001:db8::1") == "2001:db8:0:0::/64")
+        #expect(await proxies.clientAddress(peer: "fd12::1", forwarded: "203.0.113.9") == "203.0.113.9")
+        #expect(await proxies.clientAddress(peer: "127.0.0.1", forwarded: "203.0.113.9") == "203.0.113.9")
         // Anyone else's header is ignored, and so is a header that isn't an address.
-        #expect(proxies.clientAddress(peer: "198.51.100.7", forwarded: "203.0.113.9") == "198.51.100.7")
-        #expect(proxies.clientAddress(peer: "172.20.0.5", forwarded: "not-an-ip") == "172.20.0.5")
-        #expect(proxies.clientAddress(peer: "172.20.0.5", forwarded: nil) == "172.20.0.5")
-        #expect(TrustedProxies.none.clientAddress(peer: "172.20.0.5", forwarded: "203.0.113.9") == "172.20.0.5")
+        #expect(await proxies.clientAddress(peer: "198.51.100.7", forwarded: "203.0.113.9") == "198.51.100.7")
+        #expect(await proxies.clientAddress(peer: "172.20.0.5", forwarded: "not-an-ip") == "172.20.0.5")
+        #expect(await proxies.clientAddress(peer: "172.20.0.5", forwarded: nil) == "172.20.0.5")
+        #expect(await TrustedProxies.none.clientAddress(peer: "172.20.0.5", forwarded: "203.0.113.9") == "172.20.0.5")
         #expect(throws: ConfigError.self) { try TrustedProxies(["10.0.0.0/33"]) }
         #expect(throws: ConfigError.self) { try TrustedProxies(["bad host!"]) }
     }

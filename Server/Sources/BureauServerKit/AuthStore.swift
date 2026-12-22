@@ -83,7 +83,20 @@ public final class AuthStore: Sendable {
                 );
                 """)
         }
+        m.registerMigration("auth-v2") { db in
+            // Requests that would do something again if they were replayed after a restart; see `isFirstUse`.
+            try db.execute(sql: "CREATE TABLE seen_request (id TEXT PRIMARY KEY, at REAL NOT NULL) WITHOUT ROWID")
+        }
         return m
+    }
+
+    /// Notes a request id, and says whether it's new. `ReplayGuard` forgets when the server restarts; this doesn't.
+    func isFirstUse(ofRequest id: String, keep: TimeInterval, now: Date = Date()) throws -> Bool {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM seen_request WHERE at < ?", arguments: [now.timeIntervalSince1970 - keep])
+            try db.execute(sql: "INSERT OR IGNORE INTO seen_request (id, at) VALUES (?, ?)", arguments: [id, now.timeIntervalSince1970])
+            return db.changesCount > 0
+        }
     }
 
     // MARK: Authenticating
@@ -307,6 +320,8 @@ public final class AuthStore: Sendable {
             if let id = try String.fetchOne(db, sql: "SELECT id FROM device WHERE name = ? AND revoked_at IS NULL", arguments: [name]) {
                 try db.execute(sql: "UPDATE device SET token_hash = ?, scope = ? WHERE id = ?",
                                arguments: [Self.hash(token), try Self.encode(scope), id])
+                // Whoever registered as this device and hasn't claimed it yet mustn't get the new token's access.
+                try db.execute(sql: "UPDATE registration SET expires_at = 0 WHERE device_id = ?", arguments: [id])
             } else {
                 let id = try Self.insertDevice(name: name, platform: platform?.rawValue, scope: scope, now: now.timeIntervalSince1970, db)
                 try db.execute(sql: "UPDATE device SET token_hash = ? WHERE id = ?", arguments: [Self.hash(token), id])

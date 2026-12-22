@@ -66,7 +66,7 @@ public func buildRouter(_ parts: ServerParts) -> Router<BureauRequestContext> {
 
     router.post(RouterPath(stringLiteral: Wire.Outer.sealed)) { request, context -> Response in
         let cfIP = request.headers[cfConnectingIP]
-        let ip = proxies.clientAddress(peer: context.remoteAddress?.ipAddress, forwarded: cfIP)
+        let ip = await proxies.clientAddress(peer: context.remoteAddress?.ipAddress, forwarded: cfIP)
         // Before anything is opened: every request from this address, and addresses that keep failing auth.
         for limiter in [limiters.failures, limiters.perIP] {
             let decision = limiter === limiters.failures ? limiter.check("ip/\(ip)") : limiter.take("ip/\(ip)")

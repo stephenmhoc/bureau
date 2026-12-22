@@ -44,12 +44,14 @@ public actor SeqNotifier {
 /// the window. Ids are remembered for twice the window, so one can't come back once it's old enough to be forgotten.
 public actor ReplayGuard {
     let window: TimeInterval
+    /// Holds this many ids at most, for requests anyone can send: past that it answers `.full` until old ones go.
+    let limit: Int
     private var seen: [String: Date] = [:]
     private var lastPrune = Date.distantPast
 
-    public init(window: TimeInterval) { self.window = window }
+    public init(window: TimeInterval, limit: Int = .max) { self.window = window; self.limit = limit }
 
-    public enum Verdict: Sendable { case ok, stale, replayed }
+    public enum Verdict: Sendable { case ok, stale, replayed, full }
 
     public func check(id: String, time: Date, now: Date = Date()) -> Verdict {
         guard abs(now.timeIntervalSince(time)) <= window else { return .stale }
@@ -58,6 +60,7 @@ public actor ReplayGuard {
             lastPrune = now
         }
         guard seen[id] == nil else { return .replayed }
+        guard seen.count < limit else { return .full }
         seen[id] = now
         return .ok
     }
