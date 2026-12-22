@@ -44,7 +44,7 @@ struct NoteWindow: View {
     }
 
     private func open() {
-        guard model == nil, let id, let session = library.noteSession(id) else { return }
+        guard model?.noteEditor == nil, let id, let session = library.noteSession(id) else { return }
         let m = NoteWindowModel(NoteEditor(session, in: library), in: library)
         m.undo = undoManager
         // To-dos and lists are shown in the main window.

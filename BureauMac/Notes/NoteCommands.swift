@@ -6,6 +6,8 @@ import SwiftUI
 /// Notes. Those Things uses for to-dos, such as ⌘K and ⇧⌘T, are the note's only while its text has the keyboard.
 struct NoteCommands: Commands {
     @FocusedValue(\.noteHost) private var focused
+    /// Read so the items follow the size.
+    @AppStorage(NoteZoom.key) private var zoom = Double(NoteZoom.normal)
 
     private var host: (any NoteHost)? { focused?.host }
     /// The note being written in, or nil.
@@ -14,6 +16,7 @@ struct NoteCommands: Commands {
     private var showsNote: Bool { host?.noteEditor != nil && (host as? WindowModel)?.isSearching != true }
 
     var body: some Commands {
+        let _ = zoom
         CommandMenu("Format") {
             if let editor { NoteStyleItems(editor: editor, shortcuts: true) } else { NoteStyleItems(editor: nil, shortcuts: true).disabled(true) }
         }

@@ -85,7 +85,7 @@ struct BureauCommands: Commands {
 
         CommandGroup(after: .textEditing) {
             // While a note is being read or written, ⌘F looks in it.
-            if let editor = noteHost?.host.noteEditor, editor.isFocused || quickFind == nil {
+            if let editor = noteHost?.host.noteEditor, model?.isSearching != true, editor.isFocused || editor.isFinding || quickFind == nil {
                 Button("Find in Note…") { editor.showFind() }.keyboardShortcut("f")
                 Button("Find Next") { editor.page.find(.nextMatch) }.keyboardShortcut("g")
                 Button("Find Previous") { editor.page.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift])

@@ -13,7 +13,9 @@ public struct TextEdit: Hashable, Sendable {
     /// The small edits that turn one text into another, last first, so applying them in order keeps every range right
     /// and leaves the lines that didn't change alone, selection included.
     public static func edits(from old: String, to new: String) -> [TextEdit] {
-        guard old != new else { return [] }
+        // Compared as UTF-16 throughout: Swift calls an accented letter equal however it's written, but its length differs,
+        // and every range after it would be off.
+        guard !old.utf16.elementsEqual(new.utf16) else { return [] }
         func lines(_ s: String) -> [String] {
             var out: [String] = []
             (s as NSString).enumerateSubstrings(in: NSRange(location: 0, length: (s as NSString).length), options: [.byLines, .substringNotRequired]) { _, _, full, _ in
@@ -26,7 +28,7 @@ public struct TextEdit: Hashable, Sendable {
         for line in a { starts.append(starts.last! + line.utf16.count) }
         // Runs of changed lines, as (old lines, new text).
         var removed = Set<Int>(), inserted = Set<Int>()
-        for change in b.difference(from: a) {
+        for change in b.difference(from: a, by: { $0.utf16.elementsEqual($1.utf16) }) {
             switch change {
             case .remove(let i, _, _): removed.insert(i)
             case .insert(let i, _, _): inserted.insert(i)
@@ -55,8 +57,7 @@ public struct TextEdit: Hashable, Sendable {
             return TextEdit(NSRange(location: start, length: old.utf16.count), new)
         }
         var suffix = 0, x = a.endIndex, y = b.endIndex
-        while x > a.startIndex, y > b.startIndex, a[a.index(before: x)] == b[b.index(before: y)],
-              a[a.index(before: x)].utf16.count == b[b.index(before: y)].utf16.count {
+        while x > a.startIndex, y > b.startIndex, a[a.index(before: x)].utf16.elementsEqual(b[b.index(before: y)].utf16) {
             x = a.index(before: x)
             y = b.index(before: y)
             suffix += a[x].utf16.count

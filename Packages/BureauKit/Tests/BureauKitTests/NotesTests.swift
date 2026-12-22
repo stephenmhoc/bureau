@@ -124,6 +124,21 @@ struct NotesTests {
         #expect(library.snapshot.note(id) == nil)
     }
 
+    @Test func anEmptiedNoteStays() throws {
+        let id = try #require(library.addNote(body: "words"))
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "")
+        session.close()
+        #expect(library.snapshot.note(id) != nil)
+    }
+
+    @Test func editsTellApartTheTwoWaysToWriteAnAccent() {
+        let old = "caf\u{65}\u{301}\none\n", new = "caf\u{e9}\ntwo\n"
+        var text = old
+        for e in TextEdit.edits(from: old, to: new) { text = (text as NSString).replacingCharacters(in: e.range, with: e.text) }
+        #expect(text.utf16.elementsEqual(new.utf16))
+    }
+
     @Test func theTrashNamesAnUntitledNoteByItsFirstWords() throws {
         let id = try #require(library.addNote(body: "- [ ] Buy **flour**\n"))
         library.deleteNotes([id])

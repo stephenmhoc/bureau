@@ -41,6 +41,7 @@ public final class NoteSession: Identifiable {
         id = note.id
         self.library = library
         (title, seenTitle, text, seen) = (note.title, note.title, note.body, note.body)
+        hadWords = !note.isBlank
     }
 
     public var ref: RecordRef { RecordRef(.note, id) }
@@ -86,6 +87,7 @@ public final class NoteSession: Identifiable {
         saving?.cancel()
         saving = nil
         guard !isSaving, hasUnsavedChanges else { return }
+        if !title.allSatisfy(\.isWhitespace) || !text.allSatisfy(\.isWhitespace) { hadWords = true }
         isSaving = true
         defer { isSaving = false }
         if title != seenTitle {
@@ -160,15 +162,18 @@ public final class NoteSession: Identifiable {
 
     /// How many windows show the note, counted by those that call `opened()`.
     @ObservationIgnored private var viewers = 0
+    /// Whether there were ever words in it: clearing a note isn't the same as never starting it.
+    @ObservationIgnored private var hadWords = false
 
     /// Call when a window shows the note, if several can, so leaving it in one doesn't take a blank note from another.
     public func opened() { viewers += 1 }
 
-    /// Call when a note is left. One left blank is taken away rather than kept, as Apple Notes does.
+    /// Call when a note is left. One never written in is taken away rather than kept, as Apple Notes does. One that was
+    /// emptied stays, since that can be a slip, and this leaves nothing in the Trash.
     public func close() {
         viewers = max(0, viewers - 1)
         save()
-        guard viewers == 0 else { return }
+        guard viewers == 0, !hadWords else { return }
         if let note = library.snapshot.note(id), note.isBlank, note.kind == .note, note.agentName == nil, library.snapshot.linkedTodos(of: ref).isEmpty {
             library.discard(ref)
         }

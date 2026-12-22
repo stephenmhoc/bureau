@@ -82,6 +82,24 @@ struct NoteEditorTests {
         }
     }
 
+    @Test func theTitleHasItsOwnUndoAndFindFollowsItsBar() async throws {
+        try await inWindow { model, _ in
+            let e = try editor("body", model)
+            try await settle(150)
+            e.page.setSelectedRange(NSRange(location: 4, length: 0))
+            type("!", in: e)
+            e.page.title.focusAtEnd()
+            e.page.title.insertText("s", replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(e.session.title == "Trips")
+            NSApp.sendAction(#selector(NoteTitleView.undo(_:)), to: e.page.title, from: nil)
+            #expect(e.page.title.string == "Trip" && e.session.title == "Trip" && e.page.string == "body!")
+            e.showFind()
+            #expect(e.isFinding)
+            e.page.find(.hideFindInterface)
+            #expect(!e.isFinding)
+        }
+    }
+
     @Test func givingUpComposingTakesInWhatArrived() async throws {
         try await inWindow { model, _ in
             let e = try editor("one\n", model)

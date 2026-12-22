@@ -18,7 +18,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     let isNight: Bool
 
     @ObservationIgnored let page: NoteTextView
-    @ObservationIgnored let scroll = NSScrollView()
+    @ObservationIgnored let scroll = NoteScrollView()
     @ObservationIgnored private(set) var styler: NoteStyler
     @ObservationIgnored private(set) var history = NoteHistory()
     /// The text the page and the session last agreed on.
@@ -26,6 +26,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Whether the text, rather than the title or the list, has the keyboard.
     private(set) var isFocused = false
+    /// The find bar is open, and ⌘F and ⌘G are its.
+    private(set) var isFinding = false
     /// The kind of block the cursor is in, for the Format menu's ticks.
     private(set) var block: MarkdownEditing.Block = .body
     private(set) var isInList = false
@@ -78,6 +80,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         scroll.automaticallyAdjustsContentInsets = true
         scroll.documentView = page
         if isNight { scroll.appearance = NSAppearance(named: .darkAqua) }
+        scroll.onFindBar = { [weak self] in self?.isFinding = $0 }
         restyle()
         page.setSurroundings(above: NoteContextLine(editor: self).environment(library), below: NoteLinkedTodos(editor: self).environment(library))
         updateFormat()
@@ -275,16 +278,18 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         page.typingAttributes = styler.base
     }
 
+    private func lineOfCursor() -> NSRange? {
+        let s = page.string as NSString, at = page.selectedRange().location
+        guard hasKeyboard, isEditable, at <= s.length else { return nil }
+        var end = 0, contents = 0, start = 0
+        s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: at, length: 0))
+        return NSRange(location: start, length: contents - start)
+    }
+
     private func style(around range: NSRange) {
         guard let storage = page.textStorage else { return }
-        let s = storage.string as NSString, selection = page.selectedRange()
-        if hasKeyboard, isEditable, NSMaxRange(selection) <= s.length {
-            var end = 0, contents = 0, start = 0
-            s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: selection.location, length: 0))
-            activeLines = NSRange(location: start, length: contents - start)
-        } else {
-            activeLines = nil
-        }
+        let s = storage.string as NSString
+        activeLines = lineOfCursor()
         // The line before too: Return leaves it, and its marks hide.
         let from = max(0, range.location - 1)
         let around = NSRange(location: from, length: min(s.length, NSMaxRange(range) + 1) - from)
@@ -297,6 +302,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     func restyle() {
         guard let storage = page.textStorage else { return }
+        activeLines = lineOfCursor()
         styler.style(storage, active: active)
         NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, styler: styler)
         if isNight { NightStyle.apply(to: storage, size: styler.size) }
@@ -504,6 +510,12 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
             return id
         }
     }
+}
+
+/// Says when the find bar opens and closes, however that happens.
+final class NoteScrollView: NSScrollView {
+    var onFindBar: (Bool) -> Void = { _ in }
+    override var isFindBarVisible: Bool { didSet { if isFindBarVisible != oldValue { onFindBar(isFindBarVisible) } } }
 }
 
 /// The size notes are shown at, kept for every note.

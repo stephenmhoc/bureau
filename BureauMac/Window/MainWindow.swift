@@ -134,6 +134,8 @@ private struct MainWindowContent: View {
         .onAppear {
             app.reminders.openWindows += 1
             app.windows.add(model)
+            // Back after going away without closing.
+            if model.noteEditor == nil { model.followNoteSelection() }
         }
         .onDisappear {
             app.reminders.openWindows -= 1
