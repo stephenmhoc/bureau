@@ -118,7 +118,7 @@ struct TextBox: UIViewRepresentable {
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText new: String) -> Bool {
             guard let onReturn = box.onReturn, new.contains(where: \.isNewline) else { return true }
-            if new == "\n" { onReturn(); return false }
+            if new.count == 1 { onReturn(); return false }
             let lines = new.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             if lines.count > 1, let onPasteLines = box.onPasteLines {
                 onPasteLines(lines)
@@ -197,15 +197,19 @@ final class CardTextView: UITextView {
 
     // MARK: Keys
 
-    override var keyCommands: [UIKeyCommand]? { EditKey.commands(keys, action: #selector(keyPressed)) }
+    override var keyCommands: [UIKeyCommand]? {
+        // A keyboard's Return, except while it's picking a word, as in Japanese.
+        EditKey.commands(onReturn != nil && markedTextRange == nil ? keys.union([.enter]) : keys, action: #selector(keyPressed))
+    }
 
     @objc private func keyPressed(_ command: UIKeyCommand) {
-        if let key = EditKey(command) { onKey(key) }
+        guard let key = EditKey(command) else { return }
+        if key == .enter, let onReturn { onReturn() } else { onKey(key) }
     }
 
     // Not every way of typing (dictation, some keyboards) asks the delegate first.
     override func insertText(_ new: String) {
-        if new == "\n", let onReturn { onReturn() } else { super.insertText(new) }
+        if new.count == 1, new.first!.isNewline, let onReturn { onReturn() } else { super.insertText(new) }
     }
 
     override func deleteBackward() {

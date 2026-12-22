@@ -340,4 +340,40 @@ struct EditingTests {
         let t = try #require(library.snapshot.todos.first)
         #expect(t.title == "Buy bulbs" && t.checklist.map(\.title) == ["One"])
     }
+
+    /// A keyboard's own key presses can't be sent from here, so this runs what the picker registered for them.
+    @Test func aPickersKeys() async throws {
+        let id = add("Call"), scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: Color.clear.modifier(EditorPresenter(model: model)).environment(library))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func wait(_ what: String, _ done: () -> Bool) async throws {
+            for _ in 0..<200 { if done() { return }; try await Task.sleep(for: .milliseconds(30)) }
+            Issue.record("Never happened: \(what)")
+            throw CancellationError()
+        }
+        func press(_ input: String) async throws {
+            var catcher: UIResponder?
+            try await wait("the picker taking keys") {
+                catcher = window.rootViewController?.presentedViewController.flatMap { views(KeyCatcher.Catcher.self, in: $0.view).first(where: \.isFirstResponder) }
+                return catcher != nil
+            }
+            let command = try #require(catcher?.keyCommands?.first { $0.input == input })
+            _ = catcher?.perform(command.action, with: command)
+        }
+        model.edit(.when, [id])
+        try await press(UIKeyCommand.inputEscape)
+        try await wait("Escape closing the picker") { model.editor == nil && window.rootViewController?.presentedViewController == nil }
+        let before = try model.when(of: todo(id))
+        #expect(before?.evening != true)
+        model.edit(.when, [id])
+        for _ in 0..<2 {
+            try await press(UIKeyCommand.inputDownArrow)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await press("\r")
+        try await wait("Return choosing This Evening") { model.editor == nil }
+        #expect(try model.when(of: todo(id)) == ParsedWhen(library.today, evening: true))
+    }
 }

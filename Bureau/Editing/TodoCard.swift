@@ -88,7 +88,14 @@ private struct CardChips: View {
         if typeSize.isAccessibilitySize {
             FlowLayout(spacing: 8, lineSpacing: 8) { chips }.padding(.leading, CardMetrics.indent)
         } else {
-            ScrollView(.horizontal) { HStack(spacing: 8) { chips } }
+            ScrollViewReader { scroller in
+                ScrollView(.horizontal) { HStack(spacing: 8) { chips } }
+                    // A chip near the edge that takes a longer value comes fully into view, once it has its new width.
+                    .onChange(of: model.editor) { was, now in
+                        guard now == nil, let was, was.todos == [todo.id] else { return }
+                        Task { withAnimation(EditMotion.chip) { scroller.scrollTo(was.kind) } }
+                    }
+            }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 .contentMargins(.leading, CardMetrics.indent + CardMetrics.inset, for: .scrollContent)
@@ -135,6 +142,7 @@ private struct CardChips: View {
             .buttonStyle(ChipStyle())
             .landing(value)
             .editorSource(kind, model)
+            .id(kind)
             .contextMenu {
                 if let link, let value { Button("Show “\(value)”", systemImage: "arrow.right") { model.go(to: link) } }
                 if value != nil, let clear { Button("Clear", systemImage: "xmark", action: clear) }
