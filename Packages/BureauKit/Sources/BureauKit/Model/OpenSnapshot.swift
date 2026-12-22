@@ -18,7 +18,8 @@ public extension LibrarySnapshot {
 
 extension LibrarySnapshot {
     /// The records a library shows, leaving out to-dos done before `doneSince` when there is one.
-    static func rows(_ db: Database, doneSince: Date?) throws -> [Row] {
+    /// - Parameter since: only those changed after this number of `ChangedRecords`.
+    static func rows(_ db: Database, doneSince: Date?, changedSince since: Int64? = nil) throws -> [Row] {
         var sql = "SELECT type, id, state FROM view WHERE type IN ('area', 'project', 'heading', 'todo') AND deleted = 0"
         var arguments: StatementArguments = []
         // An extension has little memory and no use for every note's text.
@@ -30,6 +31,10 @@ extension LibrarySnapshot {
                       OR julianday(json_extract(state, '$.fields.completedAt')) >= julianday(?))
                 """
             arguments = [ISO.string(doneSince)]
+        }
+        if let since {
+            sql += " AND (type, id) IN (SELECT type, id FROM shown_changes WHERE n > ?)"
+            arguments += [since]
         }
         return try Row.fetchAll(db, sql: sql, arguments: arguments)
     }

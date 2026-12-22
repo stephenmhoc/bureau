@@ -67,7 +67,7 @@ struct NoteScreen: View {
                 .overlay(alignment: .top) {
                     VStack(spacing: 0) {
                         bar(note)
-                        if editor.session.conflict != nil { ConflictBanner(session: editor.session).transition(banner) }
+                        if editor.session.conflict != nil { ConflictBanner(editor: editor).transition(banner) }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
                     .animation(Motion.card(reduce: reduceMotion), value: editor.session.conflict == nil)
@@ -283,15 +283,15 @@ private struct NoteHeader: View {
 
 /// Said once, in plain words, when two devices changed the same lines.
 private struct ConflictBanner: View {
-    let session: NoteSession
+    let editor: NoteEditor
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("You changed this note here while it was changed somewhere else. You’re looking at the other version.")
                 .font(.subheadline).foregroundStyle(Palette.ink)
             FlowLayout(spacing: 8, lineSpacing: 8) {
-                Button("Keep Mine") { session.keepMine() }.buttonStyle(.borderedProminent)
-                Button("Keep This One") { session.keepTheirs() }.buttonStyle(.bordered)
+                Button("Keep Mine") { editor.keepMine() }.buttonStyle(.borderedProminent)
+                Button("Keep This One") { editor.session.keepTheirs() }.buttonStyle(.bordered)
             }
             .buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
         }

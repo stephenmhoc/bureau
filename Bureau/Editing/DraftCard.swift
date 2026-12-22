@@ -25,7 +25,7 @@ private struct NewCard: View {
                 TextBox(text: $draft.title, placeholder: "New To-Do", label: "Title", style: .newTitle,
                         isFocused: draft.focus == .title, movesOn: draft.focus != nil, focusChanged: { draft.fieldFocused(.title, $0) },
                         highlights: reading.phrases.map(\.range), accessory: bar,
-                        onReturn: { model.close() }, keys: [.escape, .tab, .commandEnter], onKey: key)
+                        onReturn: { model.close(confirmed: true) }, keys: [.escape, .tab, .commandEnter], onKey: key)
             }
             notes(model.destinationText(draft, reading), reading, bar)
                 .padding(.top, 8)
@@ -36,6 +36,11 @@ private struct NewCard: View {
                     .padding(.leading, CardMetrics.indent)
             }
             picked(reading)
+            if draft.isAsFilled, !draft.isEmpty {
+                Button("Add To-Do") { model.close(confirmed: true) }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
+                    .padding(.top, 12).padding(.leading, CardMetrics.indent)
+            }
         }
         .background { KeepsInView(isActive: draft.focus != nil).accessibilityHidden(true) }
         .accessibilityElement(children: .contain)
@@ -49,6 +54,7 @@ private struct NewCard: View {
         switch key {
         case .tab: draft.focus = .notes
         case .backTab: draft.focus = .title
+        case .commandEnter: model.close(confirmed: true)
         default: model.close()
         }
     }

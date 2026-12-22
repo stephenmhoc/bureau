@@ -190,11 +190,12 @@ final class ScreenModel {
         }
     }
 
-    func close() {
+    /// - Parameter confirmed: Return or a button, not a tap outside: only that saves a to-do a link filled in.
+    func close(confirmed: Bool = false) {
         // First, or the keyboard goes in one frame along with the field it was for, instead of sliding away.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         withAnimation(cardAnimation) {
-            commitDraft(confirmed: true)
+            commitDraft(confirmed: confirmed)
             closeCard()
         }
     }

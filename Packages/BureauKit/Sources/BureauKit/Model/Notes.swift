@@ -1,11 +1,12 @@
 import BureauCore
 import Foundation
+import Synchronization
 
 /// A note as the views read it. Its text is changed through a `NoteSession`; the rest through `Library`.
 public struct Note: Hashable, Sendable, Identifiable {
     public var id: UUID
-    public var title: String
-    public var body: String
+    public private(set) var title: String
+    public private(set) var body: String
     public var kind: NoteKind
     public var area: UUID?
     public var project: UUID?
@@ -22,6 +23,9 @@ public struct Note: Hashable, Sendable, Identifiable {
     public var createdAt: Date
     /// When its title or text last changed. Pinning or moving it isn't an edit.
     public var editedAt: Date
+
+    /// Its title and first words as lists show them, worked out once however often its row is drawn.
+    private let words = NoteWords()
 
     public var ref: RecordRef { RecordRef(.note, id) }
     public var agentName: String? { createdBy.agentName }
@@ -54,16 +58,25 @@ public struct Note: Hashable, Sendable, Identifiable {
     }
 
     /// What a list calls it: its title, or else its first words.
-    public var displayTitle: String {
-        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { return t }
-        return Self.plainLines(body, limit: 1).first ?? "New Note"
+    public var displayTitle: String { words.of(self).title }
+    /// The first words of its text, without Markdown, for a row in a list.
+    public var preview: String { words.of(self).preview }
+
+    fileprivate func isIn(_ list: ListID) -> Bool {
+        switch list {
+        case .notes: kind == .note || kind == .handwritten
+        case .handwritten: kind == .handwritten
+        case .journal: kind == .journal
+        case .area(let id): area == id && project == nil && kind != .journal && kind != .nightlyNote
+        case .project(let id): project == id && kind != .journal && kind != .nightlyNote
+        default: false
+        }
     }
 
-    /// The first words of its text, without Markdown, for a row in a list.
-    public var preview: String {
-        let titled = !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return Self.plainLines(body, limit: titled ? 3 : 4).dropFirst(titled ? 0 : 1).joined(separator: " ")
+    fileprivate var firstWords: (title: String, preview: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = Self.plainLines(body, limit: t.isEmpty ? 4 : 3)
+        return t.isEmpty ? (lines.first ?? "New Note", lines.dropFirst().joined(separator: " ")) : (t, lines.joined(separator: " "))
     }
 
     public var isBlank: Bool {
@@ -73,22 +86,40 @@ public struct Note: Hashable, Sendable, Identifiable {
     /// One line's words without its Markdown, or nil when there are none.
     public static func plainText(_ line: String) -> String? { plainLines(line, limit: 1).first }
 
+    private static let marks: [(NSRegularExpression, String)] = [
+        (#"^\s*(#{1,6} |> |[-+*] (\[[ xX]\] )?|\d+[.)] )"#, ""), (#"^\s*(```.*|[-*_]{3,}|\|?[-:| ]{3,})$"#, ""),
+        (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\*\*|__|~~|`"#, ""),
+        (#"(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)"#, ""), (#"\s*\|\s*"#, "  "),
+    ].map { (try! NSRegularExpression(pattern: $0), $1) }
+
     /// The first lines that say something, with Markdown's marks taken out.
     static func plainLines(_ body: String, limit: Int) -> [String] {
         var out: [String] = []
         // Rows ask for this as they're drawn, and only ever need how a note starts.
         for line in body.prefix(4000).split(whereSeparator: \.isNewline) where out.count < limit {
             var s = String(line.prefix(400))
-            for (pattern, with) in [(#"^\s*(#{1,6} |> |[-+*] (\[[ xX]\] )?|\d+[.)] )"#, ""), (#"^\s*(```.*|[-*_]{3,}|\|?[-:| ]{3,})$"#, ""),
-                                    (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\*\*|__|~~|`"#, ""),
-                                    (#"(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)"#, ""), (#"\s*\|\s*"#, "  ")] {
-                s = s.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
-            }
+            for (mark, with) in marks { s = mark.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: s.utf16.count), withTemplate: with) }
             s = s.trimmingCharacters(in: .whitespaces)
             if !s.isEmpty { out.append(s) }
         }
         return out
     }
+}
+
+/// What `Note.firstWords` came to, kept with the note and its copies. It follows from the title and text, so it's no part of what
+/// makes two notes the same.
+private final class NoteWords: Hashable, Sendable {
+    private let known = Mutex<(title: String, preview: String)?>(nil)
+
+    func of(_ note: Note) -> (title: String, preview: String) {
+        if let known = known.withLock({ $0 }) { return known }
+        let made = note.firstWords
+        known.withLock { $0 = made }
+        return made
+    }
+
+    static func == (a: NoteWords, b: NoteWords) -> Bool { true }
+    func hash(into hasher: inout Hasher) {}
 }
 
 /// Two records that belong together, such as a to-do and the note about it.
@@ -112,6 +143,12 @@ public struct NoteSection: Identifiable, Hashable, Sendable {
     public var id: String
     public var title: String
     public var notes: [Note]
+
+    /// Which notes are where, for animating rows as they move but not as their words change.
+    public struct Rows: Hashable, Sendable { let section: String, notes: [UUID] }
+    public init(id: String, title: String, notes: [Note]) { (self.id, self.title, self.notes) = (id, title, notes) }
+
+    public var rows: Rows { Rows(section: id, notes: notes.map(\.id)) }
 }
 
 /// Where a new note goes, or an old one moves to. `nil` area and project is no list, which is fine for a note.
@@ -133,15 +170,14 @@ public struct NotePlace: Hashable, Sendable {
 public extension LibrarySnapshot {
     /// The notes a list holds, most recently edited first. All Notes leaves out the journal, which is its own place.
     func notes(in list: ListID) -> [Note] {
-        switch list {
-        case .notes: notes.filter { $0.kind == .note || $0.kind == .handwritten }
-        case .handwritten: notes.filter { $0.kind == .handwritten }
-        case .journal: notes.filter { $0.kind == .journal }.sorted { $0.createdAt > $1.createdAt }
-        case .area(let id): notes.filter { $0.area == id && $0.project == nil && $0.kind != .journal && $0.kind != .nightlyNote }
-        case .project(let id): notes.filter { $0.project == id && $0.kind != .journal && $0.kind != .nightlyNote }
-        default: []
-        }
+        let found = notes.filter { $0.isIn(list) }
+        return list == .journal ? found.sorted { $0.createdAt > $1.createdAt } : found
     }
+
+    /// For a sidebar, which only says how many or whether there are any.
+    func noteCount(in list: ListID) -> Int { notes.count { $0.isIn(list) } }
+    func hasNotes(in list: ListID) -> Bool { notes.contains { $0.isIn(list) } }
+    var hasUnreadJournal: Bool { notes.contains { $0.kind == .journal && $0.readAt == nil } }
 
     /// Pinned notes, which Today shows too.
     var pinnedNotes: [Note] { notes(in: .notes).filter(\.pinned).sorted { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) } }
@@ -155,8 +191,11 @@ public extension LibrarySnapshot {
         month.calendar = calendar
         month.timeZone = calendar.timeZone
         month.dateFormat = "LLLL"
+        // Newest first, so most notes are in the group of the one before, which a date tells without the calendar.
+        var start = Date.distantFuture
         for note in all where list == .journal || !note.pinned {
             let date = list == .journal ? note.createdAt : note.editedAt
+            if date >= start, !out.isEmpty { out[out.count - 1].notes.append(note); continue }
             let day = Day(date, calendar: calendar), ago = day.days(until: today, calendar: calendar)
             let (id, title) = switch ago {
             case ...0: ("today", "Today")
@@ -165,6 +204,13 @@ public extension LibrarySnapshot {
             case 8...30: ("month", "Previous 30 Days")
             case _ where day.year == today.year: ("\(day.year)-\(day.month)", month.string(from: date))
             default: ("\(day.year)", "\(day.year)")
+            }
+            start = switch id {
+            case "today": today.date(calendar: calendar)
+            case "yesterday": today.adding(days: -1, calendar: calendar).date(calendar: calendar)
+            case "week": today.adding(days: -7, calendar: calendar).date(calendar: calendar)
+            case "month": today.adding(days: -30, calendar: calendar).date(calendar: calendar)
+            default: calendar.dateInterval(of: day.year == today.year ? .month : .year, for: date)?.start ?? .distantFuture
             }
             if let i = out.firstIndex(where: { $0.id == id }) { out[i].notes.append(note) } else {
                 out.append(NoteSection(id: id, title: title, notes: [note]))
@@ -189,7 +235,8 @@ public extension Library {
         var f: Fields = ["title": .string(title), Schema.body: .string(body), "kind": .string(NoteKind.note.rawValue)]
         if let p = place.project { f["project"] = .ref(p) } else if let a = place.area { f["area"] = .ref(a) }
         f.merge(homeFields(for: .note, f)) { _, new in new }
-        return create(.note, f, undo: undo, action: "New Note")
+        // A blank one can wait to be sent until something is, so one left blank can go without anyone having seen it.
+        return create(.note, f, undo: undo, action: "New Note", sends: !(title + body).allSatisfy(\.isWhitespace))
     }
 
     /// The note's text, shared by every window showing it. Hold on to it while the note is on screen.

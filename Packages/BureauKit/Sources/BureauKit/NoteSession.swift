@@ -68,6 +68,10 @@ public final class NoteSession: Identifiable {
         saveSoon()
     }
 
+    /// What an editor does to hand over the last of what's been typed, such as a word still being composed.
+    @ObservationIgnored private var unhanded: [ObjectIdentifier: () -> Void] = [:]
+    public func beforeSaving(_ editor: AnyObject, _ give: @escaping () -> Void) { unhanded[ObjectIdentifier(editor)] = give }
+
     private func saveSoon() {
         guard saving == nil else { return }
         saving = Task { [weak self] in
@@ -79,6 +83,7 @@ public final class NoteSession: Identifiable {
 
     /// Writes what's been typed now and sends it. Call when the note is closed.
     public func save() {
+        for give in unhanded.values { give() }
         write()
         if unsentSince != nil { send() }
     }
@@ -98,12 +103,15 @@ public final class NoteSession: Identifiable {
             let mine = text, base = seen, first = undelivered?.base ?? seen
             var conflicts = 0
             let done = library.run(sends: false) {
-                let shown = try library.store.record(ref)?.fields[Schema.body]?.string ?? ""
-                if shown != base { conflicts = TextMerge.merge(base: first, current: shown, incoming: mine).conflicts }
+                if try !library.isStored(body: base, of: ref) {
+                    let shown = try library.store.record(ref)?.fields[Schema.body]?.string ?? ""
+                    if shown != base { conflicts = TextMerge.merge(base: first, current: shown, incoming: mine).conflicts }
+                }
                 try library.store.editNote(ref, body: mine, seen: base)
             }
             guard done else { return }
-            seen = (try? library.store.record(ref))??.fields[Schema.body]?.string ?? mine
+            // Read back by `run`: merged, if someone else changed it.
+            seen = library.snapshot.note(id)?.body ?? (try? library.store.record(ref))??.fields[Schema.body]?.string ?? mine
             text = seen
             if conflicts > 0 { setConflict(mine, over: seen) } else { undelivered = (first, mine) }
         }
@@ -168,14 +176,14 @@ public final class NoteSession: Identifiable {
     /// Call when a window shows the note, if several can, so leaving it in one doesn't take a blank note from another.
     public func opened() { viewers += 1 }
 
-    /// Call when a note is left. One never written in is taken away rather than kept, as Apple Notes does. One that was
-    /// emptied stays, since that can be a slip, and this leaves nothing in the Trash.
+    /// Call when a note is left. One never written in is taken away rather than kept, as Apple Notes does, unless
+    /// it's on the server already: someone may be writing in it on another device. One that was emptied stays, since that can be a slip.
     public func close() {
         viewers = max(0, viewers - 1)
         save()
         guard viewers == 0, !hadWords else { return }
         if let note = library.snapshot.note(id), note.isBlank, note.kind == .note, note.agentName == nil, library.snapshot.linkedTodos(of: ref).isEmpty {
-            library.discard(ref)
+            library.discardBlank(ref, unlessSent: true)
         }
     }
 }

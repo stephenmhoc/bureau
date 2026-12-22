@@ -25,8 +25,7 @@ struct NoteListScreen: View {
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let sections = q.isEmpty ? library.snapshot.noteSections(in: list, today: library.today, calendar: library.calendar)
-            .map { Group(id: $0.id, title: $0.title, notes: $0.notes) } : found(q)
+        let sections = q.isEmpty ? library.snapshot.noteSections(in: list, today: library.today, calendar: library.calendar) : found(q)
         List(selection: Binding(get: { isBeside ? model.noteID : nil }, set: { if isBeside, let id = $0 { model.openNote(id) } })) {
             ListHeader(model: model, list: list).padding(.top, fillsWindow ? 0 : 8).modifier(PlainRow()).selectionDisabled()
             if isNight, q.isEmpty { NightlyNoteRow { isLeavingNote = true }.padding(.top, 10).modifier(PlainRow()).selectionDisabled() }
@@ -45,7 +44,7 @@ struct NoteListScreen: View {
         .environment(\.defaultMinListRowHeight, 1)
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 110, for: .scrollContent)
-        .animation(Motion.rows(reduce: reduceMotion), value: sections.map { [$0.id] + $0.notes.map(\.id.uuidString) })
+        .animation(Motion.rows(reduce: reduceMotion), value: sections.map(\.rows))
         .scrollDismissesKeyboard(.immediately)
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 40 } action: { _, new in
             withAnimation(.smooth(duration: 0.2)) { showsTitle = new }
@@ -64,9 +63,7 @@ struct NoteListScreen: View {
         .sheet(isPresented: $isLeavingNote) { NightlyNoteForm(library: library) { isLeavingNote = false } }
     }
 
-    private struct Group: Identifiable { var id: String, title: String, notes: [Note] }
-
-    private func found(_ q: String) -> [Group] {
+    private func found(_ q: String) -> [NoteSection] {
         let all = library.searchNotes(q).filter { n in
             switch list {
             case .journal: n.kind == .journal
@@ -74,7 +71,7 @@ struct NoteListScreen: View {
             default: n.kind == .note || n.kind == .handwritten
             }
         }
-        return all.isEmpty ? [] : [Group(id: "found", title: "", notes: all)]
+        return all.isEmpty ? [] : [NoteSection(id: "found", title: "", notes: all)]
     }
 
     private func row(_ note: Note) -> some View {
@@ -103,7 +100,11 @@ struct NoteListScreen: View {
     }
 
     @ViewBuilder private func empty(_ q: String) -> some View {
-        if q.isEmpty { EmptyList(list: list) } else {
+        if q.isEmpty, isNight {
+            // Under the row for a note to Nightly, which is what there is to do here before the first entry.
+            Text("What Nightly writes at night will appear here.").font(.subheadline).foregroundStyle(Palette.muted)
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.top, 48)
+        } else if q.isEmpty { EmptyList(list: list) } else {
             Text("No notes match “\(q)”").foregroundStyle(Palette.muted).frame(maxWidth: .infinity).padding(.top, 60)
         }
     }
@@ -235,7 +236,7 @@ struct NotesPane: View {
                             (list == .journal ? Palette.night : Palette.pane).ignoresSafeArea()
                             if let note = model.note {
                                 NoteScreen(model: model, editor: note, back: nil).id(note.id).transition(.opacity.animation(.easeOut(duration: 0.12)))
-                            } else if !model.library.snapshot.notes(in: list).isEmpty {
+                            } else if model.library.snapshot.hasNotes(in: list) {
                                 // An empty list says so itself, once.
                                 Glyph(list.symbol, size: 72).foregroundStyle(Palette.metaIcon.opacity(0.35)).accessibilityHidden(true)
                             }

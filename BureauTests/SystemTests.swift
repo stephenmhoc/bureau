@@ -90,6 +90,20 @@ struct AppLinkTests {
         #expect(app.registration == nil)
     }
 
+    /// Files opened from notes are decrypted into a temporary folder.
+    @Test @MainActor func disconnectingLeavesNoDecryptedFiles() throws {
+        final class Kept: ConnectionKeeping {
+            func load() throws -> Connection? { nil }
+            func save(_ c: Connection) throws {}
+            func delete() throws {}
+        }
+        let place = FileManager.default.temporaryDirectory.appending(path: "NoteFiles/one", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        try Data("secret".utf8).write(to: place.appending(path: "a.txt"))
+        AppModel(keychain: Kept()).disconnect(eraseLocalData: false)
+        #expect(!FileManager.default.fileExists(atPath: place.path))
+    }
+
     @Test @MainActor func aNewTokenKeepsThePinnedKey() throws {
         final class Kept: ConnectionKeeping {
             var saved: Connection?
@@ -337,8 +351,12 @@ struct LinkDraftTests {
 
     @Test func finishingOrChangingItSavesIt() {
         let model = ScreenModel(library: library, list: .inbox)
-        model.follow(.add(title: "Kept", notes: "", list: nil))
+        // A tap outside it, or on another row, isn't agreeing to it.
+        model.follow(.add(title: "Not mine", notes: "", list: nil))
         model.close()
+        #expect(model.draft == nil && library.snapshot.todos.isEmpty)
+        model.follow(.add(title: "Kept", notes: "", list: nil))
+        model.close(confirmed: true)
         model.follow(.add(title: "Changed", notes: "", list: nil))
         model.updateDraft { $0.title = "Changed by me" }
         model.follow(.list(.today))

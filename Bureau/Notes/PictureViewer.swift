@@ -197,8 +197,14 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
 enum NoteFile {
     private static let folder = FileManager.default.temporaryDirectory.appending(path: "NoteFiles", directoryHint: .isDirectory)
 
-    /// Takes away anything left behind when Bureau was last stopped.
-    static func tidy() { try? FileManager.default.removeItem(at: folder) }
+    /// Counts `tidy`, so a file still being read then isn't written after it.
+    private static var tidied = 0
+
+    /// Takes away every copy: at launch, any left behind when Bureau was last stopped, and on disconnecting.
+    static func tidy() {
+        tidied += 1
+        try? FileManager.default.removeItem(at: folder)
+    }
 
     /// The file, there for as long as something holds this.
     final class Copy {
@@ -213,17 +219,21 @@ enum NoteFile {
 
     static func copy(_ id: UUID, named name: String, files: AttachmentStore) async throws -> Copy {
         guard let a = files.attachment(id) else { throw AttachmentStore.Failure.missing }
-        let data = try await files.data(for: id), place = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let round = tidied, data = try await files.data(for: id), place = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         var name = String(name.map { $0 == "/" || $0 == ":" || $0.isNewline ? "-" : $0 }.prefix(80)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         if name.isEmpty { name = a.isImage ? "Image" : "File" }
         // What it is says how it opens, not what someone called it.
         if let type = UTType(mimeType: a.mime), let ending = type.preferredFilenameExtension, UTType(filenameExtension: (name as NSString).pathExtension) != type { name += "." + ending }
         let url = place.appending(path: name)
+        guard round == tidied else { throw CancellationError() }
+        let copy = Copy(url)
         try await Task.detached {
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         }.value
-        return Copy(url)
+        // Going, the copy takes its file along.
+        guard round == tidied else { throw CancellationError() }
+        return copy
     }
 
     static func share(_ id: UUID, named name: String, files: AttachmentStore, from presenter: UIViewController, anchor: (UIPopoverPresentationController) -> Void) async throws {

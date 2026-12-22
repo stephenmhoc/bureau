@@ -63,11 +63,140 @@ struct NoteEditorTests {
         // Undo and redo still match the text they were made in.
         let undo = try #require(e.view.undoManager), after: String = e.view.text
         while undo.canUndo { undo.undo() }
-        #expect(e.view.text == "one\ntwo\nthree\n")
+        #expect(e.view.text == "zero\none\ntwo\nthree\n")
         #expect(e.session.text == e.view.text)
         while undo.canRedo { undo.redo() }
         #expect(e.view.text == after)
         #expect(e.session.text == after)
+    }
+
+    /// Undo is for what I did here: what an agent or another device wrote since stays.
+    @Test func undoTakesBackOnlyWhatIDid() async throws {
+        let e = try open("one\ntwo\nthree\n")
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        e.view.insertText(" mine")
+        try await Task.sleep(for: .milliseconds(50))
+        try arrive(e.id, "one\ntwo\nthree, theirs\n")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.text == "one mine\ntwo\nthree, theirs\n")
+        let undo = try #require(e.view.undoManager)
+        #expect(undo.canUndo)
+        undo.undo()
+        #expect(e.view.text == "one\ntwo\nthree, theirs\n" && !undo.canUndo)
+        #expect(e.session.text == e.view.text)
+        e.session.save()
+        #expect(body(e) == e.view.text)
+        undo.redo()
+        #expect(e.view.text == "one mine\ntwo\nthree, theirs\n" && !undo.canRedo)
+        // An edit alone, with nothing of mine, leaves nothing to undo.
+        while undo.canUndo { undo.undo() }
+        try arrive(e.id, "one\ntwo\nthree, theirs again\n")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!undo.canUndo)
+    }
+
+    @Test func typingUndoesARunAtATimeAndMovingStartsAnother() async throws {
+        let e = try open("one\n"), undo = try #require(e.view.undoManager)
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        for c in " two" { e.view.insertText(String(c)); try await Task.sleep(for: .milliseconds(20)) }
+        e.view.selectedRange = NSRange(location: 0, length: 0)
+        for c in "ab" { e.view.insertText(String(c)); try await Task.sleep(for: .milliseconds(20)) }
+        e.view.deleteBackward()
+        #expect(e.view.text == "aone two\n")
+        undo.undo()
+        #expect(e.view.text == "one two\n")
+        undo.undo()
+        #expect(e.view.text == "one\n" && !undo.canUndo)
+        undo.redo()
+        #expect(e.view.text == "one two\n" && e.view.selectedRange.location == 7)
+    }
+
+    @Test func commandsImagesAndVersionsAreStepsToUndo() async throws {
+        let e = try open("one\ntwo\n"), undo = try #require(e.view.undoManager)
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 0, length: 3)
+        e.format(.wrap("**"))
+        #expect(e.view.text == "**one**\ntwo\n")
+        e.format(.block(.check))
+        let listed: String = e.view.text
+        #expect(listed != "**one**\ntwo\n")
+        e.use("an earlier version\n")
+        #expect(e.view.text == "an earlier version\n" && body(e) == e.view.text)
+        undo.undo()
+        #expect(e.view.text == listed && e.session.text == listed)
+        undo.undo()
+        #expect(e.view.text == "**one**\ntwo\n")
+        undo.undo()
+        #expect(e.view.text == "one\ntwo\n" && e.view.selectedRange == NSRange(location: 0, length: 3) && !undo.canUndo)
+        for _ in 0..<3 { undo.redo() }
+        #expect(e.view.text == "an earlier version\n" && e.session.text == e.view.text)
+    }
+
+    @Test func aComposedWordIsOneStepAndIsntSavedUntilItsDone() async throws {
+        let e = try open("one\n"), undo = try #require(e.view.undoManager)
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        for part in ["n", "に", "にh", "にほ", "日本"] {
+            e.view.setMarkedText(part, selectedRange: NSRange(location: part.utf16.count, length: 0))
+            #expect(e.session.text == "one\n", "half a word was handed over")
+        }
+        e.view.unmarkText()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(e.session.text == "one日本\n")
+        undo.undo()
+        #expect(e.view.text == "one\n" && e.session.text == "one\n")
+    }
+
+    /// The app may not come back, and the note may not be opened again.
+    @Test(arguments: ["background", "leaving", "save"]) func aWordStillBeingComposedIsKept(when: String) throws {
+        let e = try open("one\n"), id = e.id
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        e.view.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0))
+        switch when {
+        case "background": library.saveNotes()
+        case "leaving": model.closeNote()
+        default: model.flushEdits()
+        }
+        #expect(library.snapshot.note(id)?.body == "oneにほ\n")
+    }
+
+    /// Accepting a word as it stands is heard of a moment later, which may be too late.
+    @Test func aWordJustAcceptedIsKeptWhenLeavingAtOnce() throws {
+        let e = try open("one\n"), id = e.id
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        e.view.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0))
+        e.view.unmarkText()
+        e.view.title.setMarkedText("旅", selectedRange: NSRange(location: 1, length: 0))
+        e.view.title.unmarkText()
+        model.closeNote()
+        let kept = library.snapshot.note(id)
+        #expect(kept?.body == "one日本\n" && kept?.title.contains("旅") == true)
+    }
+
+    @Test func undoingInTheTitleLeavesATitleFromElsewhereAlone() async throws {
+        let e = try open("one\n")
+        e.view.title.becomeFirstResponder()
+        e.view.title.selectedRange = NSRange(location: 4, length: 0)
+        e.view.title.insertText(" to Rome")
+        #expect(e.session.title == "Trip to Rome" && e.view.title.undoManager?.canUndo == true)
+        e.session.save()
+        library.set(RecordRef(.note, e.id), ["title": "Summer holiday"])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.title.text == "Summer holiday" && e.view.title.undoManager?.canUndo == false)
+    }
+
+    @Test func aTitleBeingComposedIsntSavedUntilItsDone() async throws {
+        let e = try open("one\n")
+        e.view.title.becomeFirstResponder()
+        e.view.title.selectedRange = NSRange(location: 4, length: 0)
+        e.view.title.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0))
+        #expect(e.session.title == "Trip")
+        library.saveNotes()
+        #expect(library.snapshot.note(e.id)?.title == "Tripにほ")
     }
 
     @Test func aWordBeingComposedIsLeftAlone() async throws {
@@ -132,7 +261,8 @@ struct NoteEditorTests {
     @Test func linksInNotesOnlyGoWhereTheyMay() {
         for ok in ["https://example.com", "mailto:a@example.com", "bureau://show?id=today"] { #expect(NoteEditor.url(ok)?.absoluteString == ok) }
         #expect(NoteEditor.url("example.com:8080/path")?.absoluteString == "https://example.com:8080/path")
-        for no in ["bureau://connect?server=https://example.com", "javascript:alert(1)", "file:///etc/hosts", "shortcuts://run-shortcut?name=a"] { #expect(NoteEditor.url(no) == nil, "\(no)") }
+        #expect(NoteEditor.url("bureau://show?id=\(UUID().uuidString)") != nil)
+        for no in ["bureau://add?title=Pay%20them", "bureau://add?list=today", "bureau://connect?server=https://example.com", "javascript:alert(1)", "file:///etc/hosts", "shortcuts://run-shortcut?name=a"] { #expect(NoteEditor.url(no) == nil, "\(no)") }
     }
 
     private static let wide = "| Option | What it costs |\n|---|---|\n| Keep going | Nothing now, but a day or two of somebody's time every month |\n| Buy | A lot of money, though someone else fixes it when it breaks |\n\nAfter\n"

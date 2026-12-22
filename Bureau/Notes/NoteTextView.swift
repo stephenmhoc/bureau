@@ -292,6 +292,9 @@ final class NoteTextView: UITextView {
         super.paste(sender)
     }
 
+    let undo = NoteUndo()
+    override var undoManager: UndoManager? { undo }
+
     // Not every way of typing (dictation, some keyboards) asks the delegate first.
     override func insertText(_ new: String) {
         if new == "\n", markedTextRange == nil, onReturn(selectedRange) { return }
@@ -315,6 +318,12 @@ final class NoteTextView: UITextView {
 /// The title, on as many lines as it needs. Return goes on to the text.
 final class NoteTitleView: UITextView {
     let placeholder = UILabel()
+    var onComposed: () -> Void = {}
+
+    override func unmarkText() {
+        super.unmarkText()
+        onComposed()
+    }
 
     init() {
         super.init(frame: .zero, textContainer: nil)

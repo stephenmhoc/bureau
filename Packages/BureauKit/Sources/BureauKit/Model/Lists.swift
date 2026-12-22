@@ -37,17 +37,38 @@ public struct LibrarySnapshot: Sendable, Equatable {
         headings.sort(by: byKey(\.sortKey, \.id))
         headingsByID = Dictionary(uniqueKeysWithValues: headings.map { ($0.id, $0) })
         for i in todos.indices { placeInWhatExists(&todos[i]) }
-        todos.sort(by: byKey(\.sortKey, \.id))
+        todos.sort(by: Self.todoOrder)
         self.todos = todos
         todosByID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for i in notes.indices {
-            if project(notes[i].project) == nil { notes[i].project = nil }
-            if area(notes[i].area) == nil { notes[i].area = nil }
-        }
-        notes.sort { $0.editedAt != $1.editedAt ? $0.editedAt > $1.editedAt : $0.id.uuidString < $1.id.uuidString }
+        for i in notes.indices { notes[i] = placed(notes[i]) }
+        notes.sort(by: Self.noteOrder)
         self.notes = notes
         notesByID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        links.sort { $0.id.uuidString < $1.id.uuidString }
+        links.sort(by: Self.linkOrder)
+    }
+
+    static let todoOrder: @Sendable (Todo, Todo) -> Bool = { $0.sortKey != $1.sortKey ? $0.sortKey < $1.sortKey : $0.id.uuidString < $1.id.uuidString }
+    static let noteOrder: @Sendable (Note, Note) -> Bool = { $0.editedAt != $1.editedAt ? $0.editedAt > $1.editedAt : $0.id.uuidString < $1.id.uuidString }
+    static let linkOrder: @Sendable (Link, Link) -> Bool = { $0.id.uuidString < $1.id.uuidString }
+
+    func placed(_ t: Todo) -> Todo {
+        var t = t
+        placeInWhatExists(&t)
+        return t
+    }
+
+    /// A note whose project or area is gone is in none.
+    func placed(_ n: Note) -> Note {
+        guard n.project != nil && project(n.project) == nil || n.area != nil && area(n.area) == nil else { return n }
+        var n = n
+        if project(n.project) == nil { n.project = nil }
+        if area(n.area) == nil { n.area = nil }
+        return n
+    }
+
+    mutating func remember(_ changes: Changes) {
+        for (id, new) in changes.todos { todosByID[id] = new }
+        for (id, new) in changes.notes { notesByID[id] = new }
     }
 
     /// Takes a to-do out of a project, heading or area that isn't there (deleted on another device while this one was

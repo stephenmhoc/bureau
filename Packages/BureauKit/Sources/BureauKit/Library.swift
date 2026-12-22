@@ -48,8 +48,12 @@ public final class Library {
     /// The database's change counters when the snapshot was last read, to skip reading again when nothing changed.
     /// Observed by what reads the Trash, since the snapshot leaves that out and doesn't change when it's emptied.
     private(set) var loadedVersion: String?
-    /// Each record's state as last decoded, by its JSON, so a reload decodes only the records that changed.
+    /// Each record's state as last decoded, by its JSON, so a whole reload decodes only the records that changed.
     @ObservationIgnored private var decoded: [String: (json: String, state: RecordState)] = [:]
+    /// Which of this connection's changes the snapshot has. nil when they aren't tracked and it's always read whole.
+    @ObservationIgnored private var seenChange: Int64?
+    /// SQLite's count of other processes' writes when it was last read.
+    @ObservationIgnored private var seenElsewhere = 0
     @ObservationIgnored private var errorSinks: [@MainActor (String) -> Void] = []
 
     /// To-dos done before this are left out; nil reads them all.
@@ -62,6 +66,10 @@ public final class Library {
     public init(store: ReplicaStore, doneSince: Date? = nil, observes: Bool = true) {
         self.store = store
         self.doneSince = doneSince
+        do {
+            try store.db.write { try ChangedRecords.watch($0) }
+            seenChange = 0
+        } catch {}   // slower, but as right
         reload()
         guard observes else { return }
         // One way in: every change to what the device shows, made here, by sync or by another process, ends in
@@ -85,22 +93,31 @@ public final class Library {
 
     /// Reads the replica, if it changed since the last read. Cheap when nothing did.
     public func reload() {
-        let known = loadedVersion
-        let read: (version: String, rows: [Row]?)
+        let known = loadedVersion, seen = seenChange, elsewhere = seenElsewhere
+        // `keys`: the records that changed, when only those were read.
+        let read: (version: String, elsewhere: Int, last: Int64?, rows: [Row]?, keys: [String]?)
         do {
             read = try store.db.read { db in
                 // `total_changes` counts this connection's writes, `data_version` other processes' (the CLI's).
-                let version = "\(try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0)/\(try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0)"
-                guard version != known else { return (version, nil) }
-                let rows = try LibrarySnapshot.rows(db, doneSince: doneSince)
-                return (version, rows)
+                let others = try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0
+                let version = "\(try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0)/\(others)"
+                guard version != known else { return (version, others, seen, nil, nil) }
+                let last = try seen.map { _ in try ChangedRecords.last(db) }
+                if let seen, known != nil, others == elsewhere {
+                    let keys = try String.fetchAll(db, sql: "SELECT type || '/' || id FROM shown_changes WHERE n > ?", arguments: [seen])
+                    // A sync that brought a lot is quicker read whole.
+                    if keys.count <= 200 { return (version, others, last, try LibrarySnapshot.rows(db, doneSince: doneSince, changedSince: seen), keys) }
+                }
+                return (version, others, last, try LibrarySnapshot.rows(db, doneSince: doneSince), nil)
             }
         } catch {
             report("Couldn't read the library: \(error.localizedDescription)")
             return
         }
         guard let rows = read.rows else { return }
-        loadedVersion = read.version
+        (loadedVersion, seenElsewhere, seenChange) = (read.version, read.elsewhere, read.last)
+        defer { for session in noteSessions.allObjects { session.refresh() } }
+        if let keys = read.keys { return take(rows, changed: keys) }
         var next: [String: (json: String, state: RecordState)] = [:]
         next.reserveCapacity(rows.count)
         for row in rows {
@@ -114,7 +131,24 @@ public final class Library {
         decoded = next
         let shown = LibrarySnapshot(next.values.map(\.state))
         if shown != snapshot { snapshot = shown }
-        for session in noteSessions.allObjects { session.refresh() }
+    }
+
+    /// Brings in only the records that changed: `rows` has those that show, and what's in `changed` alone doesn't any more.
+    private func take(_ rows: [Row], changed: [String]) {
+        var gone: [String: RecordRef] = [:], new: [RecordState] = []
+        for key in changed { gone[key] = decoded.removeValue(forKey: key)?.state.ref }
+        for row in rows {
+            let key = "\(row["type"] as String)/\(row["id"] as String)", json: String = row["state"]
+            guard let state = try? JSONDecoder().decode(RecordState.self, from: Data(json.utf8)) else { continue }
+            decoded[key] = (json, state)
+            gone[key] = nil
+            new.append(state)
+        }
+        switch snapshot.changes(from: new, gone: Array(gone.values)) {
+        case .some(let few): if !few.isEmpty { snapshot.apply(few) }
+        // Lists changed, and with them where other things show.
+        case nil: snapshot = LibrarySnapshot(decoded.values.map(\.state))
+        }
     }
 
     /// The notes open in any window, one session each, so two windows on a note edit the same text.
@@ -237,7 +271,7 @@ public final class Library {
         set(t.ref, ["state": "open", "completedAt": nil, "completedBy": nil], undo: undo)
         if t.isRepeating, let copy = nextCopyRef(of: t), let s = try? store.record(copy),
            !s.deleted, s.fields["state"]?.string == TodoState.open.rawValue, Self.untouched(s) {
-            discard(s.ref, undo: undo)
+            takeBack(s.ref, undo: undo)
         }
     }
 
@@ -456,6 +490,9 @@ public final class Library {
         for s in trash where ids.contains(s.ref.id) { add(s) }
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Put Back") }
+        // One that was taken away, and written in elsewhere since, is like any other from now on.
+        let taken = trash.filter { back[$0.ref] != nil && $0.fields[Schema.discarded] == true }.map(\.ref)
+        if !taken.isEmpty { _ = run { for ref in taken { try store.perform(.set([Schema.discarded: .null]), on: ref) } } }
         // In the order they were deleted, so undoing this deletes them in that order again.
         setDeleted(false, back.sorted { $0.value < $1.value }.map(\.key), undo: undo)
     }
@@ -498,10 +535,15 @@ public final class Library {
     public var trashCount: Int {
         _ = loadedVersion
         return (try? store.db.read { db in
-            try Int.fetchOne(db, sql: """
-                SELECT COUNT(*) FROM view WHERE deleted = 1 AND type IN ('todo', 'note', 'heading', 'project', 'area')
-                AND json_extract(state, '$.clocks._purged') IS NULL AND COALESCE(json_extract(state, '$.fields.discarded'), 0) != 1
+            let whole = "FROM view WHERE deleted = 1 AND type IN ('todo', 'note', 'heading', 'project', 'area') AND json_extract(state, '$.clocks._purged') IS NULL"
+            let kept = try Int.fetchOne(db, sql: "SELECT COUNT(*) \(whole) AND COALESCE(json_extract(state, '$.fields.discarded'), 0) != 1") ?? 0
+            // Of those taken away, only the few that may have something in them are read.
+            let taken = try String.fetchAll(db, sql: """
+                SELECT state \(whole) AND json_extract(state, '$.fields.discarded') = 1
+                AND (type = 'note' AND COALESCE(json_extract(state, '$.fields.title'), '') || COALESCE(json_extract(state, '$.fields.body'), '') != ''
+                     OR (SELECT COUNT(DISTINCT value) FROM json_each(state, '$.clocks') WHERE key NOT IN ('_deleted', 'discarded')) > 1)
                 """)
+            return try kept + taken.count { try JSONDecoder().decode(RecordState.self, from: Data($0.utf8)).isInTrash }
         }) ?? 0
     }
 
@@ -523,9 +565,45 @@ public final class Library {
         _ = run { for ref in inTrash { try store.perform(.purge, on: ref) } }
     }
 
-    /// Takes a record away without it reaching the Trash: an undone creation, or a repeat's unused next copy. The
-    /// server keeps a tombstone of every deletion, so the record is marked `discarded` first and the Trash skips it.
-    public func discard(_ ref: RecordRef, undo: UndoManager? = nil) {
+    /// Takes back something just made here, or a repeat's unused next copy, without it reaching the Trash. If someone else
+    /// has changed it since, it goes to the Trash like anything else.
+    public func takeBack(_ ref: RecordRef, undo: UndoManager? = nil) {
+        guard let s = try? store.record(ref) else { return }
+        if s.createdBy == store.actor ? isOnlyMine(s) : Self.untouched(s) { discard(ref, undo: undo) } else { setDeleted(true, [ref], undo: undo) }
+    }
+
+    /// Takes away something blank that was made here, unless someone else has changed it since.
+    /// - Parameter unlessSent: and unless it was sent, when someone may be writing in it on a device that's offline.
+    public func discardBlank(_ ref: RecordRef, unlessSent: Bool = false) {
+        guard let s = try? store.record(ref), isOnlyMine(s), !unlessSent || isUnsent(ref) else { return }
+        discard(ref)
+    }
+
+    /// Made here, and written by this device alone: `_deleted` still has the clock it was made with, or that of an undo here.
+    private func isOnlyMine(_ s: RecordState) -> Bool {
+        s.createdBy == store.actor && Set((s.writers.union([s.clocks[Schema.deleted]].compactMap(\.self))).map(\.node)).count <= 1
+    }
+
+    /// Whether a note's text is still `body`, without decoding the record: it's asked at every save while typing.
+    func isStored(body: String, of ref: RecordRef) throws -> Bool {
+        try store.db.read { db in
+            try Bool.fetchOne(db, sql: "SELECT json_extract(state, '$.fields.body') = ? FROM view WHERE type = ? AND id = ?",
+                              arguments: [body, ref.type.rawValue, ref.id.uuidString]) ?? false
+        }
+    }
+
+    /// Whether the server can't have it yet, so nor can any other device.
+    private func isUnsent(_ ref: RecordRef) -> Bool {
+        let key: StatementArguments = [ref.type.rawValue, ref.id.uuidString]
+        return (try? store.db.read { db in
+            let known = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM snapshot WHERE type = ? AND id = ?)", arguments: key) ?? true
+            return try !known && !(Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM outbox WHERE type = ? AND id = ? AND (sent = 1 OR acked_seq IS NOT NULL))", arguments: key) ?? true)
+        }) ?? false
+    }
+
+    /// The server keeps a tombstone of every deletion, so the record is marked `discarded` first and the Trash skips it,
+    /// unless it turns out that someone was writing in it: see `RecordState.isInTrash`.
+    private func discard(_ ref: RecordRef, undo: UndoManager? = nil) {
         guard run({
             try store.perform(.set([Schema.discarded: true]), on: ref)
             try store.perform(.delete, on: ref)
@@ -538,7 +616,7 @@ public final class Library {
             try store.perform(.restore, on: ref)
             try store.perform(.set([Schema.discarded: .null]), on: ref)
         }) else { return }
-        undo?.registerUndo(withTarget: self) { lib in lib.discard(ref, undo: undo) }
+        undo?.registerUndo(withTarget: self) { lib in lib.takeBack(ref, undo: undo) }
     }
 
     /// Accepts an agent's suggested to-do onto my list, at the end, as the design says agents can't reorder my lists.
@@ -624,16 +702,16 @@ public final class Library {
     // MARK: Internals
 
     @discardableResult
-    func create(_ type: RecordType, _ fields: Fields, undo: UndoManager?, action: String) -> UUID? {
+    func create(_ type: RecordType, _ fields: Fields, undo: UndoManager?, action: String, sends: Bool = true) -> UUID? {
         let ref = RecordRef(type, .v7())
-        guard run({ _ = try store.perform(.create(fields), on: ref) }) else { return nil }
+        guard run(sends: sends, { _ = try store.perform(.create(fields), on: ref) }) else { return nil }
         registerCreation(ref, undo: undo, action: action)
         return ref.id
     }
 
-    /// Undoing a creation discards the record rather than sending it to the Trash.
+    /// Undoing a creation takes the record back rather than sending it to the Trash.
     private func registerCreation(_ ref: RecordRef, undo: UndoManager?, action: String) {
-        undo?.registerUndo(withTarget: self) { lib in lib.discard(ref, undo: undo) }
+        undo?.registerUndo(withTarget: self) { lib in lib.takeBack(ref, undo: undo) }
         undo?.setActionName(action)
     }
 
@@ -703,7 +781,7 @@ public final class Library {
     /// A record nobody has changed since it was made: every field was written by the one op that made it. Undoing and
     /// redoing that writes `discarded` again, which isn't a change to it.
     nonisolated static func untouched(_ s: RecordState) -> Bool {
-        Set(s.clocks.filter { $0.key != Schema.deleted && $0.key != Schema.discarded }.values).count <= 1
+        s.writers.count <= 1
     }
 
     /// Makes a repeating to-do's next copy, unless it exists already (made by another device, or kept after being
@@ -757,6 +835,21 @@ public final class Library {
         }
         if t.evening { f["evening"] = true }
         return f
+    }
+}
+
+extension RecordState {
+    /// The clocks that last wrote its fields, but for whether it's deleted or taken away.
+    var writers: Set<HLC> { Set(clocks.filter { $0.key != Schema.deleted && $0.key != Schema.discarded }.values) }
+
+    /// Whether the Trash shows it. Not when it was purged, nor when it was taken away unused; but one taken away on one device
+    /// while words or changes were on their way from another does, or they'd be nowhere.
+    var isInTrash: Bool {
+        guard deleted, !purged else { return false }
+        guard fields[Schema.discarded] == true else { return true }
+        if ref.type == .note, ["title", Schema.body].contains(where: { !(fields[$0]?.string ?? "").allSatisfy(\.isWhitespace) }) { return true }
+        let node = clocks[Schema.discarded]?.node
+        return writers.count > 1 && writers.contains { $0.node != node }
     }
 }
 

@@ -1,9 +1,9 @@
 import Foundation
 
 /// Undo for one open note. It's the editor's own rather than the text view's, because text also arrives from other
-/// devices: Undo takes back only what I did here, and AppKit's undo, which replays ranges, would put my words in the
+/// devices: Undo takes back only what I did here, and the system's undo, which replays ranges, would put my words in the
 /// wrong place once lines above them had moved.
-struct NoteHistory {
+nonisolated struct NoteHistory {
     /// One replacement, in UTF-16 as the text view counts.
     struct Change: Equatable {
         var location: Int
@@ -67,6 +67,12 @@ struct NoteHistory {
         redos = []
         if name == Self.typing, isOpen, changes.count == 1, var last = undos.last, last.name == Self.typing, last.changes.count == 1,
            let joined = Self.join(last.changes[0], changes[0]) {
+            // Typed and deleted again: there's nothing to take back.
+            guard !joined.removed.isEmpty || !joined.inserted.isEmpty else {
+                undos.removeLast()
+                isOpen = false
+                return
+            }
             last.changes[0] = joined
             last.after = after
             undos[undos.count - 1] = last

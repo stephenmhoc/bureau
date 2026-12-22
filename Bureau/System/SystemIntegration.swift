@@ -91,12 +91,13 @@ final class SystemIntegration: ReplicaHost {
             if app.library != nil { try? await Task.sleep(for: .milliseconds(600)) }
             guard !Task.isCancelled else { return }
             settling = nil
-            await settle()
+            await settle(spotlightNow: false)
         }
     }
 
     /// Updates everything outside the app to what the library shows now.
-    private func settle() async {
+    /// - Parameter spotlightNow: rather than when writing pauses, since the app is about to stop.
+    private func settle(spotlightNow: Bool = true) async {
         settling?.cancel()
         switch app.state {
         case .ready where app.connection == nil && !Self.sharesSample: return   // the sample library, or a test's
@@ -106,9 +107,12 @@ final class SystemIntegration: ReplicaHost {
         isDirty = false
         WidgetCenter.shared.reloadAllTimelines()
         let snapshot = app.library?.snapshot
+        let isNow = spotlightNow || snapshot == nil
+        // First, so the app knows there's something left to do if it goes to the background meanwhile.
+        if !isNow { spotlight.updateSoon { [weak self] in self?.app.library?.snapshot } }
         await app.reminders.flush()
         await Badge.update(snapshot)
-        await spotlight.update(snapshot)
+        if isNow { await spotlight.update(snapshot) }
     }
 
     private static var sharesSample: Bool {
@@ -163,7 +167,7 @@ final class SystemIntegration: ReplicaHost {
     /// Brings reminders, the badge and the rest up to date. Off screen it also syncs once, and leaves sync stopped: a
     /// launch in the background starts it like any other.
     private func catchUp() async {
-        if isDirty { await settle() }
+        if isDirty || spotlight.isWaiting { await settle() }
         guard !onScreen else { return }
         await app.sync(within: .seconds(20))
         if isDirty { await settle() }

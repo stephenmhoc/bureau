@@ -10,9 +10,10 @@ extension ListID {
     /// The built-in lists Things keeps out of the sidebar, in its View › Go To order.
     static let goToOnly: [ListID] = [.allProjects, .deadlines, .repeating]
 
-    /// The sidebar's Notes section. Handwritten and Journal show once they hold something.
+    /// The sidebar's Notes section. Handwritten shows once it holds something, and the journal
+    /// always, since a note for Nightly can be left there first.
     static func noteLists(in s: LibrarySnapshot) -> [ListID] {
-        [.notes] + [.handwritten, .journal].filter { !s.notes(in: $0).isEmpty }
+        [.notes] + (s.hasNotes(in: .handwritten) ? [.handwritten] : []) + [.journal]
     }
 
     func title(in snapshot: LibrarySnapshot) -> String {
