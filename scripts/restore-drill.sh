@@ -58,10 +58,11 @@ else
 fi
 grep -q '^AGE-SECRET-KEY-' <<<"$identity" || { echo "that isn't an age identity (AGE-SECRET-KEY-...)" >&2; exit 1; }
 
-result=FAIL backup="?" detail=""
+result=FAIL backup="?" detail="" log=""
 cleanup() {
   local status=$?
   unset identity settings
+  [[ -z $log ]] || rm -f "$log"
   scripts/testenv.sh destroy >/dev/null 2>&1 || true
   ssh "$HOST" "rm -rf '$DIR'; docker image rm -f $IMAGE >/dev/null 2>&1 || true" || true
   echo
@@ -83,7 +84,8 @@ fetched=$(printf '%s\n---AGE-IDENTITY---\n%s\n' "$settings" "$identity" |
     --security-opt no-new-privileges -v '$DIR/restore':/restore $IMAGE restore")
 unset identity settings
 backup=$(sed -n 's/^backup=//p' <<<"$fetched")
-manifest=$(ssh "$HOST" "cat '$DIR/restore/manifest.json'")
+# backup.sh refuses links; this checks again, on the host, where following one would read the host's files.
+manifest=$(ssh "$HOST" "cd '$DIR/restore' && [ ! -L manifest.json ] && [ ! -L bureau.sqlite ] && cat manifest.json")
 expected=$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["counts"]))' "$manifest")
 detail=$(python3 - "$manifest" <<'PY'
 import json, sys, datetime
@@ -111,6 +113,5 @@ if (cd Server && BUREAU_DRILL_URL=$URL BUREAU_DRILL_KEY_CONFIG=$keyconfig BUREAU
   grep -q 'drill: .* records in' "$log" && result=PASS
 fi
 unset token
-detail+=$'\n'"$(grep -E '^drill: ' "$log" | sed 's/^/  /')"
-[[ $result == PASS ]] || detail+=$'\n'"$(grep -E 'error|failed|Expectation' "$log" | grep -v '^drill: ' | head -15 | sed 's/^/  /')"
-rm -f "$log"
+detail+=$'\n'"$(grep -E '^drill: ' "$log" | sed 's/^/  /' || true)"
+[[ $result == PASS ]] || detail+=$'\n'"$(grep -E 'error|failed|Expectation' "$log" | grep -v '^drill: ' | head -15 | sed 's/^/  /' || true)"

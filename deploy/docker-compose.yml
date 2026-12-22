@@ -27,7 +27,9 @@ services:
       LOG_LEVEL: info
     volumes:
       - ./data:/data
-      - ./secrets:/secrets:ro
+      # Only what it reads: the tunnel's token and the backup settings are none of its business.
+      - ./secrets/server.key:/secrets/server.key:ro
+      - ./secrets/devices.json:/secrets/devices.json:ro
       - ./releases:/releases:ro
     networks: [bureau]
     deploy:
@@ -35,7 +37,8 @@ services:
         limits: { cpus: "1.0", memory: 512M }
 
   tunnel:
-    image: cloudflare/cloudflared:latest
+    # Pinned, so a deploy or a rollback changes only what it says. Move it on now and then.
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
     container_name: bureau-tunnel
     restart: unless-stopped
     command: ["tunnel", "--no-autoupdate", "run"]
@@ -45,6 +48,9 @@ services:
     security_opt: [no-new-privileges:true]
     depends_on: [server]
     networks: [bureau]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256M }
 
   # Hourly encrypted backups to R2 (deploy/backup). Reads the database through a read-only mount; it has its own
   # network, which only needs egress to the bucket, and can't reach the server. Without secrets/backup.env it idles.
@@ -66,6 +72,13 @@ services:
     volumes:
       - ./data:/data:ro
     networks: [backup]
+    # Unhealthy when the last upload is too old. The first one runs as soon as it starts.
+    healthcheck:
+      test: ["CMD", "backup.sh", "health"]
+      interval: 5m
+      timeout: 10s
+      retries: 1
+      start_period: 15m
     deploy:
       resources:
         limits: { cpus: "0.5", memory: 512M }   # the tmpfs snapshot counts against this
