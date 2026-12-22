@@ -32,8 +32,9 @@ public struct OrdinalWeekday: Hashable, Sendable, Codable {
 ///
 /// **Month ends.** `monthDay` is kept on every copy, so the 31st falls on the last day of shorter months and goes
 /// back to the 31st after: Jan 31 → Feb 28 (29) → Mar 31. `monthDay: -1` is always the last day. With neither
-/// `monthDay` nor `ordinalWeekday`, a monthly or yearly schedule uses the current `when`'s day, clamped, so it can
-/// drift after a short month; set `monthDay` when making a rule from a date. A "5th Tuesday" skips months without one.
+/// `monthDay` nor `ordinalWeekday`, a monthly or yearly schedule follows the current `when`'s day, and the first copy
+/// a short month moves earlier gets that day as its `monthDay`, so the series goes back to it: Jan 31 → Feb 28 → Mar 31,
+/// and Feb 29 → Feb 28 → … → Feb 29. A "5th Tuesday" skips months without one.
 public struct RepeatRule: Hashable, Sendable, Codable {
     public enum Mode: String, Codable, Sendable { case afterCompletion, schedule }
 
@@ -50,7 +51,7 @@ public struct RepeatRule: Hashable, Sendable, Codable {
     public var unit: RepeatUnit
     /// Schedule and week: 1 is Sunday...7. nil repeats on the current instance's weekday.
     public var weekdays: [Int]?
-    /// Schedule and month: 1...31, or -1 for the last day.
+    /// Schedule and month: 1...31, or -1 for the last day. For a year, the 29 that Feb 28 stands in for.
     public var monthDay: Int?
     /// Schedule and month: "2nd Tuesday", "last Friday".
     public var ordinalWeekday: OrdinalWeekday?
@@ -192,6 +193,10 @@ public struct RepeatRule: Hashable, Sendable, Codable {
         guard let when = nextWhen(completedOn: completedOn, previousWhen: previousWhen, calendar: calendar) else { return nil }
         var rule = self
         rule.occurrence += 1
+        let base = previousWhen ?? completedOn
+        if mode == .schedule, unit == .month || unit == .year, monthDay == nil, ordinalWeekday == nil, when.day < base.day {
+            rule.monthDay = base.day
+        }
         return (when, deadlineOffset.map { when.adding(days: $0, calendar: calendar) }, rule)
     }
 
@@ -228,10 +233,12 @@ public struct RepeatRule: Hashable, Sendable, Codable {
             }
             return nil
         case .year:
+            // Only the last day of February can be standing in for a later one.
+            let day = base.day == g.daysIn(base.year, base.month) ? max(base.day, monthDay ?? 0) : base.day
             var k = max(1, (threshold.year - base.year) / interval)
             for _ in 0..<20 {
                 let y = base.year + k * interval
-                let d = Day(year: y, month: base.month, day: min(base.day, g.daysIn(y, base.month)))
+                let d = Day(year: y, month: base.month, day: min(day, g.daysIn(y, base.month)))
                 if d > threshold { return d }
                 k += 1
             }

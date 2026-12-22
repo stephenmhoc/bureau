@@ -331,12 +331,10 @@ struct TodoContextMenu: View {
     var body: some View {
         let todos = ids.compactMap(library.snapshot.todo)
         if model.list == .trash {
-            // Trashed to-dos aren't in the snapshot, so act on the ids.
+            // What's in the Trash isn't in the snapshot, so act on the ids: to-dos, projects, areas and headings.
             Button("Put Back") {
-                undoManager?.beginUndoGrouping()
-                for id in ids { library.restore(RecordRef(.todo, id), undo: undoManager) }
-                undoManager?.endUndoGrouping()
-                undoManager?.setActionName("Put Back")
+                WindowModel.animated { library.putBack(ids, undo: undoManager) }
+                model.selection = []
             }
             historyButton
             Divider()
@@ -369,7 +367,10 @@ struct TodoContextMenu: View {
     }
 
     @ViewBuilder private var historyButton: some View {
-        if ids.count == 1, let id = ids.first { Button("History…") { model.showHistory(of: RecordRef(.todo, id)) } }
+        if ids.count == 1, let id = ids.first {
+            let ref = model.list == .trash ? library.trashedLists().first { $0.id == id }?.ref : nil
+            Button("History…") { model.showHistory(of: ref ?? RecordRef(.todo, id)) }
+        }
     }
 
     /// Acts on exactly the right-clicked rows.

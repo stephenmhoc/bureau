@@ -60,9 +60,9 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("d")
                 .disabled(!canAct)
             if model?.list == .trash {
-                Button("Delete Immediately…") { model.map { $0.askToDeleteImmediately($0.targets) } }
+                Button("Delete Immediately…") { model.map { $0.askToDeleteImmediately(Array($0.selection)) } }
                     .keyboardShortcut(.delete)
-                    .disabled(!(model?.hasTargets ?? false) || (model?.isEditing ?? true))
+                    .disabled((model?.selection.isEmpty ?? true) || (model?.isEditing ?? true))
             } else {
                 Button("Delete To-Do") { model?.delete() }
                     .keyboardShortcut(.delete)

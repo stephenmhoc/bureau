@@ -25,6 +25,7 @@ struct TodoListView: View {
         let tags = model.list == .today || model.list == .deadlines ? TodoListView.tags(in: dated.content) : []
         let filter = tagFilter.flatMap { tags.contains($0) ? $0 : nil }
         let content = shown(dated.content, tag: filter)
+        let trashedLists = model.list == .trash ? library.trashedLists() : []
         let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
         GeometryReader { geo in
             // The mockups' column: 44pt in from the pane, checkboxes 8pt further, at most ~620pt wide.
@@ -55,6 +56,13 @@ struct TodoListView: View {
 
                 if model.list == .allProjects {
                     allProjects(inset: inset, trail: trail)
+                }
+
+                // Deleted projects, areas and headings, above the Trash's to-dos.
+                ForEach(trashedLists) { l in
+                    TrashedListRow(list: l, model: model)
+                        .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
+                        .listRowSeparator(.hidden)
                 }
 
                 ForEach(content.sections) { section in
@@ -91,7 +99,7 @@ struct TodoListView: View {
                     projectEnd(projectID, inset: inset, trail: trail)
                 }
 
-                if isEmpty(content) && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
+                if isEmpty(content) && trashedLists.isEmpty && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
                     EmptyListView(list: model.list)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 70)
@@ -115,26 +123,29 @@ struct TodoListView: View {
             .contextMenu(forSelectionType: UUID.self) { ids in
                 TodoContextMenu(ids: Array(ids), model: model)
             } primaryAction: { ids in
-                if ids.count == 1, let id = ids.first { model.open(id) }
+                if ids.count == 1, let id = ids.first, !trashedLists.contains(where: { $0.id == id }) { model.open(id) }
             }
             .onCopyCommand { model.copyTodos(); return [] }
             .onCutCommand { model.cutTodos(); return [] }
             .onPasteCommand(of: [.plainText, .utf8PlainText]) { _ in model.pasteTodos() }
             .onDeleteCommand {
                 guard !model.isEditing else { return }
-                if model.list == .trash { model.askToDeleteImmediately(model.targets) } else { model.delete() }
+                if model.list == .trash { model.askToDeleteImmediately(Array(model.selection)) } else { model.delete() }
             }
             .onChange(of: model.selection) { _, new in
                 guard !new.isEmpty else { return }
                 if let open = model.expanded, !new.contains(open) { model.expanded = nil }
                 if model.draft != nil { model.commitDraft() }
             }
+            .onChange(of: RowFilter(tag: filter, hidesLater: hidesLater, today: library.today), initial: true) { _, f in
+                model.session.shows = f.shows
+            }
             .onChange(of: model.listFocusRequest) { listFocused = true }
             .onAppear { listFocused = true }
             // Rows moving, arriving and leaving, sections coming and going, and new to-dos' cards, all animate; the
             // list itself appearing doesn't. A to-do's card animates from `WindowModel.expanded`.
             .animation(Motion.rows(reduce: reduceMotion),
-                       value: ListLayoutKey(content, projects: dated.projects.values.flatMap { $0.map(\.id) }.sorted { $0.uuidString < $1.uuidString }))
+                       value: ListLayoutKey(content, projects: (trashedLists.map(\.id) + dated.projects.values.flatMap { $0.map(\.id) }).sorted { $0.uuidString < $1.uuidString }))
             .animation(Motion.card(reduce: reduceMotion), value: model.draft.map { DraftSpot(section: $0.section, after: $0.after) })
         }
         .modifier(RowPopoverHost(model: model))
@@ -143,20 +154,25 @@ struct TodoListView: View {
     /// The list as filtered here: Today by tag, a project without its later to-dos when they're hidden.
     private func shown(_ content: ListContent, tag: String?) -> ListContent {
         var c = content
-        if let tag {
-            c.sections = c.sections.map { s in
-                var s = s
-                s.todos = s.todos.filter { $0.tags.contains(tag) }
-                return s
-            }
-            c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty }
-        }
-        if hideLater, case .project = model.list {
-            let today = library.today
-            c.sections.removeAll { $0.kind == ListSection.projectSomeday }
-            for i in c.sections.indices { c.sections[i].todos.removeAll { $0.isOpen && ($0.when.map { $0 > today } ?? false) } }
-        }
+        let filter = RowFilter(tag: tag, hidesLater: hidesLater, today: library.today)
+        for i in c.sections.indices { c.sections[i].todos.removeAll { !filter.shows($0) } }
+        if tag != nil { c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty } }
+        if hidesLater { c.sections.removeAll { $0.kind == ListSection.projectSomeday } }
         return c
+    }
+
+    private var hidesLater: Bool { if case .project = model.list { hideLater } else { false } }
+
+    /// Which to-dos are shown. The session has it too (`ListSession.shows`), so a drop lands among the rows on screen.
+    struct RowFilter: Equatable {
+        var tag: String?
+        var hidesLater: Bool
+        var today: Day
+
+        func shows(_ t: Todo) -> Bool {
+            if let tag, !t.tags.contains(tag) { return false }
+            return !(hidesLater && t.isOpen && (t.when.map { $0 > today } ?? false))
+        }
     }
 
     /// The tags on Today's rows, in the order they first appear.
@@ -814,6 +830,50 @@ private struct ProjectLinkRow: View {
         }
         .buttonStyle(.plain)
         .dropDestination(for: TodoDrag.self) { items, _ in model.drop(items.flatMap(\.ids), onSidebar: .project(project.id)) }
+    }
+}
+
+/// A deleted project, area or heading in the Trash: its icon, its name and which it is.
+private struct TrashedListRow: View {
+    let list: TrashedList
+    let model: WindowModel
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(Palette.metaIcon)
+                .frame(width: 18, height: 18)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(list.title.isEmpty ? "New \(kind)" : list.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                    .frame(minHeight: 20)
+                Text(kind).font(.system(size: 11)).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .modifier(RowHighlight(selected: model.selection.contains(list.id)))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var kind: String {
+        switch list.ref.type {
+        case .area: "Area"
+        case .heading: "Heading"
+        default: "Project"
+        }
+    }
+
+    private var symbol: String {
+        switch list.ref.type {
+        case .area: areaSymbol(list.title)
+        case .heading: "text.line.first.and.arrowtriangle.forward"
+        default: "circle"
+        }
     }
 }
 

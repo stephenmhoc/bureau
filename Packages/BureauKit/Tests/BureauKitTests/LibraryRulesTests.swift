@@ -332,4 +332,37 @@ extension LibraryTests {
         library.addTodo("x", at: .inbox, fields: ["when": "tomorrow"])
         #expect(library.lastError != nil)
     }
+
+    @Test func reorderingBetweenRowsWithTheSameKey() throws {
+        // Two devices appending while apart give the same key; an agent's to-dos have none.
+        for key: Value in ["V", .null] {
+            let l = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+            for title in ["a", "b", "c"] {
+                try l.store.perform(.create(["title": .string(title), "state": "open", "sortKey": key].filter { !$0.value.isNull }), on: RecordRef(.todo, .v7()))
+            }
+            l.reload()
+            l.addTodo("after", at: .inbox)
+            let moved = try #require(l.addTodo("moved", at: .inbox))
+            let before = l.list(.inbox).allTodos.filter { $0.id != moved }
+            for i in 0...before.count {
+                l.reorder([moved], after: i > 0 ? before[i - 1].id : nil, before: i < before.count ? before[i].id : nil, today: false)
+                var expected = before.map(\.id)
+                expected.insert(moved, at: i)
+                #expect(l.list(.inbox).allTodos.map(\.id) == expected)
+            }
+        }
+    }
+
+    @Test func undoAndRedoLeaveARepeatsCopyUntouched() throws {
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        let id = try weekly()
+        undo.beginUndoGrouping()
+        library.complete(id, undo: undo)
+        undo.endUndoGrouping()
+        undo.undo()
+        undo.redo()
+        library.reopen(id)
+        #expect(openCopies().map(\.id) == [id])
+    }
 }

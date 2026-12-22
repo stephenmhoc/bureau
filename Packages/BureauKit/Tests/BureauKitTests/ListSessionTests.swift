@@ -285,4 +285,35 @@ struct ListSessionTests {
         #expect(s.list == .today)
         #expect(library.snapshot.projects.isEmpty)
     }
+
+    @Test func droppingAndMovingInAFilteredListGoByTheRowsShown() throws {
+        func make() throws -> (ListSession, [UUID]) {
+            let l = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+            let ids = ["x1", "t1", "x2", "t2", "x3", "t3", "x4"].map {
+                l.addTodo($0, at: .today(evening: false), fields: $0.hasPrefix("t") ? ["tags": .array(["w"])] : [:])!
+            }
+            let s = ListSession(library: l, list: .today)
+            s.shows = { $0.tags.contains("w") }
+            return (s, ids)
+        }
+        let (s, ids) = try make()
+        s.drop([ids[5]], into: .plain, at: 1)
+        #expect(titles(s) == ["x1", "t1", "t3", "x2", "t2", "x3", "x4"])
+        s.drop([ids[3]], into: .plain, at: 0)
+        #expect(titles(s) == ["x1", "t2", "t1", "t3", "x2", "x3", "x4"])
+        s.drop([ids[3]], into: .plain, at: 3)
+        #expect(titles(s) == ["x1", "t1", "t3", "t2", "x2", "x3", "x4"])
+
+        let (m, moved) = try make()
+        m.move([moved[5]], up: true)
+        #expect(titles(m) == ["x1", "t1", "t3", "x2", "t2", "x3", "x4"])
+        m.move([moved[5]], up: false)
+        #expect(titles(m) == ["x1", "t1", "x2", "t2", "t3", "x3", "x4"])
+    }
+
+    @Test func aCopyKeepsTheReminder() throws {
+        let id = try #require(library.addTodo("r", at: .today(evening: false), fields: ["reminder": "2099-01-01T18:00:00Z"]))
+        let copy = try #require(ListSession(library: library).duplicate([id]).first)
+        #expect(library.snapshot.todo(copy)?.reminder == ISO.date("2099-01-01T18:00:00Z"))
+    }
 }

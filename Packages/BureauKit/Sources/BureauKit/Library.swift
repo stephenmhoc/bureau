@@ -233,6 +233,7 @@ public final class Library {
     /// Sets When. nil clears the date: a to-do with a list, or still in the Inbox, then has no `when` (Anytime, or
     /// the Inbox); one with no list that had been sorted out of the Inbox becomes `anytime`, so clearing its date
     /// doesn't drop it back in. `.anytime` is Start Anytime, which always takes a to-do out of the Inbox.
+    /// A reminder goes with it, to the same time on the new day, and is cleared when there's no day.
     public func setWhen(_ ids: [UUID], _ when: WhenChoice?, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Change When") }
@@ -249,6 +250,7 @@ public final class Library {
                 f["when"] = .string(d.description)
                 f["evening"] = .bool(evening && d == today)
             }
+            if case .day(let d, _)? = when { moveReminder(of: t, to: d, &f) } else { moveReminder(of: t, to: nil, &f) }
             // Moving into Today puts it at the end of Today's order.
             if case .day(let d, _)? = when, d <= today, !(t.when.map { $0 <= today } ?? false) {
                 let last = list(.today).allTodos.compactMap(\.todayKey).max()
@@ -258,12 +260,24 @@ public final class Library {
         }
     }
 
+    /// Adds to `f` the change to a to-do's reminder, if it has one, for a When of `day`.
+    private func moveReminder(of t: Todo, to day: Day?, _ f: inout Fields) {
+        guard let reminder = t.reminder else { return }
+        guard let day else { f["reminder"] = .null; return }
+        guard Day(reminder, calendar: calendar) != day else { return }
+        let time = calendar.dateComponents([.hour, .minute, .second], from: reminder)
+        if let at = calendar.date(bySettingHour: time.hour!, minute: time.minute!, second: time.second!, of: day.date(calendar: calendar)) {
+            f["reminder"] = .string(ISO.string(at))
+        }
+    }
+
     public func setDeadline(_ id: UUID, _ day: Day?, undo: UndoManager? = nil) {
         guard let t = snapshot.todo(id) else { return }
         set(t.ref, ["deadline": day.map { .string($0.description) } ?? .null], undo: undo, action: "Change Deadline")
     }
 
-    /// Moves to-dos to another list. Clears the old place so a to-do is only ever in one.
+    /// Moves to-dos to another list. Clears the old place so a to-do is only ever in one. A reminder follows a change
+    /// of date, as in `setWhen`.
     public func move(_ ids: [UUID], to placement: TodoPlacement, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Move") }
@@ -291,6 +305,12 @@ public final class Library {
                 f["sortKey"] = .string(key(after: nil, in: siblings.map(\.sortKey), ids: []))
             default: break
             }
+            switch placement {
+            case .today: moveReminder(of: t, to: today, &f)
+            case .day(let d): moveReminder(of: t, to: d, &f)
+            case .someday, .anytime, .inbox: moveReminder(of: t, to: nil, &f)
+            case .area, .project: break
+            }
             set(t.ref, f, undo: undo)
         }
     }
@@ -300,7 +320,9 @@ public final class Library {
     ///   - today: reorder Today's (and Upcoming's) own order rather than the to-dos' list order.
     ///   - section: the rows of the section as shown, top to bottom. For `today`, rows there without a key of their
     ///     own (from Quick Entry, the CLI, a repeat or a deadline) get one first, in the order shown, so the moved
-    ///     to-dos land where they were dropped. When nil, the section is found in Today or Upcoming.
+    ///     to-dos land where they were dropped. When nil, the section is found in Today or Upcoming, or is the list
+    ///     the next to-do is in. Rows there that share their list key with the two neighbours (made on two devices
+    ///     while apart, or by an agent with no key) get new ones, so there's room between them.
     public func reorder(_ ids: [UUID], after previous: UUID?, before next: UUID?, today: Bool, section: [UUID]? = nil,
                         undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
@@ -311,7 +333,15 @@ public final class Library {
             guard let id, let t = snapshot.todo(id) else { return nil }
             return today ? t.todayKey : t.sortKey
         }
+        var ids = ids
         var lo = k(previous), hi = k(next)
+        if !today, let next = next.flatMap(snapshot.todo), next.sortKey == lo ?? "" {
+            let rows = (section?.compactMap(snapshot.todo) ?? snapshot.todos.filter { placementMatches($0, placement(of: next)) })
+                .filter { !ids.contains($0.id) }.drop { $0.id != next.id }
+            let tied = rows.prefix { $0.sortKey == next.sortKey }
+            ids += tied.map(\.id)
+            hi = rows.dropFirst(tied.count).first?.sortKey
+        }
         if let l = lo, let h = hi, l >= h { hi = nil }   // ties or missing keys: place after the previous one
         if lo == "" { lo = nil }
         if hi == "" { hi = nil }
@@ -347,38 +377,69 @@ public final class Library {
 
     /// Deletes a record to the Trash.
     public func delete(_ ref: RecordRef, undo: UndoManager? = nil) {
-        guard run({ _ = try store.perform(.delete, on: ref) }) else { return }
-        undo?.registerUndo(withTarget: self) { lib in lib.restore(ref, undo: undo) }
+        setDeleted(true, [ref], undo: undo)
         undo?.setActionName("Delete")
     }
 
+    /// Takes one record out of the Trash, and nothing deleted with it: see `putBack`.
     public func restore(_ ref: RecordRef, undo: UndoManager? = nil) {
-        guard run({ _ = try store.perform(.restore, on: ref) }) else { return }
-        undo?.registerUndo(withTarget: self) { lib in lib.delete(ref, undo: undo) }
+        setDeleted(false, [ref], undo: undo)
+    }
+
+    /// Deletes or restores records in the order given, as one change. Undo and redo keep that order, which is how
+    /// `putBack` knows what was deleted together. Skips those already so, or deleted for good since.
+    private func setDeleted(_ deleted: Bool, _ refs: [RecordRef], undo: UndoManager?) {
+        let changing = refs.filter { ref in (try? store.record(ref)).map { $0.deleted != deleted && !$0.purged } ?? false }
+        guard !changing.isEmpty, run({ for ref in changing { try store.perform(deleted ? .delete : .restore, on: ref) } }) else { return }
+        undo?.registerUndo(withTarget: self) { lib in lib.setDeleted(!deleted, changing, undo: undo) }
+    }
+
+    /// Put Back: takes things out of the Trash, given their ids. A project or area comes back with what was deleted
+    /// along with it, but not what had been deleted before it. A heading brings back its project, without which it
+    /// would show nowhere. A to-do whose project is still in the Trash shows as in none until that's put back too.
+    public func putBack(_ ids: [UUID], undo: UndoManager? = nil) {
+        let trash = [RecordType.area, .project, .heading, .todo].flatMap(trashedStates)
+        var back: [RecordRef: HLC] = [:]
+        func add(_ s: RecordState) {
+            guard let deletion = s.clocks[Schema.deleted], back[s.ref] == nil else { return }
+            back[s.ref] = deletion
+            if s.ref.type == .heading, let p = trash.first(where: { s.refers(to: $0.ref) }) { add(p) }
+            guard s.ref.type == .project || s.ref.type == .area else { return }
+            // `deleteList` deletes the list, then what's in it: later deletions by the same device.
+            let headings = trash.filter { $0.ref.type == .heading && $0.refers(to: s.ref) }
+            for inner in trash where inner.refers(to: s.ref) || headings.contains(where: { inner.refers(to: $0.ref) }) {
+                if let c = inner.clocks[Schema.deleted], c.node == deletion.node, c > deletion { add(inner) }
+            }
+        }
+        for s in trash where ids.contains(s.ref.id) { add(s) }
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName("Put Back") }
+        // In the order they were deleted, so undoing this deletes them in that order again.
+        setDeleted(false, back.sorted { $0.value < $1.value }.map(\.key), undo: undo)
     }
 
     /// Deletes an area or project with everything in it, to the Trash, as Things does: an area's projects and
-    /// to-dos, a project's headings and to-dos, done ones included. One undo brings them all back.
+    /// to-dos, a project's headings and to-dos, done ones included. One undo brings them all back, and so does putting
+    /// the area or project back from the Trash, which needs each list deleted before what's in it.
     public func deleteList(_ ref: RecordRef, undo: UndoManager? = nil) {
         let s = snapshot
-        var refs: [RecordRef] = []
+        var refs = [ref]
         var projects: Set<UUID> = []
         switch ref.type {
         case .area:
             projects = Set(s.projects.filter { $0.area == ref.id }.map(\.id))
+            refs += projects.map { RecordRef(.project, $0) }
             refs += s.todos.filter { $0.area == ref.id && s.projectID(of: $0) == nil }.map(\.ref)
         case .project:
             projects = [ref.id]
         default:
             break
         }
-        refs += s.todos.filter { s.projectID(of: $0).map(projects.contains) ?? false }.map(\.ref)
         refs += s.headings.filter { projects.contains($0.project) }.map(\.ref)
-        refs += s.projects.filter { projects.contains($0.id) && $0.id != ref.id }.map(\.ref)
-        refs.append(ref)
+        refs += s.todos.filter { s.projectID(of: $0).map(projects.contains) ?? false }.map(\.ref)
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName(ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : "Delete") }
-        for r in refs { delete(r, undo: undo) }
+        setDeleted(true, refs, undo: undo)
     }
 
     /// Deletes everything in the Trash for good: deleted to-dos, projects, areas and headings, on every device. It
@@ -398,6 +459,15 @@ public final class Library {
                 AND json_extract(state, '$.clocks._purged') IS NULL AND COALESCE(json_extract(state, '$.fields.discarded'), 0) != 1
                 """)
         }) ?? 0
+    }
+
+    /// Delete Immediately: deletes things in the Trash for good, given their ids. A project takes its headings along,
+    /// which could show nowhere without it; its to-dos stay in the Trash.
+    public func deleteImmediately(ids: [UUID]) {
+        let trash = [RecordType.todo, .heading, .project, .area].flatMap(trashedStates)
+        let chosen = trash.filter { ids.contains($0.ref.id) }
+        let headings = trash.filter { h in h.ref.type == .heading && chosen.contains { h.refers(to: $0.ref) } }
+        deleteImmediately((headings + chosen).map(\.ref))
     }
 
     /// Deletes records in the Trash for good, on every device. Their content is gone at once and can't be brought
@@ -575,9 +645,10 @@ public final class Library {
         return .derived(from: t.id, "repeat/\(rule.occurrence + 1)")
     }
 
-    /// A record nobody has changed since it was made: every field was written by the one op that made it.
+    /// A record nobody has changed since it was made: every field was written by the one op that made it. Undoing and
+    /// redoing that writes `discarded` again, which isn't a change to it.
     nonisolated static func untouched(_ s: RecordState) -> Bool {
-        Set(s.clocks.filter { $0.key != Schema.deleted }.values).count <= 1
+        Set(s.clocks.filter { $0.key != Schema.deleted && $0.key != Schema.discarded }.values).count <= 1
     }
 
     /// Makes a repeating to-do's next copy, unless it exists already (made by another device, or kept after being
@@ -635,6 +706,16 @@ public final class Library {
         }
         if t.evening { f["evening"] = true }
         return f
+    }
+}
+
+private extension RecordState {
+    /// Whether this names a project, heading or area as the one it's in.
+    func refers(to list: RecordRef) -> Bool {
+        switch list.type {
+        case .project, .heading, .area: fields[list.type.rawValue]?.string.flatMap(UUID.init(uuidString:)) == list.id
+        default: false
+        }
     }
 }
 
