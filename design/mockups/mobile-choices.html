@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bureau on iPad and iPhone</title>
+<meta name="claude:search" content="Mockups of a to-do app on iPad and iPhone. Switches change one live iPad between touch, keyboard and Pencil use, two ways of opening a to-do, two places for the add button, and landscape, portrait or a small window. Below are iPhone screens, widgets and a Lock Screen.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500&display=swap">
+<style>
+:root{color-scheme:light dark;
+--desk:light-dark(#C9D3DC,#20262C);--ink:light-dark(#1D1D1F,#F2F1EE);--page-muted:light-dark(#3F4951,#AEB8C0);
+--pane:light-dark(#FCFBF9,#1F1E1D);--side:light-dark(#EDEAE6,#2A2928);--muted:light-dark(#5F5B55,#A8A39B);--metaicon:light-dark(#6E6A64,#9A958E);
+--proj:light-dark(#3F3B36,#D9D6D0);--checkb:light-dark(#AEA79B,#7A756E);--checkf:light-dark(#FFFFFF,#2A2928);--needs:light-dark(#3B37A8,#A9A6F5);
+--due:light-dark(#B3261E,#FF6B61);--eve:light-dark(#4B47C9,#8F8BF0);--tray:light-dark(#F1EFEB,#2B2A28);--trow:light-dark(#FFFFFF,#363432);
+--link:light-dark(#0060D0,#4DA3FF);--pill:light-dark(rgba(0,0,0,.07),rgba(255,255,255,.12));--sel:light-dark(rgba(0,0,0,.08),rgba(255,255,255,.12));
+--rowsel:light-dark(#D5E6FB,#26425F);--sep:light-dark(#E5E2DC,#3A3836);--glass:light-dark(rgba(255,255,255,.82),rgba(72,70,68,.82));--rim:light-dark(rgba(0,0,0,.12),rgba(255,255,255,.18));
+--blue:#007AFF}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--desk);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:28px 20px 64px}
+h1{font-size:34px;line-height:1.1;margin:0 0 6px;letter-spacing:-.01em}h2{font-size:26px;line-height:1.15;margin:0 0 6px}
+main>p,section>p{margin:0 0 18px;max-width:68ch;color:var(--page-muted)}
+fieldset{border:0;margin:0;padding:0}legend{padding:0;font-size:14px;font-weight:600;margin-bottom:6px}
+.controls{display:flex;flex-wrap:wrap;gap:14px 24px;margin-bottom:20px}
+.seg{display:flex;flex-wrap:wrap;gap:3px;background:var(--pill);border-radius:14px;padding:3px}
+.seg label{position:relative;display:flex}.seg input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}
+.seg span{padding:9px 14px;border-radius:11px;font-size:14px;line-height:20px;min-height:38px}
+.seg input:checked+span{background:var(--pane);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.seg input:focus-visible+span{outline:3px solid var(--blue);outline-offset:1px}
+#say{min-height:3em;margin:16px 0 0;max-width:75ch}
+section{margin-top:56px}figure{margin:0}
+figcaption{margin-top:12px;font-size:15px;line-height:1.45}figcaption b{display:block;font-size:17px}figcaption em{font-style:normal;font-weight:600;color:var(--link)}
+.pick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+.pick h3{font-size:19px;margin:0 0 8px}.pick p{margin:0 0 10px;font-size:15px}
+.phones{display:flex;gap:26px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 4px 18px;margin:0 -4px}
+.phones figure{flex:none;width:300px;scroll-snap-align:start}
+.outs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px;align-items:start}
+@media(max-width:860px){.pick,.outs{grid-template-columns:minmax(0,1fr)}h1{font-size:30px}}
+
+/* Devices, in points, scaled to fit. */
+.fit{overflow:hidden;position:relative;margin:0 auto}
+.dev{position:relative;background:#0B0B0C;transform-origin:0 0}
+.scr{position:absolute;inset:16px;overflow:hidden;background:var(--pane);border-radius:26px;font-size:17px;line-height:22px;display:flex}
+.phone .scr{inset:11px;border-radius:46px}
+.stat{position:absolute;left:24px;right:24px;top:8px;display:flex;justify-content:space-between;font-size:14px;line-height:18px;font-weight:600;z-index:6}
+.phone .stat{left:42px;right:34px;top:17px;font-size:16px}
+.isl{position:absolute;left:50%;top:11px;width:118px;height:34px;margin-left:-59px;border-radius:17px;background:#000;z-index:7}
+.homebar{position:absolute;left:50%;bottom:7px;width:140px;height:5px;margin-left:-70px;border-radius:3px;background:var(--ink);z-index:9}
+.g{background:var(--glass);box-shadow:0 0 0 .5px var(--rim),0 6px 18px rgba(0,0,0,.14);border-radius:24px;height:46px;display:flex;align-items:center;justify-content:center;gap:4px}
+.g.c{width:46px}
+.side{flex:none;width:300px;margin:36px 0 10px 10px;border-radius:22px;background:var(--side);padding:22px 12px 12px;position:relative;box-shadow:0 0 0 .5px var(--rim)}
+.l{display:flex;align-items:center;gap:12px;height:44px;padding:0 12px;border-radius:12px}
+.l.on{background:var(--sel);font-weight:600}.l.gap{margin-top:12px}.l.area{font-weight:700;margin-top:12px}.l.p{color:var(--proj)}
+.l.drop{background:var(--blue);color:#fff;font-weight:600}.l.drop svg *{stroke:#fff}
+.n{margin-left:auto;color:var(--muted);font-weight:400}.r{margin-left:auto;background:#C4342B;color:#fff;font-weight:600;border-radius:11px;padding:0 8px;font-size:14px;line-height:21px}.r+.n{margin-left:0}
+.main{flex:1;position:relative;padding:86px 40px 0;overflow:hidden}
+.main .in{max-width:640px;margin:0 auto}
+.bar{position:absolute;top:34px;left:18px;right:18px;display:flex;gap:10px;z-index:5}.bar .sp{flex:1}
+.title{display:flex;align-items:center;gap:12px;font-size:32px;line-height:38px;font-weight:700;margin:0 0 12px 8px}
+.row{display:flex;gap:14px;padding:10px 10px;border-radius:12px;position:relative;min-height:62px}
+.row.on{background:var(--rowsel)}
+.row .b{flex:1}.row .m{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;font-size:14px;line-height:19px;color:var(--muted);margin-top:2px}
+.row .m span{display:inline-flex;align-items:center;gap:5px}
+.box{flex:none;width:23px;height:23px;border-radius:7px;border:1.7px solid var(--checkb);background:var(--checkf)}
+.dl{display:inline-flex;align-items:center;gap:5px;font-size:15px;color:var(--muted);align-self:flex-start;white-space:nowrap}.dl.d{color:var(--due);font-weight:600}
+.bd{border-radius:11px;padding:0 9px 0 3px!important;font-weight:600}.bd i{font-style:normal;width:16px;height:16px;border-radius:8px;color:#fff;font-size:10px;line-height:16px;text-align:center}
+.nd{font-weight:600;color:var(--needs)}
+.eve{display:flex;align-items:center;gap:8px;font-weight:700;margin:16px 10px 6px}
+.card{background:var(--trow);border-radius:18px;padding:16px;margin:8px -6px;box-shadow:0 0 0 .5px var(--rim),0 10px 30px rgba(0,0,0,.16)}
+.card .hd{display:flex;gap:14px;font-weight:600}.card .nt{margin:8px 0 10px 37px;color:var(--proj);font-size:16px}
+.ck{display:flex;gap:12px;align-items:center;padding:8px 0;margin-left:37px;border-top:.5px solid var(--sep);font-size:16px}.ck i{width:16px;height:16px;border-radius:8px;border:1.7px solid var(--blue);flex:none}.ck.x{color:var(--muted)}.ck.x i{background:var(--blue)}
+.ft{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0 37px}.ft span{display:flex;align-items:center;gap:6px;background:var(--pill);border-radius:16px;padding:5px 12px;font-size:15px}
+.pane{flex:none;width:350px;border-left:.5px solid var(--sep);padding:86px 22px 0;background:var(--pane)}
+.pane .card{box-shadow:none;margin:0;padding:0;background:none}.pane .nt,.pane .ck,.pane .ft{margin-left:0}
+.add{position:absolute;right:26px;bottom:34px;width:62px;height:62px;border-radius:31px;background:var(--blue);color:#fff;display:grid;place-items:center;box-shadow:0 8px 24px rgba(0,80,200,.4);z-index:6}
+.sbar{position:absolute;left:0;right:0;bottom:34px;display:flex;justify-content:center;z-index:5}.sbar .g{padding:0 8px;font-size:15px}.sbar .g span{display:flex;align-items:center;gap:7px;padding:0 12px}.sbar kbd{font:inherit;color:var(--muted)}
+.mb{position:absolute;left:0;right:0;top:0;height:32px;display:flex;align-items:center;gap:22px;padding:0 24px;font-size:15px;background:var(--glass);z-index:8;box-shadow:0 .5px 0 var(--sep)}.mb b:first-child{margin-right:2px}.mb .n{font-size:14px}
+.lift{position:absolute;z-index:7;width:380px;background:var(--trow);border-radius:14px;box-shadow:0 18px 44px rgba(0,0,0,.34);transform:rotate(-1.5deg)}.lift .cnt{position:absolute;right:-10px;top:-10px;background:#C4342B;color:#fff;border-radius:13px;min-width:26px;text-align:center;font-weight:600;font-size:15px;line-height:26px}
+.touch{position:absolute;width:52px;height:52px;border-radius:26px;background:rgba(120,120,128,.42);box-shadow:0 0 0 2px rgba(255,255,255,.55);z-index:8}
+.ghost{opacity:.3}
+.ink{font:500 38px/46px Caveat,"Snell Roundhand",cursive;color:var(--blue);padding:4px 0 0 46px;transform:rotate(-1deg)}
+.guess{display:inline-flex;gap:8px;align-items:center;margin:4px 0 0 46px;background:var(--pill);border-radius:16px;padding:4px 13px;font-size:15px}
+.strike{position:absolute;left:44px;right:120px;top:20px;height:5px;border-radius:4px;background:var(--blue);transform:rotate(-1deg)}
+.pencil{position:absolute;z-index:8;width:270px;height:15px;border-radius:3px 8px 8px 3px;background:linear-gradient(#fff,#d9d9dc);box-shadow:0 12px 22px rgba(0,0,0,.35);transform-origin:0 50%;transform:rotate(38deg)}.pencil:before{content:"";position:absolute;left:-23px;top:0;border:7.5px solid transparent;border-right:23px solid #efeff1;border-left:0}
+.wall{position:absolute;inset:0;background:linear-gradient(160deg,#28506E,#7FA3AE 55%,#D9B48A)}
+.win{position:absolute;border-radius:22px;overflow:hidden;background:var(--pane);box-shadow:0 20px 60px rgba(0,0,0,.4);display:flex}
+.web{padding:60px 34px;display:block;color:var(--muted)}.web h4{font-size:30px;line-height:36px;margin:0 0 14px;color:var(--ink)}.web i{display:block;height:11px;border-radius:6px;background:var(--pill);margin:13px 0}
+.ph .main{padding:112px 16px 0}.ph .bar{top:58px;left:16px;right:16px}.ph .title{font-size:32px;margin-left:8px}
+.home{flex:1;padding:66px 14px 0}.home .l{height:46px;padding:0 10px}
+.dim>*:not(.card){opacity:.38}
+.kb{position:absolute;left:0;right:0;bottom:0;height:300px;background:light-dark(#D3D6DC,#2B2B2D);padding:8px 5px;display:grid;gap:10px;align-content:start;z-index:6;border-radius:24px 24px 0 0}
+.kb div{display:flex;gap:6px;justify-content:center}.kb u{text-decoration:none;flex:0 1 33px;height:43px;border-radius:7px;background:light-dark(#fff,#6A6A6D);display:grid;place-items:center;font-size:21px}.kb u.w{flex:1 1 auto;font-size:16px}.kb u.bl{background:var(--blue);color:#fff;flex:0 0 90px}
+.acc{position:absolute;left:14px;right:14px;bottom:312px;z-index:7}.acc .g{justify-content:space-around;padding:0 6px}
+.tok{background:var(--rowsel);border-radius:6px;padding:0 5px;color:var(--link)}
+.line{height:4px;border-radius:2px;background:var(--blue);margin:3px 8px;position:relative}.line:before{content:"";position:absolute;left:-5px;top:-4px;width:12px;height:12px;border-radius:6px;background:var(--blue)}
+.wid{border-radius:26px;background:var(--trow);padding:18px;font-size:15px;line-height:20px;box-shadow:0 10px 30px rgba(0,0,0,.18)}.wid .hh{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;margin-bottom:8px}.wid .w{display:flex;gap:10px;align-items:center;padding:6px 0}.wid .w .box{width:19px;height:19px;border-radius:6px}.wid .w .dl{margin-left:auto;font-size:13px}
+.lock{border-radius:26px;background:linear-gradient(170deg,#173247,#4C7788 60%,#C79F78);color:#fff;padding:22px 18px 18px;text-align:center}.lock .t{font-size:66px;line-height:70px;font-weight:600}.lock .ws{display:flex;gap:10px;justify-content:center;margin:10px 0 18px;text-align:left;font-size:14px;line-height:18px}.lock .ws>div{background:rgba(0,0,0,.24);border-radius:14px;padding:8px 12px}.lock .nf{background:light-dark(rgba(255,255,255,.88),rgba(40,40,42,.88));color:var(--ink);text-align:left;border-radius:20px;padding:12px 14px;font-size:15px;line-height:20px}.lock .nf div{display:flex;gap:8px;margin-top:10px}.lock .nf div span{flex:1;text-align:center;background:var(--pill);border-radius:14px;padding:6px 4px;font-weight:600;font-size:14px}
+svg{flex:none;display:block}
+</style>
+</head>
+<body>
+<main>
+<h1>Bureau on iPad and iPhone</h1>
+<p>One app for both, with sample to-dos. Change any switch and the iPad follows.</p>
+<div class="controls" id="segs"></div>
+<div class="fit" id="hero"></div>
+<p id="say" aria-live="polite"></p>
+
+<section><h2>Three things to choose</h2><p>The switches above show each option. Everything else follows Things, or how iPhone and iPad apps normally work.</p><div class="pick" id="picks"></div></section>
+<section><h2>iPhone</h2><p>To-dos first. Notes join on every device later. Scroll sideways for all six screens.</p><div class="phones" id="phones" tabindex="0" role="region" aria-label="iPhone screens"></div></section>
+<section><h2>Without opening the app</h2><p>The same on iPhone and iPad, and all of it works offline.</p><div class="outs" id="outs"></div></section>
+</main>
+<script>
+{
+const P={plus:'<path d="M8 3v10M3 8h10"/>',search:'<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>',cal:'<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11"/>',move:'<path d="M3 8h9M8.5 4.5L12 8l-3.5 3.5"/>',flag:'<path d="M4 14V3h8l-2 3 2 3H4" fill="currentColor"/>',tag:'<path d="M3 3h5l5 5-5 5-5-5z"/>',
+inbox:'<path d="M2.5 9l2-5.5h7l2 5.5v4h-11zM2.5 9h3l1 1.5h3l1-1.5h3"/>',star:'<path fill="currentColor" d="M8 1.8l1.9 4 4.3.5-3.2 3 .9 4.3L8 11.4l-3.9 2.2.9-4.3-3.2-3 4.3-.5z"/>',box:'<rect x="2.5" y="3" width="11" height="3" rx="1"/><path d="M3.5 6v7h9V6M6.5 8.5h3"/>',layers:'<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M2.5 6h11"/>',check:'<path d="M3 8.5l3.2 3.2L13 5"/>',trash:'<path d="M3 4.5h10M6 4.5V3h4v1.5M4.2 4.5l.6 8.5h6.4l.6-8.5"/>',
+work:'<rect x="2.5" y="5" width="11" height="8" rx="1.5"/><path d="M6 5V3.5h4V5M2.5 8.5h11"/>',home:'<path d="M2.5 8L8 3l5.5 5M4 7v6h8V7"/>',clock:'<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>',moon:'<path fill="currentColor" d="M6 2.5a5.7 5.7 0 107.5 7.5A6 6 0 016 2.5z"/>',ring:'<circle cx="8" cy="8" r="5.2"/>',menu:'<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M6.5 3v10"/>',back:'<path d="M10 3L5 8l5 5"/>',more:'<path d="M4 8h.01M8 8h.01M12 8h.01" stroke-width="2.2"/>',list:'<path d="M6 4.5h7M6 8h7M6 11.5h7M3 4.5h.01M3 8h.01M3 11.5h.01"/>',note:'<rect x="3.5" y="2.5" width="9" height="11" rx="1.5"/><path d="M6 6h4M6 8.5h4"/>'};
+const ic=(n,s=16,c='currentColor')=>`<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="color:${c}" aria-hidden="true">${P[n]}</svg>`;
+const pie=(f,s=15)=>{const a=2*Math.PI*f,x=8+3.6*Math.sin(a),y=8-3.6*Math.cos(a);return `<svg width="${s}" height="${s}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="#007AFF" stroke-width="1.5"/>${f?`<path d="M8 8V4.4A3.6 3.6 0 ${f>.5?1:0} 1 ${x} ${y}z" fill="#007AFF"/>`:''}</svg>`};
+const agents={Nightly:['N','#4B47C9','light-dark(#E9E8FA,#37355F)','var(--needs)'],'Claude Code':['C','#A8481A','light-dark(#FBE6DA,#523020)','light-dark(#8F3A12,#FFB48F)']};
+const badge=n=>{const[a,c,b,t]=agents[n];return `<span class="bd" style="background:${b};color:${t}"><i style="background:${c}">${a}</i>${n}</span>`};
+
+
+const T={
+ api:{t:'Rotate the staging API token',p:'Blog',a:'Nightly',needs:1,dl:'2 days left'},
+ road:{t:'Roadmap review, bring the Q1 draft',p:'Q1 Roadmap',time:'10:30am'},
+ pass:{t:'Renew passport',p:'Personal',area:'home',dl:'today',due:1},
+ post:{t:'Finish the post about switching tools',p:'Blog',note:1},
+ exp:{t:'Expense report for December',p:'Work',area:'work',dl:'1 day ago',due:1},
+ off:{t:'Clean up offsite notes',p:'Work',area:'work'},
+ mom:{t:'Call Mom about the holidays',p:'Personal',area:'home'}};
+const row=(r,o={})=>`<div class="row${o.on?' on':''}${o.ghost?' ghost':''}">${o.sel!==undefined?`<span style="width:23px;height:23px;border-radius:12px;flex:none;display:grid;place-items:center;${o.sel?'background:var(--blue);color:#fff':'border:1.7px solid var(--checkb)'}">${o.sel?ic('check',14):''}</span>`:'<span class="box"></span>'}<div class="b">${r.t}<div class="m">${r.needs?'<span class="nd">Needs you</span>':''}${r.a?badge(r.a):''}${r.time?`<span>${ic('clock',14)}${r.time}</span>`:''}<span>${ic(r.area||'ring',14,'var(--metaicon)')}${r.p}</span>${r.note?ic('note',14,'var(--metaicon)'):''}</div></div>${r.dl?`<span class="dl${r.due?' d':''}">${ic('flag',13)}${r.dl}</span>`:''}${o.strike?'<span class="strike"></span>':''}</div>`;
+const card=(pane)=>`<div class="card"><div class="hd"><span class="box"></span><span>Finish the post about switching tools</span></div><div class="nt">Lead with the week I ran both apps. Keep it under 900 words.</div>${[['Outline',1],['Screenshots',0],['Read it aloud',0]].map(([t,x])=>`<div class="ck${x?' x':''}"><i></i>${t}</div>`).join('')}<div class="ft"><span>${ic('star',14,'#E8A317')}Today</span><span>${ic('tag',14)}Tags</span><span>${ic('flag',13)}Deadline</span>${pane?`<span>${ic('ring',14)}Blog</span>`:''}</div></div>`;
+const eve=`<div class="eve">${ic('moon',17,'var(--eve)')}This Evening</div>`;
+const title=(i='star',t='Today',c='#E8A317')=>`<div class="title">${ic(i,30,c)}${t}</div>`;
+const lists=[['inbox','Inbox','#007AFF','<span class="n">3</span>'],['star','Today','#E8A317','<span class="r">2</span><span class="n">7</span>'],['cal','Upcoming','#E5352B',''],['layers','Anytime','#1E9E8E',''],['box','Someday','#A07A2C',''],['check','Logbook','#2E9E4B','']];
+const areas=[['work','Work',[['Q1 Roadmap',.35],['Website Refresh',.6],['Offsite Planning',0]]],['home','Personal',[['Blog',.5],['Spring Garden',0]]]];
+const nav=(o={})=>lists.map(([i,n,c,x])=>`<div class="l${n==='Today'&&!o.none?' on':''}${n==='Today'||n==='Logbook'?' gap':''}">${ic(i,21,c)}${n}${x}</div>`).join('')+areas.map(([i,n,ps])=>`<div class="l area">${ic(i,21,'var(--metaicon)')}${n}</div>${ps.map(([p,f])=>`<div class="l p${o.drop===p?' drop':''}">${pie(f,20)}${p}</div>`).join('')}`).join('');
+const plus=`<div class="add">${ic('plus',30)}</div>`;
+const glass=(n)=>`<div class="g c">${ic(n,20)}</div>`;
+
+function phoneBody({top='',body,after=''}){return `<div class="ph" style="flex:1;display:flex;position:relative">${top}<div class="main">${body}</div>${after}</div>`}
+const back=`<div class="bar"><div class="g" style="padding:0 16px 0 10px">${ic('back',20)}Lists</div><div class="sp"></div>${glass('more')}</div>`;
+const todayPhone=()=>phoneBody({top:back,body:title()+row(T.api)+row(T.road)+row(T.pass)+row(T.post)+row(T.exp)+eve+row(T.off)+row(T.mom),after:plus});
+
+function ipad(s){
+ const small=s.shape==='small',port=s.shape==='portrait',kb=s.use==='keyboard',pen=s.use==='pencil',tch=s.use==='touch';
+ const W=port?866:1226,H=port?1226:866;
+ const stat=kb&&!small?`<div class="mb"><b>Bureau</b><span>File</span><span>Edit</span><span>View</span><span>Items</span><span>Window</span><span>Help</span><span class="n">9:41</span></div>`:'<div class="stat"><span>9:41 Mon 21 Dec</span><span>100%</span></div>';
+ if(small)return {W,H,h:`<div class="dev" style="width:${W}px;height:${H}px;border-radius:42px"><div class="scr"><div class="wall"></div>${stat.replace('class="stat"','class="stat" style="color:#fff"')}
+  <div class="win web" style="left:36px;top:48px;width:690px;height:720px"><h4>Offsite venues near the coast</h4>${[96,88,92,70,0,94,90,85,97,60].map(w=>w?`<i style="width:${w}%"></i>`:'<br>').join('')}</div>
+  <div class="win" style="right:36px;top:48px;width:402px;height:752px">${todayPhone().replace('padding:112px','')}</div><div class="homebar"></div></div></div>`};
+ const beside=s.open==='beside',top=s.add==='top';
+ let list=title()+row(T.api)+row(T.road,{strike:pen})+row(T.pass,{ghost:tch})+(beside?row(T.post,{on:1}):card())+row(T.exp,{ghost:tch})+eve+row(T.off)+(port||beside?row(T.mom):'');
+ if(pen)list=title()+row(T.api)+row(T.road,{strike:1})+(beside?row(T.post,{on:1}):card())+`<div class="ink">Buy bulbs Saturday</div><div class="guess">${ic('cal',15,'#E5352B')}“Buy bulbs” in Upcoming, Saturday</div>`;
+ const bar=`<div class="bar">${port?glass('menu'):''}<div class="sp"></div>${top?glass('plus'):''}${glass('search')}${glass('more')}</div>`;
+ const sel=kb?`<div class="sbar"><div class="g">${[['cal','When','⌘S'],['move','Move','⇧⌘M'],['tag','Tags','⇧⌘T'],['flag','Deadline','⇧⌘D']].map(([i,n,k])=>`<span>${ic(i,17)}${n}${beside?'':` <kbd>${k}</kbd>`}</span>`).join('')}</div></div>`:'';
+ const lift=tch?`<div class="lift" style="left:${port?250:215}px;top:${port?760:463}px">${row(T.pass)}<span class="cnt">2</span></div><div class="touch" style="left:${port?300:236}px;top:${port?800:480}px"></div>`:'';
+ const pencil=pen?`<div class="pencil" style="left:${port?(beside?330:424):(beside?670:772)}px;top:${port?(beside?372:580):(beside?372:580)}px"></div>`:'';
+ return {W,H,h:`<div class="dev" style="width:${W}px;height:${H}px;border-radius:42px"><div class="scr">${stat}${port?'':`<div class="side"${kb?' style="margin-top:42px"':''}>${nav({drop:tch?'Offsite Planning':''})}</div>`}<div class="main"${kb?' style="padding-top:98px"':''}>${bar.replace('class="bar"',kb?'class="bar" style="top:46px"':'class="bar"')}<div class="in">${list}</div>${sel}${top?'':plus}</div>${beside?`<div class="pane">${card(1)}</div>`:''}${lift}${pencil}<div class="homebar"></div></div></div>`};
+}
+
+const opts={
+ use:['Using it by',{touch:'Touch',keyboard:'Keyboard',pencil:'Pencil'}],
+ open:['Opening a to-do',{list:'In the list',beside:'Beside the list'}],
+ add:['Add button',{corner:'Corner',top:'Top bar'}],
+ shape:['Shape',{landscape:'Landscape',portrait:'Portrait',small:'Small window'}]};
+const says={
+ touch:'Touch: pick up one to-do, tap others to add them, and drop them all on a project or a day. Swipe a row right for When, left to select. Two-finger tap undoes.',
+ keyboard:'Keyboard and trackpad: the same shortcuts and menus as the Mac, arrow keys to move, Space for a new to-do, Return to open. Several windows, each on its own list.',
+ pencil:'Pencil: write in any empty space and it becomes a to-do, with dates understood as you write. Draw a line through a to-do to complete it. Your handwriting turns into text.',
+ small:'Small window: it becomes the iPhone layout, beside whatever else is open. To-dos drag between windows and links drag in from Safari.'};
+const state={use:'touch',open:'list',add:'corner',shape:'landscape'};
+const $=i=>document.getElementById(i);
+$('segs').innerHTML=Object.entries(opts).map(([k,[n,o]])=>`<fieldset><legend>${n}</legend><div class="seg">${Object.entries(o).map(([v,l])=>`<label><input type="radio" name="${k}" id="${k}-${v}" value="${v}"${state[k]===v?' checked':''}><span>${l}</span></label>`).join('')}</div></fieldset>`).join('');
+function draw(){
+ const d=ipad(state),el=$('hero'),room=el.parentElement.clientWidth-40,z=Math.min(room/d.W,state.shape==='portrait'?.8:1);
+ el.innerHTML=d.h;el.style.width=d.W*z+'px';el.style.height=d.H*z+'px';el.firstChild.style.transform=`scale(${z})`;
+ $('say').textContent=says[state.shape==='small'?'small':state.use];
+}
+$('segs').addEventListener('change',e=>{state[e.target.name]=e.target.value;draw()});
+
+$('picks').innerHTML=[
+ ['Opening a to-do on iPad',[['In the list','The to-do opens into a card where it sits, as on the Mac and in Things. The list stays wide and calm.',1],['Beside the list','A third column shows the selected to-do. Faster for going through many, but the list is narrower and it feels more like Mail.']]],
+ ['The add button on iPad',[['Corner','Under your right thumb, and you can drag it to the exact place a to-do should go.',1],['Top bar','Where the Mac has it. Tidier with a keyboard, further to reach by touch, and it can’t be dragged into the list.']]],
+ ['Where the Pencil can write',[['Any empty space','Write anywhere in a list to add a to-do, and strike one through to complete it. Neither is in Things, so it needs careful testing.',1],['Only in text fields','What every iPad app gets for free. Tap a field first, then write. Nothing can happen by accident.']]]
+].map(([h,o])=>`<div><h3>${h}</h3>${o.map(([b,t,s])=>`<p><b>${b}.</b> ${s?'<em style="font-style:normal;font-weight:600;color:var(--link)">My suggestion.</em> ':''}${t}</p>`).join('')}</div>`).join('');
+
+const keys=['qwertyuiop','asdfghjkl','zxcvbnm'].map(r=>`<div>${[...r].map(k=>`<u>${k}</u>`).join('')}</div>`).join('')+'<div><u class="w" style="flex:0 0 90px">123</u><u class="w">space</u><u class="w bl">return</u></div>';
+const phones=[
+ ['Lists','Swipe back to here from anywhere. Search and Add stay in reach of your thumb.',phoneBody({body:'',after:''}).replace('<div class="main"></div>',`<div class="home">${nav({none:1})}</div>`)+`<div class="add" style="right:auto;left:22px;background:var(--glass);color:var(--ink);box-shadow:0 0 0 .5px var(--rim),0 8px 24px rgba(0,0,0,.2)">${ic('search',26)}</div>`+plus],
+ ['Today','The same order as the Mac. Agents’ suggestions are at the end, below what you see here.',todayPhone()],
+ ['An open to-do','It opens where it sits. Tap outside to close it, and there’s no Save.',phoneBody({top:back,body:`<div class="dim">${title()}${row(T.api)}${row(T.road)}${card()}${row(T.pass)}${row(T.exp)}</div>`})],
+ ['Adding one','Type “sat” or “6pm” and it’s understood. The bar above the keys has When, Move, Tags and Deadline.',phoneBody({top:back,body:title()+row(T.api)+`<div class="card"><div class="hd"><span class="box"></span><span style="font-weight:400">Ask Priya about the venue <span class="tok">sat</span></span></div><div class="nt" style="margin-bottom:0;color:var(--muted)">Goes to Upcoming, Saturday</div></div>`,after:`<div class="acc"><div class="g">${['cal','move','tag','flag','list'].map(i=>`<span>${ic(i,20)}</span>`).join('')}</div></div><div class="kb">${keys}</div>`})],
+ ['Dragging the add button','Drag it into the list to add a to-do exactly there, or down to the Inbox corner.',phoneBody({top:back,body:title()+row(T.api)+row(T.road)+'<div class="line"></div>'+row(T.pass)+row(T.post)+row(T.exp)+eve+row(T.off),after:`<div class="add" style="right:120px;bottom:auto;top:296px;transform:scale(1.12)">${ic('plus',30)}</div><div class="touch" style="right:112px;top:318px"></div><div class="g" style="position:absolute;left:20px;bottom:40px;padding:0 18px;gap:8px">${ic('inbox',20,'#007AFF')}Inbox</div>`})],
+ ['Selecting several','Swipe left on one to start, then slide down the circles to take in more.',phoneBody({top:`<div class="bar"><div class="g" style="padding:0 18px">Done</div><div class="sp"></div><div class="g" style="padding:0 18px">Select All</div></div>`,body:title()+row(T.api,{sel:0})+row(T.road,{sel:1,on:1})+row(T.pass,{sel:1,on:1})+row(T.post,{sel:1,on:1})+row(T.exp,{sel:0})+eve+row(T.off,{sel:0}),after:`<div class="sbar"><div class="g">${[['cal','When'],['move','Move'],['trash','Delete'],['more','More']].map(([i,n])=>`<span>${ic(i,17)}${n}</span>`).join('')}</div></div>`})]];
+$('phones').innerHTML=phones.map(([b,t,h])=>`<figure><div class="fit" style="width:300px;height:${874*300/424+16}px"><div class="dev phone" style="width:424px;height:896px;border-radius:58px;transform:scale(${300/424})"><div class="scr"><div class="stat"><span>9:41</span><span>5G</span></div><div class="isl"></div>${h}<div class="homebar"></div></div></div></div><figcaption><b>${b}</b>${t}</figcaption></figure>`).join('');
+
+const w=(t,d)=>`<div class="w"><span class="box"></span>${t}${d?`<span class="dl d">${ic('flag',12)}${d}</span>`:''}</div>`;
+$('outs').innerHTML=[
+ [`<div class="wid"><div class="hh">${ic('star',20,'#E8A317')}Today<span class="n">7</span>${ic('plus',18,'var(--link)')}</div>${w('Roadmap review, 10:30am')}${w('Renew passport','today')}${w('Finish the post')}${w('Expense report','late')}</div>`,'Widgets','Any list, in every size. Check to-dos off right there.'],
+ [`<div class="lock"><div>Monday 21 December</div><div class="t">9:41</div><div class="ws"><div><b>Next, 10:30am</b><br>Roadmap review</div><div><b>7</b><br>Today</div></div><div class="nf"><b>Roadmap review, bring the Q1 draft</b><br>Q1 Roadmap<div><span>Complete</span><span>In an hour</span><span>Tonight</span></div></div></div>`,'Lock Screen','Your next to-do and today’s count, and reminders you can finish or put off.'],
+ [`<div class="wid"><div class="hh">${ic('inbox',20,'#007AFF')}Add to Bureau</div>${w('Offsite venues near the coast')}<div class="ck" style="margin-left:0;color:var(--link)">example.com/venues</div><div class="ft" style="margin-left:0"><span>${ic('inbox',14,'#007AFF')}Inbox</span><span>${ic('cal',14)}When</span><span>${ic('tag',14)}Tags</span></div></div>`,'From anywhere else','Share a page or text from any app. Also Siri, Shortcuts, Spotlight, and a Control Center or Action button.']
+].map(([h,b,t])=>`<figure>${h}<figcaption><b>${b}</b>${t}</figcaption></figure>`).join('');
+draw();
+const ro=new ResizeObserver(draw);ro.observe($('hero').parentElement);
+}
+</script>
+</body>
+</html>

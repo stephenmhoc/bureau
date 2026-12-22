@@ -90,7 +90,13 @@ The first slice that goes from the server all the way to the Mac.
 - A repeating to-do rolls over.
 - Search works offline.
 
-## M2: Thin iPhone (about 2 weeks)
+## M2: iPhone and iPad (was "Thin iPhone", about 2 weeks; to be re-estimated)
+
+> Scope set by the user on 2026-12-21: best-in-class iPhone and iPad apps, as one universal app. To-dos only at first;
+> notes follow on every device together. The iPad must be excellent both by keyboard (menu bar, the Mac's shortcuts,
+> several windows) and by touch and Pencil. Mockups with three open choices: `design/mockups/mobile-choices.html`.
+> Added to the deliverables below: iPad layouts in both orientations and resizable windows, widgets, Lock Screen, Siri
+> and Shortcuts, and the share sheet.
 
 **Deliverables**
 - **The iPhone target, with:**
