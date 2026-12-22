@@ -152,13 +152,17 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         let wanted = Dictionary(plan.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let stale = scheduled.keys.filter { wanted[$0] == nil }.map(\.uuidString)
         if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: stale) }
+        scheduled = scheduled.filter { wanted[$0.key] != nil }
         var failed = 0
         for item in plan.items where scheduled[item.id] != item {
-            // The same identifier replaces a request already pending.
-            do { try await center.add(request(for: item)) } catch { failed += 1 }
+            // The same identifier replaces a request already pending. One that fails isn't recorded, so the next
+            // schedule tries it again.
+            do {
+                try await center.add(Self.request(for: item))
+                scheduled[item.id] = item
+            } catch { failed += 1 }
         }
         if failed > 0 { Self.log.error("Couldn't schedule \(failed, privacy: .public) reminders") }
-        scheduled = wanted
 
         // A reminder already shown for a to-do since completed, deleted or snoozed goes away, as in Things.
         let shown = await center.deliveredNotifications().map(\.request.identifier)
@@ -180,13 +184,16 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func request(for item: ReminderPlan.Item) -> UNNotificationRequest {
+    static func request(for item: ReminderPlan.Item) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = item.title
         if let list = item.list { content.subtitle = list }
         content.sound = .default
         content.categoryIdentifier = Action.category
-        let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.date)
+        // With its time zone, so it still fires at the same moment after travelling to another.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let parts = calendar.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: item.date)
         return UNNotificationRequest(identifier: item.id.uuidString, content: content,
                                      trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
     }
