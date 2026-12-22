@@ -97,7 +97,8 @@ public enum AccessCheck {
     /// Fields an agent may give a to-do or note it makes: those it may change later, and what makes it what it is.
     static let agentNewTodoFields = agentTodoFields.union(["area", "project", "heading", "assignee"])
     static let agentNewNoteFields = agentNoteFields.union(["kind", Schema.body])
-    /// Note fields an agent may set on a note it wrote. Not `kind`: turning a note into a journal entry needs its own permission.
+    /// Note fields an agent may set on a note it wrote. Not `kind`: turning a note into a journal entry needs its own
+    /// permission. Not `published`, whatever its permissions: agents can't publish, or say that something was.
     static let agentNoteFields: Set<String> = ["title", "area", "project", "readAt"]
 
     /// Decides whether an agent may apply an operation. `placement` is where the record is (or would be) filed.

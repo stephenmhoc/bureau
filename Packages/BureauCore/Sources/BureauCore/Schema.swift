@@ -22,6 +22,8 @@ public enum FieldKind: Sendable, Hashable {
     case sortKey
     /// Free-form JSON, validated elsewhere if at all.
     case json
+    /// Where a note is published: see `Schema.checkPublished`.
+    case publications
 }
 
 public struct FieldSpec: Sendable {
@@ -49,6 +51,8 @@ public enum Schema {
     public static let body = "body"
     /// The server revision the note's body is at.
     public static let revision = "revision"
+    /// Where a note is published, one entry a site. Only my devices write it: see "Publishing" in ARCHITECTURE.md.
+    public static let published = "published"
     /// Set just before deleting a record whose creation was undone, or a repeating to-do's next copy that went
     /// unused. A deleted record keeps a tombstone, so this is what keeps it out of the Trash.
     public static let discarded = "discarded"
@@ -115,6 +119,7 @@ public enum Schema {
             FieldSpec("tags", .strings),
             FieldSpec("source", .string),
             FieldSpec("sortKey", .sortKey),
+            FieldSpec(published, .publications),
             FieldSpec(discarded, .bool),
         ],
         .attachment: [
@@ -187,11 +192,43 @@ public enum Schema {
             return options.contains(s) ? nil : "\(spec.name) must be one of \(options.joined(separator: ", "))"
         case (.strings, .array(let items)):
             return items.allSatisfy { $0.string != nil } ? nil : "\(spec.name) must be a list of strings"
+        case (.publications, .array(let items)):
+            return checkPublished(items).map { "\(spec.name) \($0)" }
         case (.sortKey, .string(let s)):
             return SortKey.isValid(s) ? nil : "\(spec.name) isn't a valid sort key"
         default:
             return "\(spec.name) has the wrong type"
         }
+    }
+
+    /// Checks a note's `published` list: one object for each site, with
+    /// - `site`, which site it's on, the same on every device: `ghost:https://blog.example.com`;
+    /// - `post`, the post's id there;
+    /// - `status`: `published`, `draft`, or `gone` once it's no longer there;
+    /// - `at` and `changed`, when it was first sent and when this entry last changed: the newer entry for a site wins;
+    /// - and optionally `url`, `name` and others, which are kept even when this version doesn't know them.
+    /// Never a key or password.
+    static func checkPublished(_ items: [Value]) -> String? {
+        guard items.count <= 50 else { return "has too many sites" }
+        var sites: Set<String> = []
+        for item in items {
+            guard case .object(let entry) = item else { return "must be a list of posts" }
+            for key in ["site", "post", "status", "at", "changed"] {
+                guard let s = entry[key]?.string, !s.isEmpty else { return "needs a \(key) for each post" }
+            }
+            for case .string(let s) in entry.values where s.utf8.count > 4000 { return "has too long a value" }
+            let site = entry["site"]!.string!
+            guard let colon = site.firstIndex(of: ":"), let host = site[site.index(after: colon)...].wholeMatch(of: /https?:\/\/([^\/?#]+)[^?#]*/)?.output.1,
+                  !host.contains("@") else { return "has a site that isn't an address" }
+            guard sites.insert(site).inserted else { return "names a site twice" }
+            guard ["published", "draft", "gone"].contains(entry["status"]!.string!) else { return "has an unknown status" }
+            guard isTimestamp(entry["at"]!.string!), isTimestamp(entry["changed"]!.string!) else { return "has a time that isn't ISO 8601" }
+            // It's opened when clicked, on every device.
+            if let url = entry["url"], url != .null {
+                guard let s = url.string, s.hasPrefix("https://") || s.hasPrefix("http://") else { return "has a link that isn't a web address" }
+            }
+        }
+        return nil
     }
 
     public static func parseRef(_ s: String) -> RecordRef? {
