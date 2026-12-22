@@ -151,12 +151,15 @@ nonisolated enum CrossProcess {
 
 #if DEBUG
 /// Sample to-dos in the app group, for trying the widgets and the share sheet without a server. The app makes the file
-/// when launched with `-BureauSampleData YES -BureauSampleShared YES`, and removes it on any other launch.
+/// when launched with `-BureauSampleShared YES` and removes it when launched with `-BureauSampleShared NO`. In between
+/// it's used on every launch, since iOS launches the app without arguments for a widget or a notification.
 nonisolated enum SharedSample {
     static var path: String { Replica.folder.appending(path: "sample.sqlite").path }
 
+    static var exists: Bool { Replica.group != nil && FileManager.default.fileExists(atPath: path) }
+
     static func store() -> ReplicaStore? {
-        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        guard exists else { return nil }
         return try? ReplicaStore(path: path, actor: .user(device: "sample"), node: "sample", shared: true)
     }
 

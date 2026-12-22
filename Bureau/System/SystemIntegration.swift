@@ -97,7 +97,7 @@ final class SystemIntegration: ReplicaHost {
 
     private static var sharesSample: Bool {
         #if DEBUG
-        UserDefaults.standard.bool(forKey: "BureauSampleShared")
+        SharedSample.exists
         #else
         false
         #endif
