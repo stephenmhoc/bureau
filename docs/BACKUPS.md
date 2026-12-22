@@ -70,7 +70,7 @@ On since 2026-12-22. The sidecar's token can delete, so without a lock whoever t
 backups with it. The lock stops every deletion and overwrite for 29 days, whatever the token:
 
 ```sh
-cf r2 buckets locks replace bureau-backups --rules '[
+cf r2 buckets locks replace bureau-backups --force --rules '[
   {"id": "keep-backups", "enabled": true, "prefix": "bureau/", "condition": {"type": "Age", "maxAgeSeconds": 2505600}}
 ]'
 cf r2 buckets locks get bureau-backups
