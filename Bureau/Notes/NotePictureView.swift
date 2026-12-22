@@ -85,7 +85,6 @@ final class NotePictureView: UIView {
         guard let id else { return }
         loading?.cancel()
         trouble = nil
-        message.isHidden = true
         let files = files, pixels = pixels
         loading = Task { [weak self] in
             // Flicked past, it was never wanted.
@@ -98,6 +97,7 @@ final class NotePictureView: UIView {
                     return UIImage(cgImage: image)
                 }
                 guard let self, self.id == id, !Task.isCancelled else { return }
+                self.message.isHidden = true
                 let show = { self.imageView.image = made }
                 if ContinuousClock.now - began < .milliseconds(60) || self.imageView.image != nil { show() } else {
                     UIView.transition(with: self.imageView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction], animations: show)
@@ -116,6 +116,12 @@ final class NotePictureView: UIView {
         message.configuration?.image = UIImage(systemName: symbol)
         message.configuration?.title = bounds.width > 150 ? failure.description : nil
         message.isHidden = false
+        guard failure == .offline || failure == .notUploadedYet else { return }
+        // Another device may send it any moment, which nothing else would say.
+        loading = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled { self?.load() }
+        }
     }
 
     // MARK: Sending

@@ -179,8 +179,7 @@ final class NoteTextView: UITextView {
 
     func picture(at point: CGPoint) -> NotePictureView? { pictures.first { $0.frame.contains(point) } }
     func picture(_ id: UUID, near location: Int) -> NotePictureView? { pictures.filter { $0.id == id }.min { abs($0.location - location) < abs($1.location - location) } }
-    /// Their records have come.
-    func reloadPictures(_ ids: Set<UUID>) { for v in pictures where v.id.map(ids.contains) ?? false { v.load() } }
+    func retryPictures() { for v in pictures where v.trouble != nil { v.load() } }
 
     /// The line of the checkbox at a point, allowing for a finger.
     func check(at point: CGPoint) -> Int? {

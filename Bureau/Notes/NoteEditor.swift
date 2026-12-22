@@ -47,7 +47,6 @@ final class NoteEditor: NSObject {
     @ObservationIgnored private var attachments: [UUID: Attachment] = [:]
     /// Shown in the note, but not here yet: their records come with a sync of their own.
     @ObservationIgnored private var missing: Set<UUID> = []
-    @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var spots: [Weak<NoteSpot>] = []
     private struct Weak<T: AnyObject> { weak var value: T? }
 
@@ -216,7 +215,13 @@ final class NoteEditor: NSObject {
         guard !isClosed else { return }
         isClosed = true
         stopEditing()
-        session.close()
+        if adding == 0 { session.close() }
+    }
+
+    /// An image has been read. If I've left the note since, it was kept open for this: a new one would have gone as blank.
+    func finishedAdding() {
+        adding -= 1
+        if adding == 0, isClosed { session.close() }
     }
 
     // MARK: Styling
@@ -272,7 +277,7 @@ final class NoteEditor: NSObject {
     private func shape(_ id: UUID) -> CGSize {
         if attachments[id] == nil {
             attachments[id] = files?.attachment(id)
-            if attachments[id] == nil { missing.insert(id); look() }
+            if attachments[id] == nil { missing.insert(id) }
         }
         return NoteImages.size(width: attachments[id]?.width, height: attachments[id]?.height, room: view.room)
     }
@@ -282,22 +287,14 @@ final class NoteEditor: NSObject {
         setPictures()
     }
 
-    /// Looks for the records of images that weren't here, now and then while the note is open.
-    private func look() {
-        guard looking == nil else { return }
-        looking = Task { [weak self] in
-            for wait in [1, 2, 4, 8, 15] + Array(repeating: 30, count: 60) {
-                try? await Task.sleep(for: .seconds(wait))
-                guard let self, !self.isClosed, !self.missing.isEmpty else { break }
-                let found = self.missing.filter { self.files?.attachment($0) != nil }
-                if !found.isEmpty {
-                    self.missing.subtract(found)
-                    self.setPictures()
-                    self.view.reloadPictures(found)
-                }
-            }
-            self?.looking = nil
+    /// Something synced: the records of images that weren't here may have come.
+    func syncChanged() {
+        let found = missing.filter { files?.attachment($0) != nil }
+        if !found.isEmpty {
+            missing.subtract(found)
+            setPictures()
         }
+        view.retryPictures()
     }
 
     /// A place in the text to come back to.

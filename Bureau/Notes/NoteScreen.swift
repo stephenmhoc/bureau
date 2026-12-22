@@ -87,6 +87,7 @@ struct NoteScreen: View {
         .toolbarVisibility(.hidden, for: .navigationBar)
         .background { if fillsWindow { SwipeBackEnabler(isNight: isNight) } }
         .onAppear { editor.openLink = { [app] in Self.open($0, app) } }
+        .onChange(of: app.syncStatus.lastSynced) { editor.syncChanged() }
         .onChange(of: note == nil) { _, isGone in if isGone { editor.stopEditing() } }
     }
 

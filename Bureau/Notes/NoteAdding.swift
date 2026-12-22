@@ -19,6 +19,7 @@ final class NoteSpot {
 
 /// Something to put in a note, from a picker, the pasteboard or a drag.
 enum NoteAddition {
+    /// `file` is a copy made for this, and is deleted once it's read.
     case provider(NSItemProvider), file(URL), photo(UIImage)
 
     struct Loaded: Sendable { var data: Data; var name: String; var type: UTType }
@@ -44,8 +45,8 @@ enum NoteAddition {
             }.value
         case .file(let url):
             return try await Task.detached {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                // The picker's copy, which nothing else takes away.
+                defer { try? FileManager.default.removeItem(at: url) }
                 return try Self.read(url, name: nil, type: UTType(filenameExtension: url.pathExtension) ?? .data)
             }.value
         case .provider(let p):
@@ -108,7 +109,7 @@ extension NoteEditor {
                     // Each its own step of undo: UIKit can't always take back several edits made at one moment.
                     try? await Task.sleep(for: .milliseconds(20))
                 } catch { (failures, last) = (failures + 1, error) }
-                adding -= 1
+                finishedAdding()
             }
             if let last { report(failures, of: additions.count, last) }
         }

@@ -38,6 +38,13 @@ struct NoteImageTests {
         try await files.addImage(try #require(SamplePictures.picture(width: 1200, height: 800)), to: e.id, alt: alt).markdown
     }
 
+    /// A file as the picker leaves one.
+    private func jpeg() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".jpg")
+        try #require(SamplePictures.picture(width: 1200, height: 800)).write(to: url)
+        return url
+    }
+
     /// As from the keyboard, which asks the delegate first.
     private func type(_ e: NoteEditor, _ words: String) {
         if e.textView(e.view, shouldChangeTextIn: e.view.selectedRange, replacementText: words) { e.view.insertText(words) }
@@ -59,10 +66,7 @@ struct NoteImageTests {
         let e = try open("one\ntwo\n")
         e.view.becomeFirstResponder()
         e.view.selectedRange = NSRange(location: 3, length: 0)
-        let data = try #require(SamplePictures.picture(width: 1200, height: 800)), url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".jpg")
-        try data.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
-        e.add([.file(url), .file(url)], at: e.spot(3))
+        e.add([.file(try jpeg()), .file(try jpeg())], at: e.spot(3))
         // Goes on typing on another line meanwhile.
         e.view.selectedRange = NSRange(location: 8, length: 0)
         type(e, "three")
@@ -76,6 +80,39 @@ struct NoteImageTests {
         #expect(abs(shown.frame.width / shown.frame.height - 1.5) < 0.02 && shown.frame.width > 200)
         e.view.undoManager?.undo()
         #expect(AttachmentLink.ids(in: e.view.text).count < 2)
+    }
+
+    @Test func aNewNoteLeftBeforeItsImageIsReadyKeepsIt() async throws {
+        model.newNote()
+        weak let e = model.note
+        let id = try #require(e?.id), url = try jpeg()
+        e?.files = files
+        e?.add([.file(url)], at: NoteSpot(0))
+        model.closeNote()
+        #expect(library.snapshot.note(id) != nil)
+        for _ in 0..<100 where e != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(e == nil, "the editor is still in memory")
+        #expect(library.snapshot.note(id).map { AttachmentLink.ids(in: $0.body).count } == 1)
+        #expect(!FileManager.default.fileExists(atPath: url.path), "the picker's copy is still there")
+    }
+
+    @Test func anImageThatComesLateIsShown() async throws {
+        let e = try open("words\n"), id = UUID.v7()
+        e.session.edit(text: AttachmentLink.markdown(id) + "\nwords\n")
+        e.pull()
+        e.view.layoutIfNeeded()
+        let unknown = try #require(e.view.picture(id, near: 0)).frame.size
+        let made = try await files.addImage(try #require(SamplePictures.picture(width: 1200, height: 800)), to: e.id).attachment
+        var record = try #require(try library.store.record(RecordRef(.attachment, made.id)))
+        record.ref = RecordRef(.attachment, id)
+        record.seq = 9
+        try library.store.apply(PullResponse(records: [record], cursor: 9, more: false))
+        e.syncChanged()
+        e.view.layoutIfNeeded()
+        let picture = try #require(e.view.picture(id, near: 0))
+        #expect(picture.frame.height > unknown.height)
+        for _ in 0..<60 where picture.image == nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(picture.image != nil)
     }
 
     @Test func typingAndBackspaceBesideAnImageLeaveItWhole() async throws {

@@ -8,6 +8,7 @@ struct BureauApp: App {
     private let system: SystemIntegration
 
     init() {
+        NoteFile.tidy()
         let app = Self.model()
         _app = State(initialValue: app)
         system = SystemIntegration(app: app)
