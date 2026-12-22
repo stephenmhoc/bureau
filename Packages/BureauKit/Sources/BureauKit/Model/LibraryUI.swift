@@ -5,9 +5,9 @@ import Foundation
 public extension Library {
     /// The Trash's to-dos: deleted ones, which the snapshot leaves out, except discarded and purged ones, most recently
     /// deleted first. Deleting keeps a tombstone with the record's fields, so they're read from the store; reading
-    /// `snapshot` first makes views that call this update with every change.
+    /// `loadedVersion` first makes views that call this update with every change.
     func trash() -> ListContent {
-        _ = snapshot
+        _ = loadedVersion
         let todos = trashedStates(.todo).compactMap { s -> Todo? in
             var s = s
             s.deleted = false
@@ -19,7 +19,7 @@ public extension Library {
     /// The Trash's deleted projects, areas and headings, most recently deleted first. With `trash()`'s to-dos, that's
     /// everything `emptyTrash()` deletes and `trashCount` counts.
     func trashedLists() -> [TrashedList] {
-        _ = snapshot
+        _ = loadedVersion
         return Self.newestDeletionFirst([RecordType.project, .area, .heading].flatMap(trashedStates))
             .map { TrashedList(ref: $0.ref, title: $0.fields["title"]?.string ?? "") }
     }

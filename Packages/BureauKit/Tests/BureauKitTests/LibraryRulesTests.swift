@@ -365,4 +365,23 @@ extension LibraryTests {
         library.reopen(id)
         #expect(openCopies().map(\.id) == [id])
     }
+
+    @Test func aNewToDoGoesBelowTodaysOthersWithoutAKey() throws {
+        library.addTodo("keyed", at: .today(evening: false))
+        library.addTodo("u1", at: .day(today))
+        library.addTodo("u2", at: .day(today))
+        library.addTodo("new", at: .today(evening: false))
+        let moved = try #require(library.addTodo("moved", at: .inbox))
+        library.setWhen([moved], .day(today))
+        #expect(titles(.today) == ["keyed", "u1", "u2", "new", "moved"])
+    }
+
+    @Test func aNewTimeZoneTurnsTheDay() async throws {
+        #expect(Library(store: library.store).calendar == .autoupdatingCurrent)
+        let changed = Flag()
+        withObservationTracking { _ = library.today } onChange: { changed.set() }
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        for _ in 0..<50 where !changed.isSet { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(changed.isSet)
+    }
 }
