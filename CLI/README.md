@@ -1,11 +1,11 @@
 # CLI
 
 `bureau`, the command-line client, built with swift-argument-parser. M1 is Mac only: it reads and writes through
-BureauKit, which is Apple-only. Linux and cloud agents (with `BUREAU_KEY` agent keys) come with M3.
+BureauKit, which is Apple-only. A Linux build, for cloud agents, is still to come.
 
 - **M1:** `bureau connect`, `status`, `today`, `list`, `add`, `done`, `find` and `disconnect`, each with `--json`.
 - **M3:** `bureau mcp`, the local stdio MCP server agents run (`claude mcp add bureau -- bureau mcp`). It seals every call to the server and lists only the tools the key's permissions allow.
-- **M4–M5:** `bureau note new`, `note edit` and `journal`.
+- **M4–M5:** `bureau note list`, `show`, `new`, `edit` and `bureau journal`.
 
 ## How it works
 
@@ -31,7 +31,26 @@ cd CLI && swift build && swift test
 | `bureau add "<text>"` | Quick Entry text: `bureau add "Call the bank tomorrow 9am #Personal @errand !fri"`. `--notes`, `--list <project/area/inbox>`, `--when <date/anytime>`, `--deadline <day/none>` override what the text says; `--tag t` (repeatable) adds tags. Prints the new short id. |
 | `bureau done <id or words>` | Completes one to-do: by id or short id, or by words that match exactly one open to-do. Several matches are listed and nothing changes (exit 1). |
 | `bureau find <words>` | Full-text search, every word a prefix, open to-dos first. `--limit N` (50). |
+| `bureau note list` | Notes, most recently edited first. `--list <project/area>`, `--limit N` (50). |
+| `bureau note show <id, title or words>` | A note's text. |
+| `bureau note new "<title>"` | A new note, its text from `--body` or stdin; `--list <project/area>`. |
+| `bureau note edit <id, title or words>` | `--old` with `--new` (the old text must be in the note exactly once), `--append`, `--stdin` for the whole text, `--title`; with none, opens `$EDITOR`. Changes made elsewhere meanwhile are merged. |
+| `bureau journal [id or title]` | The latest journal entry, or one of them. `--list` lists them. |
+| `bureau mcp` | The MCP server, on stdin and stdout, until stdin closes. |
+| `bureau mcp key` | Saves an agent's key (pasted at the prompt or piped in, never an argument) after checking it with the server. `--remove` forgets it. |
 | `bureau disconnect` | Removes the Keychain item and deletes the local copy. Refuses while changes are unsent, unless `--force`. |
+
+## Agents
+
+1. Make a key, with only what the agent needs: `BureauServer admin new-agent-key <agent> --permissions read_todos,suggest_todos,… --everything` on the server, or `create-key` from an owner device.
+2. `bureau mcp key`, and paste it. It's kept in the Keychain apart from the CLI's own connection.
+3. `claude mcp add bureau -- bureau mcp`.
+
+`bureau mcp` acts as that agent: its changes carry its name and a session id, one to a process. Other commands act as this
+device, which is you. `BUREAU_KEY` overrides the saved key, and `BUREAU_SERVER` with `BUREAU_SERVER_KEY` (the key config,
+base64) the server. The tools are listed in `docs/ARCHITECTURE.md`, "Agent interfaces".
+
+## Conventions
 
 **Ids.** Shown short, as the last 8 hex digits (`2e3f4a5b`). Ids are UUIDv7, whose leading digits are a timestamp
 shared by everything made in the same minute, so the tail is the part that differs. The full id, or any unique

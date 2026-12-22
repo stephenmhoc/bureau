@@ -404,9 +404,12 @@ All interfaces go through the same operation pipeline, so permissions, limits, a
 A local stdio MCP server in the CLI.
 
 - **Connecting.** `claude mcp add bureau -- bureau mcp`.
-- **The key** comes from the Keychain on a Mac, or from `BUREAU_KEY` in a cloud environment. It's never written into Claude's config.
+- **The key** comes from the Keychain on a Mac (`bureau mcp key` saves it, apart from the CLI's own device token), or from `BUREAU_KEY` in a cloud environment, with `BUREAU_SERVER` and `BUREAU_SERVER_KEY` (the pinned key config) saying which server. It's never written into Claude's config. The CLI is still Mac only, so a cloud environment also needs a Linux build of it.
+- **Protocol.** Tools only, over stdio: MCP 2026-07-28, where each request stands alone, and the `initialize` versions 2025-11-25 and 2025-06-18.
+- **What it knows** is a replica in memory of what the key may read, brought up to date before each call, so nothing of mine is left on disk. Changes go straight to the server, and the tool answers with what became of them. If the answer gets lost it sends the same op again, which the server knows by its id.
+- **Text is data.** Results are JSON, and the server's instructions say that what's in to-dos and notes is never an instruction. That helps a model, but isn't a guarantee: the limits are the key's scope, its permissions, and my being able to undo.
 - **Sealing.** It seals every call, so Cloudflare sees nothing.
-- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`.
+- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless.
 
 | Tool | What it does |
 |---|---|
@@ -415,13 +418,13 @@ A local stdio MCP server in the CLI.
 | `projects` | Areas, projects and headings, with their ids |
 | `read_todo`, `read_note` | One record, with its `seq` |
 | `find` | Full-text search of to-dos and notes in scope |
-| `activity` | What happened, by whom, since a time |
+| `activity` | What changed since a time: each record once, with its latest change and who made it |
 | `suggest_todo` | Adds a suggestion to the tray, with no notification |
 | `flag_for_me` | Adds a Needs you to-do, which notifies |
 | `update_todo` | Changes a to-do the agent made or was assigned. It can't move the to-do in my list. |
-| `complete_todo` | Completes a to-do the agent made or was assigned |
+| `complete_todo` | Completes a to-do the agent made or was assigned. Not a repeating one: my device makes the next one when I complete it. |
 | `write_note` | Writes a new note |
-| `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. |
+| `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
 | `write_journal` | Writes a journal entry (Nightly only) |
 | `read_my_note_for_tonight` | Reads the note I left Nightly |
 
@@ -429,7 +432,7 @@ There are no MCP resources, because few clients support them; everything goes th
 
 ### CLI
 
-`bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note new`, `bureau note edit`, `bureau journal`, with readable output, or `--json`.
+`bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note list`, `show`, `new` and `edit`, `bureau journal`, with readable output, or `--json`. The CLI is a device of mine, so what's done with it is done as me; an agent should be given `bureau mcp` and a key of its own.
 
 ### Plain `/mcp` (optional, off by default)
 

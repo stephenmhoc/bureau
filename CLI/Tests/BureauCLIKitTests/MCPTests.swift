@@ -1,0 +1,287 @@
+import BureauClient
+import BureauCore
+import BureauEngine
+import BureauKit
+import CryptoKit
+import Foundation
+import Testing
+@testable import BureauCLIKit
+
+/// The server's store, reached as an agent's key reaches it.
+final class LocalServer: AgentTransport, @unchecked Sendable {
+    let store: ServerStore
+    var policy: AgentPolicy
+    let session: String
+    var pushes = 0, losesNextAnswer = false
+
+    init(_ store: ServerStore, _ policy: AgentPolicy, session: String) { (self.store, self.policy, self.session) = (store, policy, session) }
+
+    var principal: Principal { .agent(policy, session: session) }
+    func push(_ request: PushRequest) async throws -> PushResponse {
+        pushes += 1
+        let response = PushResponse(results: try store.push(request.ops, as: principal))
+        if losesNextAnswer { losesNextAnswer = false; throw URLError(.networkConnectionLost) }
+        return response
+    }
+    func pull(_ request: PullRequest) async throws -> PullResponse { try store.pull(request, as: principal) }
+    func wait(since: Int64) async throws -> WaitResponse { fatalError() }
+    func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { try store.revisions(request, as: principal) }
+    func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try store.revision(request, as: principal) }
+    func agentSelf() async throws -> AgentSelf { AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope) }
+}
+
+@MainActor
+struct MCPTests {
+    let store: ServerStore
+    let server: LocalServer
+    let mcp: MCPServer
+    /// The owner's device.
+    let mac: ReplicaStore
+
+    init() throws { try self.init(Set(Permission.allCases)) }
+
+    init(_ permissions: Set<Permission>, scope: Scope = .all) throws {
+        store = try ServerStore()
+        server = LocalServer(store, AgentPolicy(name: "scout", permissions: permissions, scope: scope), session: "s1")
+        mcp = MCPServer(host: AgentTools(try AgentLink(transport: server, session: "s1")))
+        mac = try ReplicaStore(actor: .user(device: "mac"), node: "mac")
+    }
+
+    func syncMac() throws {
+        let me = Principal.device(name: "mac", scope: .all)
+        while case let ops = try mac.pending(), !ops.isEmpty { _ = try mac.acknowledge(try store.push(ops, as: me)) }
+        while true { let page = try store.pull(try mac.nextPull(), as: me); try mac.apply(page); if !page.more { break } }
+    }
+
+    static let meta: Value = .object(["io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": .object([:])])
+
+    func rpc(_ method: String, _ params: Fields = [:], meta: Value? = meta) async throws -> Fields {
+        var params = params
+        params["_meta"] = meta
+        guard case .object(let m) = Value(json: try JSONSerialization.jsonObject(with: Data(await mcp.answer(id: 7, method: method, params: params).utf8))) else { return [:] }
+        #expect(m["id"] == 7 && m["jsonrpc"] == "2.0")
+        return m
+    }
+
+    func tools() async throws -> [String] {
+        guard case .array(let tools)? = try await rpc("tools/list")["result"]?["tools"] else { return [] }
+        return tools.compactMap { $0["name"]?.string }
+    }
+
+    /// The structured result, or the words of the failure under `error`.
+    func call(_ name: String, _ arguments: Fields = [:]) async throws -> Value {
+        let r = try #require(try await rpc("tools/call", ["name": .string(name), "arguments": .object(arguments)])["result"])
+        guard case .array(let content)? = r["content"], let text = content.first?["text"]?.string else { Issue.record("no content"); return .null }
+        if r["isError"] == true { return .object(["error": .string(text)]) }
+        #expect(Value(json: try JSONSerialization.jsonObject(with: Data(text.utf8))) == r["structuredContent"])
+        return r["structuredContent"] ?? .null
+    }
+
+    // MARK: Protocol
+
+    @Test func speaksTheCurrentProtocol() async throws {
+        let d = try await rpc("server/discover")["result"]
+        #expect(d?["resultType"] == "complete" && d?["cacheScope"] == "private" && d?["capabilities"] == .object(["tools": .object([:])]))
+        #expect(d?["_meta"]?["io.modelcontextprotocol/serverInfo"]?["name"] == "bureau")
+        #expect(try await rpc("tools/list", meta: nil)["error"]?["code"] == -32602)
+        let old = try await rpc("tools/list", meta: .object(["io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": .object([:])]))
+        #expect(old["error"]?["code"] == -32022 && old["error"]?["data"]?["requested"] == "1900-01-01")
+        #expect(try await rpc("resources/list")["error"]?["code"] == -32601)
+        #expect(try await rpc("tools/call", ["name": "nope"])["error"]?["code"] == -32602)
+        #expect(try await rpc("ping")["error"]?["code"] == -32601, "gone from this version")
+    }
+
+    @Test func speaksTheHandshakeProtocolsToo() async throws {
+        let i = try await rpc("initialize", ["protocolVersion": "2025-06-18", "capabilities": .object([:])], meta: nil)["result"]
+        #expect(i?["protocolVersion"] == "2025-06-18" && i?["serverInfo"]?["name"] == "bureau" && i?["resultType"] == nil)
+        #expect(try await rpc("ping", meta: nil)["result"] == .object([:]))
+        guard case .array(let tools)? = try await rpc("tools/list", meta: nil)["result"]?["tools"] else { Issue.record("no tools"); return }
+        #expect(tools.count == 15 && tools.allSatisfy { $0["inputSchema"]?["type"] == "object" })
+        #expect(try await rpc("initialize", ["protocolVersion": "2030-01-01"], meta: nil)["result"]?["protocolVersion"] == "2025-11-25")
+    }
+
+    @Test func readsMessages() {
+        func kind(_ s: String) -> String {
+            switch MCPServer.read(Data(s.utf8)) {
+            case .request(let id, let m, _): "\(m) \(id)"
+            case .cancel(let id): "cancel \(id)"
+            case .ignored: "ignored"
+            case .bad(let answer): answer.contains("-32700") ? "parse" : answer.contains("-32600") ? "invalid" : "?"
+            }
+        }
+        #expect(kind(#"{"jsonrpc":"2.0","id":"a","method":"x","params":{"n":1.5,"b":true}}"#) == "x \"a\"")
+        #expect(kind(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#) == "ignored")
+        #expect(kind(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}"#) == "cancel 3")
+        #expect(kind("{nope") == "parse" && kind("[]") == "invalid" && kind(#"{"jsonrpc":"2.0","id":null,"method":"x"}"#) == "invalid")
+        #expect(kind(#"{"jsonrpc":"2.0","id":1,"result":{}}"#) == "ignored")
+    }
+
+    /// Its one tool finishes when told to.
+    final class SlowHost: ToolHost {
+        let instructions = ""
+        var gate: CheckedContinuation<Void, Never>?
+        var started: (() -> Void)?
+        func tools() async throws -> [Tool] { [Tool(name: "slow", description: "", input: .object(["type": "object"]), readOnly: true)] }
+        func call(_ name: String, _ arguments: Fields) async throws -> Value {
+            await withCheckedContinuation { gate = $0; started?() }
+            return .object([:])
+        }
+    }
+
+    @Test func servesInOrderAndDropsWhatsCancelled() async throws {
+        let host = SlowHost(), mcp = MCPServer(host: host), (lines, input) = AsyncStream.makeStream(of: Data.self)
+        func say(_ s: String) { input.yield(Data((#"{"jsonrpc":"2.0","# + s + "}").utf8)) }
+        // While the first call runs, the second is cancelled, and so is the first; the third waits its turn.
+        host.started = {
+            host.started = nil
+            say(#""method":"notifications/cancelled","params":{"requestId":3}"#)
+            say(#""method":"notifications/cancelled","params":{"requestId":2}"#)
+            input.finish()
+            Task { try? await Task.sleep(for: .milliseconds(50)); host.gate?.resume() }
+        }
+        say(#""id":1,"method":"initialize","params":{}"#)
+        say(#""id":2,"method":"tools/call","params":{"name":"slow"}"#)
+        say(#""id":3,"method":"tools/call","params":{"name":"slow"}"#)
+        say(#""id":4,"method":"ping""#)
+        var sent: [String] = []
+        await mcp.serve(lines) { sent.append($0) }
+        #expect(sent.count == 2 && sent[0].contains(#""id":1"#) && sent[1].contains(#""id":4"#))
+    }
+
+    // MARK: Permissions
+
+    @Test func offersOnlyWhatTheKeyAllows() async throws {
+        let all = try await tools()
+        #expect(all.count == 15 && all.first == "today")
+        server.policy.permissions = [.readTodos, .suggestTodos]
+        #expect(try await tools() == ["today", "list", "projects", "read_todo", "find", "activity", "suggest_todo", "update_todo"])
+        #expect(try await rpc("tools/call", ["name": "write_journal", "arguments": .object(["title": "a", "body": "b"])])["error"]?["code"] == -32602)
+        server.policy.permissions = [.suggestTodos]
+        #expect(try await tools() == ["suggest_todo"])
+        let made = try await call("suggest_todo", ["title": "Blind"])
+        #expect(made["done"] == true && made["id"] != nil, "says so without being able to read it")
+    }
+
+    // MARK: To-dos
+
+    @Test func suggestsOnceAndFinishesItsOwn() async throws {
+        let area = RecordRef(.area, .v7()), mine = RecordRef(.todo, .v7())
+        try mac.perform(.create(["title": "Home"]), on: area)
+        try mac.perform(.create(["title": "Mine", "state": "open", "when": "anytime"]), on: mine)
+        try syncMac()
+        let args: Fields = ["title": "Water plants", "list": "home", "deadline": "2027-01-05", "tags": .array(["@garden"])]
+        let a = try await call("suggest_todo", args)
+        #expect(a["state"] == "suggested" && a["area"]?["title"] == "Home" && a["deadline"] == "2027-01-05" && a["tags"] == .array(["garden"]))
+        let b = try await call("suggest_todo", args)
+        #expect(b["duplicate"] == true && b["id"] == a["id"])
+        #expect(try await call("today")["suggested"]?[0]?["id"] == a["id"])
+
+        let id = try #require(a["id"])
+        #expect(try await call("update_todo", ["id": id, "deadline": "", "notes": "Weekly"])["deadline"] == nil)
+        #expect(try await call("complete_todo", ["id": id])["state"] == "completed")
+        for name in ["complete_todo", "update_todo"] {
+            let r = try await call(name, ["id": .ref(mine.id)].merging(name == "update_todo" ? ["title": "x"] : [:]) { $1 })
+            #expect(r["error"]?.string?.contains("only to-dos it made or was assigned") == true)
+        }
+        #expect(try await call("suggest_todo", ["title": "x", "when": "tomorrow 9am"])["error"] != nil, "agents can't set reminders")
+        #expect(try await call("suggest_todo", ["title": "x", "nope": 1])["error"]?.string?.contains("nope") == true)
+        #expect(try await call("suggest_todo", ["title": "x", "list": "nowhere"])["error"] != nil)
+        #expect(try await call("flag_for_me", ["title": "Approve"])["needsYou"] == true)
+        #expect(try await call("projects")["areas"]?[0]?["title"] == "Home")
+        #expect(try await call("find", ["query": "wat"])["todos"]?[0]?["id"] == a["id"])
+        #expect(try await call("activity", ["since": "1h"])["changes"]?[0]?["change"] == "created")
+        #expect(try await call("activity", ["since": "soon"])["error"] != nil)
+    }
+
+    @Test func aLostAnswerDoesntAddTwice() async throws {
+        server.losesNextAnswer = true
+        #expect(try await call("suggest_todo", ["title": "Once"])["done"] == true)
+        #expect(server.pushes == 2)
+        #expect(try store.allRecords().count { $0.ref.type == .todo } == 1)
+    }
+
+    @Test func aScopedAgentFilesWhereItMay() async throws {
+        let work = UUID.v7(), home = UUID.v7()
+        let t = try MCPTests([.readTodos, .suggestTodos], scope: Scope(areas: [work]))
+        try t.mac.perform(.create(["title": "Work"]), on: RecordRef(.area, work))
+        try t.mac.perform(.create(["title": "Home"]), on: RecordRef(.area, home))
+        try t.syncMac()
+        #expect(try await t.call("suggest_todo", ["title": "x"])["area"]?["title"] == "Work")
+        #expect(try await t.call("suggest_todo", ["title": "y", "list": "Home"])["error"] != nil)
+    }
+
+    // MARK: Notes
+
+    @Test func editsANoteByReplacingWhatItRead() async throws {
+        let note = RecordRef(.note, .v7())
+        try mac.perform(.create(["kind": "note", "title": "Plan", "body": "one\ntwo\nthree\n"]), on: note)
+        try syncMac()
+        let read = try await call("read_note", ["id": .ref(note.id)]), seq = try #require(read["seq"])
+        #expect(read["body"] == "one\ntwo\nthree\n" && seq == 0)
+        func edit(_ old: Value, _ new: Value, seq: Value) async throws -> Value {
+            try await call("edit_note", ["id": .ref(note.id), "base_seq": seq, "edits": .array([.object(["old_text": old, "new_text": new])])])
+        }
+        #expect(try await edit("four", "x", seq: seq)["error"]?.string?.contains("isn't in the note") == true)
+        #expect(try await edit("e", "x", seq: seq)["error"]?.string?.contains("more than once") == true)
+        #expect(try await edit("one", "one", seq: seq)["error"] != nil)
+        #expect(try await edit("one", "x", seq: 9)["error"] != nil)
+        #expect(server.pushes == 0, "nothing was sent")
+
+        #expect(try await edit("two", "TWO", seq: seq)["seq"] == 1)
+        // I change another line; the agent still edits from what it read.
+        try syncMac()
+        try mac.editNote(note, body: "one\nTWO\nthree, by me\n")
+        try syncMac()
+        let merged = try await edit("one", "ONE", seq: 1)
+        #expect(merged["done"] == true && merged["conflicts"] == nil)
+        #expect(try await call("read_note", ["id": .ref(note.id)])["body"] == "ONE\nTWO\nthree, by me\n")
+        // And the same line: mine stays, its version is set aside.
+        let clash = try await edit("three", "THREE", seq: 1)
+        #expect(clash["conflicts"] == 1 && clash["message"]?.string?.contains("Don't retry") == true)
+        #expect(try await call("read_note", ["id": .ref(note.id)])["body"] == "ONE\nTWO\nthree, by me\n")
+        try syncMac()
+        #expect(try mac.record(note)?.fields[Schema.unreviewed] == 2 && mac.record(note)?.fields[Schema.conflicts] == 1)
+    }
+
+    @Test func writesNotesAndTheJournal() async throws {
+        let n = try await call("write_note", ["title": "Findings", "body": "# A\n"])
+        #expect(n["kind"] == "note" && n["body"] == nil)
+        #expect(try await call("list", ["list": "notes"])["notes"]?[0]?["title"] == "Findings")
+        #expect(try await call("write_journal", ["title": "Tonight", "body": "Did things."])["kind"] == "journal")
+        #expect(try await call("read_my_note_for_tonight")["note"] == .null)
+        try mac.perform(.create(["kind": "nightly_note", "body": "Look at the build."]), on: RecordRef(.note, .v7()))
+        try syncMac()
+        #expect(try await call("read_my_note_for_tonight")["note"]?["body"] == "Look at the build.")
+        #expect(try await call("write_note", ["title": "No text"])["error"] == "body is missing.")
+    }
+
+    // MARK: Text edits
+
+    @Test func textEditsMatchExactlyOnce() throws {
+        func apply(_ text: String, _ edits: (String, String)...) throws -> String { try TextEdit.apply(edits.map { TextEdit(old: $0.0, new: $0.1) }, to: text) }
+        #expect(try apply("a b c", ("c", "C"), ("a", "b")) == "b b C", "looked for in the text as it was")
+        #expect(throws: TextEdit.Failure.repeated(1)) { try apply("aaa", ("aa", "x")) }
+        #expect(throws: TextEdit.Failure.overlapping(1, 2)) { try apply("abc", ("ab", "x"), ("bc", "y")) }
+        #expect(throws: TextEdit.Failure.missing(2)) { try apply("abc", ("a", "x"), ("A", "y")) }
+        #expect(throws: TextEdit.Failure.empty(1)) { try apply("abc", ("", "x")) }
+        #expect(try apply("tea ☕️ é\r\n", ("☕️ é", "🍵")) == "tea 🍵\r\n")
+        #expect(throws: TextEdit.Failure.missing(1)) { try apply("e\u{301}", ("\u{e9}", "x")) }
+    }
+
+    // MARK: Keys
+
+    @Test func readsTheKeyFromTheEnvironment() throws {
+        let env = CLIEnvironment(keychainService: "com.merimerimeri.bureau.tests.none", environment: [:]), key = "bur_" + String(repeating: "a", count: 40)
+        let config = Envelope.KeyConfig(keyID: 1, publicKey: Curve25519.KeyAgreement.PrivateKey().publicKey).encoded.base64EncodedString()
+        let c = try AgentKey.load(env, environment: ["BUREAU_KEY": key, "BUREAU_SERVER": "https://example.com", "BUREAU_SERVER_KEY": config])
+        #expect(c.token == key && c.serverURL.host() == "example.com")
+        #expect(throws: CLIError.self) { try AgentKey.load(env, environment: ["BUREAU_KEY": "bud_x", "BUREAU_SERVER": "https://example.com", "BUREAU_SERVER_KEY": config]) }
+        #expect(throws: CLIError.self) { try AgentKey.load(env, environment: ["BUREAU_KEY": key, "BUREAU_SERVER": "http://example.com", "BUREAU_SERVER_KEY": config]) }
+        #expect(throws: CLIError.self) { try AgentKey.load(env, environment: ["BUREAU_KEY": key, "BUREAU_SERVER": "https://example.com"]) }
+    }
+}
+
+private extension Value {
+    subscript(_ key: String) -> Value? { if case .object(let o) = self { o[key] } else { nil } }
+    subscript(_ i: Int) -> Value? { if case .array(let a) = self, a.indices.contains(i) { a[i] } else { nil } }
+}

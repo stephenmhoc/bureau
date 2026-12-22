@@ -50,13 +50,13 @@ protocol Runnable {
 struct Bureau: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "bureau",
-        abstract: "Bureau's to-dos from the command line.",
+        abstract: "Bureau's to-dos and notes from the command line.",
         discussion: """
             Each command syncs with the server first (if it can't, it warns and uses the local copy; changes go next \
             time). Ids are shown short, as their last 8 hex digits; the full id, or any unique tail of 4 or more of its \
             digits, works anywhere an id does. Put a # before a short tail that's also a word or a number ('#feed'). Exit codes: 0 ok, 1 error, 2 usage, 3 not connected.
             """,
-        subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, Status.self, TrashCommand.self, Connect.self, Disconnect.self],
+        subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, NoteCommand.self, JournalCommand.self, MCPCommand.self, Status.self, TrashCommand.self, Connect.self, Disconnect.self],
         defaultSubcommand: Today.self
     )
 }
