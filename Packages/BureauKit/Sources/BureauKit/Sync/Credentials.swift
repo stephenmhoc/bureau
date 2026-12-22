@@ -191,10 +191,14 @@ public struct ConnectionKeychain: Sendable {
 
     public let service: String
     public let account: String
+    /// Shares the item with the other processes in this access group, such as an iOS app group's extensions.
+    public let accessGroup: String?
 
-    public init(service: String = (Bundle.main.bundleIdentifier ?? "com.merimerimeri.bureau") + ".connection", account: String = "default") {
+    public init(service: String = (Bundle.main.bundleIdentifier ?? "com.merimerimeri.bureau") + ".connection", account: String = "default",
+                accessGroup: String? = nil) {
         self.service = service
         self.account = account
+        self.accessGroup = accessGroup
     }
 
     /// The item's identity. On the Mac, the data protection keychain (the iOS-style one) when the process is signed with
@@ -210,6 +214,7 @@ public struct ConnectionKeychain: Sendable {
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: false,
         ]
+        if let accessGroup { q[kSecAttrAccessGroup as String] = accessGroup }
         #if os(macOS)
         if dataProtection {
             q[kSecUseDataProtectionKeychain as String] = true

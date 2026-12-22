@@ -1,0 +1,34 @@
+import BureauCore
+import BureauEngine
+import Foundation
+import GRDB
+
+public extension LibrarySnapshot {
+    /// What a widget needs from a replica: areas, projects, headings and open to-dos, with those done since `doneSince`.
+    /// The Logbook stays on disk, since a widget has about 30 MB to work in.
+    static func open(in store: ReplicaStore, doneSince: Date) throws -> LibrarySnapshot {
+        let states = try store.db.read { db in
+            try rows(db, doneSince: doneSince).compactMap { row in
+                try? JSONDecoder().decode(RecordState.self, from: Data((row["state"] as String).utf8))
+            }
+        }
+        return LibrarySnapshot(states)
+    }
+}
+
+extension LibrarySnapshot {
+    /// The records a library shows, leaving out to-dos done before `doneSince` when there is one.
+    static func rows(_ db: Database, doneSince: Date?) throws -> [Row] {
+        var sql = "SELECT type, id, state FROM view WHERE type IN ('area', 'project', 'heading', 'todo') AND deleted = 0"
+        var arguments: StatementArguments = []
+        if let doneSince {
+            // julianday reads completedAt whichever way a client wrote it, with or without fractions of a second.
+            sql += """
+                 AND (type != 'todo' OR COALESCE(json_extract(state, '$.fields.state'), 'open') IN ('open', 'suggested')
+                      OR julianday(json_extract(state, '$.fields.completedAt')) >= julianday(?))
+                """
+            arguments = [ISO.string(doneSince)]
+        }
+        return try Row.fetchAll(db, sql: sql, arguments: arguments)
+    }
+}
