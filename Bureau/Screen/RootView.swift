@@ -41,7 +41,7 @@ struct MainView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .environment(model.library)
-        .modifier(EditorPresenter(model: model, onScreen: true))
+        .modifier(EditorPresenter(model: model))
         .sheet(isPresented: $model.isSearching) { SearchView(model: model) }
         .alert("Couldn’t make that change", isPresented: Binding(get: { model.session.lastError != nil },
                                                                  set: { if !$0 { model.session.lastError = nil } })) {

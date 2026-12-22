@@ -4,27 +4,14 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// A new to-do being typed, before it exists. It becomes a record only once it has something in it.
-struct TodoDraft: Equatable {
-    var placement: TodoPlacement
-    var section: ListSection.Kind
-    /// Shown just below this to-do, or at the section's start or end.
-    var spot: Spot = .end
-    var title = ""
-    var notes = ""
-
-    enum Spot: Equatable {
-        case start, end
-        case after(UUID)
-    }
-}
-
 /// A picker about to-dos: a sheet on the iPhone, a popover on the iPad.
 struct EditorRequest: Identifiable, Equatable {
     enum Kind: Hashable { case when, deadline, move, tags, repeatRule }
     let id = UUID()
     var kind: Kind
     var todos: [UUID]
+    /// About the new to-do being typed, which has no id yet.
+    var isDraft = false
 }
 
 /// One window's state on the iPhone or iPad: which list is shown, what's open or selected, and the commands the
@@ -40,14 +27,17 @@ final class ScreenModel {
         didSet {
             guard shown != oldValue else { return }
             commitDraft()
-            openTodo = nil
+            closeCard()
             stopSelecting()
             if let shown { session.list = shown }
         }
     }
 
-    /// The to-do open as a card in the list.
-    private(set) var openTodo: UUID?
+    /// The to-do open as a card in the list, with what's being typed in it.
+    private(set) var card: CardEditor?
+    var openTodo: UUID? { card?.id }
+    /// Where the card was opened, which it keeps until it closes.
+    private var cardSpot: CardSpot?
     private(set) var draft: TodoDraft?
     private(set) var isSelecting = false
     var selection: Set<UUID> = []
@@ -60,6 +50,8 @@ final class ScreenModel {
 
     /// Where each row is on screen, for dropping the add button between two of them.
     @ObservationIgnored var rowFrames: [UUID: CGRect] = [:]
+    /// Where the open card and its chips are on screen, for pickers to point at. nil is the card itself.
+    @ObservationIgnored var cardFrames: [EditorRequest.Kind?: CGRect] = [:]
     /// Where the add button would put a to-do if let go now.
     var insertion: Insertion?
 
@@ -87,7 +79,11 @@ final class ScreenModel {
         withAnimation(Motion.rows(reduce: UIAccessibility.isReduceMotionEnabled)) { body() }
     }
 
-    var content: ListContent { session.content }
+    /// The list as shown, with the open card where it was opened.
+    var content: ListContent {
+        guard let openTodo, let cardSpot, let todo = library.snapshot.todo(openTodo) else { return session.content }
+        return cardSpot.placing(todo, in: session.content)
+    }
     var isEditing: Bool { openTodo != nil || draft != nil }
 
     // MARK: Getting around
@@ -106,18 +102,50 @@ final class ScreenModel {
 
     // MARK: Opening a to-do
 
-    func open(_ id: UUID) {
-        guard library.snapshot.todo(id).map({ $0.state != .suggested }) ?? false else { return }
+    /// Opens a to-do's card. `typing` puts the cursor in its title, for opening from a keyboard.
+    func open(_ id: UUID, typing: Bool = false) {
+        guard let todo = library.snapshot.todo(id), todo.state != .suggested, openTodo != id else { return }
         commitDraft()
         stopSelecting()
-        withAnimation(cardAnimation) { openTodo = id }
+        withAnimation(cardAnimation) {
+            guard closeCard() else { return }
+            cardSpot = CardSpot(of: id, in: session.content)
+            card = CardEditor(todo, session: session)
+            if typing { card?.focus = .title }
+        }
     }
 
     func close() {
         withAnimation(cardAnimation) {
             commitDraft()
-            openTodo = nil
+            closeCard()
         }
+    }
+
+    /// Saves and closes the open card. If its text can't be saved it stays open, so the text isn't lost.
+    @discardableResult
+    private func closeCard() -> Bool {
+        guard let card else { return true }
+        card.focus = nil
+        guard card.save() else { return false }
+        (self.card, cardSpot, cardFrames) = (nil, nil, [:])
+        return true
+    }
+
+    /// Saves what's typed in the open card, so a command acts on the text on screen. Every command that reads or
+    /// changes to-dos calls this first.
+    func flushEdits() { _ = card?.save() }
+
+    /// Saves everything being typed, for when the app may not come back. A new to-do becomes a real one, still open.
+    func saveEdits() {
+        flushEdits()
+        if let id = commitDraft() { open(id, typing: true) }
+    }
+
+    /// The library changed: the open card takes in changes made elsewhere, and goes if its to-do was deleted.
+    func followLibrary() {
+        guard let card else { return }
+        if library.snapshot.todo(card.id) == nil { close() } else { card.follow() }
     }
 
     private var cardAnimation: Animation? { Motion.card(reduce: UIAccessibility.isReduceMotionEnabled) }
@@ -128,13 +156,13 @@ final class ScreenModel {
     func newTodo() {
         if shown == nil || session.defaultPlacement == nil { go(to: .inbox) }
         guard let d = session.defaultPlacement else { return }
-        start(TodoDraft(placement: d.placement, section: d.section))
+        start(d.placement, d.section)
     }
 
     func newTodo(below id: UUID) {
         guard let t = library.snapshot.todo(id), session.defaultPlacement != nil else { return }
         let p = session.placement(beside: t)
-        start(TodoDraft(placement: p.placement, section: p.section, spot: .after(id)))
+        start(p.placement, p.section, .after(id))
     }
 
     /// Where the add button was let go.
@@ -142,36 +170,40 @@ final class ScreenModel {
         if case .after(let id) = place.spot { newTodo(below: id); return }
         guard let first = content.sections.first(where: { $0.kind == place.section })?.todos.first else { newTodo(); return }
         let p = session.placement(beside: first)
-        start(TodoDraft(placement: p.placement, section: p.section, spot: .start))
+        start(p.placement, p.section, .start)
     }
 
-    private func start(_ new: TodoDraft) {
+    private func start(_ placement: TodoPlacement, _ section: ListSection.Kind, _ spot: TodoDraft.Spot = .end) {
         commitDraft()
         stopSelecting()
+        let when: ParsedWhen? = switch placement {
+        case .today(let evening): ParsedWhen(library.today, evening: evening)
+        case .day(let d): ParsedWhen(d)
+        case .someday: .someday
+        // Whatever group of Today it's in, it's for today.
+        default: session.list == .today ? ParsedWhen(library.today) : nil
+        }
         withAnimation(cardAnimation) {
-            openTodo = nil
-            draft = new
+            guard closeCard() else { return }
+            cardFrames = [:]
+            draft = TodoDraft(placement: placement, section: section, spot: spot, when: when)
         }
     }
 
-    func updateDraft(_ change: (inout TodoDraft) -> Void) {
-        guard var d = draft else { return }
-        change(&d)
-        draft = d
+    func updateDraft(_ change: (TodoDraft) -> Void) {
+        if let draft { change(draft) }
     }
 
     /// Saves the new to-do if it has anything in it. Returns its id.
     @discardableResult
     func commitDraft() -> UUID? {
         guard let d = draft else { return nil }
-        draft = nil
-        let title = d.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let notes = d.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty || !notes.isEmpty else { return nil }
-        let after: UUID? = if case .after(let id) = d.spot { id } else { nil }
+        if editor?.isDraft ?? false { editor = nil }
+        guard !d.isEmpty else { draft = nil; return nil }
         return Self.animated {
-            let id = session.add([title], at: d.placement, after: after, section: d.section, notes: notes).first
-            if d.spot == .start, let id { session.drop([id], into: d.section, at: 0) }
+            // One that couldn't be made stays open, so its text isn't lost.
+            guard let id = make(d) else { return nil }
+            draft = nil
             return id
         }
     }
@@ -184,7 +216,7 @@ final class ScreenModel {
         if !isSelecting {
             commitDraft()
             withAnimation(cardAnimation) {
-                openTodo = nil
+                guard closeCard() else { return }
                 isSelecting = true
             }
         }
@@ -222,44 +254,56 @@ final class ScreenModel {
     // MARK: Commands
 
     func edit(_ kind: EditorRequest.Kind, _ ids: [UUID]? = nil) {
+        if ids == nil, let draft {
+            draft.focusAfterPicker = draft.focus ?? .title
+            editor = EditorRequest(kind: kind, todos: [], isDraft: true)
+            return
+        }
         let ids = ids ?? targets
         guard !ids.isEmpty else { return }
+        flushEdits()
+        if let card, ids == [card.id] { card.focusAfterPicker = card.focus }
         editor = EditorRequest(kind: kind, todos: ids)
     }
 
-    func toggleDone(_ id: UUID) { Self.animated { session.toggleDone(id) } }
+    func toggleDone(_ id: UUID) {
+        flushEdits()
+        Self.animated { session.toggleDone(id) }
+    }
 
     func complete(_ ids: [UUID], canceled: Bool = false) {
+        flushEdits()
         Self.animated { session.complete(ids, canceled: canceled) }
         finished(with: ids)
     }
 
     func delete(_ ids: [UUID]) {
+        flushEdits()
         Self.animated { session.delete(ids) }
         finished(with: ids)
     }
 
-    func duplicate(_ ids: [UUID]) { Self.animated { _ = session.duplicate(ids) } }
-
-    func setWhen(_ ids: [UUID], _ when: WhenChoice?) {
-        Self.animated { session.perform { library.setWhen(ids, when, undo: undo) } }
-        finished(with: ids)
+    func duplicate(_ ids: [UUID]) {
+        flushEdits()
+        Self.animated { _ = session.duplicate(ids) }
     }
 
-    /// After a command, the to-dos it was about are closed and no longer selected.
+    /// After a command, nothing is selected any more, and a deleted to-do's card is closed.
     func finished(with ids: [UUID]) {
-        if let openTodo, ids.contains(openTodo), !content.allTodos.contains(where: { $0.id == openTodo }) { self.openTodo = nil }
+        if let openTodo, library.snapshot.todo(openTodo) == nil { close() }
         if isSelecting { stopSelecting() }
     }
 
     @discardableResult
     func drop(_ ids: [UUID], into section: ListSection.Kind, at index: Int?) -> Bool {
+        flushEdits()
         defer { stopSelecting() }
         return Self.animated { session.drop(ids, into: section, at: index) }
     }
 
     @discardableResult
     func drop(_ ids: [UUID], onto list: ListID) -> Bool {
+        flushEdits()
         defer { stopSelecting() }
         return Self.animated { session.drop(ids, onSidebar: list) }
     }
