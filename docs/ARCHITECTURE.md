@@ -556,9 +556,9 @@ its own copy, so a fix to one is made in the other by hand.
   15 minutes, when a site can't be reached. A refused key, a post changed or deleted on the site, and other refusals stop
   the job until I choose Retry, Replace It, Publish It Again or Cancel.
 - **`Note.published`** says where a note is: a JSON list with one entry per site. Each has `site` (`ghost:https://…` or
-  `microblog:https://…`), the site's id for the `post`, `status` (`published`, `draft` or `gone`), `at` and `changed`
+  `microblog:https://…`), the site's id for the `post`, `status` (`published`, `draft`, `scheduled` or `gone`), `at` and `changed`
   times, and optionally `name`, `url`, `version`, `digest` (of the text last sent, for Update Post), `slug`, `excerpt`, `tags`,
-  `link` and `images` (where each of the note's images is on the site). `Schema` checks it, and an entry's unknown keys are kept. Only my devices can write it, as an ordinary `set`.
+  `link`, `images` (where each of the note's images is on the site) and `mark` (below). `Schema` checks it, and an entry's unknown keys are kept. Only my devices can write it, as an ordinary `set`.
   It's one field, so two devices writing it at once would lose an entry: each device keeps its own receipts and puts
   back what's missing after a sync. **Servers from before this refuse the field, so deploy the server before the apps.**
 - **Images** are fetched as the sheet opens, so one that isn't on the device and can't be had is said before anything is
@@ -567,26 +567,40 @@ its own copy, so a fix to one is made in the other by hand.
   `published`, so a retry or an update, from any device, doesn't upload it again. If an upload's own answer is lost, the site
   may keep a copy no post shows, since neither service says what it has. Other files, and links that open Bureau, stop a note
   from being published: no `bureau://` address ever goes out.
-- **The checks** cover tables, links, images and files, and how many of an agent's edits are still to review
-  (`Note.unreviewed` and `conflicts`), which warns but doesn't stop.
+- **Who can see it** is each post's own. One that's there stays public, a draft or scheduled unless I change it in the sheet,
+  and the job says nothing about it to the site; the row says what will happen. The same goes for tags. A new post is public
+  with no tags, and the note's own are only offered.
+- **The checks** cover tables, links, images, files and HTML, and how many of an agent's edits are still to review
+  (`Note.unreviewed` and `conflicts`), which warns but doesn't stop. HTML goes out as it is, so it's always pointed out, and
+  a script, a frame, an `onclick` or a `javascript:` link stops the note until I allow it for that exact text.
+- **A post that can't be found** is only said to be gone when the site's list of posts agrees, so a site that's moved and
+  answers "not found" to everything changes nothing. On Micro.blog an edit can change a post's address: Bureau knows
+  it by its date or text, and never makes a new post beside it.
+- **A note deleted** with a post waiting stops the job until I choose Send Anyway.
+- **Disconnecting and erasing** erases the outbox, opened or not. The blogs' keys stay in the Keychain unless I remove them too.
 - **Agents can't publish in v1**, and can't write `published`.
 
 ### Never posting twice
 
-A reply can be lost after the site has made the post, and the app can quit at any moment. Before a request that makes a
-post, the attempt is written to the outbox; if it can't be, nothing is sent. A request whose answer never came is left
-30 seconds to finish, even through a relaunch, Retry or the network coming back. Then:
+A reply can be lost after the site has made the post, and the app can quit at any moment. Before a request that changes
+anything there, the attempt is written to the outbox; if it can't be, nothing is sent. A request whose answer never came is
+left 30 seconds to finish, even through a relaunch, Retry or the network coming back. Then:
 
-- **Ghost.** Each post has an HTML comment in its footer code, `<!-- bureau:<note id>:<job id> -->`, which readers don't see on the
-  page but is in its source. Before making a post, always, Bureau lists the posts made since the note was and reads their footers.
-  Its own job there means the post arrived. Another job for the same note means another device published it, and it
-  asks before updating that one. The same goes for one a sync has brought word of. Updates carry the comment too, so a lost reply to one isn't mistaken for somebody
-  else's edit. Anything else in the footer is kept.
+- **Ghost.** Each post has an HTML comment in its footer code, `<!-- bureau:<mark>:<job id> -->`, which readers don't see on the
+  page but is in its source. Both ids are random, so they say nothing about the note; the mark is kept in the note's
+  `published` entry. Before making a post, always, Bureau lists the posts made since the note was and reads their footers.
+  Its own job there means the post arrived. The note's mark with another job means another device published it, and it asks
+  before updating that one. Updates carry the comment too, so a lost reply to one isn't mistaken for somebody else's edit.
+  Anything else in the footer is kept. If a site drops the footer, Bureau sees that in the answer, says so in the sheet, and
+  knows its posts by title and exact date instead.
 - **Micro.blog** has nowhere to hide a mark. Before making a post, Bureau looks through the last 100 for one with the same
   text and title, or, for an earlier attempt, with the exact second it chose as the date and the same first words. Updates compare the text there first.
-- **A cancelled job** that may have arrived is remembered, so publishing the note again updates that post.
-- **What's left:** two devices making the same note's post within the same second or two, before either is on the site; and on
-  Micro.blog, a second device that hasn't synced and publishes different text.
+- **Cancelling** a job that may have got through sends nothing more, but looks on the site and records what's there, once it
+  can be reached. Told not to look, it's remembered, so publishing the note again updates that post.
+- **What's left.** A mark is only shared by a sync, so a second device that publishes the same note before syncing can't be
+  sure of the first one's post. On Ghost it asks about any post with the same title that no other note accounts for; if the
+  title was changed or is empty, there are two posts. On Micro.blog the same holds unless the text is the same. And two devices can make
+  the post within the same second or two, before either is on the site.
 
 ## Nightly
 
