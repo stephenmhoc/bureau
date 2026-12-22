@@ -201,11 +201,12 @@ final class ScreenModel {
     func commitDraft() -> UUID? {
         guard let d = draft else { return nil }
         if editor?.isDraft ?? false { editor = nil }
-        guard !d.isEmpty else { draft = nil; return nil }
+        guard !d.isEmpty else { draft = nil; d.forgetBackup(); return nil }
         return Self.animated {
             // One that couldn't be made stays open, so its text isn't lost.
             guard let id = make(d) else { return nil }
             draft = nil
+            d.forgetBackup()
             return id
         }
     }

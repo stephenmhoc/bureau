@@ -32,8 +32,9 @@ struct EditorPresenter: ViewModifier {
                      arrowEdge: anchor.midY < window.height / 2 ? .top : .bottom) { request in
                 picker(request, inPopover: true)
             }
+            .onAppear { DraftBackup.recoverAtLaunch(into: model.library) }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .inactive { model.flushEdits() }
+                if phase == .inactive { model.flushEdits(); model.draft?.backUp() }
                 if phase == .background { model.saveEdits() }
             }
             .onChange(of: model.card.flatMap { model.library.snapshot.todo($0.id) }) { model.followLibrary() }

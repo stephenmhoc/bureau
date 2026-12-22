@@ -7,8 +7,8 @@ import UIKit
 @testable import Bureau
 
 /// Editing a to-do and typing a new one: nothing typed is lost, changes made elsewhere survive, and each choice is one
-/// undo step.
-@MainActor
+/// undo step. One at a time, as they share the copy kept of a new to-do.
+@Suite(.serialized) @MainActor
 struct EditingTests {
     let library: Library
     let model: ScreenModel
@@ -18,6 +18,8 @@ struct EditingTests {
         library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
         model = ScreenModel(library: library)
         model.undo = undo
+        DraftBackup.store = UserDefaults(suiteName: "EditingTests")
+        DraftBackup.entries = [:]
     }
 
     private func add(_ title: String, _ fields: Fields = [:]) -> UUID {
@@ -288,6 +290,50 @@ struct EditingTests {
         model.edit(.when)
         card.fieldFocused(.item(item), false)
         #expect(card.checklist.map(\.id) == [item])
+    }
+
+    @Test func aNewToDoAtTheTopIsOneUndoStep() throws {
+        let first = add("First")
+        model.newTodo(at: .init(section: .plain, spot: .start, y: 0))
+        try #require(model.draft).title = "Top"
+        undo.removeAllActions()
+        let id = try #require(model.commitDraft())
+        #expect(model.session.content.allTodos.map(\.id) == [id, first])
+        undo.undo()
+        #expect(model.session.content.allTodos.map(\.id) == [first] && !undo.canUndo)
+    }
+
+    @Test func aNewToDoOutlivesACrash() async throws {
+        let d = TodoDraft(placement: .inbox, section: .plain)
+        d.saveDelay = .milliseconds(20)
+        d.title = "Half typed sat"
+        d.checklist = [ChecklistItem(title: "Item")]
+        for _ in 0..<100 where DraftBackup.entries.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        DraftBackup.recover(into: library)
+        let t = try #require(library.snapshot.todos.first)
+        #expect(t.title == "Half typed sat" && t.checklist.map(\.title) == ["Item"])
+        #expect(DraftBackup.entries.isEmpty)
+        // One saved as usual leaves nothing behind.
+        let other = try draft("Saved")
+        other.backUp()
+        #expect(DraftBackup.entries.count == 1)
+        model.commitDraft()
+        #expect(DraftBackup.entries.isEmpty)
+    }
+
+    /// Checked off, or moved away by another device: the card stays on screen until it's closed, then the row goes.
+    @Test func aCardWhoseToDoLeavesTheList() throws {
+        for leaves in [{ library.setWhen([$0], .someday) }, { library.complete($0) }] as [(UUID) -> Void] {
+            let id = add("One")
+            _ = try openCard(id)
+            leaves(id)
+            model.followLibrary()
+            #expect(model.openTodo == id && model.content.allTodos.contains { $0.id == id })
+            model.close()
+            #expect(!model.isEditing)
+            #expect(model.content.allTodos.map(\.id) == model.session.content.allTodos.map(\.id))
+        }
+        #expect(!model.content.allTodos.contains { $0.isOpen })
     }
 
     // MARK: Pickers on several to-dos

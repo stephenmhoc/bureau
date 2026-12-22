@@ -38,6 +38,8 @@ private struct NewCard: View {
             picked(reading)
         }
         .background { KeepsInView(isActive: draft.focus != nil).accessibilityHidden(true) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { model.close() }
         .editorSource(nil, model)
         .animation(EditMotion.chip, value: reading.phrases)
         .sensoryFeedback(.selection, trigger: reading.phrases.count) { $1 > $0 }
@@ -73,7 +75,7 @@ private struct NewCard: View {
                 Button { withAnimation(EditMotion.chip) { draft.keepAsText(last) } } label: {
                     Image(systemName: "xmark.circle.fill").font(.footnote).foregroundStyle(Palette.metaIcon.opacity(0.7))
                         .frame(width: 28, height: 22)
-                        .contentShape(Rectangle().inset(by: -10))
+                        .contentShape(Rectangle().inset(by: -11))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Keep “\(last.text)” as text")

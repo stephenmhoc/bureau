@@ -38,6 +38,8 @@ private struct OpenCard: View {
             CardChips(todo: todo, card: card, model: model).padding(.top, 12)
         }
         .background { KeepsInView(isActive: card.focus != nil).accessibilityHidden(true) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { model.close() }
         .editorSource(nil, model)
     }
 

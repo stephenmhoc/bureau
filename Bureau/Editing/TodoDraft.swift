@@ -13,10 +13,14 @@ final class TodoDraft: CardEditing {
     /// The date its place in the list gives it.
     let startingWhen: ParsedWhen?
 
-    var title = ""
-    var notes = ""
-    var checklist: [ChecklistItem] = []
+    var title = "" { didSet { if title != oldValue { backUpSoon() } } }
+    var notes = "" { didSet { if notes != oldValue { backUpSoon() } } }
+    var checklist: [ChecklistItem] = [] { didSet { if checklist != oldValue { backUpSoon() } } }
     var focus: CardField? = .title
+    @ObservationIgnored private let backupID = UUID().uuidString
+    @ObservationIgnored private var pending: Task<Void, Never>?
+    /// How long after typing stops a copy is kept.
+    @ObservationIgnored var saveDelay: Duration = .seconds(1)
     @ObservationIgnored var focusAfterPicker: CardField?
 
     // Chosen in the pickers. What's typed in the title wins over these, as it came later: choosing takes the typed
@@ -44,6 +48,27 @@ final class TodoDraft: CardEditing {
 
     var isEmpty: Bool {
         (title + notes).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && items.isEmpty
+    }
+
+    private func backUpSoon() {
+        pending?.cancel()
+        let delay = saveDelay
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.backUp()
+        }
+    }
+
+    func backUp() {
+        pending?.cancel()
+        DraftBackup.entries[backupID] = isEmpty ? nil : .init(title: title, notes: notes, checklist: items)
+    }
+
+    /// It's in the library now, or was left empty.
+    func forgetBackup() {
+        pending?.cancel()
+        DraftBackup.entries[backupID] = nil
     }
 
     // MARK: Reading the title

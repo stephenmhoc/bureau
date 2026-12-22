@@ -102,6 +102,7 @@
 		E7602A81553628562A9E476C /* TodoCheckbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BCD1709A7BBF4AE302ACFD2 /* TodoCheckbox.swift */; };
 		E7B4F662677FA2B8A069041D /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 966E130CB793F1CA5C6A41A8 /* AppModel.swift */; };
 		E81F260787ADD43891A26CD4 /* SidebarOutlineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 614D33F011EEEC6BC8E07F64 /* SidebarOutlineTests.swift */; };
+		E983DD758FC5ECDF70123CDC /* DraftBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42E40A72A4F9B25E2594956A /* DraftBackup.swift */; };
 		ECC85E6A9A6931527DE90B1A /* TodoDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAF2D7EF4F998398DD96CEF7 /* TodoDraft.swift */; };
 		EECC5CEA7181B7609C889379 /* BureauMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E28A2D2F28D59E6B0D665CD /* BureauMacApp.swift */; };
 		F52C31C94F14350BCD76B9C0 /* SampleHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = B29590FA295D9B4E44598685 /* SampleHistory.swift */; };
@@ -185,6 +186,7 @@
 		3B8AC0F12194B03FBF75EEB4 /* WindowEvents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowEvents.swift; sourceTree = "<group>"; };
 		3DE7979B4788605A4C4EC985 /* SearchResultsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchResultsView.swift; sourceTree = "<group>"; };
 		425FC617695440E9BD4EA329 /* BureauMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BureauMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		42E40A72A4F9B25E2594956A /* DraftBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftBackup.swift; sourceTree = "<group>"; };
 		4A99C62522D2DD7D8DB47672 /* Reminders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reminders.swift; sourceTree = "<group>"; };
 		4DBDD2E6322228E972A547E4 /* BureauCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauCommands.swift; sourceTree = "<group>"; };
 		4FF10B57599D02EA30C58A87 /* BureauWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BureauWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -342,6 +344,7 @@
 				770AF3C44B4A820546A8F2DD /* CardSpot.swift */,
 				082965794BF619154A0A3195 /* ChecklistEditor.swift */,
 				9876951796D038CA379EC18B /* DatePickers.swift */,
+				42E40A72A4F9B25E2594956A /* DraftBackup.swift */,
 				7B3E35704DF5AB8827BC938C /* DraftCard.swift */,
 				D766035B23070A5E60D54651 /* EditorPresenter.swift */,
 				B09733C7771BE8B75EBC8500 /* ListPickers.swift */,
@@ -831,6 +834,7 @@
 				1ABF48370CAE1B35DEAAB975 /* CardSpot.swift in Sources */,
 				FC312059CDCB81BE032FF62D /* ChecklistEditor.swift in Sources */,
 				E168A450F39C06091E937F4A /* DatePickers.swift in Sources */,
+				E983DD758FC5ECDF70123CDC /* DraftBackup.swift in Sources */,
 				04C65CBCDE38E6B48698004F /* DraftCard.swift in Sources */,
 				6B6F9F40DAF602CC47AC5131 /* EditorPresenter.swift in Sources */,
 				F895DE9C9B3EB34796921A84 /* Formatting.swift in Sources */,
