@@ -6,6 +6,15 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.1.1</title>
+      <pubDate>Tue, 22 Dec 2026 18:55:44 GMT</pubDate>
+      <sparkle:version>130</sparkle:version>
+      <sparkle:shortVersionString>0.1.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;&lt;li&gt;Fixes a crash when choosing another list in the sidebar.&lt;/li&gt;&lt;li&gt;Empty Trash no longer appears twice in the Bureau menu.&lt;/li&gt;&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.1.1-mac/Bureau-0.1.1.dmg" length="12577273" type="application/octet-stream" sparkle:edSignature="9x6zgZh8IOaAfGdd1ADYpt+hJuJ+KghIKPRRSwHfWsQPHmBHvtqQj2SKuqXn6dyNAmvOXII547JUbrQbHgE5Aw==" />
+    </item>
+    <item>
       <title>Version 0.1.0</title>
       <pubDate>Tue, 22 Dec 2026 18:19:19 GMT</pubDate>
       <sparkle:version>124</sparkle:version>
