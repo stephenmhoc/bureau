@@ -11,8 +11,8 @@
 #   scripts/deploy.sh status      containers, the last backup's age and the public health check
 #   scripts/deploy.sh logs        recent logs from all containers
 #   scripts/deploy.sh backup-now  take one encrypted backup now (needs /opt/bureau/secrets/backup.env; docs/BACKUPS.md)
-#   scripts/deploy.sh new-token <device> [--print]   add a device token and copy the device's setup link to the
-#                                 clipboard; --print writes it to stdout instead
+#   scripts/deploy.sh new-token <device> [--print]   add a device token; print the device's setup link and copy it
+#                                 to the clipboard. --print leaves the clipboard alone
 #   scripts/deploy.sh setup-code  print a one-time bureau://connect setup link (first device, or recovery)
 #   scripts/deploy.sh key-config  the server's key config (base64) and fingerprint, read over SSH, for pinning
 #
@@ -155,8 +155,8 @@ key_config() {
   ssh "$HOST" "docker run --rm --user 10001:10001 -e BUREAU_KEY_FILE=/secrets/server.key -v '$DIR/secrets/server.key':/secrets/server.key:ro $IMAGE key-config"
 }
 
-# The token and the setup link (which contains it) go to the clipboard only, never to the terminal, a file or a log,
-# where scrollback and agent transcripts would keep them. --print is the explicit fallback where there's no clipboard.
+# The setup link carries the token, so it's as good as a password: printed because the owner asked for that, and kept in
+# the terminal's scrollback, or an agent's transcript if one runs this. It never goes to a file or a log.
 new_token() {
   local device="" print=0 token key link
   for arg in "$@"; do
@@ -168,9 +168,6 @@ new_token() {
   done
   [[ -n $device ]] || { echo "usage: $0 new-token <device> [--print]" >&2; exit 1; }
   [[ $device =~ ^[a-z0-9-]{1,40}$ ]] || { echo "device names are lowercase letters, digits and dashes" >&2; exit 1; }
-  if (( ! print )) && ! command -v pbcopy >/dev/null; then
-    echo "no clipboard here (pbcopy); run again with --print to write the setup link to stdout" >&2; exit 1
-  fi
   # Read the key config first, so a failure there doesn't leave a new token nobody has.
   # bureau://connect?u=<server url>&k=<key config, base64url>&t=<token>&d=<device name>: one paste sets up the device.
   key=$(key_config | sed -n 's/^key config: *//p' | tr '+/' '-_' | tr -d '=\n')
@@ -180,12 +177,11 @@ new_token() {
   [[ $token =~ ^[A-Za-z0-9_-]{20,}$ ]] || { unset token; echo "the server didn't return a token" >&2; exit 1; }
   link=$(printf 'bureau://connect?u=%s&k=%s&t=%s&d=%s' "$URL" "$key" "$token" "$device")
   unset token
-  if (( print )); then
-    echo "warning: the setup link below contains $device's token; it stays in this terminal's scrollback" >&2
-    printf '%s\n' "$link"
-  else
+  # Only the link on stdout, so it can be piped.
+  printf '%s\n' "$link"
+  if (( ! print )) && command -v pbcopy >/dev/null; then
     printf '%s' "$link" | pbcopy
-    echo "setup link for $device copied to the clipboard"
+    echo "copied to the clipboard; it gives $device full access, so keep it private" >&2
   fi
 }
 

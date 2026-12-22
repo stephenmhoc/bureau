@@ -32,8 +32,8 @@ One-time setup:
 3. **A tester.** In the app's TestFlight tab, make an internal testing group with automatic distribution and add
    yourself. Install TestFlight on the iPhone and iPad.
 
-Then connect each device to the server: the first with `scripts/deploy.sh new-token <name>`, which puts its setup link
-on the clipboard, and the rest from Settings › Devices › Add a Device on a device that's already set up.
+Then connect each device to the server: the first with `scripts/deploy.sh new-token <name>`, which prints its setup link
+and copies it, and the rest from Settings › Devices › Add a Device on a device that's already set up.
 
 Signing and uploading worked the first time on 2026-12-22 (build 121), with the four App IDs and the group made by hand first. If archiving says the team has no devices, register one first (developer.apple.com →
 Devices → +, or plug the iPhone in and open it in Xcode's Devices window). If Xcode doesn't register the app group by itself, add
