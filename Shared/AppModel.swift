@@ -50,6 +50,8 @@ final class AppModel {
     @ObservationIgnored private var engine: SyncEngine?
     /// The replica the current library and engine use. Reconnecting to the same server as the same device keeps it.
     @ObservationIgnored private var store: ReplicaStore?
+    /// The images and files in notes: this connection's, next to its library. Views show and add them through it.
+    private(set) var attachments: AttachmentStore?
     /// Stops the engines being replaced, then starts the new one, so two never sync one replica at once.
     @ObservationIgnored private var engineHandoff: Task<Void, Never>?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
@@ -114,6 +116,8 @@ final class AppModel {
         self.keychain = keychain
         if let library {
             state = .ready(library)
+            // Images added to it last as long as the app does.
+            attachments = try? AttachmentStore(library: library, folder: FileManager.default.temporaryDirectory.appending(path: "BureauFiles-" + UUID().uuidString), transport: nil)
             // The sample library is in memory and not real: it only notifies with `-BureauSampleNotify YES`.
             if UserDefaults.standard.bool(forKey: "BureauSampleNotify") { reminders.attach(library) }
             return
@@ -300,9 +304,11 @@ final class AppModel {
             Self.log.error("Couldn't remove the saved connection: \(String(describing: error), privacy: .private)")
             return false
         }
-        let old = engine, previous = engineHandoff, replica = eraseLocalData ? connection.map(Self.replicaURL) : nil
+        let old = engine, previous = engineHandoff, replica = eraseLocalData ? connection.map(Self.replicaURL) : nil, files = attachments
+        attachments = nil
         engineHandoff = Task {
             await previous?.value
+            await files?.stop()
             await old?.stop()
             // A sync that was still finishing may have left a journal, with content, after the erase below.
             if let replica, self.store == nil { Self.erase(replica) }
@@ -324,6 +330,7 @@ final class AppModel {
     }
 
     private static func erase(_ replica: URL) {
+        try? FileManager.default.removeItem(at: filesURL(replica))
         for suffix in ["", "-journal", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: replica.path + suffix) }
     }
 
@@ -358,7 +365,10 @@ final class AppModel {
     }
 
     /// Stops waiting for the server's changes, before iOS suspends the app.
-    func pauseSync() async { await engine?.stop() }
+    func pauseSync() async {
+        await attachments?.stop()
+        await engine?.stop()
+    }
 
     /// Back on screen: reads what the extensions changed, and syncs at once.
     func resumeSync() {
@@ -378,6 +388,9 @@ final class AppModel {
     #endif
 
     // MARK: Internals
+
+    /// Where the images and files of a replica are kept, encrypted, beside it.
+    private static func filesURL(_ replica: URL) -> URL { replica.deletingPathExtension().appendingPathExtension("files") }
 
     private func open(_ connection: Connection) {
         do {
@@ -406,18 +419,33 @@ final class AppModel {
     /// Makes `engine` the one that syncs `library`'s replica. The engine it replaces is stopped, and its push or pull
     /// in progress finished, before the new one starts.
     private func attach(_ engine: SyncEngine, to library: Library) {
-        let old = self.engine, previous = engineHandoff
+        let old = self.engine, previous = engineHandoff, oldFiles = attachments
         self.engine = engine
+        if let connection {
+            do {
+                attachments = try AttachmentStore(library: library, folder: Self.filesURL(Self.replicaURL(connection)), transport: try connection.client())
+            } catch {
+                Self.log.error("Couldn't open the folder of images: \(String(describing: error), privacy: .private)")
+                attachments = nil
+            }
+        }
+        let files = attachments
         library.onLocalChange = { Task { await engine.kick() } }
         statusTask?.cancel()
         statusTask = Task { [weak self] in
             for await status in engine.statusUpdates {
                 self?.syncStatus = status
-                if status.phase == .idle, status.lastSynced != nil { self?.library?.reload() }
+                if status.phase == .idle, status.lastSynced != nil {
+                    self?.library?.reload()
+                    // The server takes an image once it has the record of it.
+                    self?.attachments?.kick()
+                }
             }
         }
         engineHandoff = Task {
             await previous?.value
+            await oldFiles?.stop()
+            files?.start()
             await old?.stop()
             await engine.start()
         }
