@@ -19,13 +19,17 @@ final class ScriptedTransport: SyncTransport {
         /// The next this many calls are refused with 429 and this `Retry-After`.
         var rateLimited = 0
         var retryAfter: Int?
+        /// A push with more text than this in its ops is too big for the server.
+        var maxText: Int?
+        /// The size of each push the server took.
+        var sizes: [Int] = []
     }
 
     let base: LocalTransport
     let state = Mutex(State())
 
-    init(server: ServerStore, device: String) {
-        base = LocalTransport(server: server, principal: .device(name: device, scope: .all), control: TransportControl())
+    init(server: ServerStore, device: String, scope: Scope = .all) {
+        base = LocalTransport(server: server, principal: .device(name: device, scope: scope), control: TransportControl())
     }
 
     private func failIfArmed() throws {
@@ -41,7 +45,9 @@ final class ScriptedTransport: SyncTransport {
 
     func push(_ request: PushRequest) async throws -> PushResponse {
         try failIfArmed()
-        let limit = state.withLock { s in s.pushes += 1; return s.answerAtMost }
+        let text = request.ops.map { if case .create(let f) = $0.kind { f["title"]?.string?.count ?? 0 } else { 0 } }.reduce(0, +)
+        if let most = state.withLock({ $0.maxText }), text > most { throw SealedClient.Failure.transport(status: 413) }
+        let limit = state.withLock { s in s.pushes += 1; s.sizes.append(request.ops.count); return s.answerAtMost }
         guard let limit else { return try await base.push(request) }
         return try await base.push(PushRequest(ops: Array(request.ops.prefix(limit))))
     }
@@ -160,25 +166,99 @@ func scriptedEngine(_ store: ReplicaStore, _ transport: ScriptedTransport,
         try mac.store.perform(.create(["title": "Private title", "state": "open"]), on: todo)
         await mac.engine.syncNow()
 
-        // Refused twice by hand: once for good, once because the clock was ahead.
+        // Refused twice by hand: once for good, once only for now.
         let bad = try mac.store.perform(.set(["notes": "one"]), on: todo)
-        let skewed = try mac.store.perform(.set(["notes": "two"]), on: todo)
+        let later = try mac.store.perform(.set(["notes": "two"]), on: todo)
         _ = try mac.store.pending()
         try mac.store.acknowledge([bad.id: .rejected(code: "forbidden", reason: "forbidden: Private title"),
-                                   skewed.id: .rejected(code: "invalid", reason: "invalid: clock is too far ahead; check this device's time")])
+                                   later.id: .rejected(code: "agent_paused", reason: "agent is paused")])
         await mac.engine.kick()
         #expect(mac.engine.currentStatus.rejectedCount == 2)
         let changes = try mac.engine.rejectedChanges()
-        #expect(changes.map(\.id) == [bad.id, skewed.id])
+        #expect(changes.map(\.id) == [bad.id, later.id])
         #expect(changes.map(\.canRetry) == [false, true])
         #expect(changes.allSatisfy { $0.record == todo && $0.kind == .set && !$0.reason.contains("Private") })
 
         try await mac.engine.dismissRejected([bad.id])
         #expect(mac.engine.currentStatus.rejectedCount == 1)
-        try await mac.engine.retryRejected(skewed.id)
+        try await mac.engine.retryRejected(later.id)
         #expect(mac.engine.currentStatus.rejectedCount == 0 && mac.engine.currentStatus.unconfirmed == 1)
         await mac.engine.syncNow()
         #expect(try server.record(todo)?.fields["notes"] == "two")
         #expect(try mac.engine.rejectedChanges().isEmpty)
+    }
+}
+
+@Suite struct SyncEngineRefusals {
+    /// A batch over the server's size limit goes in smaller ones, and one change that's too big by itself doesn't
+    /// hold up the rest, or disappear.
+    @Test func bigPushesAreSplit() async throws {
+        let server = try ServerStore()
+        let store = try ReplicaStore(actor: .user(device: "mac"), node: "mac")
+        let transport = ScriptedTransport(server: server, device: "mac")
+        transport.state.withLock { $0.maxText = 300 }
+        for i in 0..<20 {
+            try store.perform(.create(["title": .string(String(repeating: "x", count: i == 7 ? 400 : 50)), "state": "open"]), on: RecordRef(.todo, .v7()))
+        }
+        let engine = scriptedEngine(store, transport)
+        await engine.syncNow()
+        #expect(engine.currentStatus.phase == .idle && engine.currentStatus.rejectedCount == 1)
+        #expect(try server.allRecords().count == 19 && store.records(.todo).count == 20)
+        #expect(transport.state.withLock { $0.sizes.max() ?? 0 } > 1)
+        #expect(try store.rejectedChanges().first?.reason == "The change is too big to send.")
+    }
+
+    final class Clock: Sendable {
+        let ms = Mutex(HybridClock.systemMillis())
+        func add(_ d: Int64) { ms.withLock { $0 = UInt64(Int64($0) + d) } }
+    }
+
+    /// While this device's clock is wrong, changes wait here and the engine gives up rather than spinning; once it's
+    /// right they go by themselves.
+    @Test func aWrongClockHoldsChangesUntilItsRight() async throws {
+        let server = try ServerStore(), clock = Clock()
+        clock.add(86_400_000)
+        let store = try ReplicaStore(actor: .user(device: "mac"), node: "mac", wallClock: { clock.ms.withLock { $0 } })
+        let transport = ScriptedTransport(server: server, device: "mac")
+        let engine = scriptedEngine(store, transport)
+        let todo = RecordRef(.todo, .v7())
+        try store.perform(.create(["title": "Kept", "state": "open"]), on: todo)
+        await engine.syncNow()
+        #expect(engine.currentStatus.phase == .offline && engine.currentStatus.lastError?.contains("clock") == true)
+        #expect(engine.currentStatus.rejectedCount == 0 && engine.currentStatus.unconfirmed == 1)
+        #expect(transport.state.withLock { $0.pushes } == 2)
+        #expect(try store.record(todo) != nil)
+
+        clock.add(-86_400_000)
+        await engine.syncNow()
+        #expect(engine.currentStatus.phase == .idle && engine.currentStatus.unconfirmed == 0)
+        #expect(try server.record(todo) != nil)
+    }
+
+    /// The review's case: a work Mac without the Inbox. New things go to a list it syncs, and what it can't send stays.
+    @MainActor @Test func aLimitedDeviceFilesNewThingsWhereTheySync() async throws {
+        let server = try ServerStore()
+        let owner = Library(store: try ReplicaStore(actor: .user(device: "owner"), node: "owner"))
+        let work = try #require(owner.addArea("Work")), home = try #require(owner.addArea("Home"))
+        try owner.store.acknowledge(server.push(owner.store.pending(), as: .device(name: "owner", scope: .all)))
+
+        let library = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+        let engine = scriptedEngine(library.store, ScriptedTransport(server: server, device: "mac", scope: Scope(areas: [work])))
+        #expect(library.unfiledHome == nil, "not known yet")
+        let early = try #require(library.addTodo("Before the first sync", at: .inbox))
+        await engine.syncNow()
+        library.reload()
+        #expect(library.snapshot.todo(early) != nil && engine.currentStatus.rejectedCount == 1)
+        #expect(library.unfiledHome == .area(work) && library.unfiledHomeTitle == "Work")
+        #expect(library.syncedLists().map(\.title) == ["Work"] && library.snapshot.areas.allSatisfy { $0.id != home })
+
+        let idea = try #require(library.addTodo("Idea", at: .inbox)), today = try #require(library.addTodo("Now", at: .today(evening: false)))
+        let project = try #require(library.addProject("Launch", area: nil))
+        library.move([early], to: .area(work))
+        await engine.syncNow()
+        #expect(engine.currentStatus.rejectedCount == 0 && engine.currentStatus.unconfirmed == 0)
+        for id in [idea, today, early] { #expect(try server.record(RecordRef(.todo, id))?.fields["area"] == .ref(work)) }
+        #expect(try server.record(RecordRef(.project, project)) != nil)
+        #expect(library.list(.today).allTodos.map(\.id) == [today])
     }
 }

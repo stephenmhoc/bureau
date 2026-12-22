@@ -180,6 +180,7 @@ public final class Library {
             if let h { fields["heading"] = .ref(h) }
         }
         fields.merge(extra) { _, new in new }
+        fields.merge(homeFields(for: .todo, fields)) { _, new in new }
         let siblings = snapshot.todos.filter { placementMatches($0, placement) }
         fields["sortKey"] = .string(key(after: after, in: siblings.map(\.sortKey), ids: siblings.map(\.id)))
         if case .today = placement {
@@ -469,6 +470,7 @@ public final class Library {
         var f: Fields = ["title": .string(title), "status": "open",
                          "sortKey": .string(key(after: nil, in: snapshot.projects.filter { $0.area == area }.map(\.sortKey), ids: []))]
         if let area { f["area"] = .ref(area) }
+        f.merge(homeFields(for: .project, f)) { _, new in new }
         return create(.project, f, undo: undo, action: "New Project")
     }
 
