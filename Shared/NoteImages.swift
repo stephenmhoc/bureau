@@ -21,9 +21,9 @@ nonisolated extension NSAttributedString.Key {
 @MainActor
 enum NoteImages {
     /// Above and below an image.
-    static func margin(_ size: CGFloat) -> CGFloat { (size * 0.4).rounded() }
+    nonisolated static func margin(_ size: CGFloat) -> CGFloat { (size * 0.4).rounded() }
     /// The room for a file's symbol, before its name.
-    static func symbolRoom(_ size: CGFloat) -> CGFloat { size * 1.35 }
+    nonisolated static func symbolRoom(_ size: CGFloat) -> CGFloat { size * 1.35 }
 
     private nonisolated static let pattern = try! NSRegularExpression(
         pattern: #"(!?)\[([^\]\n]*)\]\(bureau://attachment/([0-9a-f]{8}-[0-9a-f-]{27})\)"#, options: .caseInsensitive)
@@ -63,8 +63,9 @@ enum NoteImages {
     /// - Parameters:
     ///   - range: where the text was just styled.
     ///   - active: the lines that show their Markdown.
+    ///   - skipping: marks lines that are drawn some other way and are left alone, such as a table's.
     ///   - shape: how large to show an attachment.
-    static func style(_ storage: NSTextStorage, around range: NSRange, active: NSRange?, styler: NoteStyler, shape: (UUID) -> CGSize) {
+    static func style(_ storage: NSTextStorage, around range: NSRange, active: NSRange?, styler: NoteStyler, skipping: NSAttributedString.Key? = nil, shape: (UUID) -> CGSize) {
         let s = storage.string as NSString
         guard s.length > 0 else { return }
         let from = min(range.location, s.length), lines = s.lineRange(for: NSRange(location: from, length: min(range.length, s.length - from)))
@@ -77,7 +78,8 @@ enum NoteImages {
             var start = 0, end = 0, contents = 0
             s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: at, length: 0))
             let line = NSRange(location: start, length: contents - start), isActive = active.map { $0.location <= contents && NSMaxRange($0) >= start } ?? false
-            if !(hasCode && MarkdownEditing.isInCode(storage.string, at: start)) {
+            let skips = skipping.map { storage.attribute($0, at: start, effectiveRange: nil) != nil } ?? false
+            if !skips, !(hasCode && MarkdownEditing.isInCode(storage.string, at: start)) {
                 if let image = image(in: s.substring(with: line)) {
                     set(storage, image, line, NSRange(location: start, length: end - start), active: isActive, size: styler.size, height: shape(image.id).height)
                 } else {

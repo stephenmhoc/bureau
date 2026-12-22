@@ -39,6 +39,8 @@ struct TagChip: View {
 /// Who made it (.badge): a pill in the agent's pale tint, its initial in a 14pt circle, and its name.
 struct AgentBadge: View {
     let name: String
+    /// What it says instead of just the name, such as "Edited by Claude Code".
+    var label: String?
     #if os(macOS)
     private static let gap: CGFloat = 4, avatar: CGFloat = 14, trailing: CGFloat = 7
     #else
@@ -48,7 +50,7 @@ struct AgentBadge: View {
     var body: some View {
         HStack(spacing: Self.gap) {
             AgentAvatar(name: name, size: Self.avatar)
-            Text(name).fontWeight(.semibold).foregroundStyle(AgentStyle.text(name))
+            Text(label ?? name).fontWeight(.semibold).foregroundStyle(AgentStyle.text(name))
         }
         .padding(.leading, 3)
         .padding(.trailing, Self.trailing)

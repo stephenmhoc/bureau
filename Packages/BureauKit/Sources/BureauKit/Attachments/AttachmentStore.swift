@@ -190,6 +190,15 @@ public final class AttachmentStore {
         return try await running.value
     }
 
+    /// Brings the bytes to this device if they aren't here, without opening them.
+    public func fetch(_ id: UUID) async throws {
+        guard let a = attachment(id) else { throw Failure.missing }
+        if !files.has(a.blob) { _ = try await data(for: id) }
+    }
+
+    /// A thumbnail that's still in memory.
+    public func knownThumbnail(for id: UUID, maxPixels: Int) -> CGImage? { thumbnails.object(forKey: "\(id)/\(maxPixels)" as NSString) }
+
     /// The image no larger than `maxPixels` on its longest side, the right way up. nil for a file that isn't an image.
     public func thumbnail(for id: UUID, maxPixels: Int) async throws -> CGImage? {
         let key = "\(id)/\(maxPixels)" as NSString
@@ -335,6 +344,8 @@ struct AttachmentFiles: Sendable {
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
     }
+
+    func has(_ blob: String) -> Bool { FileManager.default.fileExists(atPath: blobs.appending(path: blob).path) }
 
     func read(_ blob: String) throws -> Data {
         guard Blob.isValidID(blob) else { throw CocoaError(.fileNoSuchFile) }

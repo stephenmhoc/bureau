@@ -123,4 +123,38 @@ final class NotesTests: XCTestCase {
         pause()
         XCTAssert(cell(titles[1]).isSelected, "up didn't come back")
     }
+
+    /// An agent's edit, looked at from the badge under the title and kept.
+    func testReviewingAnAgentsEdit() {
+        row("Page speed").tap()
+        let badge = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "1 edit to review")).firstMatch
+        XCTAssert(badge.waitForExistence(timeout: 5))
+        badge.tap()
+        XCTAssert(button("Keep").waitForExistence(timeout: 5))
+        button("Keep").tap()
+        XCTAssert(app.descendants(matching: .any)["You kept this"].firstMatch.waitForExistence(timeout: 3))
+        pause()
+        app.buttons.matching(NSPredicate(format: "label ==[c] %@", "close")).firstMatch.tap()
+        pause()
+        XCTAssertFalse(badge.exists, "the badge still asks for a review")
+    }
+
+    /// An image opens over the page, and goes back into it.
+    func testOpeningAnImage() {
+        app.terminate()
+        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleNote", "Offsite", "-BureauSampleImages", "YES"]
+        app.launch()
+        XCTAssert(page.waitForExistence(timeout: 10))
+        pause(6)
+        let image = page.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: isPhone ? 200 : 250, dy: 330))
+        image.tap()
+        XCTAssert(button("Save to Photos").waitForExistence(timeout: 5))
+        XCTAssert(app.images["Hills at dusk"].exists)
+        app.buttons.matching(NSPredicate(format: "label ==[c] %@", "close")).firstMatch.tap()
+        pause(1.5)
+        XCTAssertFalse(button("Save to Photos").exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        image.press(forDuration: 1.2)
+        XCTAssert(button("Copy").waitForExistence(timeout: 3))
+    }
 }

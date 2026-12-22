@@ -28,6 +28,14 @@ struct LocalRevisions: RevisionSource {
         #expect(NoteDiff(from: "completely different words here", to: "nothing of it left").lines.allSatisfy { $0.spans.allSatisfy(\.changed) })
     }
 
+    @Test func aChangeIsSummedUpInAFewWords() {
+        #expect(NoteDiff(from: "a\nb\n", to: "a\nc\n").summary == "changed a line")
+        #expect(NoteDiff(from: "a\n", to: "a\n\nb\nc\n").summary == "added 2 lines")
+        #expect(NoteDiff(from: "a\nb\n", to: "a\n").summary == "removed a line")
+        #expect(NoteDiff(from: "| a | b |\n", to: "| a | c |\n").summary == "changed a table row")
+        #expect(NoteDiff(from: "a\nb\n", to: "a\n\nb\n").summary == "changed the spacing")
+    }
+
     @Test func longUnchangedStretchesFold() {
         let old = (1...30).map { "line \($0)\n" }.joined(), d = NoteDiff(from: old, to: old.replacingOccurrences(of: "line 15\n", with: "line fifteen\n"))
         let shape = d.sections().map { section -> Int in switch section { case .lines(let l): l.count; case .unchanged(let l): -l.count } }
@@ -62,6 +70,7 @@ struct LocalRevisions: RevisionSource {
         #expect(model.items.map(\.review) == [.kept, .unreviewed, nil] && model.items.map(\.isWaiting) == [true, false, false])
         model.undoRemaining(of: .agent(agent: "scout", session: "s"))
         #expect(model.items.map(\.review) == [.kept, .undone, nil])
+        #expect(library.snapshot.note(note)?.unreviewed == 2 && library.snapshot.note(note).map { library.toReview($0).edits } == 0, "decided here before the server hears of it")
         #expect(library.snapshot.note(note)?.body == "one\nTWO\nTHREE\n", "the server does the undoing")
         await mac.engine.syncNow()
         library.reload()

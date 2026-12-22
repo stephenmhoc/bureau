@@ -7,7 +7,7 @@ import UIKit
 /// `-BureauSampleSelect 2,3`, `-BureauSampleNew YES`, `-BureauSampleType "Call Mom sat"` (into the new one), `-BureauSampleSearch YES`, `-BureauSampleEditor when`,
 /// `-BureauSampleLandscape YES` (iPad). Notes: `-BureauSampleNote Offsite` opens one, with `-BureauSampleTyping YES` for the
 /// keyboard and `-BureauSampleScroll 300`; `-BureauSampleBody One/nTwo_words` gives it that text, `-BureauSampleLong 100` makes it that many KB, `-BureauSampleNewNote YES`,
-/// `-BureauSampleConflict YES`, `-BureauSampleGone YES` (deleted elsewhere) and `-BureauSampleNoNotes YES`.
+/// `-BureauSampleImages YES` adds a photo and a file to it, `-BureauSampleHistory YES|many|offline|old|loading|empty` opens History, `-BureauSampleConflict YES`, `-BureauSampleGone YES` (deleted elsewhere) and `-BureauSampleNoNotes YES`.
 @MainActor
 enum SampleLaunchOptions {
     static func apply(to model: ScreenModel) {
@@ -61,10 +61,12 @@ enum SampleLaunchOptions {
         }
         model.reveal(note: note.id)
         guard let editor = model.note else { return }
+        if d.bool(forKey: "BureauSampleImages") { SamplePictures.add(to: editor, library) }
         if d.bool(forKey: "BureauSampleTyping") { editor.page.focus(editor.view) }
         if d.bool(forKey: "BureauSampleConflict") {
             editor.session.edit(text: note.body.replacingOccurrences(of: "Two days", with: "Three days"), from: note.body.replacingOccurrences(of: "Two days", with: "Some days"))
         }
+        if let state = d.string(forKey: "BureauSampleHistory") { editor.showHistory(library, SampleRevisionTrouble(state: state, real: SampleRevisions(library: library))) }
         let y = d.double(forKey: "BureauSampleScroll")
         Task {
             try? await Task.sleep(for: .seconds(1.5))
