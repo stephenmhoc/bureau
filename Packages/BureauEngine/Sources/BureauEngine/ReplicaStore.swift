@@ -556,6 +556,14 @@ public final class ReplicaStore: @unchecked Sendable {
         try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM outbox") ?? 0 }
     }
 
+    /// A record's ops whose result this device hasn't pulled yet, sent or not, oldest first.
+    public func unconfirmed(for ref: RecordRef) throws -> [Op] {
+        try db.read { db in
+            try String.fetchAll(db, sql: "SELECT op FROM outbox WHERE type = ? AND id = ? ORDER BY local",
+                                arguments: [ref.type.rawValue, ref.id.uuidString]).map { try JSON.decode(Op.self, $0) }
+        }
+    }
+
     /// Changes made here to one record that the server hasn't answered yet, newest first, for its History.
     public func unsent(for ref: RecordRef) throws -> [Op] {
         try db.read { db in
@@ -793,6 +801,7 @@ public struct RejectedChange: Sendable, Hashable, Identifiable {
         case "forbidden": "This device isn't allowed to make this change."
         case "not_found" where kept: "This device doesn't sync the list it's in, so it's only here."
         case "too_large": "The change is too big to send."
+        case "unsupported": "The server needs an update before it can take this change."
         case "not_found": "The item no longer exists on the server."
         case "agent_paused": "The agent was paused."
         case "limit_reached": "A server limit was reached."

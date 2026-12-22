@@ -49,20 +49,21 @@ struct RestoreDrill {
         }
         print("drill: \(seen.count) records in \(pages) pages, cursor \(cursor)")
         // The images and files that were fetched for the drill open with the keys in the database.
-        if let want = env["BUREAU_DRILL_BLOBS"].flatMap(Int.init), want > 0 {
-            var opened = Set<String>()
+        var fetched = Set((env["BUREAU_DRILL_BLOBS"] ?? "").split(separator: ",").map(String.init))
+        if !fetched.isEmpty {
+            var opened = 0
             for a in attachments {
-                guard let blob = a.fields["blob"]?.string, let key = a.fields["key"]?.string, !opened.contains(blob) else { continue }
-                if opened.count == want { break }
-                do {
-                    _ = try Blob.open(try await client.download(attachment: a.ref.id), id: blob, key: key)
-                    opened.insert(blob)
-                } catch SealedClient.Failure.server(404, _) {   // not one of those fetched
-                } catch SealedClient.Failure.rateLimited(let after) { try await Task.sleep(for: .seconds(after ?? 5)) }
+                guard let blob = a.fields["blob"]?.string, let key = a.fields["key"]?.string, fetched.remove(blob) != nil else { continue }
+                while true {
+                    do {
+                        _ = try Blob.open(try await client.download(attachment: a.ref.id), id: blob, key: key)
+                        opened += 1
+                        break
+                    } catch SealedClient.Failure.rateLimited(let after) { try await Task.sleep(for: .seconds(after ?? 5)) }
+                }
             }
-            print("drill: \(opened.count) images and files opened")
             // One whose note was deleted for good in the last month is kept, but nothing has its key any more.
-            #expect(!opened.isEmpty || attachments.isEmpty)
+            print("drill: \(opened) images and files opened, \(fetched.count) that nothing uses any more")
         }
         #expect(mismatches.isEmpty, "\(mismatches.joined(separator: "; "))")
     }

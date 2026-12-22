@@ -159,6 +159,21 @@ func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false
         await #expect(throws: AttachmentStore.Failure.offline) { try await strict.data(for: ids[1]) }
     }
 
+    @Test func aLostFileIsNeverCalledSent() async throws {
+        server.fail(URLError(.notConnectedToInternet))
+        let store = try open(), made = try await store.addImage(picture(30, 20, .png), to: note).attachment
+        // Starting again tidies the folder, but not what was only just added.
+        store.start()
+        try await Task.sleep(for: .milliseconds(50))
+        let file = folder.appending(path: "blobs/\(made.blob)")
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        try FileManager.default.removeItem(at: file)
+        server.fail(nil)
+        store.kick()
+        try await syncEventually("the failure") { if case .failed = store.state(of: made.id) { true } else { false } }
+        #expect(try AttachmentFiles(folder).waiting() == [made.id])
+    }
+
     @Test func aPastedImageBecomesTheNotesOwn() async throws {
         let store = try open()
         let first = try await store.addImage(picture(30, 20, .png), to: note)

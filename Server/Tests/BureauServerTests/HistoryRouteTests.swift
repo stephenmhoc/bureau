@@ -65,3 +65,32 @@ import Testing
         }
     }
 }
+
+@Suite struct RevisionRoutes {
+    @Test func revisionsAreReadSealedAndByWhoMay() async throws {
+        let h = try Harness()
+        try await h.run { url in
+            let mac = try Harness.replica("mac"), client = h.client(url, device: "mac")
+            let note = RecordRef(.note, .v7())
+            try mac.perform(.create(["kind": "note", "body": "one\n"]), on: note)
+            try await sync(mac, client)
+            try mac.editNote(note, body: "one\ntwo\n")
+            try await sync(mac, client)
+            let page = try await client.revisions(RevisionsRequest(note: note.id, limit: 1))
+            #expect(page.revisions.map(\.id) == [1] && page.revisions[0].actor == .user(device: "mac") && page.revisions[0].bytes == 8)
+            let rest = try await client.revisions(RevisionsRequest(note: note.id, before: page.next))
+            #expect(rest.revisions.map(\.id) == [0] && rest.next == nil)
+            let r = try await client.revision(RevisionRequest(note: note.id, id: 1))
+            #expect(r.body == "one\ntwo\n" && r.previous == "one\n")
+
+            let missing = SealedClient.Failure.server(status: 404, error: HistoryRequest.noRecord)
+            await #expect(throws: missing) { try await client.revision(RevisionRequest(note: note.id, id: 9)) }
+            let key = try h.parts.auth.createAgentKey(CreateAgentKeyRequest(name: "scout", permissions: [.readTodos], scope: .all)).key
+            let scout = h.client(url, device: "scout", token: key)
+            await #expect(throws: missing) { try await scout.revisions(RevisionsRequest(note: note.id)) }
+            await #expect(throws: missing) { try await client.revisions(RevisionsRequest(note: UUID.v7())) }
+            #expect(try await scout.agentSelf() == AgentSelf(name: "scout", permissions: [.readTodos], scope: .all))
+            await #expect(throws: SealedClient.Failure.server(status: 403, error: "only for an agent's key")) { try await client.agentSelf() }
+        }
+    }
+}

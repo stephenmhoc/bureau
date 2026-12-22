@@ -57,7 +57,9 @@ public struct BlobFiles: Sendable {
     func all() throws -> [String: Int] {
         var out: [String: Int] = [:]
         for folder in try FileManager.default.contentsOfDirectory(atPath: directory.path) where folder.utf8.count == 2 {
-            for id in try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent(folder).path) {
+            let path = directory.appendingPathComponent(folder).path
+            guard try FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType == .typeDirectory else { continue }
+            for id in try FileManager.default.contentsOfDirectory(atPath: path) {
                 if id.hasPrefix(folder), let size = size(id) { out[id] = size }
             }
         }
@@ -106,10 +108,16 @@ public actor BlobService {
         tickets = tickets.filter { $0.value.expires > now }
         if uploading {
             // Already here: sent before and the answer was lost, or another attachment shows the same image.
-            if held == grant.bytes {
-                if !grant.stored { try await blocking { try store.blobStored(grant.blob, bytes: grant.bytes) } }
+            var isHere = held == grant.bytes
+            if isHere, !grant.stored {
+                // Looked at again under the store's lock: a sweep may just have deleted it.
+                isHere = try await blocking { try store.blobStored(grant.blob, bytes: grant.bytes) { files.size(grant.blob) == grant.bytes } }
+            }
+            if isHere {
                 return BlobTicketResponse(ticket: nil, blob: grant.blob, bytes: grant.bytes)
             }
+            // One ticket to a blob, so asking again and again doesn't use up the room.
+            tickets = tickets.filter { !$0.value.uploading || $0.value.blob != grant.blob }
             let promised = receiving + tickets.values.filter(\.uploading).reduce(0) { $0 + $1.bytes }
             guard total + promised + grant.bytes <= maxBytes,
                   (files.freeBytes ?? .max) - promised - grant.bytes >= Self.minFreeBytes else { throw BlobError.full }
@@ -144,11 +152,7 @@ public actor BlobService {
     /// Deletes what nothing needs any more. Returns how many files went.
     func sweep(now: Date = Date()) async throws -> Int {
         let store = store, files = files
-        let gone = try await blocking {
-            let gone = try store.sweepBlobs(files: files.all(), now: now)
-            gone.forEach(files.remove)
-            return gone.count
-        }
+        let gone = try await blocking { try store.sweepBlobs(files: files.all, now: now, remove: files.remove) }
         // It may have purged attachments, which devices should hear about.
         await notifier.advance(to: try await blocking { try store.currentSeq() })
         return gone
@@ -226,8 +230,10 @@ extension BlobService {
         guard count == ticket.bytes, Blob.hex(hash.finalize()) == ticket.blob else { return .badRequest }
         try await blocking {
             try handle.synchronize()
-            try files.keep(partial, as: ticket.blob)
-            try store.blobStored(ticket.blob, bytes: ticket.bytes)
+            try store.blobStored(ticket.blob, bytes: ticket.bytes) {
+                try files.keep(partial, as: ticket.blob)
+                return true
+            }
         }
         return .created
     }
@@ -237,6 +243,9 @@ extension ServerParts {
     /// The jobs that keep the data tidy. Counts only in the log.
     public func tidy(logger: Logger, now: Date = Date()) async {
         do {
+            // First, so an image only an old revision of mine showed can go in its turn.
+            let store = store, thinned = try await blocking { try store.compactRevisions(now: now) }
+            if thinned > 0 { logger.info("old note revisions compacted", metadata: ["count": "\(thinned)"]) }
             if let blobs {
                 let gone = try await blobs.sweep(now: now)
                 if gone > 0 { logger.info("unused blobs deleted", metadata: ["count": "\(gone)"]) }

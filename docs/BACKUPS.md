@@ -14,11 +14,11 @@ Every `BACKUP_INTERVAL_SECONDS` (3600) the sidecar:
 2. runs `PRAGMA integrity_check` on the snapshot and stops if it isn't `ok`;
 3. writes `manifest.json`: the time, record counts by type, the last oplog sequence, and the row
    counts of `oplog` and `revision`;
-4. tars the snapshot and manifest, encrypts them with `age -r <public key>` and uploads
-   `bureau/bureau-YYYYMMDDTHHMMSSZ.tar.age`;
-5. copies images and files the bucket doesn't have yet from `/opt/bureau/data/blobs` to
+4. copies images and files the bucket doesn't have yet from `/opt/bureau/data/blobs` to
    `bureau-blobs/<first two digits>/<id>`, as they are: devices encrypted them, and their keys are only in the
    database. A file is named after the hash of its bytes and never changes, so it's sent once, ever;
+5. tars the snapshot and manifest, encrypts them with `age -r <public key>` and uploads
+   `bureau/bureau-YYYYMMDDTHHMMSSZ.tar.age`, even if step 4 failed;
 6. deletes from the bucket the images and files the server deleted (30 days after the last note let go of them),
    once no kept backup can name them;
 7. deletes backups older than `BACKUP_RETENTION_DAYS` (30) by the time in their name, never the newest.

@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 
 /// The kinds of record Bureau stores. The raw value is the wire name.
@@ -14,6 +15,14 @@ public struct RecordRef: Codable, Sendable, Hashable, CustomStringConvertible {
     public init(_ type: RecordType, _ id: UUID) {
         self.type = type
         self.id = id
+    }
+
+    /// The record of an agent's session, whose id follows from the agent and the session.
+    public static func session(_ session: String, of agent: String) -> RecordRef {
+        var b = Array(SHA256.hash(data: Data("bureau session \(agent)/\(session)".utf8)).prefix(16))
+        b[6] = (b[6] & 0x0F) | 0x80   // version 8: made our own way
+        b[8] = (b[8] & 0x3F) | 0x80   // RFC 9562 variant
+        return RecordRef(.session, UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15])))
     }
 
     public var description: String { "\(type.rawValue)/\(id.uuidString.lowercased())" }

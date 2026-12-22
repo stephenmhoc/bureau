@@ -281,7 +281,7 @@ public actor SyncEngine {
     /// Sends the outbox in batches until nothing in it is unacknowledged. A server that answers only some of a batch
     /// gets the rest again at once; one that answers none of it is a failure, so this can't spin.
     ///
-    /// A batch too big for the server goes again in halves, and a single change that's still too big is refused, so
+    /// A batch too big for the server, or with a change it can't read, goes again in halves, and a single change it still won't take is refused, so
     /// it can't hold up the rest. Changes refused for a clock that was ahead go again once with the time as it is now.
     private func pushAll() async throws {
         var batch = configuration.pushBatch, restamped = false
@@ -294,6 +294,10 @@ public actor SyncEngine {
             } catch SealedClient.Failure.transport(status: 413) {
                 if ops.count > 1 { batch = ops.count / 2; continue }
                 response = PushResponse(results: [ops[0].id: .rejected(code: "too_large", reason: "too large")])
+            } catch SealedClient.Failure.server(status: 400, error: "bad request body") {
+                // A server older than this app can't read a kind of change it doesn't know. The rest must still go.
+                if ops.count > 1 { batch = ops.count / 2; continue }
+                response = PushResponse(results: [ops[0].id: .rejected(code: "unsupported", reason: "the server can't read it")])
             }
             let clockAhead = try store.acknowledge(response.results)
             refreshCounts()

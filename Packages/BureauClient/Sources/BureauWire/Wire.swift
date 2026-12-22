@@ -27,6 +27,11 @@ public enum Wire {
         public static let wait = "/v1/sync/wait"
         /// One record's history, a page at a time, for whoever may read the record.
         public static let history = "/v1/history"
+        /// A note's revisions, a page at a time, and one revision's text, for whoever may read the note.
+        public static let revisions = "/v1/notes/revisions"
+        public static let revision = "/v1/notes/revision"
+        /// What an agent's own key allows, so it offers only the tools that would work.
+        public static let agentSelf = "/v1/agents/me"
         /// Tickets to send or fetch an attachment's encrypted bytes, for whoever may do that to the attachment.
         public static let uploadTicket = "/v1/blobs/upload"
         public static let downloadTicket = "/v1/blobs/download"

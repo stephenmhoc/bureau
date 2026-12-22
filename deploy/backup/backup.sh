@@ -11,7 +11,7 @@
 # Each run: VACUUM INTO a snapshot from a read-only connection (the server keeps the database open), check its
 # integrity, write manifest.json (time, record counts by type, the last oplog sequence, oplog and revision row
 # counts), tar both, encrypt with age to BACKUP_AGE_RECIPIENT and upload as <prefix>bureau-<UTC time>.tar.age.
-# Then copy the images and files the bucket doesn't have yet to <blobs prefix><id>, as they are: devices encrypted them,
+# Before the upload, copy the images and files the bucket doesn't have yet to <blobs prefix><id>, as they are: devices encrypted them,
 # and their keys are only in the database. One that's in the bucket is never sent again; one the server deleted, a
 # month after the last note let go of it, goes from the bucket too.
 # Then delete backups older than BACKUP_RETENTION_DAYS (default 30) by the time in their name, never the newest.
@@ -25,7 +25,7 @@
 #   BACKUP_S3_PREFIX (default bureau/), BACKUP_S3_REGION (default auto), BACKUP_S3_PROVIDER (default Cloudflare)
 #   BACKUP_BLOBS_PREFIX (default bureau-blobs/; not under BACKUP_S3_PREFIX, whose lifecycle rule deletes by age)
 #   BACKUP_RESTORE_BLOBS (restore only: how many images and files to fetch and check, default 20, or `all`)
-#   BACKUP_INTERVAL_SECONDS (default 3600), BACKUP_RETENTION_DAYS (default 30), BUREAU_DB (default /data/bureau.sqlite)
+#   BACKUP_INTERVAL_SECONDS (default 3600), BACKUP_RETENTION_DAYS (default 30, at most 80), BUREAU_DB (default /data/bureau.sqlite)
 #
 # Logs carry only times, sizes, counts and errors: never contents, keys or credentials.
 set -eu
@@ -67,7 +67,7 @@ configure_rclone() {
   REMOTE="store:$BACKUP_S3_BUCKET/$prefix"
   blobs_prefix=${BACKUP_BLOBS_PREFIX:-bureau-blobs/}
   case $blobs_prefix in */) ;; *) blobs_prefix="$blobs_prefix/" ;; esac
-  case $blobs_prefix in "$prefix"*) log "BACKUP_BLOBS_PREFIX can't be inside BACKUP_S3_PREFIX"; return 1 ;; esac
+  case $blobs_prefix in "${prefix:-/}"*) log "BACKUP_BLOBS_PREFIX can't be inside BACKUP_S3_PREFIX"; return 1 ;; esac
   REMOTE_BLOBS="store:$BACKUP_S3_BUCKET/$blobs_prefix"
 }
 
@@ -77,15 +77,18 @@ blob_rows() {
 }
 
 # The images and files, in the server's own layout: <first two digits>/<id>.
-backup_blobs() {
+copy_blobs() {
   [ -d "$BLOBS" ] || return 0
   before=$(date -u +%s)
   rclone copy --retries 3 --ignore-existing --include '/[0-9a-f][0-9a-f]/*' "$BLOBS" "$REMOTE_BLOBS" || { log "copying images and files failed"; return 1; }
+  log "images and files: $(find "$BLOBS" -path "$BLOBS/??/*" -type f | wc -l | tr -d ' ') here, in the bucket too, $(( $(date -u +%s) - before ))s"
+}
+
+delete_blobs() {
   # `$1` lists those no kept backup can still need. The bucket lock may refuse one for a while; the next run tries again.
   if [ -s "$1" ]; then
     rclone delete --files-from "$1" "$REMOTE_BLOBS" || log "some deleted images and files are still in the bucket; trying again next time"
   fi
-  log "images and files: $(find "$BLOBS" -path "$BLOBS/??/*" -type f | wc -l | tr -d ' ') here, in the bucket too, $(( $(date -u +%s) - before ))s"
 }
 
 # Backup names sorted oldest first: bureau-YYYYMMDDTHHMMSSZ.tar.age.
@@ -136,10 +139,14 @@ backup_once() {
   blob_rows "$work/bureau.sqlite" "SELECT substr(id, 1, 2) || '/' || id FROM blob WHERE removed_at IS NOT NULL
       AND unused_since < $(( (started - RETENTION_DAYS * 86400) * 1000 ))" > "$work/removed-blobs"
   rm -f "$work/bureau.sqlite" "$work/manifest.json"
+  # After the snapshot and before its upload, so the newest backup only names what's in the bucket. If this fails the
+  # database still goes, and the run counts as failed.
+  blobs_ok=1
+  copy_blobs || blobs_ok=0
   rclone copyto --retries 3 "$work/$name" "$REMOTE$name"
   log "uploaded $name: $(size_of "$work/$name") bytes encrypted, $total records, $(( $(date -u +%s) - started ))s"
-  # After the snapshot, so whatever it names has been copied once this is done.
-  backup_blobs "$work/removed-blobs"
+  [ "$blobs_ok" = 1 ] || return 1
+  delete_blobs "$work/removed-blobs"
   date -u +%s > "$LAST"
 
   prune

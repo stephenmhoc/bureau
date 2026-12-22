@@ -58,6 +58,10 @@ public enum Reducer {
         /// A note edit brought back a deleted note.
         public var restored: Bool
         public var changed: Bool { !before.isEmpty }
+
+        public init(state: RecordState, before: Fields = [:], conflicts: Int = 0, restored: Bool = false) {
+            (self.state, self.before, self.conflicts, self.restored) = (state, before, conflicts, restored)
+        }
     }
 
     /// - Parameter bodyAt: the note body at a server revision, for three-way merges.
@@ -136,8 +140,36 @@ public enum Reducer {
             if !before.isEmpty || merged.conflicts > 0 { state.updatedBy = op.actor }
             return Outcome(state: state, before: before, conflicts: merged.conflicts, restored: restored)
 
-        case .review, .undoSession:
-            throw .invalid("not supported yet")
+        case .review(let revision, let decision):
+            guard var state = existing else { throw .notFound }
+            // Keeping changes no text; the server marks the revision. A device doesn't have the revisions, so its undo
+            // shows once the server has done it.
+            guard decision == .undo, let after = bodyAt(revision), let earlier = bodyAt(revision - 1) else {
+                return Outcome(state: state, before: [:], conflicts: 0, restored: false)
+            }
+            // The edit in reverse, merged into the text as it is now. All of it or, where I've since changed the same
+            // lines, none: the caller keeps the earlier text as a conflict copy.
+            let current = state.fields[Schema.body]?.string ?? ""
+            let merged = current == after ? TextMerge.Result(text: earlier, conflicts: 0)
+                : TextMerge.merge(base: after, current: current, incoming: earlier)
+            var before: Fields = [:]
+            if merged.isClean, merged.text != current {
+                before[Schema.body] = .string(current)
+                state.fields[Schema.body] = .string(merged.text)
+                state.clocks[Schema.body] = max(op.clock, state.clocks[Schema.body] ?? .zero)
+                state.updatedBy = op.actor
+            }
+            return Outcome(state: state, before: before, conflicts: merged.conflicts, restored: false)
+
+        case .undoSession:
+            // The server undoes the session's changes, each with an op of its own, and says how it went here.
+            guard var state = existing else { throw .notFound }
+            guard op.clock > (state.clocks["undoneAt"] ?? .zero) else { return Outcome(state: state, before: [:], conflicts: 0, restored: false) }
+            let before: Fields = ["undoneAt": state.fields["undoneAt"] ?? .null]
+            state.fields["undoneAt"] = .string(op.clock.date.ISO8601Format())
+            state.clocks["undoneAt"] = op.clock
+            state.updatedBy = op.actor
+            return Outcome(state: state, before: before, conflicts: 0, restored: false)
         }
     }
 

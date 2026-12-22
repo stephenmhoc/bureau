@@ -306,19 +306,22 @@ The app writes each local change to its replica and its outbox in one GRDB trans
 - **Bodies** are CommonMark plus GFM tables and task lists, rendered with cmark-gfm as in GhostKit.
 - **Images** are attachments, referenced in the body as `![](bureau://attachment/<id>)`.
 - **Revision storage.**
-  - Revisions store **full bodies**, compressed. That makes merge bases and History diffs cheap.
-  - My own typing is saved locally all the time. On the server it's compacted to one revision per hour after a day, and one per day after 30 days.
-  - Agent revisions are never compacted.
+  - Revisions store **full bodies**. That makes merge bases and History diffs cheap.
+  - My own typing is saved locally all the time. On the server the daily tidy compacts it to one revision per hour after a day, and one per day (UTC) after 30 days, and takes the same texts out of the op log.
+  - Agent revisions and conflict copies are never compacted. Nor is the revision just before either, which undoing and comparing need, or a note's first and latest.
+  - Nothing younger than a day is compacted, so an op can still name it as its merge base. Devices and `bureau mcp` send the base's text itself. Any other caller that names a base that's gone gets a conflict copy, never a lost edit.
 - **The editor** is based on Quill's `NSTextView` and `UITextView`.
   - When a remote change arrives while I'm typing, it's applied as range edits that preserve the selection and the undo stack.
   - The client keeps the last synced body as the merge base.
   - This is the riskiest interface work, so it gets an early spike.
 - **Tables** render and can be edited as Markdown text. There's no grid editor in v1.
 - **Review an agent edit.**
-  - **Keep** marks the revision `kept`.
-  - **Undo** applies the reverse change through the same three-way merge. If my later edits overlap, the undo becomes a `conflict` revision that I resolve. It is never a silent partial revert.
+  - Every change an agent makes to a note's text starts `unreviewed`, and the text it began a note with has nothing to review. The note carries the count (`unreviewed`), and that of conflict copies I haven't dealt with (`conflicts`), so lists can show them.
+  - **Keep** marks the revision `kept`. On a conflict copy it means I've dealt with it.
+  - **Undo** applies the reverse change through the same three-way merge. If my later edits overlap, the note stays as it is, the revision is marked `conflict`, and the text from before the change becomes a conflict copy that I resolve. It is never a silent partial revert.
 - **Undo remaining edits** (the session button in History) does the same for every `unreviewed` revision in the session, newest first. Revisions I kept are skipped.
-- **Review works offline**, because reviews are ordinary operations.
+- **Review works offline**, because reviews are ordinary operations (`review(revision, keep or undo)`, on the note). A device doesn't have the revisions, so an undo's effect on the text shows once the server has done it. Only devices review, and one with a scope only what it can see in History, the text before the change included. A second Undo of the same change does nothing.
+- **Reading revisions.** `POST /v1/notes/revisions` lists a note's revisions and conflict copies, newest first and in pages: author with session, times, kind, review and size. `POST /v1/notes/revision` returns one with its text and the text before it. Whoever may read the note may read them; a scoped caller gets only those since the note came into its scope, as in History. A revision goes by its number, a conflict copy by a negative number of its own.
 
 ### Images and files
 
@@ -330,7 +333,7 @@ An `Attachment` record says what an image or file is and whose (`owner`, usually
 - **Fetching:** `POST /v1/blobs/download` and `GET /b`, in the same way. Until the bytes have arrived the answer is 404 `not uploaded yet`; an attachment that's out of scope gets the same 404 as one that doesn't exist. The ticket travels in the `bureau-ticket` header, so it isn't in a URL. Outside the envelope Cloudflare sees a ticket that's been used and ciphertext.
 - **Limits:** 25 MB a file, 5 GB in all (`BUREAU_BLOBS_MAX_MB`), and never the last gigabyte of the disk (507 `storage full`). Tickets are in memory: after a restart devices ask again.
 - **Showing one image in two notes** takes two attachments with the same blob and key, since an attachment goes with its owner. `AttachmentStore.adopt` does that for pasted text.
-- **Deleting.** Purging a note purges its attachments in the same transaction, as `system/purge`, and with them the only copies of the keys outside the backups. One that a late device adds to a purged note is purged on arrival. The daily tidy purges an attachment that no text anywhere, old revisions included, has mentioned for 90 days, and deletes a file 30 days after the last attachment naming it went. Backups are kept for 30 days, so any one that's restored finds its images. Scans behind handwritten notes stay as long as the note.
+- **Deleting.** Purging a note purges its attachments in the same transaction, as `system/purge`, and with them the only copies of the keys outside the backups. One that another note's text shows, because its link was copied as text (by an agent, say), becomes that note's instead. One that a late device adds to a purged note is purged on arrival. The daily tidy purges an attachment that no text anywhere, old revisions included, has mentioned for 90 days, and deletes a file 30 days after the last attachment naming it went. Backups are kept for 30 days, so any one that's restored finds its images. Scans behind handwritten notes stay as long as the note.
 - **On the device** (`AttachmentStore` in BureauKit): huge images are made smaller (4096 pixels) and the place a photo was taken is removed before it's encrypted. Its folder keeps ciphertext only: what's waiting to be sent, and a cache of what was downloaded.
 - **Older versions.** A server without these routes answers 404 `not found`; the device keeps the file and says the server needs an update. An older app ignores attachments and leaves their Markdown as it is.
 
@@ -374,17 +377,17 @@ Both are equally easy to reach, in the Activity popover and in Settings.
   - `bureau mcp` starts one per process, and Claude Code runs one process per conversation.
   - CLI and REST callers can pass a session id.
   - If there isn't one, a new session starts after 30 minutes of quiet.
-- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes. This guards against LLM retries.
+- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries.
 
 ### Undo session
 
-**Undo session** is recorded as one of my operations, with its own id, so it syncs and can't run twice. It reverts each operation in the session, newest first, **one field at a time, using the before-images**:
+**Undo session** is recorded as one of my operations, with its own id, so it syncs and can't run twice. It's an op on the session's record, which the server makes (as `system/sessions`, its id derived from the agent and session) when a session's first change arrives. Only a device with the whole library has those records, so only it can undo a session. The server reverts each operation in the session, newest first, **one field at a time, using the before-images**, each as an op of mine in the log:
 
 - **A field the session changed** goes back to its earlier value, but only if its current value is still the one the session set. If I've changed it since, it's skipped.
 - **A record the session created** is deleted, unless I've added it, kept it or edited it. Agent projects or notes that hold something of mine are kept.
 - **Note edits** follow the review rules above.
 
-The result lists what was undone and what was skipped, and why.
+The session's record then says when it was undone, how many changes that undid (`undone`), and which were left (`skipped`: the record, and `kept`, `changed since` or `conflicts with later changes`). It names records, never their content.
 
 ### Needs you
 

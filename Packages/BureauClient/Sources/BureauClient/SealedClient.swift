@@ -56,6 +56,20 @@ public struct SealedClient: Sendable {
         try await call(Wire.Route.history, request, timeout: 20)
     }
 
+    /// A note's revisions, newest first. 404 as for `history`.
+    public func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse {
+        try await call(Wire.Route.revisions, request, timeout: 20)
+    }
+
+    public func revision(_ request: RevisionRequest) async throws -> RevisionResponse {
+        try await call(Wire.Route.revision, request, timeout: 20)
+    }
+
+    /// For an agent's key: its name, permissions and scope.
+    public func agentSelf() async throws -> AgentSelf {
+        try await call(Wire.Route.agentSelf, [String: String](), timeout: 20)
+    }
+
     // MARK: Sealed exchange
 
     func call<In: Encodable, Out: Decodable>(_ path: String, _ body: In, timeout: TimeInterval = 60) async throws -> Out {

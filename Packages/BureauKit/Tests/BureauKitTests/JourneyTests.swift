@@ -163,6 +163,117 @@ struct Journeys {
         #expect(try await onB.data(for: added.attachment.id) == there, "kept for when it's offline")
     }
 
+    /// Two devices with the same note, both offline.
+    private func noteOnBoth(_ body: String) async throws -> (a: JourneyDevice, b: JourneyDevice, note: UUID) {
+        let (a, b) = try await JourneyDevice.pair()
+        let note = try #require(a.library.addNote("Note \(a.tag)", body: body))
+        try await a.sync()
+        try await b.sync()
+        a.link.offline = true
+        b.link.offline = true
+        return (a, b, note)
+    }
+
+    private func type(_ text: String, in note: UUID, on d: JourneyDevice) throws {
+        let session = try #require(d.library.noteSession(note))
+        session.edit(text: text)
+        session.save()
+    }
+
+    private func reconnect(_ a: JourneyDevice, _ b: JourneyDevice) async throws {
+        a.link.offline = false
+        b.link.offline = false
+        try await a.sync()
+        try await b.sync()
+        try await a.sync()
+    }
+
+    @Test func offlineEditsToANoteMerge() async throws {
+        let (a, b, note) = try await noteOnBoth("one\n\ntwo\n\nthree\n")
+        try type("one, from a\n\ntwo\n\nthree\n", in: note, on: a)
+        try type("one\n\ntwo\n\nthree, from b\n", in: note, on: b)
+        try await reconnect(a, b)
+        for d in [a, b] {
+            #expect(d.library.snapshot.note(note)?.body == "one, from a\n\ntwo\n\nthree, from b\n")
+            #expect(try d.store.unconfirmedCount() == 0 && d.store.rejected().isEmpty)
+        }
+        #expect(try await a.link.client.revisions(RevisionsRequest(note: note)).revisions.allSatisfy { $0.kind == .edit })
+    }
+
+    @Test func conflictingEditsKeepBoth() async throws {
+        let (a, b, note) = try await noteOnBoth("one\ntwo\nthree\n")
+        try type("one\ntwo from a\nthree\n", in: note, on: a)
+        try type("one\ntwo from b\nthree\n", in: note, on: b)
+        try await reconnect(a, b)
+        #expect(a.library.snapshot.note(note)?.body == "one\ntwo from a\nthree\n" && b.library.snapshot.note(note) == a.library.snapshot.note(note))
+        for d in [a, b] {
+            #expect(try d.store.record(RecordRef(.note, note))?.fields[Schema.conflicts] == 1)
+            let history = NoteHistoryModel(note: note, library: d.library, source: d.link.client)
+            await history.load()
+            let copy = try #require(history.items.first { $0.revision.kind == .conflict })
+            let diff = try await history.diff(for: copy.id)
+            #expect(diff.lines.filter { $0.kind != .same }.map(\.text) == ["two from a", "two from b"])
+        }
+        // Dealt with: it no longer waits for me.
+        let history = NoteHistoryModel(note: note, library: a.library, source: a.link.client)
+        await history.load()
+        history.keep(try #require(history.items.first { $0.revision.kind == .conflict }).id)
+        try await reconnect(a, b)
+        #expect(try b.store.record(RecordRef(.note, note))?.fields[Schema.conflicts] == nil)
+    }
+
+    @Test func editingADeletedNoteBringsItBack() async throws {
+        let (a, b, note) = try await noteOnBoth("draft\n")
+        a.library.deleteNotes([note])
+        try type("draft\nand a thought\n", in: note, on: b)
+        try await reconnect(a, b)
+        for d in [a, b] { #expect(d.library.snapshot.note(note)?.body == "draft\nand a thought\n") }
+    }
+
+    @Test func anAgentsEditIsReviewedAndUndone() async throws {
+        let (a, b, note) = try await noteOnBoth("one\ntwo\nthree\n")
+        a.link.offline = false
+        b.link.offline = false
+        let agent = "journey-\(a.tag)", owner = a.link.client
+        let key = try await owner.createAgentKey(CreateAgentKeyRequest(name: agent, permissions: [.readNotes, .editMyNotes, .suggestTodos], scope: .all)).key
+        let client = SealedClient(baseURL: owner.baseURL, keyConfig: owner.keyConfig, token: key, agentSession: "s-\(a.tag)")
+        #expect(try await client.agentSelf().permissions == [.readNotes, .editMyNotes, .suggestTodos])
+        var clock = HybridClock(node: "agent")
+        func act(_ kind: Op.Kind, on ref: RecordRef) async throws {
+            let op = Op(actor: .agent(agent: agent, session: "s-\(a.tag)"), record: ref, kind: kind, clock: clock.now())
+            guard case .applied? = try await client.push(PushRequest(ops: [op])).results[op.id] else { Issue.record("refused"); return }
+        }
+        let ref = RecordRef(.note, note), todo = RecordRef(.todo, .v7())
+        try await act(.noteEdit(baseRevision: 0, body: "one\nTWO\nthree\n"), on: ref)
+        try await act(.noteEdit(baseRevision: 1, body: "one\nTWO\nTHREE\n"), on: ref)
+        try await act(.create(["title": .string("suggested \(a.tag)"), "state": "suggested"]), on: todo)
+        try await a.sync()
+        #expect(try a.store.record(ref)?.fields[Schema.unreviewed] == 2)
+
+        // Reviewed offline: kept one, undid the other.
+        let history = NoteHistoryModel(note: note, library: a.library, source: a.link.client)
+        await history.load()
+        #expect(history.items.map(\.review) == [.unreviewed, .unreviewed, nil])
+        a.link.offline = true
+        history.keep(2)
+        history.undo(1)
+        #expect(history.items.map(\.review) == [.kept, .undone, nil], "shown at once")
+        a.link.offline = false
+        try await a.sync()
+        try await b.sync()
+        #expect(a.library.snapshot.note(note)?.body == "one\ntwo\nTHREE\n" && b.library.snapshot.note(note)?.body == "one\ntwo\nTHREE\n")
+
+        // And the rest of what it did, from the other device.
+        let session = try #require(b.library.agentSessions().first { $0.agent == agent })
+        b.library.undoSession(session.id)
+        try await b.sync()
+        try await a.sync()
+        #expect(try a.store.record(todo)?.deleted == true && a.library.snapshot.note(note)?.body == "one\ntwo\nTHREE\n")
+        let done = try #require(a.library.agentSessions().first { $0.id == session.id })
+        #expect(done.undone == 1 && done.skipped.map(\.record) == [ref])
+        try await owner.revoke(agent: agent)
+    }
+
     @Test func searchWorksOffline() async throws {
         let (a, b) = try await JourneyDevice.pair()
         // A word of its own, since the server's other to-dos are here too.

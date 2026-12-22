@@ -73,6 +73,8 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
     case outOfScope
     case agentPaused
     case limitReached(String)
+    /// An agent suggested the same thing again within minutes: a retry. The to-do is the first one.
+    case duplicate(UUID)
     case notFound
     case unsupportedVersion
 
@@ -83,6 +85,7 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
         case .outOfScope: "not found"   // the same words too
         case .agentPaused: "agent paused"
         case .limitReached(let what): "limit reached: \(what)"
+        case .duplicate(let first): "duplicate of \(first.uuidString.lowercased())"
         case .notFound: "not found"
         case .unsupportedVersion: "unsupported protocol version"
         }
@@ -96,6 +99,7 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
         case .outOfScope: "not_found"   // out of scope looks the same as missing
         case .agentPaused: "agent_paused"
         case .limitReached: "limit_reached"
+        case .duplicate: "duplicate"
         case .notFound: "not_found"
         case .unsupportedVersion: "unsupported_version"
         }
