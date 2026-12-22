@@ -136,7 +136,10 @@ public enum MarkdownEditing {
     /// Whether a place is inside a fenced code block, where Markdown's marks are only text.
     public static func isInCode(_ text: String, at location: Int) -> Bool {
         let before = (text as NSString).substring(to: min(location, (text as NSString).length))
-        return !before.split(separator: "\n", omittingEmptySubsequences: false).dropLast().filter { MarkdownLine(String($0)).kind == .fence }.count.isMultiple(of: 2)
+        return !before.split(separator: "\n", omittingEmptySubsequences: false).dropLast().filter { line in
+            let start = line.drop { $0 == " " || $0 == "\t" }
+            return start.hasPrefix("```") || start.hasPrefix("~~~")
+        }.count.isMultiple(of: 2)
     }
 
     /// Return in a list starts the next item; on an empty item it ends the list, or steps out one level.

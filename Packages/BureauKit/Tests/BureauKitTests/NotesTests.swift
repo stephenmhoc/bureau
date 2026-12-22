@@ -63,6 +63,38 @@ struct NotesTests {
         #expect(library.snapshot.note(id)?.body == "one, mine\ntwo\n")
     }
 
+    /// An input method was composing when the change arrived, so the editor's text is based on the one before it.
+    @Test func anEditFromAnOlderTextIsMergedIntoWhatArrived() throws {
+        let id = try #require(library.addNote("Trip", body: "one\ntwo\nthree\n"))
+        try synced(id)
+        let session = try #require(library.noteSession(id))
+        try arrive(id) { $0.fields["body"] = "one, theirs\ntwo\nthree\n" }
+        session.edit(text: "one\ntwo\nthree, mine\n", from: "one\ntwo\nthree\n")
+        #expect(session.text == "one, theirs\ntwo\nthree, mine\n")
+        #expect(session.conflict == nil)
+        session.save()
+        #expect(library.snapshot.note(id)?.body == "one, theirs\ntwo\nthree, mine\n")
+        session.edit(text: "one, mine\ntwo\nthree\n", from: "one\ntwo\nthree\n")
+        #expect(session.conflict == "one, mine\ntwo\nthree\n")
+    }
+
+    @Test func aBlankNoteStaysWhileAnotherWindowShowsIt() throws {
+        let id = try #require(library.addNote())
+        let session = try #require(library.noteSession(id))
+        session.opened()
+        session.opened()
+        session.close()
+        #expect(library.snapshot.note(id) != nil)
+        session.close()
+        #expect(library.snapshot.note(id) == nil)
+    }
+
+    @Test func theTrashNamesAnUntitledNoteByItsFirstWords() throws {
+        let id = try #require(library.addNote(body: "- [ ] Buy **flour**\n"))
+        library.deleteNotes([id])
+        #expect(library.trashedLists().map(\.title) == ["Buy flour"])
+    }
+
     @Test func typingIsSentAtAPauseRatherThanAtEveryKey() throws {
         let id = try #require(library.addNote("Trip"))
         try synced(id)

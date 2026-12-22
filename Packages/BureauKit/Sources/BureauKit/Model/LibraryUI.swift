@@ -21,7 +21,12 @@ public extension Library {
     func trashedLists() -> [TrashedList] {
         _ = loadedVersion
         return Self.newestDeletionFirst([RecordType.project, .area, .heading, .note].flatMap(trashedStates))
-            .map { TrashedList(ref: $0.ref, title: $0.fields["title"]?.string ?? "") }
+            .map { s in
+                var there = s
+                there.deleted = false
+                // A note without a title goes by its first words, as in its list.
+                return TrashedList(ref: s.ref, title: Note(there)?.displayTitle ?? s.fields["title"]?.string ?? "")
+            }
     }
 
     /// Deleted records of one type that the Trash holds, newest deletion first (by the clock of the op that deleted

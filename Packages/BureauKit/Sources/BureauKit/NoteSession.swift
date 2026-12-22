@@ -40,9 +40,18 @@ public final class NoteSession: Identifiable {
     public var ref: RecordRef { RecordRef(.note, id) }
     public var hasUnsavedChanges: Bool { text != seen || title != seenTitle }
 
-    public func edit(text new: String) {
+    /// - Parameter base: the text the editor started from, when it may be behind `text`: a change can arrive while an
+    ///   input method is composing, when the editor can't take it in. `new` is then merged into what's here.
+    public func edit(text new: String, from base: String? = nil) {
         guard new != text else { return }
-        text = new
+        if let base, base != text {
+            let merged = TextMerge.merge(base: base, current: text, incoming: new)
+            if !merged.isClean { conflict = new }
+            guard merged.text != text else { return }
+            text = merged.text
+        } else {
+            text = new
+        }
         saveSoon()
     }
 
@@ -131,9 +140,17 @@ public final class NoteSession: Identifiable {
 
     public func keepTheirs() { conflict = nil }
 
+    /// How many windows show the note, counted by those that call `opened()`.
+    @ObservationIgnored private var viewers = 0
+
+    /// Call when a window shows the note, if several can, so leaving it in one doesn't take a blank note from another.
+    public func opened() { viewers += 1 }
+
     /// Call when a note is left. One left blank is taken away rather than kept, as Apple Notes does.
     public func close() {
+        viewers = max(0, viewers - 1)
         save()
+        guard viewers == 0 else { return }
         if let note = library.snapshot.note(id), note.isBlank, note.kind == .note, note.agentName == nil, library.snapshot.linkedTodos(of: ref).isEmpty {
             library.discard(ref)
         }

@@ -84,28 +84,48 @@ final class NoteStyler {
     func style(_ storage: NSTextStorage, around range: NSRange? = nil, active: NSRange?) {
         let s = storage.string as NSString, whole = NSRange(location: 0, length: s.length)
         // Opening or closing a code block changes every line after it.
-        var inCode = false, count = 0, codeLines = IndexSet(), at = 0
-        while at < s.length {
-            let l = s.lineRange(for: NSRange(location: at, length: 0))
-            let isFence = MarkdownLine(s.substring(with: l).trimmingCharacters(in: .newlines)).kind == .fence
-            if isFence { count += 1 }
-            if isFence || inCode { codeLines.insert(integersIn: l.location..<NSMaxRange(l)) }
-            if isFence { inCode.toggle() }
-            at = NSMaxRange(l)
-        }
+        let (codeLines, count) = Self.codeLines(s)
         var target = range.map { NSIntersectionRange($0, whole) } ?? whole
         if count != fences { target = whole }
         fences = count
         target = s.lineRange(for: target)
         storage.beginEditing()
         defer { storage.endEditing() }
-        at = target.location
+        var at = target.location
         repeat {
-            let l = s.lineRange(for: NSRange(location: at, length: 0))
-            let isActive = active.map { $0.location <= NSMaxRange(l) && NSMaxRange($0) >= l.location && (NSMaxRange(l) == s.length || $0.location < NSMaxRange(l)) } ?? false
+            let l = s.lineRange(for: NSRange(location: at, length: 0)), end = NSMaxRange(l)
+            // The end of the note is on its last line, unless that line is finished.
+            let isLast = end == s.length && l.length > 0 && !Self.isLineEnd(s.character(at: end - 1))
+            let isActive = active.map { $0.location <= end && NSMaxRange($0) >= l.location && (isLast || $0.location < end) } ?? false
             styleLine(storage, s, l, active: isActive, inCode: codeLines.contains(l.location))
-            at = NSMaxRange(l)
+            at = end
         } while at < NSMaxRange(target)
+    }
+
+    private static func isLineEnd(_ c: unichar) -> Bool { c == 10 || c == 13 || c == 0x2028 || c == 0x2029 || c == 0x85 }
+
+    /// Where the fenced code blocks are, and how many fences there are. This reads the whole note at every keystroke, so it
+    /// goes over the characters once, looking only at how each line starts.
+    private static func codeLines(_ s: NSString) -> (lines: IndexSet, fences: Int) {
+        var text = [unichar](repeating: 0, count: s.length)
+        s.getCharacters(&text, range: NSRange(location: 0, length: s.length))
+        var lines = IndexSet(), fences = 0, open: Int?
+        text.withUnsafeBufferPointer { t in
+            var i = 0
+            while i < t.count {
+                let start = i
+                while i < t.count, t[i] == 32 || t[i] == 9 { i += 1 }
+                let isFence = i + 2 < t.count && (t[i] == 96 || t[i] == 126) && t[i + 1] == t[i] && t[i + 2] == t[i]
+                while i < t.count, !isLineEnd(t[i]) { i += 1 }
+                if i + 1 < t.count, t[i] == 13, t[i + 1] == 10 { i += 1 }
+                i = min(i + 1, t.count)
+                guard isFence else { continue }
+                fences += 1
+                if let from = open { lines.insert(integersIn: from..<i); open = nil } else { open = start }
+            }
+            if let from = open { lines.insert(integersIn: from..<t.count) }
+        }
+        return (lines, fences)
     }
 
     private func styleLine(_ storage: NSTextStorage, _ s: NSString, _ l: NSRange, active: Bool, inCode: Bool) {
@@ -156,49 +176,52 @@ final class NoteStyler {
         case .body, .fence:
             break
         }
-        inline(storage, NSRange(location: NSMaxRange(mark), length: max(0, l.length - line.prefix)), heading: font != "body", hide: hide)
+        inline(storage, text, at: l.location, NSRange(location: line.prefix, length: max(0, (text as NSString).length - line.prefix)), heading: font != "body", hide: hide)
     }
 
-    private func inline(_ storage: NSTextStorage, _ r: NSRange, heading: Bool, hide: (NSRange) -> Void) {
-        guard r.length > 0 else { return }
-        let text = storage.string
+    /// - Parameter at: where the line starts in the note; `r` is within the line. The patterns run on the line alone, since
+    ///   handing them the note would copy it for every line.
+    private func inline(_ storage: NSTextStorage, _ line: String, at start: Int, _ r: NSRange, heading: Bool, hide: (NSRange) -> Void) {
+        guard r.length > 0, line.utf16.contains(where: { $0 == 42 || $0 == 95 || $0 == 96 || $0 == 126 || $0 == 91 || $0 == 58 }) else { return }
+        let ns = line as NSString
+        func moved(_ r: NSRange) -> NSRange { NSRange(location: r.location + start, length: r.length) }
         var literal = IndexSet(), bold = IndexSet()
         func each(_ p: NSRegularExpression, _ body: (NSTextCheckingResult) -> Void) {
-            p.enumerateMatches(in: text, options: [.withTransparentBounds], range: r) { m, _, _ in
+            p.enumerateMatches(in: line, options: [.withTransparentBounds], range: r) { m, _, _ in
                 if let m, !literal.contains(m.range.location) { body(m) }
             }
         }
         func ends(_ m: NSTextCheckingResult, _ n: Int) {
-            hide(NSRange(location: m.range.location, length: n))
-            hide(NSRange(location: NSMaxRange(m.range) - n, length: n))
+            hide(moved(NSRange(location: m.range.location, length: n)))
+            hide(moved(NSRange(location: NSMaxRange(m.range) - n, length: n)))
         }
         each(Self.codeSpan) { m in
             literal.insert(integersIn: m.range.location..<NSMaxRange(m.range))
-            storage.addAttributes([.font: fonts["code"]!, .backgroundColor: Self.code], range: m.range(at: 2))
+            storage.addAttributes([.font: fonts["code"]!, .backgroundColor: Self.code], range: moved(m.range(at: 2)))
             ends(m, m.range(at: 1).length)
         }
         each(Self.strong) { m in
             bold.insert(integersIn: m.range.location..<NSMaxRange(m.range))
-            if !heading { storage.addAttribute(.font, value: fonts["bold"]!, range: m.range(at: 2)) }
+            if !heading { storage.addAttribute(.font, value: fonts["bold"]!, range: moved(m.range(at: 2))) }
             ends(m, 2)
         }
         each(Self.emphasis) { m in
             let inner = m.range(at: 2).location == NSNotFound ? m.range(at: 4) : m.range(at: 2)
-            if !heading { storage.addAttribute(.font, value: fonts[bold.contains(inner.location) ? "both" : "italic"]!, range: inner) }
+            if !heading { storage.addAttribute(.font, value: fonts[bold.contains(inner.location) ? "both" : "italic"]!, range: moved(inner)) }
             ends(m, 1)
         }
         each(Self.strike) { m in
-            storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: Self.muted], range: m.range(at: 2))
+            storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: Self.muted], range: moved(m.range(at: 2)))
             ends(m, 2)
         }
         each(Self.words) { m in
             literal.insert(integersIn: m.range.location..<NSMaxRange(m.range))
-            storage.addAttributes([.foregroundColor: Self.link, .noteLink: (text as NSString).substring(with: m.range(at: 2))], range: m.range(at: 1))
-            hide(NSRange(location: m.range.location, length: 1))
-            hide(NSRange(location: NSMaxRange(m.range(at: 1)), length: NSMaxRange(m.range) - NSMaxRange(m.range(at: 1))))
+            storage.addAttributes([.foregroundColor: Self.link, .noteLink: ns.substring(with: m.range(at: 2))], range: moved(m.range(at: 1)))
+            hide(moved(NSRange(location: m.range.location, length: 1)))
+            hide(moved(NSRange(location: NSMaxRange(m.range(at: 1)), length: NSMaxRange(m.range) - NSMaxRange(m.range(at: 1)))))
         }
         each(Self.address) { m in
-            storage.addAttributes([.foregroundColor: Self.link, .noteLink: (text as NSString).substring(with: m.range)], range: m.range)
+            storage.addAttributes([.foregroundColor: Self.link, .noteLink: ns.substring(with: m.range)], range: moved(m.range))
         }
     }
 }
