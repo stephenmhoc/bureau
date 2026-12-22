@@ -19,12 +19,17 @@ struct EditorPresenter: ViewModifier {
         let wide = sizeClass == .regular
         content
             .environment(\.editorNamespace, namespace)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { window = $0 }
+            .background {
+                // The whole window: the keyboard goes when a picker opens.
+                Color.clear.ignoresSafeArea(.keyboard)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { window = $0 }
+            }
             .sheet(item: request(!wide)) { request in
                 picker(request, inPopover: false)
                     .modifier(GrowsFromChip(source: growsFromChip(request) ? request.kind : nil, namespace: namespace))
             }
-            .popover(item: request(wide), attachmentAnchor: .rect(.rect(anchor))) { request in
+            .popover(item: request(wide), attachmentAnchor: .rect(.rect(anchor)),
+                     arrowEdge: anchor.midY < window.height / 2 ? .top : .bottom) { request in
                 picker(request, inPopover: true)
             }
             .onChange(of: scenePhase) { _, phase in

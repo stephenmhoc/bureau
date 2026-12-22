@@ -109,7 +109,9 @@ final class ScreenModel {
         stopSelecting()
         withAnimation(cardAnimation) {
             guard closeCard() else { return }
-            cardSpot = CardSpot(of: id, in: session.content)
+            // A new to-do can belong in another list, with nowhere to show its card here.
+            guard let spot = CardSpot(of: id, in: session.content) else { return }
+            cardSpot = spot
             card = CardEditor(todo, session: session)
             if typing { card?.focus = .title }
         }
@@ -207,8 +209,6 @@ final class ScreenModel {
             return id
         }
     }
-
-    func discardDraft() { withAnimation(cardAnimation) { draft = nil } }
 
     // MARK: Selecting
 

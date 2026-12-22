@@ -135,11 +135,14 @@ struct EditingTests {
 
     @Test func deletedElsewhereTheCardCloses() throws {
         let id = add("One")
-        try openCard(id).notes = "Typed"
+        let card = try openCard(id)
+        card.notes = "Typed"
+        card.checklist = [ChecklistItem(title: "Item")]
         library.delete(RecordRef(.todo, id))
         model.followLibrary()
         #expect(model.openTodo == nil)
         #expect(library.trash().allTodos.first?.notes == "Typed")
+        #expect(library.trash().allTodos.first?.checklist.map(\.title) == ["Item"])
     }
 
     // MARK: The checklist
@@ -265,6 +268,28 @@ struct EditingTests {
         #expect(model.openTodo == library.snapshot.todos.first?.id && model.draft == nil)
     }
 
+    @Test func leavingTheAppWithANewToDoForAnotherList() throws {
+        _ = try draft("Buy milk tomorrow")
+        model.saveEdits()
+        #expect(library.snapshot.todos.map(\.title) == ["Buy milk"])
+        #expect(!model.isEditing)
+    }
+
+    @Test func aTimeKeepsThisEvening() throws {
+        let d = TodoDraft(placement: .today(evening: true), section: .plain, when: ParsedWhen(library.today, evening: true))
+        d.title = "Call Mum 9pm"
+        #expect(d.reading(in: library).when == ParsedWhen(library.today, evening: true, reminder: TimeOfDay(hour: 21)))
+    }
+
+    @Test func anEmptyItemWaitsForAPicker() throws {
+        let card = try openCard(add("List"))
+        card.addItem()
+        let item = card.checklist[0].id
+        model.edit(.when)
+        card.fieldFocused(.item(item), false)
+        #expect(card.checklist.map(\.id) == [item])
+    }
+
     // MARK: Pickers on several to-dos
 
     @Test func eachChoiceIsOneUndoStepForAll() throws {
@@ -335,7 +360,14 @@ struct EditingTests {
         _ = try await field("Checklist Item", "One")
         #expect(model.draft?.checklist.count == 1)
         model.draft?.focus = .title
-        try await field("Title", "Buy bulbs tomorrow").insertText("\n")
+        let again = try await field("Title", "Buy bulbs tomorrow")
+        // Undo with the cursor in a card takes back typing first, then what was done before it.
+        let outer = try #require(again.next?.undoManager)
+        nonisolated(unsafe) var undone = false
+        outer.registerUndo(withTarget: again) { _ in undone = true }
+        again.undoManager?.undo()
+        #expect(undone && again.text == "Buy bulbs tomorrow")
+        again.insertText("\n")
         #expect(model.draft == nil)
         let t = try #require(library.snapshot.todos.first)
         #expect(t.title == "Buy bulbs" && t.checklist.map(\.title) == ["One"])

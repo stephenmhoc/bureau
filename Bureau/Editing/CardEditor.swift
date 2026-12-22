@@ -64,6 +64,12 @@ final class CardEditor: CardEditing {
         return out
     }
 
+    /// As BureauKit's own `ChecklistItem.value`, which isn't public. `Library.setChecklist` can't be used here: it does
+    /// nothing for a to-do that's been deleted.
+    private static func value(_ items: [ChecklistItem]) -> Value {
+        items.isEmpty ? .null : .array(items.map { .object(["id": .ref($0.id), "title": .string($0.title), "done": .bool($0.done)]) })
+    }
+
     private func saveSoon() {
         pending?.cancel()
         let delay = saveDelay
@@ -91,16 +97,13 @@ final class CardEditor: CardEditing {
             fields["title"] = .string(newTitle)
         }
         if notes != base.notes { fields["notes"] = notes.isEmpty ? .null : .string(notes) }
-        let newItems = items
-        let itemsChanged = newItems != base.checklist
-        guard !fields.isEmpty || itemsChanged else { pending?.cancel(); return true }
+        let textChanged = !fields.isEmpty, newItems = items
+        if newItems != base.checklist { fields["checklist"] = Self.value(newItems) }
+        guard !fields.isEmpty else { pending?.cancel(); return true }
         // A to-do deleted elsewhere takes the text with it to the Trash, rather than losing it.
         let library = session.library, undo = session.undo, ref = base.ref
         let failed = session.failed {
-            undo.step(itemsChanged && fields.isEmpty ? "Change Checklist" : "Edit To-Do") {
-                if !fields.isEmpty { library.set(ref, fields, undo: undo) }
-                if itemsChanged { library.setChecklist(ref.id, newItems, undo: undo) }
-            }
+            undo.step(textChanged ? "Edit To-Do" : "Change Checklist") { library.set(ref, fields, undo: undo) }
         }
         if let now = library.snapshot.todo(id) { base = now }
         return !failed

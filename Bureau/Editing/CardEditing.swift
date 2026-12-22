@@ -101,10 +101,11 @@ extension CardEditing {
 
     private func index(_ id: UUID) -> Int? { checklist.firstIndex { $0.id == id } }
 
-    /// Items left empty go, except the one being typed in.
+    /// Items left empty go, except the one being typed in, or that will be once a picker closes.
     private func dropBlankItems() {
-        guard checklist.contains(where: { $0.isBlank && focus != .item($0.id) }) else { return }
-        withAnimation(EditMotion.rows) { checklist.removeAll { $0.isBlank && focus != .item($0.id) } }
+        func goes(_ i: ChecklistItem) -> Bool { i.isBlank && focus != .item(i.id) && focusAfterPicker != .item(i.id) }
+        guard checklist.contains(where: goes) else { return }
+        withAnimation(EditMotion.rows) { checklist.removeAll(where: goes) }
     }
 }
 

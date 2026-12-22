@@ -116,12 +116,12 @@ final class TodoDraft: CardEditing {
         return full
     }
 
-    /// A time by itself is today's, unless the to-do already has another day.
+    /// A time by itself is today's, unless the to-do already has another day or is for this evening.
     private func dated(_ typed: ParsedWhen?, by phrases: [Reading.Phrase], _ library: Library) -> ParsedWhen? {
-        guard let typed, typed.reminder != nil, let day = when?.when.day, day != library.today else { return typed }
+        guard let typed, typed.reminder != nil, let when, when.when.day != nil else { return typed }
         let text = phrases.filter { $0.kind == .when }.map(\.text).joined(separator: " ")
         let onlyTime = WhenParser.parse(text + " tomorrow", today: library.today, calendar: library.calendar) != nil
-        return onlyTime ? ParsedWhen(day, reminder: typed.reminder) : typed
+        return onlyTime ? ParsedWhen(when: when.when, evening: when.evening, reminder: typed.reminder) : typed
     }
 
     private static func text(_ chars: [Character], without phrases: [Reading.Phrase]) -> String {

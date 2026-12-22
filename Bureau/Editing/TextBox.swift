@@ -109,7 +109,11 @@ struct TextBox: UIViewRepresentable {
         init(_ box: TextBox) { self.box = box }
 
         func textViewDidBeginEditing(_ textView: UITextView) { box.focusChanged(true) }
-        func textViewDidEndEditing(_ textView: UITextView) { box.focusChanged(false) }
+        func textViewDidEndEditing(_ textView: UITextView) {
+            box.focusChanged(false)
+            // Leaving saved the text as a step of the window's undo, in order with what's done next.
+            (textView as? CardTextView)?.forgetTyping()
+        }
 
         func textViewDidChange(_ textView: UITextView) {
             box.text = textView.text
@@ -152,8 +156,7 @@ final class CardTextView: UITextView {
     private var sizeCategory: UIContentSizeCategory?
     private var highlights: [Range<Int>] = []
     private var highlightViews: [UIView] = []
-    /// Typing has its own undo, so it never mixes with the window's undo of commands.
-    private let typing = UndoManager()
+    private let typing = TypingUndo()
 
     init() {
         super.init(frame: .zero, textContainer: nil)
@@ -170,7 +173,12 @@ final class CardTextView: UITextView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override var undoManager: UndoManager? { typing }
+    override var undoManager: UndoManager? {
+        typing.window = next?.undoManager
+        return typing
+    }
+
+    fileprivate func forgetTyping() { typing.removeAllActions() }
 
     // MARK: Focus
 
@@ -333,6 +341,17 @@ final class CardTextView: UITextView {
     func height(for width: CGFloat) -> CGFloat {
         max(ceil(sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height), lineHeight)
     }
+}
+
+/// Typing's own undo, so it never mixes with the window's undo of commands. Once there's no typing left to undo, it
+/// goes on to the window's: with the cursor in a card, Undo still takes back what a picker just did.
+private final class TypingUndo: UndoManager {
+    weak var window: UndoManager?
+
+    override var canUndo: Bool { super.canUndo || window?.canUndo == true }
+    override var canRedo: Bool { super.canRedo || window?.canRedo == true }
+    override func undo() { if super.canUndo { super.undo() } else { window?.undo() } }
+    override func redo() { if super.canRedo { super.redo() } else { window?.redo() } }
 }
 
 /// Keeps a whole card above the keyboard and its bar while it's typed in, as it grows, if it fits. If it doesn't, the

@@ -23,12 +23,12 @@ private struct OpenCard: View {
             CardHead(state: todo.state) { model.toggleDone(todo.id) } title: {
                 TextBox(text: $card.title, placeholder: "New To-Do", label: "Title", style: .title,
                         isFocused: card.focus == .title, movesOn: card.focus != nil, focusChanged: { card.fieldFocused(.title, $0) },
-                        onReturn: { model.close() }, keys: [.escape, .tab, .commandEnter], onKey: { key($0, in: .title) })
+                        onReturn: { model.close() }, keys: [.escape, .tab, .commandEnter], onKey: key)
             }
             if todo.agentName != nil || todo.needsYou { attribution }
             TextBox(text: $card.notes, placeholder: "Notes", label: "Notes", style: .notes,
                     isFocused: card.focus == .notes, movesOn: card.focus != nil, focusChanged: { card.fieldFocused(.notes, $0) },
-                    keys: [.escape, .backTab, .commandEnter], onKey: { key($0, in: .notes) })
+                    keys: [.escape, .backTab, .commandEnter], onKey: key)
                 .padding(.top, 8)
                 .padding(.bottom, 10)
                 .padding(.leading, CardMetrics.indent)
@@ -41,7 +41,7 @@ private struct OpenCard: View {
         .editorSource(nil, model)
     }
 
-    private func key(_ key: EditKey, in field: CardField) {
+    private func key(_ key: EditKey) {
         switch key {
         case .tab: card.focus = .notes
         case .backTab: card.focus = .title
@@ -63,13 +63,15 @@ private struct OpenCard: View {
 /// A card's checkbox and title, level on the first line.
 struct CardHead<Title: View>: View {
     let state: TodoState
-    let toggle: () -> Void
+    /// nil for a to-do that can't be completed yet.
+    let toggle: (() -> Void)?
     @ViewBuilder let title: Title
     @ScaledMetric(relativeTo: .body) private var line: CGFloat = 22
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            TodoCheckbox(state: state, size: 23, action: toggle).frame(height: line)
+            TodoCheckbox(state: state, size: 23, action: toggle ?? {}).frame(height: line)
+                .allowsHitTesting(toggle != nil).accessibilityHidden(toggle == nil)
             title
         }
     }

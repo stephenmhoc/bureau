@@ -7,7 +7,7 @@ struct DraftCard: View {
     let model: ScreenModel
 
     var body: some View {
-        if let draft = model.draft { NewCard(draft: draft, model: model) }
+        if let draft = model.draft { NewCard(draft: draft, model: model).id(ObjectIdentifier(draft)) }
     }
 }
 
@@ -21,7 +21,7 @@ private struct NewCard: View {
         let reading = draft.reading(in: library)
         let bar = bar.view(draft, model)
         CardFrame {
-            CardHead(state: .open) {} title: {
+            CardHead(state: .open, toggle: nil) {
                 TextBox(text: $draft.title, placeholder: "New To-Do", label: "Title", style: .newTitle,
                         isFocused: draft.focus == .title, movesOn: draft.focus != nil, focusChanged: { draft.fieldFocused(.title, $0) },
                         highlights: reading.phrases.map(\.range), accessory: bar,

@@ -61,7 +61,9 @@ struct PickerFrame<Content: View>: View {
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: highlighted) { _, id in if let id { withAnimation(EditMotion.rows) { scroller.scrollTo(id) } } }
             }
-            .frame(height: inPopover ? min(tallest, isLong ? 420 : 600) : nil)
+            // A popover is as tall as this asks for if there's room beside what it points at, and scrolls if not.
+            .frame(minHeight: 0, idealHeight: inPopover ? min(tallest, isLong ? 420 : 600) : nil,
+                   maxHeight: inPopover ? min(tallest, isLong ? 420 : 600) : .infinity)
         }
         .frame(width: inPopover ? 344 : nil)
         .background { KeyCatcher(isActive: !typing, onKey: key) { query += $0; typing = true }.accessibilityHidden(true) }

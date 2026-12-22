@@ -182,7 +182,8 @@ private struct ItemCircle: View {
             SpringKeyframe(1, duration: 0.25, spring: .snappy)
         }
         .frame(height: line)
-        .contentShape(Rectangle().inset(by: -11))
+        // 45pt wide, and as tall as the row.
+        .contentShape(Rectangle().scale(x: 2.8, y: 1.75))
         .animation(EditMotion.check, value: done)
     }
 }
