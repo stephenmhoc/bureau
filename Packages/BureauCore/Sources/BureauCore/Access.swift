@@ -162,7 +162,8 @@ public struct ExistingRecord: Sendable {
     public var fields: Fields
     public var createdBy: Actor
     public var deleted: Bool
-    /// Someone other than the agent that made it, or a job of the server's, has changed it: accepted it, say.
+    /// It's no longer only its agent's. A to-do: someone other than the agent that made it, or a job of the server's, has
+    /// changed it: accepted it, say. A note: I've changed its title or text.
     public var changedByOthers: Bool
     public init(fields: Fields, createdBy: Actor, deleted: Bool, changedByOthers: Bool = false) {
         self.fields = fields
@@ -182,6 +183,8 @@ public enum AccessCheck {
     /// Note fields an agent may set on a note it wrote. Not `kind`: turning a note into a journal entry needs its own
     /// permission. Not `published`, whatever its permissions: agents can't publish, or say that something was.
     static let agentNoteFields: Set<String> = ["title", "area", "project", "readAt"]
+
+    private static let ownersNote = "the owner has changed this note, so it's theirs now, and agents can't rename, move or delete it"
 
     /// The field an agent has written too much in, unless it had as much already.
     private static func longText(in op: Op, existing: ExistingRecord?) -> String? {
@@ -287,6 +290,8 @@ public enum AccessCheck {
             guard !existing.deleted else { throw .notFound }
             if isJournal {
                 guard madeIt, p.contains(.writeJournal) else { throw .forbidden("agents can only edit their own journal entries") }
+            } else if madeIt, existing.changedByOthers {
+                guard p.contains(.editMyNotes) else { throw .forbidden("the owner has changed this note, so it's theirs now, and this agent may not edit the owner's notes") }
             } else {
                 guard p.contains(madeIt ? .writeNotes : .editMyNotes) else { throw .forbidden("can't edit this note") }
             }
@@ -294,9 +299,11 @@ public enum AccessCheck {
         case (.note, .set(let f)):
             guard madeIt, p.contains(isJournal ? .writeJournal : .writeNotes) else { throw .forbidden("only notes it wrote") }
             for key in f.keys where !agentNoteFields.contains(key) { throw .forbidden("agents can't change \(key)") }
+            if !isJournal, existing?.changedByOthers == true { throw .forbidden(ownersNote) }
 
         case (.note, .delete):
             guard madeIt, p.contains(isJournal ? .writeJournal : .writeNotes) else { throw .forbidden("only notes it wrote") }
+            if !isJournal, existing?.changedByOthers == true { throw .forbidden(ownersNote) }
 
         default:
             throw .forbidden("agents can't do that")

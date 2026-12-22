@@ -356,7 +356,7 @@ public final class ServerStore: Sendable {
 
         if case .agent(let policy, _) = principal {
             let current = try existing.map { ExistingRecord(fields: $0.fields, createdBy: $0.createdBy, deleted: $0.deleted,
-                                                                  changedByOthers: try changed(op.record, byOthersThan: policy.name, db)) }
+                                                                  changedByOthers: try op.record.type == .note ? isWrittenInByMe(op.record, db) : changed(op.record, byOthersThan: policy.name, db)) }
             let placement = Placing.placements(of: op.record, fields: after, lookup: lookup).first ?? .init()
             try AccessCheck.check(op, agent: policy, existing: current, placement: placement)
         }
