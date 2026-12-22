@@ -82,6 +82,7 @@ struct GlassCircle: View {
 
     var body: some View {
         Glyph(symbol, size: size > 50 ? 26 : 20)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(Palette.ink)
             .frame(width: size, height: size)
             .contentShape(.circle)

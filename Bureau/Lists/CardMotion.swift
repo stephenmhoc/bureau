@@ -21,6 +21,8 @@ struct CardSurface: View {
 struct TodoItem: View {
     let todo: Todo
     let model: ScreenModel
+    /// This row, as opposed to the same to-do's in the section or list it's moving to.
+    @State private var place = UUID()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -44,8 +46,8 @@ struct TodoItem: View {
         .opacity(model.lifted.contains(todo.id) ? 0.3 : 1)
         .offset(y: parting)
         .animation(Motion.release(reduce: reduceMotion), value: parting)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.rowFrames[todo.id] = $0 }
-        .onDisappear { model.rowFrames[todo.id] = nil }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.setFrame($0, of: todo.id, from: place) }
+        .onDisappear { model.removeFrame(of: todo.id, from: place) }
         .zIndex(isOpen ? 1 : 0)
     }
 
@@ -88,6 +90,8 @@ struct DraftItem: View {
             .zIndex(2)
             .onAppear {
                 button = reduceMotion ? .zero : model.addButtonFrame
+                // The next one may come from the keyboard.
+                model.addButtonFrame = .zero
                 withAnimation(Motion.card(reduce: reduceMotion)) { progress = 1 }
             }
             .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.12))))

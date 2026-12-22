@@ -8,6 +8,9 @@ struct SwipeRow: ViewModifier {
     let select: () -> Void
     @State private var x: CGFloat = 0
     @State private var armed = false
+    @State private var swiping = false
+    /// Which swipe this is, so one that's springing back can't end the next.
+    @State private var swipe = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let threshold: CGFloat = 72
@@ -18,8 +21,9 @@ struct SwipeRow: ViewModifier {
             .background { backdrop }
             .gesture(SidewaysPan(isEnabled: isEnabled, changed: follow, ended: release))
             .sensoryFeedback(.impact(weight: .medium), trigger: armed) { _, now in now }
-            .accessibilityAction(named: "When", when)
-            .accessibilityAction(named: "Select", select)
+            .accessibilityActions {
+                if isEnabled { Button("When", action: when); Button("Select", action: select) }
+            }
     }
 
     private var backdrop: some View {
@@ -37,10 +41,11 @@ struct SwipeRow: ViewModifier {
         }
         .frame(maxWidth: .infinity, alignment: right ? .leading : .trailing)
         .opacity(x == 0 ? 0 : 1)
-        .animation(.spring(duration: 0.25, bounce: 0.45), value: armed)
+        .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0.45), value: armed)
     }
 
     private func follow(_ dx: CGFloat) {
+        if !swiping { swiping = true; swipe += 1; armed = false }
         // Freely up to the threshold, then more and more reluctantly.
         let limit = Self.threshold + 16, d = abs(dx)
         let pulled = d <= limit ? d : limit + (1 - 1 / ((d - limit) * 0.55 / 90 + 1)) * 90
@@ -50,9 +55,13 @@ struct SwipeRow: ViewModifier {
     }
 
     private func release(_ dx: CGFloat, _ velocity: CGFloat) {
-        let act = armed && dx != 0
+        let act = armed && dx != 0, this = swipe
         // The colour stays on until the row has slid back over it.
-        withAnimation(Motion.release(reduce: reduceMotion), completionCriteria: .logicallyComplete) { x = 0 } completion: { armed = false }
+        withAnimation(Motion.release(reduce: reduceMotion), completionCriteria: .logicallyComplete) { x = 0 } completion: {
+            // Unless it's already being swiped again.
+            if swipe == this { armed = false }
+        }
+        swiping = false
         if act { if dx > 0 { when() } else { select() } }
     }
 }

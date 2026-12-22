@@ -118,6 +118,30 @@ import Testing
         #expect(try d.push(to: server)[again.id]?.seq != nil)
     }
 
+    /// What's sent again after the device is allowed more is newer than everything that came with the news.
+    @Test func changesSentAgainAreNewerThanWhatCameWithTheWiderScope() throws {
+        let server = try ServerStore()
+        let work = UUID(), home = UUID()
+        let phone = try Device("phone")
+        var workMac = try Device("work-mac", scope: Scope(areas: [work]))
+        try phone.store.perform(.create(["title": "Work"]), on: RecordRef(.area, work))
+        try phone.store.perform(.create(["title": "Home"]), on: RecordRef(.area, home))
+        try phone.push(to: server)
+        try workMac.pull(from: server)
+        let todo = RecordRef(.todo, .v7())
+        try workMac.store.perform(.create(["title": "Dentist", "state": "open", "area": .ref(home)]), on: todo)
+        try workMac.push(to: server)
+        #expect(try workMac.store.pending().isEmpty)
+
+        phone.wall.ms += 60_000
+        let later = try phone.store.perform(.set(["title": "House"]), on: RecordRef(.area, home))
+        try phone.push(to: server)
+        workMac.principal = .device(name: "work-mac", scope: .all)
+        try workMac.pull(from: server)
+        let again = try #require(try workMac.store.pending().first { $0.record == todo })
+        #expect(again.clock > later.clock)
+    }
+
     @Test func editsToARecordThatLeftScopeExplainWhy() throws {
         let server = try ServerStore()
         let work = UUID(), home = UUID()

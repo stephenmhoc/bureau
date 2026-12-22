@@ -74,15 +74,6 @@ extension ListID {
         default: return nil
         }
     }
-
-    /// Built-in lists always exist; an area or project may have been deleted, or finished, since.
-    func exists(in s: LibrarySnapshot) -> Bool {
-        switch self {
-        case .area(let id): s.area(id) != nil
-        case .project(let id): s.project(id) != nil
-        default: true
-        }
-    }
 }
 
 private struct MainWindowContent: View {

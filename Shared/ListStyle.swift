@@ -116,6 +116,17 @@ func areaSymbol(_ title: String) -> String {
     return "square.stack"
 }
 
+extension ListID {
+    /// Built-in lists always exist; an area or project may have been deleted, or finished, since.
+    func exists(in s: LibrarySnapshot) -> Bool {
+        switch self {
+        case .area(let id): s.area(id) != nil
+        case .project(let id): s.project(id) != nil
+        default: true
+        }
+    }
+}
+
 extension UTType {
     /// To-dos dragged within Bureau: between sections, onto the sidebar. Declared in project.yml.
     nonisolated static let bureauTodos = UTType(exportedAs: "com.merimerimeri.bureau.todo-ids")

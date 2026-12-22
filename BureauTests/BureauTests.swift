@@ -1,3 +1,4 @@
+import BureauCore
 import BureauEngine
 import BureauKit
 import Foundation
@@ -42,7 +43,8 @@ struct ScreenModelTests {
     @Test func theAddButtonDropsBetweenRows() throws {
         for t in ["One", "Two"] { model.newTodo(); type(t) }
         let ids = model.content.allTodos.map(\.id)
-        model.rowFrames = [ids[0]: CGRect(x: 0, y: 100, width: 300, height: 60), ids[1]: CGRect(x: 0, y: 160, width: 300, height: 60)]
+        model.setFrame(CGRect(x: 0, y: 100, width: 300, height: 60), of: ids[0], from: UUID())
+        model.setFrame(CGRect(x: 0, y: 160, width: 300, height: 60), of: ids[1], from: UUID())
         #expect(model.insertion(at: CGPoint(x: 0, y: 400)) == nil)
         model.newTodo(at: try #require(model.insertion(at: CGPoint(x: 0, y: 155))))
         type("Between")
@@ -57,6 +59,70 @@ struct ScreenModelTests {
         type("Idea")
         #expect(model.shown == .inbox)
         #expect(titles == ["Idea"])
+    }
+
+    @Test func aRowOnItsWayOutLeavesTheNewOnesFrame() {
+        let todo = UUID(), old = UUID(), new = UUID()
+        model.setFrame(CGRect(x: 0, y: 100, width: 300, height: 60), of: todo, from: old)
+        model.setFrame(CGRect(x: 0, y: 400, width: 300, height: 60), of: todo, from: new)
+        model.removeFrame(of: todo, from: old)
+        #expect(model.rowFrames[todo]?.minY == 400)
+        model.removeFrame(of: todo, from: new)
+        #expect(model.rowFrames[todo] == nil)
+    }
+
+    /// The list scrolls under a finger held still near its edge.
+    @Test func theDropFollowsTheListAsItScrolls() {
+        for t in ["One", "Two"] { model.newTodo(); type(t) }
+        let ids = model.content.allTodos.map(\.id), row = UUID()
+        func place(_ y: CGFloat) {
+            for (i, id) in ids.enumerated() { model.setFrame(CGRect(x: 0, y: y + CGFloat(i) * 60, width: 300, height: 60), of: id, from: row) }
+        }
+        place(100)
+        model.dragMoved(to: CGPoint(x: 0, y: 160), addsTodo: false)
+        #expect(model.insertion?.above == ids[0])
+        place(40)
+        model.scrolledUnderDrag()
+        #expect(model.insertion?.above == ids[1])
+        model.dragEnded()
+        model.scrolledUnderDrag()
+        #expect(model.insertion == nil)
+    }
+
+    /// Each slide over the circles starts afresh, even one that begins beside a row.
+    @Test func aSlideDoesntRememberTheOneBefore() {
+        for t in ["One", "Two", "Three"] { model.newTodo(); type(t) }
+        let ids = model.content.allTodos.map(\.id)
+        for (i, id) in ids.enumerated() { model.setFrame(CGRect(x: 0, y: 100 + CGFloat(i) * 60, width: 300, height: 60), of: id, from: UUID()) }
+        model.startSelecting()
+        model.slideSelection(to: CGPoint(x: 5, y: 110), began: true)
+        model.select(ids[0])
+        model.startSelecting()
+        model.slideSelection(to: CGPoint(x: 5, y: 20), began: true)
+        model.slideSelection(to: CGPoint(x: 5, y: 230), began: false)
+        #expect(model.selection == [ids[2]])
+    }
+
+    @Test func aProjectWithOpenToDosAsksFirst() throws {
+        let project = try #require(library.addProject("Trip", area: nil))
+        model.go(to: .project(project))
+        model.newTodo()
+        type("Pack")
+        model.completeProject(project)
+        #expect(model.completingProject == project)
+        model.finishCompletingProject(cancelRemaining: true)
+        #expect(library.snapshot.todos.first?.state == .canceled && library.openTodos(inProject: project).isEmpty)
+    }
+
+    @Test func aDeletedProjectIsLeft() throws {
+        let project = try #require(library.addProject("Trip", area: nil))
+        model.go(to: .project(project))
+        model.session.deleteList(RecordRef(.project, project))
+        model.followSession(isCompact: false)
+        #expect(model.shown == model.session.list && model.shown != .project(project))
+        model.go(to: .today)
+        model.followSession(isCompact: true)
+        #expect(model.shown == .today)
     }
 
     @Test func selectingEndsWithTheLastOne() throws {

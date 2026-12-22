@@ -311,19 +311,20 @@ public final class AuthStore: Sendable {
         }
     }
 
-    /// A token for a device made on the server (`deploy.sh new-token`), with the whole library unless `scope` says
-    /// otherwise. A device of that name that's still active gets the new token in place of its old one.
-    public func newDeviceToken(name: String, platform: DevicePlatform? = nil, scope: Scope = .all, now: Date = Date()) throws -> String {
+    /// A token for a device made on the server (`deploy.sh new-token`). A new device gets the whole library unless
+    /// `scope` says otherwise. A device of that name that's still active gets the new token in place of its old one, and
+    /// keeps its own limits: a work Mac's new token mustn't bring it everything.
+    public func newDeviceToken(name: String, platform: DevicePlatform? = nil, scope: Scope? = nil, now: Date = Date()) throws -> String {
         guard DeviceName.isValid(name) else { throw AuthError.invalid("device names are lowercase letters, digits and dashes") }
         let token = Self.randomToken(prefix: "bud_")
         try db.write { db in
             if let id = try String.fetchOne(db, sql: "SELECT id FROM device WHERE name = ? AND revoked_at IS NULL", arguments: [name]) {
-                try db.execute(sql: "UPDATE device SET token_hash = ?, scope = ? WHERE id = ?",
-                               arguments: [Self.hash(token), try Self.encode(scope), id])
+                try db.execute(sql: "UPDATE device SET token_hash = ? WHERE id = ?", arguments: [Self.hash(token), id])
+                if let scope { try db.execute(sql: "UPDATE device SET scope = ? WHERE id = ?", arguments: [try Self.encode(scope), id]) }
                 // Whoever registered as this device and hasn't claimed it yet mustn't get the new token's access.
                 try db.execute(sql: "UPDATE registration SET expires_at = 0 WHERE device_id = ?", arguments: [id])
             } else {
-                let id = try Self.insertDevice(name: name, platform: platform?.rawValue, scope: scope, now: now.timeIntervalSince1970, db)
+                let id = try Self.insertDevice(name: name, platform: platform?.rawValue, scope: scope ?? .all, now: now.timeIntervalSince1970, db)
                 try db.execute(sql: "UPDATE device SET token_hash = ? WHERE id = ?", arguments: [Self.hash(token), id])
             }
         }

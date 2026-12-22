@@ -34,7 +34,12 @@ struct ListsView: View {
                         outlineRow(r, in: s)
                             .onDrag {
                                 drop.moving = r
-                                return NSItemProvider(item: Data() as NSData, typeIdentifier: UTType.bureauListRow.identifier)
+                                let provider = NSItemProvider()
+                                provider.registerDataRepresentation(for: .bureauListRow, visibility: .ownProcess) { [window = drop.window] done in
+                                    done(window, nil)
+                                    return nil
+                                }
+                                return provider
                             }
                     }
                 }
@@ -262,7 +267,10 @@ private final class ListDrop {
     /// Where the line is, in the window.
     var line: CGFloat?
     var autoscroll = 0
+    /// What was last picked up here.
     @ObservationIgnored var moving: SidebarOutline.Row?
+    /// What a project or area dragged from here carries, to tell it from another window's.
+    @ObservationIgnored let window = Data(UUID().uuidString.utf8)
     @ObservationIgnored var frames: [ListID: CGRect] = [:]
     @ObservationIgnored var area: CGRect = .zero
 
@@ -311,14 +319,15 @@ private struct ListDropDelegate: DropDelegate {
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         let p = point(info)
-        let edge = p.y < drop.area.minY + 60 ? -1 : p.y > drop.area.maxY - 60 ? 1 : 0
+        let list = drop.list(at: p)
+        // Only where letting go is a drop: elsewhere nothing says it ended, and it would scroll on.
+        let edge = list == nil && !movesRow(info) ? 0 : p.y < drop.area.minY + 60 ? -1 : p.y > drop.area.maxY - 60 ? 1 : 0
         if edge != drop.autoscroll { drop.autoscroll = edge }
         if movesRow(info) {
             let y = drop.gap(at: p.y, in: outline.rows)?.y
             if y != drop.line { withAnimation(.spring(duration: 0.22, bounce: 0.2)) { drop.line = y } }
             return DropProposal(operation: y == nil ? .cancel : .move)
         }
-        let list = drop.list(at: p)
         if list != drop.target { drop.target = list }
         return DropProposal(operation: list == nil ? .cancel : .move)
     }
@@ -327,11 +336,14 @@ private struct ListDropDelegate: DropDelegate {
         let p = point(info)
         defer { drop.clear() }
         if movesRow(info) {
-            // Only within this window: another's row isn't this one's to move.
-            guard let row = drop.moving, let from = outline.rows.firstIndex(of: row), let gap = drop.gap(at: p.y, in: outline.rows),
-                  let move = outline.move(from: from, to: gap.index) else { return false }
+            guard let moving = drop.moving, let from = outline.rows.firstIndex(of: moving), let gap = drop.gap(at: p.y, in: outline.rows),
+                  let move = outline.move(from: from, to: gap.index), let provider = info.itemProviders(for: [.bureauListRow]).first else { return false }
             drop.moving = nil
-            model.library.apply(move, undo: model.undo)
+            // Only within this window: another's row isn't this one's to move.
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.bureauListRow.identifier) { [model, window = drop.window] data, _ in
+                guard data == window else { return }
+                Task { @MainActor in model.library.apply(move, undo: model.undo) }
+            }
             return true
         }
         guard let list = drop.list(at: p) else { return false }

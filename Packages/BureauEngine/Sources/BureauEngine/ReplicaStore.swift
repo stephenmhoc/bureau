@@ -437,7 +437,11 @@ public final class ReplicaStore: @unchecked Sendable {
             }
             for ref in touched { try rebuild(ref, db) }
             // It may be allowed now what it was refused before.
-            if let scope, let known, scope != known { try resendAllRefused(db) }
+            if let scope, let known, scope != known {
+                // Ticking starts from the stored clock, so what was just seen has to be in it.
+                try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('clock', ?)", arguments: [currentClock().description])
+                try resendAllRefused(db)
+            }
             try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('cursor', ?), ('clock', ?)",
                            arguments: [String(pull.cursor), currentClock().description])
         }

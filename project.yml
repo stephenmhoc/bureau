@@ -82,6 +82,8 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         # To-dos dragged inside Bureau, as on the Mac.
+        # 120 frames a second on the iPhones that can
+        CADisableMinimumFrameDurationOnPhone: true
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.merimerimeri.bureau.todo-ids
             UTTypeDescription: Bureau To-Dos

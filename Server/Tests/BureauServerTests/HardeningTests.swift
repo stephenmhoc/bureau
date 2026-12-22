@@ -58,7 +58,7 @@ import Testing
         return await h.parts.inner.handle(inner, clientIP: "203.0.113.1").status
     }
 
-    /// `deploy.sh new-token laptop` while someone waits to claim the narrower approval `laptop` got: they get nothing.
+    /// `deploy.sh new-token laptop` while someone waits to claim the approval `laptop` got: they get nothing.
     @Test func aNewTokenEndsAnUnclaimedRegistration() throws {
         let auth = try AuthStore(db: DatabaseQueue()), owner = UUID()
         let code = try auth.invite(by: owner).code
@@ -66,7 +66,8 @@ import Testing
         try auth.approve(ApproveRequest(registration: r.registration, scope: Scope(unfiled: true)))
         let token = try auth.newDeviceToken(name: "laptop")
         #expect(try auth.claim(ClaimRequest(registration: r.registration, secret: r.secret)).status == .expired)
-        #expect(try auth.caller(forToken: token)?.isOwner == true)
+        // It works, with the limits the owner approved.
+        #expect(try auth.caller(forToken: token)?.isOwner == false)
     }
 
     /// Requests anyone can send are refused before they're remembered, and count against their address.

@@ -24,6 +24,7 @@ HOST=${BUREAU_HOST:-docker-server}
 DIR=/opt/bureau
 IMAGE=bureau-server:prod
 BACKUP_IMAGE=bureau-backup:prod
+NEXT=next           # the tag of both images while a deploy is being prepared; nothing running uses it
 ROLLBACK=rollback   # the tag of both images before the last deploy
 REGISTRY=ghcr.io/stephenmhoc
 URL=${BUREAU_URL:-https://bureau.merimerimeri.com}
@@ -34,12 +35,12 @@ build() {
   ssh "$HOST" "mkdir -p '$DIR/src'"
   rsync -az --delete --exclude .build --exclude .git --exclude design --exclude DerivedData \
     --exclude build --exclude .dev --exclude .swiftpm --exclude '*.xcodeproj' ./ "$HOST:$DIR/src/"
-  ssh "$HOST" "cd '$DIR/src' && docker build --progress=plain -f Server/Dockerfile -t $IMAGE . > ../build.log 2>&1" || {
+  ssh "$HOST" "cd '$DIR/src' && docker build --progress=plain -f Server/Dockerfile -t bureau-server:$NEXT . > ../build.log 2>&1" || {
     ssh "$HOST" "grep -E 'error:|ERROR' '$DIR/build.log' | sort -u | head -20" >&2
     echo "build failed; full log: ssh $HOST cat $DIR/build.log" >&2
     exit 1
   }
-  ssh "$HOST" "cd '$DIR/src' && docker build --progress=plain -t $BACKUP_IMAGE deploy/backup > ../build-backup.log 2>&1" || {
+  ssh "$HOST" "cd '$DIR/src' && docker build --progress=plain -t bureau-backup:$NEXT deploy/backup > ../build-backup.log 2>&1" || {
     echo "building $BACKUP_IMAGE failed; full log: ssh $HOST cat $DIR/build-backup.log" >&2
     exit 1
   }
@@ -51,18 +52,18 @@ pull_tag() {
   [[ $tag =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "not an image tag: $tag" >&2; exit 1; }
   echo "pulling $REGISTRY/bureau-server:$tag and $REGISTRY/bureau-backup:$tag on $HOST"
   ssh "$HOST" "set -e; mkdir -p '$DIR'
-    docker pull -q $REGISTRY/bureau-server:$tag && docker tag $REGISTRY/bureau-server:$tag $IMAGE
-    docker pull -q $REGISTRY/bureau-backup:$tag && docker tag $REGISTRY/bureau-backup:$tag $BACKUP_IMAGE" || {
+    docker pull -q $REGISTRY/bureau-server:$tag && docker tag $REGISTRY/bureau-server:$tag bureau-server:$NEXT
+    docker pull -q $REGISTRY/bureau-backup:$tag && docker tag $REGISTRY/bureau-backup:$tag bureau-backup:$NEXT" || {
     echo "pull failed; is the tag published, and can $HOST read GHCR? (docs/BACKUPS.md, Images from GHCR)" >&2
     exit 1
   }
 }
 
 secrets() {
-  ssh "$HOST" "set -e; cd '$DIR'; mkdir -p data secrets; chmod 700 secrets
+  ssh "$HOST" "set -e; cd '$DIR'; mkdir -p data secrets; chmod 711 secrets
     if [ ! -f secrets/server.key ]; then
       chown 10001:10001 secrets
-      docker run --rm --user 10001:10001 -v '$DIR/secrets':/secrets $IMAGE keygen /secrets/server.key >/dev/null
+      docker run --rm --user 10001:10001 -v '$DIR/secrets':/secrets bureau-server:$NEXT keygen /secrets/server.key >/dev/null
     fi
     [ -f secrets/devices.json ] || printf '{\"devices\":[]}\n' > secrets/devices.json"
   if ! ssh "$HOST" "test -s '$DIR/secrets/tunnel.env'"; then
@@ -80,18 +81,18 @@ assert len(v) > 40, "no tunnel token"
 print("TUNNEL_TOKEN=" + v)' | ssh "$HOST" "umask 077; cat > '$DIR/secrets/tunnel.env'"
   fi
   # The server's own files are its user's; the tunnel's and the backups' settings are root's, read only by compose.
-  ssh "$HOST" "cd '$DIR' && chown -R 10001:10001 data && chown 0:0 secrets secrets/* && chmod 711 secrets && chmod 600 secrets/* &&
-    chown 10001:10001 secrets/server.key secrets/devices.json"
+  ssh "$HOST" "cd '$DIR' && chown -R 10001:10001 data && chown 0:0 secrets && chmod 711 secrets && chmod 600 secrets/* &&
+    for f in secrets/*; do case \$f in */server.key|*/devices.json) chown 10001:10001 \$f ;; *) chown 0:0 \$f ;; esac || exit 1; done"
 }
 
 # A backup of the database as it is, before anything touches it. Nothing to do on a host without backups.
 backup_first() {
   local configured
-  configured=$(ssh "$HOST" "docker inspect -f '{{json .Config.Env}}' bureau-backup 2>/dev/null | grep -q BACKUP_S3_BUCKET= && echo yes || echo no")
+  configured=$(ssh "$HOST" "if [ -s '$DIR/secrets/backup.env' ]; then echo yes; else echo no; fi")
   if [[ $configured != yes ]]; then echo "backups aren't set up, so none is taken first (docs/BACKUPS.md)"; return; fi
   echo "taking a backup first"
   ssh "$HOST" "docker exec bureau-backup backup.sh once" || {
-    echo "the backup failed, so nothing was deployed; see: $0 logs. To deploy anyway: $0 up --skip-backup" >&2; exit 1; }
+    echo "the backup failed, or its container isn't running, so nothing was deployed; see: $0 logs. To deploy anyway: $0 up --skip-backup" >&2; exit 1; }
 }
 
 public_health() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$URL/healthz" || true; }
@@ -108,10 +109,16 @@ wait_healthy() {
 # Tags what's running as the version to roll back to, unless this deploy changes nothing or what's running is broken:
 # then the version kept before is the better one.
 keep_previous() {
-  [[ $(public_health) == 200 ]] || { echo "the running server isn't answering, so it isn't kept for rollback"; return; }
+  # A few tries: one dropped request on the way there says nothing about the server.
+  local answers=0
+  for _ in 1 2 3 4 5; do
+    if [[ $(public_health) == 200 ]]; then answers=1; break; fi
+    sleep 2
+  done
+  (( answers )) || { echo "the running server isn't answering, so it isn't kept for rollback"; return; }
   ssh "$HOST" "set -e; cd '$DIR'
     s=\$(docker inspect -f '{{.Image}}' bureau-server 2>/dev/null) && b=\$(docker inspect -f '{{.Image}}' bureau-backup 2>/dev/null) || exit 0
-    [ \"\$s\" = \"\$(docker image inspect -f '{{.Id}}' $IMAGE)\" ] && [ \"\$b\" = \"\$(docker image inspect -f '{{.Id}}' $BACKUP_IMAGE)\" ] &&
+    [ \"\$s\" = \"\$(docker image inspect -f '{{.Id}}' bureau-server:$NEXT)\" ] && [ \"\$b\" = \"\$(docker image inspect -f '{{.Id}}' bureau-backup:$NEXT)\" ] &&
       cmp -s docker-compose.yml docker-compose.yml.new && exit 0
     docker tag \"\$s\" bureau-server:$ROLLBACK; docker tag \"\$b\" bureau-backup:$ROLLBACK
     cp docker-compose.yml docker-compose.yml.rollback"
@@ -125,7 +132,7 @@ rollback() {
     done
     [ -f docker-compose.yml.rollback ]
     for i in bureau-server bureau-backup; do
-      now=\$(docker image inspect -f '{{.Id}}' \$i:prod); before=\$(docker image inspect -f '{{.Id}}' \$i:$ROLLBACK)
+      now=\$(docker inspect -f '{{.Image}}' \$i 2>/dev/null || docker image inspect -f '{{.Id}}' \$i:prod); before=\$(docker image inspect -f '{{.Id}}' \$i:$ROLLBACK)
       docker tag \"\$before\" \$i:prod; docker tag \"\$now\" \$i:$ROLLBACK
     done
     mv docker-compose.yml docker-compose.yml.new; mv docker-compose.yml.rollback docker-compose.yml; mv docker-compose.yml.new docker-compose.yml.rollback
@@ -140,7 +147,8 @@ status() {
 
 deploy() {
   # Made by us, not by Docker as root, so `release-mac.sh publish` can copy into it. Readable by the server's user.
-  ssh "$HOST" "cd '$DIR' && mv docker-compose.yml.new docker-compose.yml && mkdir -p releases/mac && chmod 755 releases releases/mac && docker compose up -d --force-recreate --quiet-pull"
+  ssh "$HOST" "cd '$DIR' && docker tag bureau-server:$NEXT $IMAGE && docker tag bureau-backup:$NEXT $BACKUP_IMAGE &&
+    mv docker-compose.yml.new docker-compose.yml && mkdir -p releases/mac && chmod 755 releases releases/mac && docker compose up -d --force-recreate --quiet-pull"
 }
 
 key_config() {

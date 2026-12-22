@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 /// finger the way these do.
 struct ListScreen: View {
     @Bindable var model: ScreenModel
+    /// The list this screen was made for. On its way out, the model already has the next one.
+    let list: ListID
     /// Whether this is a screen of its own, on an iPhone or in a small window.
     let fillsWindow: Bool
     /// Whether there's a sidebar to open from here.
@@ -26,7 +28,7 @@ struct ListScreen: View {
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ListHeader(model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
+                    ListHeader(model: model, list: list).modifier(Dimmed(model: model, isOn: fillsWindow))
                     ForEach(content.projects) { ProjectRow(project: $0, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
                     ForEach(content.sections) { section in
                         if let title = SectionTitle(section, list: model.session.list, library: library) {
@@ -61,6 +63,7 @@ struct ListScreen: View {
             }
             .modifier(Autoscroll(direction: model.autoscroll))
             .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in model.scrolledUnderDrag() }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 40 } action: { _, new in
                 withAnimation(.smooth(duration: 0.2)) { showsTitle = new }
             }
@@ -136,6 +139,7 @@ struct ListScreen: View {
                 }
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .containerCornerOffset(.leading, sizeToFit: true)
         .overlay {
             Text(model.session.list.title(in: library.snapshot)).font(.headline).foregroundStyle(Palette.ink)
@@ -176,23 +180,43 @@ struct Autoscroll: ViewModifier {
     @State private var position = ScrollPosition()
     @State private var scroll = Box()
 
-    /// Scrolling changes these many times a second, and nothing needs drawing again for it.
-    private final class Box { var offset: CGFloat = 0, end: CGFloat = 0 }
+    private struct Extent: Equatable { var offset: CGFloat = 0, start: CGFloat = 0, end: CGFloat = 0 }
+
+    /// Moves a little with every frame the screen draws. Not observed: nothing needs drawing again for it.
+    private final class Box: NSObject {
+        var extent = Extent()
+        private var link: CADisplayLink?
+        private var move: ((CGFloat) -> Void)?
+        private var speed: CGFloat = 0
+
+        func run(_ direction: Int, _ move: @escaping (CGFloat) -> Void) {
+            link?.invalidate()
+            link = nil
+            guard direction != 0 else { return }
+            (self.move, speed) = (move, CGFloat(direction) * 440)
+            let l = CADisplayLink(target: self, selector: #selector(step))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            l.add(to: .main, forMode: .common)
+            link = l
+        }
+
+        @objc private func step(_ l: CADisplayLink) {
+            // Not past either end; more may come into being below, so it keeps looking.
+            let y = min(max(extent.offset + speed * (l.targetTimestamp - l.timestamp), extent.start), extent.end)
+            if y != extent.offset { move?(y) }
+        }
+    }
 
     func body(content: Content) -> some View {
         content
             .scrollPosition($position)
-            .onScrollGeometryChange(for: [CGFloat].self) {
-                [$0.contentOffset.y, max(0, $0.contentSize.height + $0.contentInsets.bottom - $0.containerSize.height)]
-            } action: { _, new in (scroll.offset, scroll.end) = (new[0], new[1]) }
-            .task(id: direction) {
-                while direction != 0, !Task.isCancelled {
-                    let y = scroll.offset + CGFloat(direction) * 7
-                    if direction > 0, y > scroll.end { return }
-                    position.scrollTo(y: max(-60, y))
-                    try? await Task.sleep(for: .milliseconds(16))
-                }
-            }
+            .onScrollGeometryChange(for: Extent.self) {
+                let start = -$0.contentInsets.top
+                return Extent(offset: $0.contentOffset.y, start: start,
+                              end: max(start, $0.contentSize.height + $0.contentInsets.bottom - $0.containerSize.height))
+            } action: { _, new in scroll.extent = new }
+            .onChange(of: direction) { _, new in scroll.run(new) { position.scrollTo(y: $0) } }
+            .onDisappear { scroll.run(0) { _ in } }
     }
 }
 
@@ -236,19 +260,16 @@ private struct TodoDropDelegate: DropDelegate {
     func dropExited(info: DropInfo) { model.dragEnded() }
 
     func performDrop(info: DropInfo) -> Bool {
+        model.scrolledUnderDrag()
         let place = model.insertion
         model.dragEnded()
         guard let place, let index = model.index(of: place) else { return false }
         let providers = info.itemProviders(for: [.bureauTodos])
-        let here = model.content.allTodos.map(\.id).filter(model.lifted.contains)
-        if here.count == providers.count {
-            model.drop(here, into: place.section, at: index)
-        } else {
-            // From another window: all of them together, in the order they were picked up.
-            Task {
-                let ids = await providers.todoIDs()
-                if !ids.isEmpty { model.drop(ids, into: place.section, at: index) }
-            }
+        Task {
+            // What was dropped says what it is; what this window has lifted could be something else. All of them go
+            // together, in the list's order, or the order they were picked up in when they're from elsewhere.
+            let ids = await providers.todoIDs(), order = model.content.allTodos.map(\.id).filter(ids.contains)
+            if !ids.isEmpty { model.drop(order.count == ids.count ? order : ids, into: place.section, at: index) }
         }
         return true
     }
@@ -257,12 +278,16 @@ private struct TodoDropDelegate: DropDelegate {
 /// The list's icon and name, and a project's or area's editable title.
 struct ListHeader: View {
     let model: ScreenModel
+    let list: ListID
     @Environment(Library.self) private var library
     @State private var title = ""
+    /// The title when typing began, or as last saved.
+    @State private var before: String?
     @FocusState private var focused: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
     private var record: RecordRef? {
-        switch model.session.list {
+        switch list {
         case .project(let id): RecordRef(.project, id)
         case .area(let id): RecordRef(.area, id)
         default: nil
@@ -270,14 +295,15 @@ struct ListHeader: View {
     }
 
     var body: some View {
-        let list = model.session.list
         HStack(spacing: 12) {
             icon(list).frame(minWidth: 30, minHeight: 30)
             if let record {
                 TextField(record.type == .project ? "New Project" : "New Area", text: $title)
                     .focused($focused)
                     .submitLabel(.done)
-                    .onChange(of: focused) { _, on in if !on { save(record) } }
+                    .onChange(of: focused) { _, on in if on { before = title } else { save(record) } }
+                    .onChange(of: scenePhase) { _, phase in if phase != .active { save(record) } }
+                    .onDisappear { save(record) }
                     .onAppear {
                         title = list.title(in: library.snapshot)
                         if model.renaming == record { model.renaming = nil; focused = true }
@@ -311,8 +337,11 @@ struct ListHeader: View {
     }
 
     private func save(_ record: RecordRef) {
+        // Only what was typed: it may have been renamed elsewhere meanwhile.
+        guard let before, title != before else { return }
+        self.before = title
         let new = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if new != model.session.list.title(in: library.snapshot) { library.rename(record, new, undo: model.undo) }
+        if new != list.title(in: library.snapshot) { library.rename(record, new, undo: model.undo) }
     }
 }
 
@@ -420,7 +449,7 @@ private struct ListMenu: View {
                     _ = library.addHeading("New Heading", project: id, undo: model.undo)
                 }
                 Button("Complete Project", systemImage: "checkmark") {
-                    if !model.session.completeProject(id) { model.completingProject = id }
+                    model.completeProject(id)
                 }
                 Button("Delete Project", systemImage: "trash", role: .destructive) { model.session.deleteList(RecordRef(.project, id)) }
             }

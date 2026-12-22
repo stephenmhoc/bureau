@@ -150,6 +150,13 @@ import FoundationNetworking
         #expect(try auth.activeDevices().map(\.name) == ["cli", "mac"])
     }
 
+    @Test func aNewTokenKeepsTheDevicesLimits() throws {
+        let limits = Scope(areas: [UUID()])
+        _ = try auth.newDeviceToken(name: "work-mac", scope: limits)
+        _ = try auth.newDeviceToken(name: "work-mac")
+        #expect(try auth.list(caller: owner).devices.first { $0.name == "work-mac" }?.scope == limits)
+    }
+
     @Test func lastSeenIsRecorded() throws {
         let token = try auth.newDeviceToken(name: "seen")
         #expect(try auth.list(caller: owner).devices.first { $0.name == "seen" }?.lastSeen == nil)

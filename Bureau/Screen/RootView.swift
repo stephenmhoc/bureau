@@ -21,6 +21,7 @@ struct RootView: View {
 struct MainView: View {
     @State private var model: ScreenModel
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @SceneStorage("list") private var savedList: Data?
@@ -42,12 +43,27 @@ struct MainView: View {
         .alert("Couldn’t make that change", isPresented: Binding(get: { model.session.lastError != nil },
                                                                  set: { if !$0 { model.session.lastError = nil } })) {
         } message: { Text(model.session.lastError ?? "") }
+        .alert("Complete Project?", isPresented: Binding(get: { model.completingProject != nil },
+                                                         set: { if !$0 { model.completingProject = nil } })) {
+            Button("Mark as Completed") { model.finishCompletingProject(cancelRemaining: false) }
+            Button("Mark as Canceled") { model.finishCompletingProject(cancelRemaining: true) }
+            Button("Cancel", role: .cancel) { model.completingProject = nil }
+        } message: {
+            let n = model.completingProject.map { model.library.openTodos(inProject: $0).count } ?? 0
+            Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
+        }
         .focusedSceneValue(\.screen, model)
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
         .onAppear(perform: restore)
         .onChange(of: model.shown) { _, new in
             savedList = try? JSONEncoder().encode(new)
             withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = false }
+        }
+        .onChange(of: model.session.list) { model.followSession(isCompact: sizeClass == .compact) }
+        .onChange(of: model.shown.map { $0.exists(in: model.library.snapshot) }) { model.followSession(isCompact: sizeClass == .compact) }
+        .onChange(of: scenePhase) { _, phase in
+            // Whatever was being dragged isn't any more.
+            if phase == .background { model.dragEnded(); model.putDown() }
         }
         // A wide window always shows a list.
         .onChange(of: sizeClass, initial: true) { _, new in if new != .compact, model.shown == nil { model.shown = .today } }
@@ -56,7 +72,7 @@ struct MainView: View {
     private var stack: some View {
         NavigationStack(path: Binding(get: { model.shown.map { [$0] } ?? [] }, set: { model.shown = $0.last })) {
             ListsView(model: model, fillsWindow: true)
-                .navigationDestination(for: ListID.self) { _ in ListScreen(model: model, fillsWindow: true) }
+                .navigationDestination(for: ListID.self) { ListScreen(model: model, list: $0, fillsWindow: true).id($0) }
         }
     }
 
@@ -65,12 +81,14 @@ struct MainView: View {
             if isWide { sidebar }
             ZStack {
                 if let list = model.shown {
-                    ListScreen(model: model, fillsWindow: false, hidesSidebar: !isWide)
+                    ListScreen(model: model, list: list, fillsWindow: false, hidesSidebar: !isWide)
                         .id(list)
                         .transition(.opacity.animation(.easeOut(duration: 0.12)))
                 }
             }
             .frame(maxWidth: .infinity)
+            // Nothing behind the lists can be reached while they cover it.
+            .accessibilityHidden(!isWide && model.showsSidebar)
         }
         .background(Palette.pane.ignoresSafeArea())
         .overlay {
@@ -97,7 +115,10 @@ struct MainView: View {
                 Color.black.opacity(0.18).ignoresSafeArea()
                     .onTapGesture { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = false } }
                     .transition(.opacity)
+                    .accessibilityLabel("Close Lists")
+                    .accessibilityAddTraits(.isButton)
                 sidebar
+                    .accessibilityAction(.escape) { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = false } }
                     .shadow(color: .black.opacity(0.2), radius: 30, y: 10)
                     .transition(reduceMotion ? .opacity : .move(edge: .leading))
                     .gesture(DragGesture(minimumDistance: 20).onEnded { g in

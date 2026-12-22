@@ -8,8 +8,12 @@ struct AddButton: View {
     @State private var offset: CGSize = .zero
     @State private var dragging = false
     @State private var taps = 0
+    /// Let go over a place for it, and on its way there.
+    @State private var landing = false
+    @GestureState private var holding = false
     @State private var overInbox = false
     @State private var inbox: CGRect = .zero
+    @State private var inboxWidth: CGFloat = 113
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let size: CGFloat = 62
@@ -20,12 +24,15 @@ struct AddButton: View {
             .overlay { Glyph("plus", size: 30).foregroundStyle(.white) }
             .frame(width: Self.size, height: Self.size)
             .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: dragging ? 18 : 12, y: dragging ? 14 : 8)
-            .scaleEffect(dragging ? 1.12 : 1)
+            .scaleEffect(dragging && !reduceMotion ? 1.12 : 1)
             .contentShape(Circle())
             .offset(offset)
             // Where it is gets read as it's tapped: the lists under this one on an iPhone have a button too.
             .background { GeometryReader { geo in Color.clear.onChange(of: taps) { add(from: geo.frame(in: .global)) } } }
             .gesture(drag)
+            // The system can take the drag away, and then it never ends by itself.
+            .onChange(of: holding) { _, on in if !on, dragging, !landing { cancel() } }
+            .onDisappear { if dragging { model.dragEnded() } }
             .onTapGesture { taps += 1 }
             .overlay(alignment: .bottomTrailing) { inboxTarget }
             .sensoryFeedback(.impact, trigger: dragging)
@@ -34,6 +41,11 @@ struct AddButton: View {
             .accessibilityLabel("New To-Do")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { taps += 1 }
+    }
+
+    private func cancel() {
+        model.dragEnded()
+        withAnimation(Motion.release(reduce: reduceMotion)) { (offset, dragging, overInbox) = (.zero, false, false) }
     }
 
     private func add(from frame: CGRect) {
@@ -51,35 +63,44 @@ struct AddButton: View {
             .font(.body)
             .padding(.horizontal, 18).frame(height: 46)
             .modifier(MockupGlass(shape: .capsule, tint: overInbox ? Palette.blue : Palette.glass))
-            .scaleEffect(overInbox ? 1.1 : 1)
+            .scaleEffect(overInbox && !reduceMotion ? 1.1 : 1)
             .animation(.spring(duration: 0.3, bounce: 0.4), value: overInbox)
             .fixedSize()
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { inboxWidth = $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { inbox = $0 }
-            .offset(x: 26 + 20 + 113 - max(model.listFrame.width, 300), y: -6)
+            .offset(x: 26 + 20 + inboxWidth - max(model.listFrame.width, 300), y: -6)
             .transition(.scale(scale: 0.6, anchor: .leading).combined(with: .opacity))
         }
     }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .updating($holding) { _, on, _ in on = true }
             .onChanged { g in
-                if !dragging { withAnimation(.spring(duration: 0.3, bounce: 0.4)) { dragging = true } }
+                if !dragging || landing {
+                    (landing, inbox) = (false, .zero)
+                    withAnimation(.spring(duration: 0.3, bounce: 0.4)) { dragging = true }
+                }
                 withAnimation(Motion.follow) { offset = g.translation }
                 overInbox = inbox.insetBy(dx: -20, dy: -20).contains(g.location)
                 if overInbox { model.dragEnded() } else { model.dragMoved(to: g.location, addsTodo: true) }
             }
             .onEnded { g in
+                if !overInbox { model.scrolledUnderDrag() }
                 let place = overInbox ? nil : model.insertion, inboxed = overInbox
                 model.dragEnded()
                 let start = CGPoint(x: g.startLocation.x + g.translation.width, y: g.startLocation.y + g.translation.height)
                 if place != nil || inboxed {
+                    landing = true
                     // The card unfolds from right here.
                     model.addButtonFrame = CGRect(x: start.x - Self.size / 2, y: start.y - Self.size / 2, width: Self.size, height: Self.size)
                     if inboxed { model.go(to: .inbox); model.newTodo() } else if let place { model.newTodo(at: place) }
                     // Out of sight under the card; it goes home once it's gone.
                     Task {
                         try? await Task.sleep(for: .milliseconds(120))
-                        (offset, dragging, overInbox) = (.zero, false, false)
+                        // Unless it's been picked up again.
+                        if landing { (offset, dragging, overInbox, landing) = (.zero, false, false, false) }
                     }
                 } else {
                     withAnimation(Motion.release(reduce: reduceMotion)) { dragging = false; offset = .zero }
@@ -91,6 +112,7 @@ struct AddButton: View {
 extension ScreenModel {
     /// Something's being dragged over the list: finds where it would land, and scrolls near the ends.
     func dragMoved(to point: CGPoint, addsTodo: Bool) {
+        held = (point, addsTodo)
         let new = insertion(at: point, addsTodo: addsTodo)
         if new != insertion { withAnimation(.spring(duration: 0.22, bounce: 0.2)) { insertion = new } }
         let edge: CGFloat = 90
@@ -101,7 +123,13 @@ extension ScreenModel {
         if direction != autoscroll { autoscroll = direction }
     }
 
+    /// The rows moved under a finger that didn't, so what's nearest it has changed.
+    func scrolledUnderDrag() {
+        if let held { dragMoved(to: held.point, addsTodo: held.addsTodo) }
+    }
+
     func dragEnded() {
+        held = nil
         if insertion != nil { withAnimation(.easeOut(duration: 0.15)) { insertion = nil } }
         if autoscroll != 0 { autoscroll = 0 }
     }

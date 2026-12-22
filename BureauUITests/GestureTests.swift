@@ -88,6 +88,30 @@ final class GestureTests: XCTestCase {
         XCTAssertGreaterThan(row("Rotate the staging").frame.minY, row("Roadmap review").frame.minY)
     }
 
+    /// Held until it lifts, and let go without going anywhere: it opens nothing and stays as it was.
+    func testHoldingARowWithoutMovingIt() {
+        row("Roadmap review").press(forDuration: 1.2)
+        pause(1)
+        row("Roadmap review").tap()
+        pause()
+        XCTAssert(app.textFields.firstMatch.exists || app.textViews.firstMatch.exists)
+    }
+
+    /// From a keyboard alone: go to the Inbox, add a to-do, and open When for the one selected.
+    func testTheKeyboardsShortcuts() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        app.typeKey("1", modifierFlags: .command)
+        pause()
+        XCTAssertFalse(row("Roadmap review").exists, "it's still in Today")
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssert(app.textFields.firstMatch.waitForExistence(timeout: 3))
+        pause(1)
+        app.typeText("Typed all of it\n")
+        XCTAssert(row("Typed all of it").waitForExistence(timeout: 3))
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssert(row("Roadmap review").waitForExistence(timeout: 3))
+    }
+
     /// The iPad on its side, with the sidebar showing.
     func testDraggingOntoTheSidebar() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)

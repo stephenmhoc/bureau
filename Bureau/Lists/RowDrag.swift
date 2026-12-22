@@ -51,7 +51,8 @@ struct RowDrag: UIViewRepresentable {
         }
 
         func detach() {
-            if let interaction { view?.removeInteraction(interaction) }
+            // One that's under way goes on over the next list, and needs this to end it.
+            if model.rowDrag !== self, let interaction { view?.removeInteraction(interaction) }
             interaction = nil
         }
 
@@ -90,19 +91,12 @@ struct RowDrag: UIViewRepresentable {
             withAnimation(.easeOut(duration: 0.2)) { model.lifted.formUnion(ids) }
         }
 
-        func dragInteraction(_ i: UIDragInteraction, willAnimateLiftWith animator: any UIDragAnimating, session: any UIDragSession) {
-            let ids = session.items.compactMap { $0.localObject as? UUID }
-            animator.addCompletion { [model] position in
-                if position == .end { withAnimation(.easeOut(duration: 0.2)) { model.lifted = Set(ids) } }
-            }
-        }
-
         // MARK: What it looks like
 
         func dragInteraction(_ i: UIDragInteraction, prefersFullSizePreviewsFor session: any UIDragSession) -> Bool { true }
 
         func dragInteraction(_ i: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
-            guard let id = item.localObject as? UUID, let preview = preview(of: id) else { return nil }
+            guard let id = item.localObject as? UUID, let view, let preview = preview(of: id, from: session.location(in: view)) else { return nil }
             // Once it's moving, it tilts a little in the hand.
             item.previewProvider = { [weak self] in self?.tilted(id) }
             return preview
@@ -121,9 +115,10 @@ struct RowDrag: UIViewRepresentable {
         }
 
         private func image(of id: UUID, tilt: Double) -> (UIImageView, CGFloat)? {
-            guard let view, let t = model.library.snapshot.todo(id), let f = model.rowFrames[id] else { return nil }
-            let width = tilt == 0 ? f.width : min(f.width, 380)
-            let row = TodoRow(todo: t, model: model)
+            guard let view, let t = model.library.snapshot.todo(id) else { return nil }
+            // One of the selection can be out of sight, and then has no frame.
+            let row = model.rowFrames[id]?.width ?? 380, width = tilt == 0 ? row : min(row, 380)
+            let content = TodoRow(todo: t, model: model)
                 .environment(model.library)
                 .environment(\.colorScheme, view.traitCollection.userInterfaceStyle == .dark ? .dark : .light)
                 .environment(\.dynamicTypeSize, DynamicTypeSize(view.traitCollection.preferredContentSizeCategory) ?? .large)
@@ -131,14 +126,15 @@ struct RowDrag: UIViewRepresentable {
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.trayRow))
                 .rotationEffect(.degrees(tilt))
                 .padding(tilt == 0 ? 0 : 8)
-            let r = ImageRenderer(content: row)
+            let r = ImageRenderer(content: content)
             r.scale = view.traitCollection.displayScale
             guard let image = r.uiImage else { return nil }
             return (UIImageView(image: image), width)
         }
 
-        private func preview(of id: UUID) -> UITargetedDragPreview? {
-            guard let view, let center = center(of: id), let (image, _) = image(of: id, tilt: 0) else { return nil }
+        private func preview(of id: UUID, from finger: CGPoint) -> UITargetedDragPreview? {
+            let center = center(of: id) ?? finger
+            guard let view, let (image, _) = image(of: id, tilt: 0) else { return nil }
             let p = UIDragPreviewParameters()
             p.backgroundColor = .clear
             p.visiblePath = UIBezierPath(roundedRect: image.bounds, cornerRadius: 14)
@@ -157,11 +153,19 @@ struct RowDrag: UIViewRepresentable {
             return UIDragPreview(view: image, parameters: p)
         }
 
+        /// It has moved. Before that, letting go ends nothing, so nothing would bring a faint row back.
+        func dragInteraction(_ i: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
+            model.rowDrag = self
+            let ids = session.items.compactMap { $0.localObject as? UUID }
+            withAnimation(.easeOut(duration: 0.2)) { model.lifted = Set(ids) }
+        }
+
         // MARK: Ending
 
         func dragInteraction(_ i: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
             model.dragEnded()
-            withAnimation(.easeOut(duration: 0.25)) { model.lifted = [] }
+            model.putDown()
+            model.rowDrag = nil
         }
     }
 }

@@ -20,6 +20,7 @@ struct TodoRow: View {
                 } else {
                     TodoCheckbox(state: todo.state, size: 23) { if list != .trash { model.toggleDone(todo.id) } }
                         .transition(.scale(scale: 0.7).combined(with: .opacity))
+                        .accessibilityHidden(true)   // the row says it and does it
                 }
             }
             .frame(width: 23, height: 23)
@@ -45,7 +46,10 @@ struct TodoRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction { tap() }
-        .accessibilityAction(named: todo.isDone ? "Mark as Open" : "Complete") { model.toggleDone(todo.id) }
+        .accessibilityValue(todo.state == .completed ? "Completed" : todo.state == .canceled ? "Canceled" : "")
+        .accessibilityActions {
+            if list != .trash { Button(todo.isDone ? "Mark as Open" : "Complete") { model.toggleDone(todo.id) } }
+        }
     }
 
     private var isMuted: Bool {
@@ -63,6 +67,7 @@ struct TodoRow: View {
 /// The circle that takes the checkbox's place while selecting.
 private struct SelectionCircle: View {
     let isOn: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -70,7 +75,7 @@ private struct SelectionCircle: View {
             Circle().fill(Palette.blue).scaleEffect(isOn ? 1 : 0.3).opacity(isOn ? 1 : 0)
             Glyph("checkmark", size: 14).foregroundStyle(.white).scaleEffect(isOn ? 1 : 0.2).opacity(isOn ? 1 : 0)
         }
-        .animation(.spring(duration: 0.3, bounce: 0.4), value: isOn)
+        .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.4), value: isOn)
     }
 }
 
@@ -236,6 +241,7 @@ struct SelectionBar: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .foregroundStyle(Palette.ink)
         .opacity(ids.isEmpty ? 0.4 : 1)
         .allowsHitTesting(!ids.isEmpty)

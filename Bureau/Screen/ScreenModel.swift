@@ -59,7 +59,12 @@ final class ScreenModel {
     var completingProject: UUID?
 
     /// Where each row is on screen, for dropping the add button between two of them.
-    @ObservationIgnored var rowFrames: [UUID: CGRect] = [:]
+    @ObservationIgnored private(set) var rowFrames: [UUID: CGRect] = [:]
+    @ObservationIgnored private var frameOwners: [UUID: UUID] = [:]
+    /// Where the finger last was with something held, and whether it's the add button: the list can move under it.
+    @ObservationIgnored var held: (point: CGPoint, addsTodo: Bool)?
+    /// Keeps a drag's delegate until it ends, though the list it began in may have gone by then.
+    @ObservationIgnored var rowDrag: AnyObject?
     /// Where what's being dragged (the add button or to-dos) would go if let go now.
     var insertion: Insertion?
     /// The to-dos picked up in this window, shown faintly where they were.
@@ -103,7 +108,24 @@ final class ScreenModel {
     var content: ListContent { session.content }
     var isEditing: Bool { openTodo != nil || draft != nil }
 
+    /// A to-do moving between sections has two rows for a moment, and the one leaving mustn't take the other's frame.
+    func setFrame(_ frame: CGRect, of id: UUID, from row: UUID) { (rowFrames[id], frameOwners[id]) = (frame, row) }
+
+    func removeFrame(of id: UUID, from row: UUID) {
+        if frameOwners[id] == row { (rowFrames[id], frameOwners[id]) = (nil, nil) }
+    }
+
     // MARK: Getting around
+
+    /// The list shown was finished or deleted, here or elsewhere: goes to the one the session went to, or on an iPhone
+    /// back to the lists.
+    func followSession(isCompact: Bool) {
+        guard let shown else { return }
+        if session.list != shown || !shown.exists(in: library.snapshot) {
+            let next = session.list != shown && session.list.exists(in: library.snapshot) ? session.list : .today
+            self.shown = isCompact ? nil : next
+        }
+    }
 
     func go(to list: ListID) {
         isSearching = false
@@ -212,9 +234,11 @@ final class ScreenModel {
 
     /// Slides from one circle over others: they all become what the first one became.
     func slideSelection(to point: CGPoint, began: Bool) {
+        if began { slide = nil }
         let order = content.allTodos.map(\.id)
         guard let id = order.first(where: { rowFrames[$0].map { $0.minY <= point.y && point.y < $0.maxY } ?? false }) else { return }
-        if began { slide = (id, selection, !selection.contains(id)) }
+        // It can begin beside a row, on a heading say.
+        if slide == nil { slide = (id, selection, !selection.contains(id)) }
         guard let slide, let a = order.firstIndex(of: slide.start), let b = order.firstIndex(of: id) else { return }
         let range = Set(order[min(a, b)...max(a, b)])
         let new = slide.adds ? slide.base.union(range) : slide.base.subtracting(range)
@@ -275,6 +299,22 @@ final class ScreenModel {
         finished(with: ids)
     }
 
+    /// Straight away when nothing's left in it, otherwise it asks what to do with the rest.
+    func completeProject(_ id: UUID) {
+        if !Self.animated({ session.completeProject(id) }) { completingProject = id }
+    }
+
+    func finishCompletingProject(cancelRemaining: Bool) {
+        guard let id = completingProject else { return }
+        completingProject = nil
+        Self.animated { session.completeProject(id, cancelRemaining: cancelRemaining) }
+    }
+
+    /// Nothing's held any more.
+    func putDown() {
+        if !lifted.isEmpty { withAnimation(.easeOut(duration: 0.25)) { lifted = [] } }
+    }
+
     /// After a command, the to-dos it was about are closed and no longer selected.
     func finished(with ids: [UUID]) {
         if let openTodo, ids.contains(openTodo), !content.allTodos.contains(where: { $0.id == openTodo }) { self.openTodo = nil }
@@ -283,13 +323,13 @@ final class ScreenModel {
 
     @discardableResult
     func drop(_ ids: [UUID], into section: ListSection.Kind, at index: Int?) -> Bool {
-        defer { stopSelecting() }
+        defer { stopSelecting(); putDown() }
         return Self.animated { session.drop(ids, into: section, at: index) }
     }
 
     @discardableResult
     func drop(_ ids: [UUID], onto list: ListID) -> Bool {
-        defer { stopSelecting() }
+        defer { stopSelecting(); putDown() }
         return Self.animated { session.drop(ids, onSidebar: list) }
     }
 }
