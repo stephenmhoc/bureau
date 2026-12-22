@@ -1,0 +1,229 @@
+import BureauKit
+import SwiftUI
+
+/// An open note: its page under glass buttons, as in the mockups. The journal's is the same page at night, to read only.
+struct NoteScreen: View {
+    let model: ScreenModel
+    let editor: NoteEditor
+    /// Where Back goes. nil with the list beside it.
+    let back: String?
+    /// Whether this is a screen of its own, on an iPhone or in a small window.
+    var fillsWindow = false
+    @Environment(Library.self) private var library
+    @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var barHeight: CGFloat = 62
+
+    private var isNight: Bool { editor.isReadOnly }
+    private var pane: Color { isNight ? Palette.night : Palette.pane }
+
+    var body: some View {
+        let note = library.snapshot.note(editor.id)
+        GeometryReader { geo in
+            let safe = geo.safeAreaInsets
+            Page(editor: editor, covered: UIEdgeInsets(top: safe.top + barHeight, left: 0, bottom: safe.bottom, right: 0),
+                 header: NoteHeader(id: editor.id, model: model, isNight: isNight).environment(library))
+                .ignoresSafeArea()
+                .overlay(alignment: .top) {
+                    // Text fades out under the buttons.
+                    LinearGradient(stops: [.init(color: pane, location: 0), .init(color: pane.opacity(0.92), location: 0.55), .init(color: pane.opacity(0), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: safe.top + barHeight + 14).ignoresSafeArea().allowsHitTesting(false)
+                }
+                .overlay(alignment: .top) {
+                    VStack(spacing: 0) {
+                        bar(note)
+                        if editor.session.conflict != nil { ConflictBanner(session: editor.session).transition(banner) }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+                    .animation(Motion.card(reduce: reduceMotion), value: editor.session.conflict == nil)
+                }
+        }
+        .ignoresSafeArea(.keyboard)
+        .overlay {
+            // Deleted by another device while I had it open. Typing would bring it back, and so does this.
+            if note == nil, model.noteID == editor.id { gone.transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.2), value: note == nil)
+        .background(pane.ignoresSafeArea())
+        .environment(\.colorScheme, isNight ? .dark : scheme).environment(\.isNight, isNight)
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .background { if fillsWindow { SwipeBackEnabler(isNight: isNight) } }
+        .onAppear { editor.openLink = open }
+        .onChange(of: note == nil) { _, isGone in if isGone { editor.stopEditing() } }
+    }
+
+    private var banner: AnyTransition { reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity) }
+
+    private func bar(_ note: Note?) -> some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                if let back { BackButton(title: back) { model.closeNote() } }
+                Spacer(minLength: 0)
+                if let note {
+                    Menu {
+                        NoteMenu(note: note, model: model)
+                        Section { Button("Find in Note", systemImage: "magnifyingglass") { editor.find() } }
+                    } label: { GlassCircle(symbol: "ellipsis") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("More")
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .containerCornerOffset(.leading, sizeToFit: true)
+        .overlay {
+            let shows = editor.isScrolled || isNight
+            Text(isNight ? "Agent Journal" : note?.displayTitle ?? "").font(.headline).foregroundStyle(Palette.ink).lineLimit(1)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .padding(.leading, back == nil ? 56 : 112).padding(.trailing, 56)
+                .opacity(shows ? 1 : 0).offset(y: shows ? 0 : 8).blur(radius: shows ? 0 : 4).accessibilityHidden(!shows)
+                .accessibilityHidden(true).allowsHitTesting(false)
+        }
+        .padding(.horizontal, fillsWindow ? 16 : 18)
+        .offset(y: fillsWindow ? -4 : 3)
+        .frame(height: fillsWindow ? 62 : 60, alignment: .top)
+    }
+
+    private var gone: some View {
+        ContentUnavailableView {
+            Label("This note was deleted", systemImage: "trash")
+        } description: { Text("It was deleted on another device, and it’s in the Trash.") } actions: {
+            Button("Put Back") { library.putBack([editor.id], undo: model.undo) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        }
+        .background(pane)
+        .padding(.top, 62)
+    }
+
+    /// Links come from whoever wrote the note, agents included, so only ones that can do no harm are opened.
+    private func open(_ link: String) {
+        let hasScheme = link.contains(":")
+        guard let url = URL(string: hasScheme ? link : "https://" + link), let scheme = url.scheme?.lowercased(), NoteEditor.schemes.contains(scheme) else { return }
+        if scheme == "bureau" { app.open(url) } else { UIApplication.shared.open(url) }
+    }
+}
+
+/// The editor's page, in whatever view shows it now: turning an iPad or resizing its window moves it, cursor and all.
+private struct Page<Header: View>: UIViewRepresentable {
+    let editor: NoteEditor
+    let covered: UIEdgeInsets
+    let header: Header
+
+    func makeUIView(context: Context) -> Holder { Holder(editor.page) }
+
+    func updateUIView(_ view: Holder, context: Context) {
+        editor.page.covered = covered
+        editor.view.setHeader(UIHostingConfiguration { header }.margins(.all, 0))
+    }
+
+    final class Holder: UIView {
+        private let page: NotePage
+
+        init(_ page: NotePage) {
+            self.page = page
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        // SwiftUI can make a holder it never shows, so only one on screen takes the page.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil, page.superview !== self { addSubview(page) }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if page.superview === self { page.frame = bounds }
+        }
+    }
+}
+
+/// The line under a note's title: when it was edited, who wrote it and where it's kept. Then its to-dos.
+private struct NoteHeader: View {
+    let id: UUID
+    let model: ScreenModel
+    let isNight: Bool
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        if let note = library.snapshot.note(id) {
+            VStack(alignment: .leading, spacing: 12) {
+                FlowLayout(spacing: 12, lineSpacing: 4, minLineHeight: 22) {
+                    if let agent = note.agentName { AgentBadge(name: agent) }
+                    Text(date(note))
+                    if let home = note.home(in: library.snapshot) {
+                        Button { model.go(to: home.list) } label: {
+                            HStack(spacing: 5) { Glyph(home.symbol, size: 14).foregroundStyle(Palette.metaIcon); Text(home.title) }
+                                .contentShape(Rectangle().inset(by: -10))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if note.pinned { Image(systemName: "pin.fill").imageScale(.small).foregroundStyle(Palette.note).accessibilityLabel("Pinned") }
+                }
+                .type(14).foregroundStyle(Palette.muted).lineLimit(1)
+                let todos = library.snapshot.linkedTodos(of: note.ref)
+                if !todos.isEmpty { linked(todos, note) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func date(_ note: Note) -> String {
+        let c = library.calendar
+        guard isNight else { return "Edited " + DayText.edited(note.editedAt, today: library.today, calendar: c) }
+        let day = DayText.edited(note.createdAt, today: library.today, calendar: c), time = DayText.time(note.createdAt)
+        return day == time ? time : "\(day), \(time)"
+    }
+
+    private func linked(_ todos: [Todo], _ note: Note) -> some View {
+        VStack(spacing: 0) {
+            ForEach(todos) { todo in
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    TodoCheckbox(state: todo.state, size: 20) { model.toggleDone(todo.id) }.alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+                    Button { model.reveal(todo.id) } label: {
+                        HStack {
+                            Text(todo.title.isEmpty ? "New To-Do" : todo.title).foregroundStyle(todo.isDone ? Palette.muted : Palette.ink).multilineTextAlignment(.leading)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.vertical, 9)
+                .contextMenu { Button("Remove Link", systemImage: "xmark") { library.unlink(note.ref, todo.ref, undo: model.undo) } }
+            }
+        }
+        .type(16)
+        .padding(.horizontal, 14).padding(.vertical, 3)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.tray))
+    }
+}
+
+/// Said once, in plain words, when two devices changed the same lines.
+private struct ConflictBanner: View {
+    let session: NoteSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("You changed this note here while it was changed somewhere else. You’re looking at the other version.")
+                .font(.subheadline).foregroundStyle(Palette.ink)
+            FlowLayout(spacing: 8, lineSpacing: 8) {
+                Button("Keep Mine") { session.keepMine() }.buttonStyle(.borderedProminent)
+                Button("Keep This One") { session.keepTheirs() }.buttonStyle(.bordered)
+            }
+            .buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
+        }
+        .padding(14)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            shape.fill(Palette.card).shadow(color: .black.opacity(0.12), radius: 12, y: 5)
+            shape.strokeBorder(Palette.rim, lineWidth: 0.5)
+        }
+        .padding(.horizontal, 16).padding(.bottom, 10)
+        .accessibilityElement(children: .contain)
+    }
+}

@@ -5,16 +5,18 @@ import Observation
 /// Somewhere to go in the app, asked for from outside it: a link, a widget, Siri or Spotlight.
 nonisolated enum AppRoute: Hashable, Sendable {
     case list(ListID)
-    /// A to-do, project or area, whichever has this id.
+    /// A to-do, note, project or area, whichever has this id.
     case record(UUID)
     /// A new to-do, opened filled in and not saved, so that nothing outside Bureau can add one unseen.
     case add(title: String, notes: String, list: ListID?)
+    /// A new note, with nothing in it.
+    case newNote
 }
 
 /// A `bureau://` link. Any web page or app can open one, so everything in it is untrusted: links only show things and
 /// fill in a new to-do, and one that would connect to a server waits for the person to agree.
 ///
-/// - `bureau://show?id=today`, or the id of a to-do, project or area.
+/// - `bureau://show?id=today`, or the id of a to-do, note, project or area.
 /// - `bureau://add?title=Buy%20milk&notes=…&list=…`
 /// - `bureau://connect?…`, a setup link.
 nonisolated enum AppLink: Hashable, Sendable {

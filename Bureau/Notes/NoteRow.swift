@@ -1,0 +1,126 @@
+import BureauKit
+import SwiftUI
+
+/// A note in a list: its title, when it was edited and its first words, and where it's kept.
+struct NoteRow: View {
+    let note: Note
+    /// Not inside the area or project itself.
+    var showsHome = true
+    @Environment(Library.self) private var library
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let s = library.snapshot, unread = note.kind == .journal && note.readAt == nil, big = textSize.isAccessibilitySize
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 7) {
+                if unread {
+                    Circle().fill(Color(light: Palette.journal, dark: Color(hex: 0x8F8BF0))).frame(width: 9, height: 9)
+                        .transition(.scale.combined(with: .opacity)).accessibilityLabel("Unread")
+                }
+                Text(note.displayTitle).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(big ? 3 : 1)
+            }
+            let date = DayText.edited(note.kind == .journal ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar)
+            Text("\(Text(date).foregroundStyle(Palette.ink.opacity(0.8)))  \(note.preview)")
+                .type(15).foregroundStyle(Palette.muted).lineLimit(big ? 3 : 1)
+            let home = showsHome ? note.home(in: s) : nil
+            if home != nil || note.agentName != nil {
+                FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
+                    if let agent = note.agentName { AgentBadge(name: agent) }
+                    if let home {
+                        HStack(spacing: 5) { Glyph(home.symbol, size: 14).foregroundStyle(Palette.metaIcon); Text(home.title) }
+                    }
+                }
+                .type(14).foregroundStyle(Palette.muted).lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// The long-press menu on a note, and most of the open note's own.
+struct NoteMenu: View {
+    let note: Note
+    let model: ScreenModel
+
+    var body: some View {
+        if note.kind != .journal {
+            Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { model.togglePin(note.id) }
+            Button("Move…", systemImage: "arrow.right") { model.noteRequest = NoteRequest(kind: .move, notes: [note.id]) }
+            Button("Link to To-Do…", systemImage: "checkmark.square") { model.noteRequest = NoteRequest(kind: .link, notes: [note.id]) }
+        }
+        ShareLink(item: ([note.title, note.body].filter { !$0.isEmpty }).joined(separator: "\n\n"), subject: Text(note.displayTitle)) {
+            Label("Share", systemImage: "square.and.arrow.up")
+        }
+        Divider()
+        Button("Delete", systemImage: "trash", role: .destructive) { model.deleteNote(note.id) }
+    }
+}
+
+/// An area's or project's notes, after its to-dos.
+struct ListNotes: View {
+    let notes: [Note]
+    let model: ScreenModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Glyph("note.text", size: 17).foregroundStyle(Palette.note)
+            Text("Notes").font(.body.bold()).foregroundStyle(Palette.ink)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.top, 22).padding(.bottom, 6)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+        ForEach(notes) { note in
+            Button { model.openNote(note.id) } label: { NoteRow(note: note, showsHome: false).padding(10) }
+                .buttonStyle(NoteRowStyle())
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contextMenu { NoteMenu(note: note, model: model) }
+                .transition(.opacity)
+        }
+    }
+}
+
+struct NoteRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(configuration.isPressed ? Palette.pill : .clear))
+    }
+}
+
+/// Pinned notes at the end of Today, two to a line.
+struct PinnedNotes: View {
+    let notes: [Note]
+    let model: ScreenModel
+    @Environment(Library.self) private var library
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        LazyVGrid(columns: textSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+            ForEach(notes) { note in
+                Button { model.openNote(note.id) } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(note.displayTitle).font(.system(.callout, design: .serif, weight: .semibold)).foregroundStyle(Palette.ink)
+                            .lineLimit(2).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        HStack(spacing: 5) {
+                            Image(systemName: "pin.fill").imageScale(.small).foregroundStyle(Palette.note).accessibilityLabel("Pinned")
+                            Text(note.home(in: library.snapshot)?.title ?? DayText.edited(note.editedAt, today: library.today, calendar: library.calendar)).lineLimit(1)
+                        }
+                        .type(13).foregroundStyle(Palette.muted)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 74, maxHeight: .infinity, alignment: .topLeading)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.tray))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(ChipStyle())
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .contextMenu { NoteMenu(note: note, model: model) }
+                .accessibilityElement(children: .combine)
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 6).padding(.top, 26)
+    }
+}

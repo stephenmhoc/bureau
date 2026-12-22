@@ -50,14 +50,20 @@ private struct ScaledType: ViewModifier {
     func body(content: Content) -> some View { content.font(.system(size: size, weight: weight)) }
 }
 
+extension EnvironmentValues {
+    /// Inside the journal, whose glass is a violet dark.
+    @Entry var isNight = false
+}
+
 /// Glass as in the mockups (.g): Apple's, a little whiter, lifted off the page by a soft shadow.
 struct MockupGlass<S: Shape>: ViewModifier {
     let shape: S
-    var tint = Palette.glass
+    var tint: Color?
+    @Environment(\.isNight) private var isNight
 
     func body(content: Content) -> some View {
         content
-            .glassEffect(.regular.tint(tint).interactive(), in: shape)
+            .glassEffect(.regular.tint(tint ?? (isNight ? Color(hex: 0x34304E, alpha: 0.66) : Palette.glass)).interactive(), in: shape)
             .shadow(color: .black.opacity(0.14), radius: 9, y: 6)
     }
 }

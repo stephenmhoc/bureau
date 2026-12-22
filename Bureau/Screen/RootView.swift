@@ -34,6 +34,7 @@ struct MainView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @SceneStorage("list") private var savedList: Data?
+    @SceneStorage("note") private var savedNote: String?
     @AppStorage(PreferenceKeys.logMode) private var logMode: ListSession.LogMode = .immediately
     @AppStorage(PreferenceKeys.groupToday) private var groupToday = false
     @State private var restored = false
@@ -50,6 +51,7 @@ struct MainView: View {
         }
         .environment(model.library)
         .modifier(EditorPresenter(model: model))
+        .modifier(NotePresenter(model: model))
         .sheet(isPresented: $model.isSearching) { SearchView(model: model) }
         .alert("Couldn’t make that change", isPresented: Binding(get: { model.session.lastError != nil },
                                                                  set: { if !$0 { model.session.lastError = nil } })) {
@@ -73,6 +75,7 @@ struct MainView: View {
             savedList = try? JSONEncoder().encode(new)
             withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = false }
         }
+        .onChange(of: model.noteID) { _, new in savedNote = new?.uuidString }
         .onChange(of: model.session.list) { model.followSession(isCompact: sizeClass == .compact) }
         .onChange(of: model.shown.map { $0.exists(in: model.library.snapshot) }) { model.followSession(isCompact: sizeClass == .compact) }
         .onChange(of: scenePhase) { _, phase in
@@ -84,10 +87,29 @@ struct MainView: View {
     }
 
     private var stack: some View {
-        NavigationStack(path: Binding(get: { model.shown.map { [$0] } ?? [] }, set: { model.shown = $0.last })) {
+        NavigationStack(path: Binding(get: { path }, set: { go(back: $0) })) {
             ListsView(model: model, fillsWindow: true)
-                .navigationDestination(for: ListID.self) { ListScreen(model: model, list: $0, fillsWindow: true).id($0) }
+                .navigationDestination(for: Place.self) { place in
+                    switch place {
+                    case .list(let list) where list.isNotes: NoteListScreen(model: model, list: list, fillsWindow: true).id(list)
+                    case .list(let list): ListScreen(model: model, list: list, fillsWindow: true).id(list)
+                    case .note(let id): NoteDestination(model: model, id: id).id(id)
+                    }
+                }
         }
+    }
+
+    /// What the iPhone's stack holds: a list, and a note over it.
+    private enum Place: Hashable { case list(ListID), note(UUID) }
+
+    private var path: [Place] {
+        guard let list = model.shown else { return [] }
+        return [.list(list)] + (model.noteID.map { [.note($0)] } ?? [])
+    }
+
+    private func go(back new: [Place]) {
+        if !new.contains(where: { if case .note = $0 { true } else { false } }) { model.closeNote() }
+        if new.isEmpty { model.shown = nil }
     }
 
     private func columns(isWide: Bool) -> some View {
@@ -95,9 +117,16 @@ struct MainView: View {
             if isWide { sidebar }
             ZStack {
                 if let list = model.shown {
-                    ListScreen(model: model, list: list, fillsWindow: false, hidesSidebar: !isWide)
-                        .id(list)
-                        .transition(.opacity.animation(.easeOut(duration: 0.12)))
+                    Group {
+                        if list.isNotes { NotesPane(model: model, list: list, hidesSidebar: !isWide) } else {
+                            ZStack {
+                                ListScreen(model: model, list: list, fillsWindow: false, hidesSidebar: !isWide).accessibilityHidden(model.note != nil)
+                                NoteOver(model: model)
+                            }
+                        }
+                    }
+                    .id(list)
+                    .transition(.opacity.animation(.easeOut(duration: 0.12)))
                 }
             }
             .frame(maxWidth: .infinity)
@@ -152,9 +181,28 @@ struct MainView: View {
     private func restore() {
         guard !restored else { return }
         restored = true
+        let savedNote = savedNote
         if opening == nil, let savedList, let list = try? JSONDecoder().decode(ListID?.self, from: savedList) { model.shown = list }
+        if opening == nil, model.shown != nil, let id = savedNote.flatMap(UUID.init(uuidString:)) { model.openNote(id) }
         #if DEBUG
         SampleLaunchOptions.apply(to: model)
         #endif
+    }
+}
+
+/// A note pushed onto the iPhone's stack. It keeps its editor, so the page is still there as it slides away.
+private struct NoteDestination: View {
+    let model: ScreenModel
+    @State private var editor: NoteEditor?
+    @State private var back: String
+
+    init(model: ScreenModel, id: UUID) {
+        self.model = model
+        _editor = State(initialValue: model.note?.id == id ? model.note : nil)
+        _back = State(initialValue: model.noteBackTitle)
+    }
+
+    var body: some View {
+        if let editor { NoteScreen(model: model, editor: editor, back: back, fillsWindow: true) } else { Palette.pane.ignoresSafeArea() }
     }
 }

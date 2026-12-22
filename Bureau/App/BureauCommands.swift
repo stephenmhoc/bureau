@@ -14,14 +14,40 @@ struct BureauCommands: Commands {
     /// A new to-do has a date and tags too, but isn't there yet to complete or move about.
     private var canEdit: Bool { canAct || screen?.draft != nil }
 
+    /// ⌘N makes what I'm looking at, and ⇧⌘N the other.
+    private var isInNotes: Bool { screen.map { $0.note != nil || $0.shown?.isNotes ?? false } ?? false }
+    private var editor: NoteEditor? { screen?.note.flatMap { $0.isEditing ? $0 : nil } }
+
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("New To-Do") { screen?.newTodo() }
-                .keyboardShortcut("n")
+                .keyboardShortcut("n", modifiers: isInNotes ? [.command, .shift] : .command)
+                .disabled(screen == nil)
+            Button("New Note") { screen?.newNote() }
+                .keyboardShortcut("n", modifiers: isInNotes ? .command : [.command, .shift])
                 .disabled(screen == nil)
         }
+        CommandMenu("Format") {
+            Group {
+                Button("Heading") { editor?.format(.block(.heading)) }.keyboardShortcut("h", modifiers: [.command, .shift])
+                Button("Subheading") { editor?.format(.block(.subheading)) }.keyboardShortcut("j", modifiers: [.command, .shift])
+                Button("Body") { editor?.format(.block(.body)) }.keyboardShortcut("b", modifiers: [.command, .shift])
+                Divider()
+                Button("Checklist") { editor?.format(.block(.check)) }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Bulleted List") { editor?.format(.block(.bullet)) }.keyboardShortcut("7", modifiers: [.command, .shift])
+                Button("Numbered List") { editor?.format(.block(.number)) }.keyboardShortcut("9", modifiers: [.command, .shift])
+                Divider()
+                Button("Bold") { editor?.format(.wrap("**")) }.keyboardShortcut("b")
+                Button("Italic") { editor?.format(.wrap("*")) }.keyboardShortcut("i")
+                Button("Add Link") { editor?.format(.link) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("k"))
+                Divider()
+                Button("Indent") { editor?.format(.indent(1)) }.keyboardShortcut("]")
+                Button("Outdent") { editor?.format(.indent(-1)) }.keyboardShortcut("[")
+            }
+            .disabled(editor == nil)
+        }
         CommandGroup(after: .textEditing) {
-            Button("Find") { screen?.isSearching = true }
+            Button("Find") { if let screen { if let note = screen.note { note.find() } else { screen.isSearching = true } } }
                 .keyboardShortcut("f")
                 .disabled(screen == nil)
         }
@@ -41,7 +67,7 @@ struct BureauCommands: Commands {
                 Button("Someday") { act { $0.setWhen($1, .someday) } }.keyboardShortcut("o")
                 Button("Clear Date") { act { $0.setWhen($1, nil) } }.keyboardShortcut("r")
                 Divider()
-                Button("Mark as Completed") { act { $0.complete($1) } }.keyboardShortcut("k")
+                Button("Mark as Completed") { act { $0.complete($1) } }.keyboardShortcut(editor == nil ? KeyboardShortcut("k") : nil)
                 Button("Mark as Canceled") { act { $0.complete($1, canceled: true) } }.keyboardShortcut("k", modifiers: [.command, .option])
                 Button("Duplicate To-Do") { act { $0.duplicate($1) } }.keyboardShortcut("d")
             }
@@ -56,7 +82,7 @@ struct BureauCommands: Commands {
                 .disabled(screen == nil)
         }
         CommandMenu("Go") {
-            ForEach(Array([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook].enumerated()), id: \.element) { i, list in
+            ForEach(Array([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook, .notes].enumerated()), id: \.element) { i, list in
                 Button(list.title(in: LibrarySnapshot())) { screen?.go(to: list) }
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }

@@ -109,7 +109,7 @@ struct AddButton: View {
     }
 }
 
-/// The add button on the iPhone's lists: a new to-do, which goes in the Inbox, or a new list.
+/// The add button on the iPhone's lists: a new to-do, which goes in the Inbox, a new note or a new list.
 struct NewMenu: View {
     let model: ScreenModel
     let newProject: () -> Void
@@ -119,6 +119,7 @@ struct NewMenu: View {
     var body: some View {
         Menu {
             Button("New To-Do", systemImage: "checkmark.square") { model.addButtonFrame = frame; model.newTodo() }
+            Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
             Button("New Project", systemImage: "circle", action: newProject)
             Button("New Area", systemImage: "square.stack", action: newArea)
         } label: {

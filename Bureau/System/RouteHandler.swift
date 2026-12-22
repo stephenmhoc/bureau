@@ -31,14 +31,19 @@ extension ScreenModel {
         let s = library.snapshot
         // Whatever was open over the lists would hide where this goes.
         editor = nil
+        noteRequest = nil
         isSearching = false
         switch route {
         case .list(let list):
             if exists(list) { go(to: list) }
         case .record(let id):
             if s.todo(id) != nil { reveal(id) }
+            else if s.note(id) != nil { reveal(note: id) }
             else if s.project(id) != nil { go(to: .project(id)) }
             else if s.area(id) != nil { go(to: .area(id)) }
+        case .newNote:
+            go(to: .notes)
+            newNote()
         case .add(let title, let notes, let list):
             if let list, exists(list) { go(to: list) }
             newTodo()

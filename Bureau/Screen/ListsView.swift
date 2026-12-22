@@ -30,6 +30,9 @@ struct ListsView: View {
                 ForEach([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook], id: \.self) { id in
                     row(id).padding(.top, id == .today || id == .logbook ? 12 : 0)
                 }
+                ForEach(ListID.noteLists(in: s), id: \.self) { id in
+                    noteRow(id, in: s).padding(.top, id == .notes ? 12 : 0)
+                }
                 Color.clear.frame(height: 12)
                 ForEach(outline.rows, id: \.self) { r in
                     if case .gap = r { outlineRow(r, in: s) } else {
@@ -111,10 +114,11 @@ struct ListsView: View {
     private var footer: some View {
         HStack(spacing: 4) {
             Menu {
+                Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
                 Button("New Project", systemImage: "circle") { newProject() }
                 Button("New Area", systemImage: "square.stack") { newArea() }
             } label: { footerIcon("plus") }
-                .accessibilityLabel("New List")
+                .accessibilityLabel("Add")
             Spacer()
             Button { model.go(to: .trash) } label: { footerIcon("trash") }.accessibilityLabel("Trash")
             Button { showsSettings = true } label: { footerIcon("gearshape") }.accessibilityLabel("Settings")
@@ -150,6 +154,22 @@ struct ListsView: View {
                 }
             }
             .animation(Motion.rows(reduce: reduceMotion), value: [n, due])
+        }
+    }
+
+    private func noteRow(_ id: ListID, in s: LibrarySnapshot) -> some View {
+        let notes = s.notes(in: id), isNew = id == .journal && notes.contains { $0.readAt == nil }
+        return ListsRow(model: model, list: id, title: id.title(in: s), drop: drop, fillsWindow: fillsWindow) { _ in
+            Glyph(id.symbol, size: 21).foregroundStyle(id == .journal ? Color(light: Palette.journal, dark: Color(hex: 0x8F8BF0)) : id.tint)
+        } trailing: { _ in
+            Group {
+                if isNew { Text("New").foregroundStyle(Palette.needsYou).fontWeight(.medium) }
+                else if id == .notes, !notes.isEmpty {
+                    Text("\(notes.count)").foregroundStyle(Palette.muted).monospacedDigit().contentTransition(.numericText(value: Double(notes.count)))
+                }
+            }
+            .font(.body)
+            .animation(Motion.rows(reduce: reduceMotion), value: notes.count)
         }
     }
 
@@ -424,7 +444,8 @@ private final class ListDrop {
     @ObservationIgnored var frames: [ListID: CGRect] = [:]
     @ObservationIgnored var area: CGRect = .zero
 
-    func list(at p: CGPoint) -> ListID? { frames.first { $0.value.contains(p) }?.key }
+    /// The list to-dos can be let go over. The notes' lists don't take them.
+    func list(at p: CGPoint) -> ListID? { frames.first { $0.value.contains(p) && !$0.key.isNotes }?.key }
 
     /// The gap between rows nearest a height: the index of the row after it, and where the line goes.
     func gap(at y: CGFloat, in rows: [SidebarOutline.Row]) -> (index: Int, y: CGFloat)? {

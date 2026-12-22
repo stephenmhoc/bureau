@@ -207,6 +207,8 @@ final class SystemIntegration: ReplicaHost {
         onScreen = false
         // Before this returns, since iOS may suspend the app straight after.
         let release = hold("leaving")
+        // What's typed in an open note is written within half a second, which may not come.
+        app.library?.saveNotes()
         scheduleTasks()
         Task { await catchUp(); release() }
     }

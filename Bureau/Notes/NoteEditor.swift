@@ -1,0 +1,518 @@
+import BureauKit
+import Observation
+import SwiftUI
+import UIKit
+
+/// The open note's editor: keeps its text view and its `NoteSession` the same, styles what's typed, and does what the keys, the
+/// format bar and the menus ask. A window keeps one for as long as its note is open, however the views around it change.
+@Observable
+final class NoteEditor: NSObject {
+    @ObservationIgnored let session: NoteSession
+    let isReadOnly: Bool
+    /// Whether the text or the title has the keyboard.
+    private(set) var isEditing = false
+    /// The title has scrolled out of sight.
+    private(set) var isScrolled = false
+
+    @ObservationIgnored let view = NoteTextView()
+    @ObservationIgnored let bar = NoteFormatBar()
+    @ObservationIgnored private(set) lazy var page = NotePage(editor: self)
+    /// Opens a link someone tapped.
+    @ObservationIgnored var openLink: (String) -> Void = { _ in }
+
+    @ObservationIgnored private var styler: NoteStyler
+    /// The text view's text and the session's as they last were the same.
+    @ObservationIgnored private var synced = ""
+    /// Where the text changed since it was last styled.
+    @ObservationIgnored private var edited: NSRange?
+    /// The lines showing their Markdown.
+    @ObservationIgnored private var active: NSRange?
+    @ObservationIgnored private var lastCaret = 0
+    /// An edit made here, not by typing.
+    @ObservationIgnored private var isApplying = false
+    @ObservationIgnored private var isClosed = false
+
+    var id: UUID { session.id }
+
+    init(_ session: NoteSession, isJournal: Bool) {
+        self.session = session
+        isReadOnly = isJournal
+        styler = NoteStyler(size: Self.size(view.traitCollection))
+        super.init()
+        view.headerIsAbove = isJournal
+        view.isEditable = !isJournal
+        view.title.isEditable = !isJournal
+        if isJournal {
+            // The journal is read at night, whatever the rest of Bureau looks like.
+            for v in [view, bar] { v.overrideUserInterfaceStyle = .dark }
+            view.isSelectable = true
+        }
+        view.title.text = session.title
+        view.text = session.text
+        synced = session.text
+        restyle()
+        view.delegate = self
+        view.title.delegate = self
+        view.textStorage.delegate = self
+        view.onTab = { [weak self] in self?.tab($0) }
+        view.onWrap = { [weak self] in self?.format(.wrap($0)) }
+        view.onPasteLink = { [weak self] in self?.pasteLink($0) ?? false }
+        view.onReturn = { [weak self] in self?.newline($0) ?? false }
+        view.onDeleteMark = { [weak self] in self?.deleteMark($0) ?? false }
+        view.onDeleteAtStart = { [weak self] in self?.view.title.becomeFirstResponder() }
+        bar.perform = { [weak self] in self?.format($0) }
+        bar.hide = { [weak self] in self?.stopEditing() }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
+        page.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: NotePage, _) in self?.restyle() }
+        observe()
+    }
+
+    private static func size(_ traits: UITraitCollection) -> CGFloat {
+        UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traits)
+    }
+
+    // MARK: With the session
+
+    /// Takes in every change to the session, including those made in another window.
+    private func observe() {
+        withObservationTracking {
+            _ = (session.text, session.title)
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.isClosed else { return }
+                self.pull()
+                self.observe()
+            }
+        }
+    }
+
+    /// Shows what's new in the session as small edits, so the cursor, the scroll position and undo stay good. Not while a word is
+    /// being composed, which it would end: `typed` comes back to it.
+    func pull() {
+        if view.title.markedTextRange == nil, view.title.text != session.title {
+            let caret = view.title.selectedRange
+            view.title.text = session.title
+            view.title.selectedRange = NSRange(location: min(caret.location, session.title.utf16.count), length: 0)
+            titleChanged()
+        }
+        guard view.markedTextRange == nil else { return }
+        let new = session.text
+        defer { synced = new }
+        guard view.text != new else { return }
+        let edits = TextEdit.edits(from: view.text, to: new), selection = view.selectedRange, anchor = anchor()
+        func moved(_ p: Int) -> Int { edits.reduce(p) { Self.moved($0, by: $1) } }
+        let undo = view.undoManager
+        undo?.beginUndoGrouping()
+        isApplying = true
+        for e in edits { if let r = view.textRange(e.range) { view.replace(r, withText: e.text) } }
+        isApplying = false
+        undo?.endUndoGrouping()
+        let start = moved(selection.location), end = moved(NSMaxRange(selection))
+        view.selectedRange = NSRange(location: start, length: max(0, end - start))
+        lastCaret = start
+        styleEdited()
+        if let anchor { restore(anchor, at: moved(anchor.location)) }
+    }
+
+    /// Where a place in the text goes when an edit is made. One right at an insertion stays before it.
+    static func moved(_ p: Int, by e: TextEdit) -> Int {
+        let n = e.text.utf16.count
+        if p <= e.range.location { return p }
+        if p >= NSMaxRange(e.range) { return p + n - e.range.length }
+        return e.range.location + min(n, p - e.range.location)
+    }
+
+    private struct Anchor { var location: Int; var y: CGFloat }
+
+    /// The first line in sight, to keep it where it is. nil at the top, where there's nothing above to move it.
+    private func anchor() -> Anchor? {
+        guard view.window != nil, view.contentOffset.y > -view.contentInset.top + 1 else { return nil }
+        let top = CGPoint(x: view.textContainerInset.left + 1, y: view.contentOffset.y + view.contentInset.top)
+        guard top.y > view.textContainerInset.top, let p = view.closestPosition(to: top) else { return nil }
+        return Anchor(location: view.offset(from: view.beginningOfDocument, to: p), y: view.caretRect(for: p).minY - view.contentOffset.y)
+    }
+
+    private func restore(_ anchor: Anchor, at location: Int) {
+        view.layoutIfNeeded()
+        guard let p = view.position(from: view.beginningOfDocument, offset: location) else { return }
+        let y = view.caretRect(for: p).minY - anchor.y
+        guard y.isFinite else { return }
+        let end = max(-view.contentInset.top, view.contentSize.height + view.contentInset.bottom - view.bounds.height)
+        view.contentOffset.y = min(max(y, -view.contentInset.top), end)
+    }
+
+    /// The text changed, by typing or by an edit here.
+    private func typed() {
+        let new: String = view.text
+        view.placeholder.isHidden = !new.isEmpty
+        session.edit(text: new, from: synced)
+        synced = new
+        guard view.markedTextRange == nil else { return }
+        styleEdited()
+        if session.text != new { pull() }
+    }
+
+    /// Saves, and takes a blank note away. The page stays as it is while it leaves the screen.
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        stopEditing()
+        session.close()
+    }
+
+    // MARK: Styling
+
+    private func restyle() {
+        let size = Self.size(view.traitCollection)
+        if size != styler.size { styler = NoteStyler(size: size) }
+        view.bodySize = size
+        view.title.style(isJournal: isReadOnly)
+        view.placeholder.font = styler.body
+        view.placeholder.text = isReadOnly ? "" : "Write something"
+        view.placeholder.isHidden = !view.text.isEmpty
+        titleChanged()
+        guard view.markedTextRange == nil else { return }
+        edited = nil
+        active = activeLines
+        styler.style(view.textStorage, active: active)
+        view.typingAttributes = styler.base
+        view.setNeedsLayout()
+    }
+
+    private var activeLines: NSRange? {
+        guard view.isFirstResponder else { return nil }
+        let s = view.textStorage.mutableString, r = view.selectedRange
+        return NSMaxRange(r) <= s.length ? s.lineRange(for: r) : nil
+    }
+
+    private func styleEdited() {
+        let new = activeLines
+        if let edited {
+            // The lines that were active may have moved, so they're done again with the rest.
+            let old = active.map { NSRange(location: min($0.location, view.textStorage.length), length: 0) }
+            styler.style(view.textStorage, around: old.map { NSUnionRange($0, edited) } ?? edited, active: view.isFirstResponder ? view.selectedRange : nil)
+        }
+        edited = nil
+        active = new
+        view.typingAttributes = styler.base
+        view.setNeedsLayout()
+    }
+
+    /// The Markdown shows on the cursor's line and hides on the one it left.
+    private func activate() {
+        guard view.markedTextRange == nil, edited == nil else { return }
+        let new = activeLines
+        if new != active {
+            let old = active, whole = NSRange(location: 0, length: view.textStorage.length), selection = view.isFirstResponder ? view.selectedRange : nil
+            active = new
+            for r in [old, new].compactMap(\.self) {
+                styler.style(view.textStorage, around: NSIntersectionRange(r, whole).length > 0 ? NSIntersectionRange(r, whole) : NSRange(location: min(r.location, whole.length), length: 0),
+                             active: selection)
+            }
+            view.typingAttributes = styler.base
+            view.setNeedsLayout()
+        }
+        let s = view.textStorage.mutableString
+        bar.show(MarkdownLine(s.substring(with: s.lineRange(for: NSRange(location: min(view.selectedRange.location, s.length), length: 0))).trimmingCharacters(in: .newlines)).kind)
+    }
+
+    private func titleChanged() {
+        view.title.placeholder.isHidden = !view.title.text.isEmpty || isReadOnly
+        view.setNeedsLayout()
+    }
+
+    // MARK: Editing
+
+    /// Puts the cursor in the title of a new note, or else in the text.
+    func startEditing() {
+        guard !isReadOnly else { return }
+        page.focus(session.title.isEmpty && session.text.isEmpty ? view.title : view)
+    }
+
+    func stopEditing() {
+        page.focus(nil)
+        view.endEditing(true)
+        view.resignFirstResponder()
+    }
+
+    func find() { view.findInteraction?.presentFindNavigator(showingReplace: false) }
+
+    func format(_ format: NoteFormat) {
+        guard !isReadOnly, view.markedTextRange == nil else { return }
+        let text: String = view.text, selection = view.selectedRange
+        let edit: TextEdit? = switch format {
+        case .block(let b): MarkdownEditing.toggle(b, text, selection)
+        case .wrap(let mark): MarkdownEditing.wrap(mark, text, selection)
+        case .indent(let n): MarkdownEditing.indent(text, selection, by: n)
+        case .link: MarkdownEditing.link(text, selection)
+        case .table: Self.table(text, selection)
+        }
+        if let edit { apply(edit) }
+    }
+
+    /// Two columns and a row to fill in, on lines of their own, with the first heading selected.
+    static func table(_ text: String, _ selection: NSRange) -> TextEdit {
+        let s = text as NSString, line = s.lineRange(for: NSRange(location: NSMaxRange(selection), length: 0))
+        let words = s.substring(with: line).trimmingCharacters(in: .newlines)
+        // Below the line the cursor is on, or in its place if there's nothing on it.
+        let at = line.location + words.utf16.count, before = words.isEmpty ? "" : "\n\n"
+        let new = before + "| Column 1 | Column 2 |\n|---|---|\n|  |  |\n"
+        return TextEdit(NSRange(location: at, length: 0), new, selection: NSRange(location: at + before.utf16.count + 2, length: 8))
+    }
+
+    private func tab(_ levels: Int) {
+        if let edit = MarkdownEditing.indent(view.text, view.selectedRange, by: levels) { apply(edit) }
+        else if levels > 0, !lineIsList { view.insertText("\t") }
+    }
+
+    private func newline(_ range: NSRange) -> Bool {
+        guard !isApplying, let edit = MarkdownEditing.newline(view.text, range) else { return false }
+        apply(edit)
+        return true
+    }
+
+    /// Backspace just after a list's mark takes the whole mark away.
+    private func deleteMark(_ caret: Int) -> Bool {
+        let l = line(at: caret)
+        guard !isApplying, l.line.isList, caret == l.range.location + l.line.prefix, !MarkdownEditing.isInCode(view.text, at: caret) else { return false }
+        apply(TextEdit(NSRange(location: l.range.location, length: l.line.prefix), "", selection: NSRange(location: l.range.location, length: 0)))
+        return true
+    }
+
+    private var lineIsList: Bool { line(at: view.selectedRange.location).line.isList }
+
+    private func line(at location: Int) -> (range: NSRange, line: MarkdownLine) {
+        let s = view.textStorage.mutableString, r = s.lineRange(for: NSRange(location: min(location, s.length), length: 0))
+        return (r, MarkdownLine(s.substring(with: r).trimmingCharacters(in: .newlines)))
+    }
+
+    private func pasteLink(_ url: String) -> Bool {
+        guard let scheme = URL(string: url)?.scheme?.lowercased(), Self.schemes.contains(scheme),
+              !(view.textStorage.string as NSString).substring(with: view.selectedRange).contains("\n") else { return false }
+        apply(MarkdownEditing.link(view.text, view.selectedRange, to: url))
+        return true
+    }
+
+    /// Makes an edit as if it had been typed: one step of undo.
+    private func apply(_ e: TextEdit) {
+        guard let r = view.textRange(e.range) else { return }
+        isApplying = true
+        view.replace(r, withText: e.text)
+        isApplying = false
+        if let s = e.selection { view.selectedRange = s }
+        lastCaret = view.selectedRange.location
+        typed()
+        if view.isFirstResponder { page.revealCaret() }
+    }
+
+    /// Ticks or unticks the item on a line, leaving the cursor and the keyboard as they are.
+    func toggleCheck(at location: Int) {
+        guard !isReadOnly, view.markedTextRange == nil, let e = MarkdownEditing.toggleCheck(view.text, at: location) else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        view.ticked = location
+        var edit = e
+        edit.selection = view.selectedRange
+        apply(edit)
+    }
+
+    /// Where links in notes may go. Agents write notes too, so nothing else is opened.
+    static let schemes: Set<String> = ["http", "https", "mailto", "tel", "bureau"]
+}
+
+// MARK: Text view
+
+extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
+    func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorage.EditActions, range: NSRange, changeInLength delta: Int) {
+        guard mask.contains(.editedCharacters) else { return }
+        guard let old = edited else { edited = range; return }
+        // What changed before is now somewhere else.
+        let start = min(old.location, range.location), end = max(NSMaxRange(old) + (range.location < NSMaxRange(old) ? delta : 0), NSMaxRange(range))
+        edited = NSRange(location: start, length: max(0, min(end, storage.length) - start))
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText new: String) -> Bool {
+        if textView === view.title {
+            guard new.contains(where: \.isNewline) else { return true }
+            if new == "\n" {
+                view.selectedRange = NSRange(location: 0, length: 0)
+                view.becomeFirstResponder()
+            } else if let a = textView.position(from: textView.beginningOfDocument, offset: range.location), let b = textView.position(from: a, offset: range.length),
+                      let r = textView.textRange(from: a, to: b) {
+                textView.replace(r, withText: new.split(whereSeparator: \.isNewline).joined(separator: " "))
+            }
+            return false
+        }
+        guard !isApplying, view.markedTextRange == nil else { return true }
+        if new == "\n" { return !newline(range) }
+        if new.isEmpty, range.length == 1, view.selectedRange.length == 0, NSMaxRange(range) == view.selectedRange.location { return !deleteMark(NSMaxRange(range)) }
+        return true
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        if textView === view.title {
+            titleChanged()
+            session.edit(title: textView.text)
+        } else if !isApplying { typed() }
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        guard textView === view, !isApplying, view.markedTextRange == nil else { return }
+        // A word was being composed when something arrived.
+        if edited == nil, view.text != session.text { pull() }
+        keepCaretOffMarks()
+        lastCaret = view.selectedRange.location
+        activate()
+    }
+
+    /// The cursor doesn't stop among a list mark's characters, which can't be seen: it goes on the way it was going.
+    private func keepCaretOffMarks() {
+        let r = view.selectedRange
+        guard r.length == 0, view.isFirstResponder, edited == nil else { return }
+        let l = line(at: r.location), words = l.range.location + l.line.prefix
+        guard l.line.isList, r.location < words, !MarkdownEditing.isInCode(view.text, at: r.location) else { return }
+        let back = lastCaret == words && r.location == words - 1 && l.range.location > 0
+        view.selectedRange = NSRange(location: back ? l.range.location - 1 : words, length: 0)
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        isEditing = true
+        if textView === view { activate() }
+        page.barShows = textView === view
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+        if textView === view {
+            if view.text != session.text { pull() }
+            activate()
+        }
+        // The cursor may be on its way from the title to the text.
+        Task {
+            isEditing = view.isFirstResponder || view.title.isFirstResponder
+            page.barShows = view.isFirstResponder
+        }
+        if textView === view.title || !view.title.isFirstResponder { session.save() }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === view, view.title.frame.maxY > 0 else { return }
+        let now = view.contentOffset.y + view.contentInset.top > view.title.frame.maxY - 8
+        if now != isScrolled { withAnimation(.smooth(duration: 0.2)) { isScrolled = now } }
+    }
+
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard textView === view, range.length > 0, !isReadOnly else { return nil }
+        func action(_ title: String, _ symbol: String, _ format: NoteFormat) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in self?.format(format) }
+        }
+        return UIMenu(children: suggestedActions + [UIMenu(title: "Format", image: UIImage(systemName: "bold.italic.underline"), children: [
+            action("Bold", "bold", .wrap("**")), action("Italic", "italic", .wrap("*")), action("Link", "link", .link),
+        ])])
+    }
+}
+
+// MARK: Taps on checkboxes and links
+
+extension NoteEditor: UIGestureRecognizerDelegate {
+    /// A link opens unless I'm editing, when a tap puts the cursor in it.
+    private func link(at point: CGPoint) -> String? { view.isFirstResponder && !isReadOnly ? nil : view.link(at: point) }
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        let p = g.location(in: view)
+        return (!isReadOnly && view.check(at: p) != nil) || link(at: p) != nil
+    }
+
+    // Nothing of the text view's own may take the tap too: that would bring the keyboard up.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        !(other is UIPanGestureRecognizer) && (other.view === view || other.view?.isDescendant(of: view) ?? false)
+    }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        let p = g.location(in: view)
+        if !isReadOnly, let location = view.check(at: p) { toggleCheck(at: location) } else if let link = link(at: p) { openLink(link) }
+    }
+}
+
+// MARK: The page
+
+/// The text view, and the format bar over the keyboard. The bar follows this window's keyboard, also as it's dragged away.
+final class NotePage: UIView {
+    private let editor: NoteEditor
+    private var view: NoteTextView { editor.view }
+    private var wanted: UIView?
+    /// What covers the page's top and bottom: the glass buttons, and the screen's own edge.
+    var covered = UIEdgeInsets.zero { didSet { if covered != oldValue { setNeedsLayout() } } }
+    var barShows = false {
+        didSet {
+            guard barShows != oldValue else { return }
+            setNeedsLayout()
+            let reduce = UIAccessibility.isReduceMotionEnabled
+            if barShows, !reduce { editor.bar.transform = CGAffineTransform(translationX: 0, y: 14).scaledBy(x: 0.96, y: 0.96) }
+            UIView.animate(springDuration: 0.35, bounce: 0.15, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                editor.bar.alpha = barShows ? 1 : 0
+                editor.bar.transform = barShows || reduce ? .identity : CGAffineTransform(translationX: 0, y: 14)
+            }
+        }
+    }
+
+    init(editor: NoteEditor) {
+        self.editor = editor
+        super.init(frame: .zero)
+        addSubview(editor.view)
+        addSubview(editor.bar)
+        editor.bar.alpha = 0
+        editor.bar.translatesAutoresizingMaskIntoConstraints = false
+        let bar = editor.bar, area = safeAreaLayoutGuide
+        let fill = bar.widthAnchor.constraint(equalTo: area.widthAnchor, constant: -24)
+        fill.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            bar.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor, constant: -8),
+            bar.centerXAnchor.constraint(equalTo: area.centerXAnchor), fill, bar.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        view.frame = bounds
+        let keyboard = bounds.maxY - keyboardLayoutGuide.layoutFrame.minY
+        let bottom = max(covered.bottom, keyboard) + (barShows ? NoteFormatBar.height + 20 : 24)
+        let insets = UIEdgeInsets(top: covered.top, left: 0, bottom: bottom, right: 0), old = view.contentInset
+        guard insets != old else { return }
+        let atTop = view.contentOffset.y <= -old.top + 0.5
+        view.contentInset = insets
+        view.verticalScrollIndicatorInsets = insets
+        if atTop { view.contentOffset.y = -insets.top }
+        editor.scrollViewDidScroll(view)
+        if bottom > old.bottom { revealCaret() }
+    }
+
+    /// Keeps the line being typed above the format bar.
+    func revealCaret() {
+        guard view.isFirstResponder, let end = view.selectedTextRange?.end else { return }
+        let caret = view.caretRect(for: end)
+        guard caret.minY.isFinite, !caret.isNull else { return }
+        view.scrollRectToVisible(caret.insetBy(dx: 0, dy: -12), animated: false)
+    }
+
+    // MARK: Focus
+
+    /// Gives a field the keyboard, once the page is on screen.
+    func focus(_ field: UIView?) {
+        wanted = field
+        if window != nil { take() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, wanted != nil { Task { take() } }
+    }
+
+    private func take() {
+        guard let field = wanted else { return }
+        wanted = nil
+        field.becomeFirstResponder()
+    }
+}

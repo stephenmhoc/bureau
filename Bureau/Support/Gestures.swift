@@ -97,11 +97,21 @@ struct TwoFingerTap: UIGestureRecognizerRepresentable {
 }
 
 /// Keeps swiping back working in a stack whose bar is hidden, which otherwise turns it off.
+/// It also makes a dark screen's status bar light.
 struct SwipeBackEnabler: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Controller { Controller() }
+    var isNight = false
+
+    func makeUIViewController(context: Context) -> Controller {
+        let c = Controller()
+        c.isNight = isNight
+        return c
+    }
+
     func updateUIViewController(_ controller: Controller, context: Context) {}
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var isNight = false
+
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             enable()
@@ -114,6 +124,10 @@ struct SwipeBackEnabler: UIViewControllerRepresentable {
 
         private func enable() {
             guard let nav = navigationController else { return }
+            if isNight, let screen = sequence(first: self as UIViewController, next: \.parent).first(where: { $0.parent === nav }) {
+                screen.overrideUserInterfaceStyle = .dark
+                screen.setNeedsStatusBarAppearanceUpdate()
+            }
             for g in [nav.interactivePopGestureRecognizer, nav.interactiveContentPopGestureRecognizer] {
                 g?.delegate = self
                 g?.isEnabled = true

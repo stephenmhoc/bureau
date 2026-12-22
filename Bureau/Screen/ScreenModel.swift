@@ -26,6 +26,7 @@ final class ScreenModel {
     var shown: ListID? {
         didSet {
             guard shown != oldValue else { return }
+            closeNote()
             commitDraft()
             closeCard()
             stopSelecting()
@@ -39,6 +40,11 @@ final class ScreenModel {
     /// Where the card was opened, which it keeps until it closes.
     private var cardSpot: CardSpot?
     private(set) var draft: TodoDraft?
+    /// The note open over the list, or beside it on a wide iPad.
+    private(set) var note: NoteEditor?
+    /// Whether the notes have room to show their list and the open one together.
+    @ObservationIgnored var showsNotesBeside = false
+    var noteRequest: NoteRequest?
     private(set) var isSelecting = false
     var selection: Set<UUID> = []
     var editor: EditorRequest?
@@ -125,7 +131,38 @@ final class ScreenModel {
 
     func go(to list: ListID) {
         isSearching = false
+        // It was over that list.
+        if shown == list, !showsNotesBeside { closeNote() }
         shown = list
+    }
+
+    // MARK: The open note
+
+    /// Opens a note over the list shown, or beside it. A new one starts with the cursor in its title.
+    func openNote(_ id: UUID, isNew: Bool = false) {
+        guard note?.id != id, let n = library.snapshot.note(id), let session = library.noteSession(id) else { return }
+        if shown == nil { shown = n.kind == .journal ? .journal : .notes }
+        commitDraft()
+        stopSelecting()
+        withAnimation(cardAnimation) { _ = closeCard() }
+        let last = note
+        let editor = NoteEditor(session, isJournal: n.kind == .journal)
+        note = editor
+        last?.close()
+        library.markRead(id)
+        if isNew { editor.startEditing() }
+    }
+
+    func closeNote() {
+        guard let note else { return }
+        self.note = nil
+        Self.animated { note.close() }
+    }
+
+    /// What Back says from a note: where it goes.
+    var noteBackTitle: String {
+        guard let shown, shown != .notes else { return "Notes" }
+        return shown == .journal ? "Journal" : shown.title(in: library.snapshot)
     }
 
     /// Shows a to-do in its own list, open.
@@ -174,11 +211,15 @@ final class ScreenModel {
 
     /// Saves what's typed in the open card, so a command acts on the text on screen. Every command that reads or
     /// changes to-dos calls this first.
-    func flushEdits() { _ = card?.save() }
+    func flushEdits() {
+        _ = card?.save()
+        note?.session.save()
+    }
 
     /// Saves everything being typed, for when the app may not come back. A new to-do becomes a real one, still open.
     func saveEdits() {
         flushEdits()
+        library.saveNotes()
         // One a link filled in waits to be finished here.
         if draft?.isAsFilled ?? false { return }
         if let id = commitDraft() { open(id, typing: true) }

@@ -1,0 +1,222 @@
+import BureauKit
+import SwiftUI
+import UIKit
+
+/// A note's page: its title, the line under it and its text, scrolling together. It draws and lays out; `NoteEditor` decides.
+final class NoteTextView: UITextView {
+    let title = NoteTitleView()
+    let placeholder = UILabel()
+    /// What's under the title (or, in the journal, over it).
+    private var header: (any UIView & UIContentView)?
+    var headerIsAbove = false
+    private var checks: [CheckMark] = []
+    /// The line whose box was just ticked, which animates once it's drawn again.
+    var ticked: Int?
+    private let fragments = NoteFragments()
+
+    var onTab: (_ levels: Int) -> Void = { _ in }
+    var onWrap: (String) -> Void = { _ in }
+    /// A link pasted over some words. Returns whether it was taken.
+    var onPasteLink: (String) -> Bool = { _ in false }
+    /// Return, and Backspace, at a place in a list. Returns whether there was something else to do than usual.
+    var onReturn: (NSRange) -> Bool = { _ in false }
+    var onDeleteMark: (Int) -> Bool = { _ in false }
+    /// Backspace at the very start, which goes back to the title.
+    var onDeleteAtStart: () -> Void = {}
+    var bodySize: CGFloat = 17 { didSet { setNeedsLayout() } }
+
+    init() {
+        super.init(frame: .zero, textContainer: nil)
+        textLayoutManager?.delegate = fragments
+        backgroundColor = .clear
+        textContainer.lineFragmentPadding = 0
+        contentInsetAdjustmentBehavior = .never
+        keyboardDismissMode = .interactive
+        alwaysBounceVertical = true
+        isFindInteractionEnabled = true
+        // "---" is a line across, not a long dash.
+        smartDashesType = .no
+        accessibilityLabel = "Note"
+        placeholder.textColor = .placeholderText
+        placeholder.isAccessibilityElement = false
+        addSubview(placeholder)
+        addSubview(title)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func setHeader(_ configuration: some UIContentConfiguration) {
+        if let header { header.configuration = configuration } else {
+            let view = configuration.makeContentView()
+            view.backgroundColor = .clear
+            addSubview(view)
+            header = view
+        }
+        setNeedsLayout()
+    }
+
+    // MARK: Layout
+
+    /// The longest line that's comfortable to read, or the margins of a narrow page.
+    private var side: CGFloat { max(bounds.width < 500 ? 20 : 40, (bounds.width - bodySize * 40) / 2) }
+
+    override func layoutSubviews() {
+        let side = side, width = bounds.width - side * 2
+        if width > 0 {
+            var y: CGFloat = 4
+            func place(_ view: UIView, _ height: CGFloat) {
+                let frame = CGRect(x: side, y: y, width: width, height: ceil(height))
+                if view.frame != frame { view.frame = frame }
+                y += frame.height
+            }
+            let above = headerIsAbove ? header : nil, below = headerIsAbove ? nil : header
+            func placeHeader(_ view: UIView) {
+                place(view, view.systemLayoutSizeFitting(CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                                                         withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)
+            }
+            if let above { placeHeader(above); y += 10 }
+            place(title, title.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+            if let below { y += 6; placeHeader(below) }
+            y += 16
+            let insets = UIEdgeInsets(top: y, left: side, bottom: 24, right: side)
+            if textContainerInset != insets { textContainerInset = insets }
+            placeholder.frame = CGRect(x: side, y: y, width: width, height: placeholder.font.lineHeight)
+        }
+        super.layoutSubviews()
+        layoutChecks()
+    }
+
+    /// The paragraphs on screen, with where they are in the page.
+    private func visibleFragments(_ body: (NoteFragment, CGRect) -> Void) {
+        guard let manager = textLayoutManager, let start = manager.textViewportLayoutController.viewportRange?.location else { return }
+        let end = bounds.maxY
+        manager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { f in
+            let frame = f.layoutFragmentFrame.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
+            if let f = f as? NoteFragment { body(f, frame) }
+            return frame.minY < end
+        }
+    }
+
+    private func layoutChecks() {
+        var used = 0
+        let size = min(30, round(bodySize * 1.06))
+        visibleFragments { f, frame in
+            guard case .check(let done) = f.mark, let at = f.markOrigin, let manager = textLayoutManager else { return }
+            let view: CheckMark
+            if used < checks.count { view = checks[used] } else {
+                view = CheckMark()
+                checks.append(view)
+                addSubview(view)
+            }
+            used += 1
+            view.isHidden = false
+            view.location = manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location)
+            // Level with the middle of the small letters' line.
+            let box = CGRect(x: frame.minX + at.x, y: frame.minY + at.y - bodySize * 0.33 - size / 2, width: size, height: size)
+            (view.bounds.size, view.center) = (box.size, CGPoint(x: box.midX, y: box.midY))
+            view.set(done: done, animated: ticked == view.location)
+            if ticked == view.location { ticked = nil }
+        }
+        for view in checks.dropFirst(used) { view.isHidden = true }
+    }
+
+    /// The line of the checkbox at a point, allowing for a finger.
+    func check(at point: CGPoint) -> Int? {
+        checks.first { !$0.isHidden && $0.frame.insetBy(dx: -12, dy: -9).contains(point) }?.location
+    }
+
+    /// Where a link under a point goes.
+    func link(at point: CGPoint) -> String? {
+        guard let range = characterRange(at: point) else { return nil }
+        let i = offset(from: beginningOfDocument, to: range.start)
+        guard i < textStorage.length, firstRect(for: range).insetBy(dx: -6, dy: -6).contains(point) else { return nil }
+        return textStorage.attribute(.noteLink, at: i, effectiveRange: nil) as? String
+    }
+
+    func textRange(_ r: NSRange) -> UITextRange? {
+        guard let a = position(from: beginningOfDocument, offset: r.location), let b = position(from: a, offset: r.length) else { return nil }
+        return textRange(from: a, to: b)
+    }
+
+    // MARK: Keys and the edit menu
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard isEditable, markedTextRange == nil else { return super.keyCommands }
+        let tabs = [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tab)), UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(backTab))]
+        for c in tabs { c.wantsPriorityOverSystemBehavior = true }
+        return (super.keyCommands ?? []) + tabs
+    }
+
+    @objc private func tab() { onTab(1) }
+    @objc private func backTab() { onTab(-1) }
+
+    override func toggleBoldface(_ sender: Any?) { onWrap("**") }
+    override func toggleItalics(_ sender: Any?) { onWrap("*") }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(toggleBoldface(_:)) || action == #selector(toggleItalics(_:)) { return isEditable && isFirstResponder }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        if isEditable, selectedRange.length > 0, UIPasteboard.general.hasURLs, let url = UIPasteboard.general.url?.absoluteString, onPasteLink(url) { return }
+        super.paste(sender)
+    }
+
+    // Not every way of typing (dictation, some keyboards) asks the delegate first.
+    override func insertText(_ new: String) {
+        if new == "\n", markedTextRange == nil, onReturn(selectedRange) { return }
+        super.insertText(new)
+    }
+
+    override func deleteBackward() {
+        if selectedRange.length == 0, markedTextRange == nil {
+            if selectedRange.location == 0 { onDeleteAtStart(); return }
+            if onDeleteMark(selectedRange.location) { return }
+        }
+        super.deleteBackward()
+    }
+}
+
+/// The title, on as many lines as it needs. Return goes on to the text.
+final class NoteTitleView: UITextView {
+    let placeholder = UILabel()
+
+    init() {
+        super.init(frame: .zero, textContainer: nil)
+        isScrollEnabled = false
+        backgroundColor = .clear
+        textContainerInset = .zero
+        textContainer.lineFragmentPadding = 0
+        returnKeyType = .next
+        accessibilityLabel = "Title"
+        placeholder.text = "Title"
+        placeholder.textColor = .placeholderText
+        placeholder.isAccessibilityElement = false
+        addSubview(placeholder)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// New York at the mockup's size, following the reader's; the journal's is a light italic.
+    func style(isJournal: Bool) {
+        let size = UIFontMetrics(forTextStyle: .title1).scaledValue(for: isJournal ? 34 : 28, compatibleWith: traitCollection)
+        var d = UIFont.systemFont(ofSize: size, weight: isJournal ? .regular : .semibold).fontDescriptor
+        d = d.withDesign(.serif) ?? d
+        if isJournal { d = d.withSymbolicTraits(.traitItalic) ?? d }
+        font = UIFont(descriptor: d, size: size)
+        textColor = UIColor(Palette.ink)
+        placeholder.font = font
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeholder.frame = CGRect(x: 0, y: 0, width: bounds.width, height: placeholder.font.lineHeight)
+    }
+
+    override func insertText(_ new: String) {
+        // Not every way of typing asks the delegate first.
+        if new == "\n" { _ = delegate?.textView?(self, shouldChangeTextIn: selectedRange, replacementText: new) } else { super.insertText(new) }
+    }
+}

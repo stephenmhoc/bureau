@@ -137,6 +137,13 @@ private struct CardChips: View {
                 .accessibilityLabel("Add Checklist")
                 .transition(EditMotion.arrival)
         }
+        ForEach(s.linkedNotes(of: todo.ref)) { note in
+            Button { model.openNote(note.id) } label: { ChipLabel(text: note.displayTitle, symbol: "note.text", tint: Palette.note) }
+                .buttonStyle(ChipStyle())
+                .accessibilityLabel("Note, \(note.displayTitle)")
+                .contextMenu { Button("Remove Link", systemImage: "xmark") { library.unlink(todo.ref, note.ref, undo: model.undo) } }
+                .transition(EditMotion.arrival)
+        }
         chip(.repeatRule, value: todo.isRepeating ? todo.repeatRule.flatMap { RepeatRule($0) }?.summary ?? "Repeats" : nil, name: "Repeat", "repeat") {
             model.choose(rule: nil, for: request)
         }

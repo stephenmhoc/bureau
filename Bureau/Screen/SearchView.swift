@@ -1,7 +1,7 @@
 import BureauKit
 import SwiftUI
 
-/// Quick Find: lists, projects and to-dos by name.
+/// Quick Find: lists and projects by name, to-dos and notes by any of their words.
 struct SearchView: View {
     let model: ScreenModel
     @Environment(\.dismiss) private var dismiss
@@ -11,8 +11,8 @@ struct SearchView: View {
     var body: some View {
         let library = model.library, q = query.trimmingCharacters(in: .whitespaces)
         let s = library.snapshot
-        let lists = (ListID.builtIn + ListID.goToOnly + s.areas.map { .area($0.id) } + s.projects.filter(\.isOpen).map { .project($0.id) })
-            .filter { q.isEmpty ? ListID.builtIn.contains($0) || ListID.goToOnly.contains($0) : $0.title(in: s).localizedCaseInsensitiveContains(q) }
+        let lists = (ListID.builtIn + ListID.goToOnly + ListID.noteLists(in: s) + s.areas.map { .area($0.id) } + s.projects.filter(\.isOpen).map { .project($0.id) })
+            .filter { q.isEmpty ? ListID.builtIn.contains($0) || ListID.goToOnly.contains($0) || $0.isNotes : $0.title(in: s).localizedCaseInsensitiveContains(q) }
         NavigationStack {
             List {
                 Section {
@@ -23,7 +23,13 @@ struct SearchView: View {
                     }
                 }
                 if !q.isEmpty {
-                    Section {
+                    let notes = library.searchNotes(q, limit: 50)
+                    if !notes.isEmpty {
+                        Section("Notes") {
+                            ForEach(notes) { n in Button { model.reveal(note: n.id) } label: { NoteRow(note: n) } }
+                        }
+                    }
+                    Section("To-Dos") {
                         ForEach(library.search(q)) { t in
                             Button { model.isSearching = false; model.reveal(t.id) } label: {
                                 VStack(alignment: .leading, spacing: 3) {

@@ -137,6 +137,59 @@ struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
     }
 }
 
+/// A note, in Shortcuts and Spotlight.
+struct NoteEntity: IndexedEntity {
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Note", numericFormat: "\(placeholder: .int) notes")
+    static let defaultQuery = NoteQuery()
+
+    let id: UUID
+    @Property(title: "Title") var title: String
+    @Property(title: "Text") var text: String
+    /// The project, or else the area, it's in.
+    @Property(title: "List") var list: String?
+    @Property(title: "Edited") var edited: Date
+
+    init(_ n: Note, in s: LibrarySnapshot) {
+        id = n.id
+        title = n.displayTitle
+        text = n.body
+        list = s.project(n.project)?.title ?? s.area(n.area)?.title
+        edited = n.editedAt
+    }
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(title)", subtitle: list.map { "\($0)" }, image: .init(systemName: "note.text"))
+    }
+
+    var attributeSet: CSSearchableItemAttributeSet {
+        let a = defaultAttributeSet
+        a.title = title
+        a.displayName = title
+        a.contentDescription = String(text.prefix(300))
+        a.textContent = String(text.prefix(20_000))
+        a.contentModificationDate = edited
+        return a
+    }
+}
+
+struct NoteQuery: EntityStringQuery {
+    func entities(for identifiers: [UUID]) async throws -> [NoteEntity] {
+        try await MainActor.run { try Replica.read { s in identifiers.compactMap { s.note($0) }.map { NoteEntity($0, in: s) } } }
+    }
+
+    func entities(matching string: String) async throws -> [NoteEntity] { try await found { $0.searchNotes(string, limit: 30) } }
+
+    /// The ones edited last.
+    func suggestedEntities() async throws -> [NoteEntity] { try await found { Array($0.snapshot.notes(in: .notes).prefix(20)) } }
+
+    private func found(_ notes: @escaping @MainActor (Library) -> [Note]) async throws -> [NoteEntity] {
+        try await MainActor.run {
+            guard let library = Replica.host?.currentLibrary() else { throw ReplicaFailure.notConnected }
+            return notes(library).map { NoteEntity($0, in: library.snapshot) }
+        }
+    }
+}
+
 // MARK: Intents
 
 enum WhenOption: String, AppEnum {
@@ -264,6 +317,34 @@ struct ShowTodoIntent: OpenIntent {
     }
 }
 
+/// What opens a note found in Spotlight.
+struct ShowNoteIntent: OpenIntent {
+    static let title: LocalizedStringResource = "Show Note"
+    static let description = IntentDescription("Opens Bureau at a note.", categoryName: "Notes")
+
+    @Parameter(title: "Note", requestValueDialog: "Which note?") var target: NoteEntity
+
+    static var parameterSummary: some ParameterSummary { Summary("Show \(\.$target)") }
+
+    func perform() async throws -> some IntentResult {
+        let id = target.id
+        await MainActor.run { AppRouter.shared.open(.record(id)) }
+        return .result()
+    }
+}
+
+/// Opens Bureau on a new note.
+struct NewNoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "New Note"
+    static let description = IntentDescription("Opens Bureau ready to write a new note.", categoryName: "Notes")
+    static let supportedModes: IntentModes = .foreground(.immediate)
+
+    func perform() async throws -> some IntentResult {
+        await MainActor.run { AppRouter.shared.open(.newNote) }
+        return .result()
+    }
+}
+
 /// A project or area in Spotlight. The built-in lists are in the app's shortcuts already.
 extension ListEntity: IndexedEntity {
     nonisolated var attributeSet: CSSearchableItemAttributeSet {
@@ -290,5 +371,8 @@ struct BureauShortcuts: AppShortcutsProvider {
             "Complete a to-do in \(.applicationName)", "Check off a to-do in \(.applicationName)", "Finish a to-do in \(.applicationName)",
         ], shortTitle: "Complete To-Do", systemImageName: "checkmark.square")
         AppShortcut(intent: NewTodoIntent(), phrases: ["Write a to-do in \(.applicationName)"], shortTitle: "New To-Do", systemImageName: "square.and.pencil")
+        AppShortcut(intent: NewNoteIntent(), phrases: [
+            "New note in \(.applicationName)", "Write a note in \(.applicationName)", "Make a note in \(.applicationName)",
+        ], shortTitle: "New Note", systemImageName: "note.text")
     }
 }

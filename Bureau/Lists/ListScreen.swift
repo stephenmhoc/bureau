@@ -26,6 +26,7 @@ struct ListScreen: View {
         let dated = library.addingDatedProjects(to: model.content, of: model.session.list)
         let content = dated.content
         let trashed = model.session.list == .trash ? library.trashedLists() : []
+        let notes = model.session.list == .today ? library.snapshot.pinnedNotes : library.snapshot.notes(in: model.session.list)
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -51,10 +52,16 @@ struct ListScreen: View {
                     if model.session.list == .today, !content.suggested.isEmpty {
                         SuggestionsTray(todos: content.suggested, model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
-                    if isEmpty(content), dated.projects.isEmpty, trashed.isEmpty { EmptyList(list: model.session.list).transition(.opacity) }
+                    if !notes.isEmpty {
+                        Group {
+                            if model.session.list == .today { PinnedNotes(notes: notes, model: model) } else { ListNotes(notes: notes, model: model) }
+                        }
+                        .modifier(Dimmed(model: model, isOn: fillsWindow))
+                    }
+                    if isEmpty(content), dated.projects.isEmpty, trashed.isEmpty, notes.isEmpty { EmptyList(list: model.session.list).transition(.opacity) }
                 }
                 .animation(Motion.rows(reduce: reduceMotion), value: ListLayoutKey(content))
-                .animation(Motion.rows(reduce: reduceMotion), value: trashed.map(\.id))
+                .animation(Motion.rows(reduce: reduceMotion), value: trashed.map(\.id) + notes.map(\.id))
                 .background { RowDrag(model: model) }
                 .gesture(CirclesPan(isEnabled: model.isSelecting, width: 46) { model.slideSelection(to: $0, began: $1) })
                 .frame(maxWidth: 640)
@@ -123,13 +130,7 @@ struct ListScreen: View {
                 if model.isSelecting {
                     GlassPill { model.stopSelecting() } label: { Text("Done") }.glassEffectID("leading", in: glass)
                 } else if fillsWindow {
-                    Button { model.shown = nil } label: {
-                        HStack(spacing: 4) { Glyph("chevron.left", size: 20); Text("Lists") }
-                            .font(.body).foregroundStyle(Palette.ink)
-                            .padding(.leading, 10).padding(.trailing, 16).frame(height: 46).contentShape(.capsule)
-                            .modifier(MockupGlass(shape: .capsule))
-                    }
-                    .buttonStyle(.plain).glassEffectID("leading", in: glass)
+                    BackButton(title: "Lists") { model.shown = nil }.glassEffectID("leading", in: glass)
                 } else if hidesSidebar {
                     GlassButton(title: "Lists", symbol: "sidebar.left") { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = true } }
                         .glassEffectID("leading", in: glass)
@@ -440,6 +441,7 @@ private struct TrashedListRow: View {
         let (kind, symbol) = switch list.ref.type {
         case .area: ("Area", areaSymbol(list.title))
         case .heading: ("Heading", "list.bullet")
+        case .note: ("Note", "note.text")
         default: ("Project", "circle")
         }
         HStack(spacing: 14) {
@@ -457,7 +459,7 @@ private struct TrashedListRow: View {
     }
 }
 
-private struct EmptyList: View {
+struct EmptyList: View {
     let list: ListID
 
     var body: some View {
@@ -479,6 +481,9 @@ private struct ListMenu: View {
             Button("Select", systemImage: "checkmark.circle") { model.startSelecting() }
             if model.session.logMode != .immediately, model.session.list != .logbook, model.session.list != .trash {
                 Button("Log Completed", systemImage: "book.closed") { ScreenModel.animated { model.session.logCompleted() } }
+            }
+            if NotePlace(model.session.list) != NotePlace() {
+                Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
             }
             if case .project(let id) = model.session.list {
                 Button("New Heading", systemImage: "text.line.first.and.arrowtriangle.forward") {

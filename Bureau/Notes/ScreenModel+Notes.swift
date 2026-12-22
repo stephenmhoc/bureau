@@ -1,0 +1,92 @@
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// A picker about notes: where they go, or a to-do to link one to.
+struct NoteRequest: Identifiable, Equatable {
+    enum Kind { case move, link }
+    let id = UUID()
+    var kind: Kind
+    var notes: [UUID]
+}
+
+extension ListID {
+    /// The sidebar's Notes section.
+    var isNotes: Bool { [.notes, .handwritten, .journal].contains(self) }
+}
+
+extension Palette {
+    /// The journal's page, after dark.
+    static let night = Color(hex: 0x17151F)
+}
+
+extension ScreenModel {
+    var noteID: UUID? { note?.id }
+
+    /// A new note where I am: in the area or project shown, or else in none.
+    func newNote() {
+        let place = shown.map(NotePlace.init) ?? NotePlace()
+        if place == NotePlace(), shown != .notes { go(to: .notes) }
+        flushEdits()
+        guard let id = Self.animated({ library.addNote(in: place, undo: undo) }) else { return }
+        openNote(id, isNew: true)
+    }
+
+    /// Shows a note over the list I'm in, which is where Back goes.
+    func reveal(note id: UUID) {
+        guard let n = library.snapshot.note(id) else { return }
+        isSearching = false
+        let home: ListID = n.kind == .journal ? .journal : .notes
+        if let shown {
+            let lists: [ListID] = [n.kind == .handwritten ? .handwritten : home, home, n.project.map { .project($0) }, n.area.map { .area($0) }].compactMap(\.self)
+            if !lists.contains(shown) { go(to: home) }
+        } else { go(to: home) }
+        openNote(id)
+    }
+
+    func togglePin(_ id: UUID) {
+        guard let n = library.snapshot.note(id) else { return }
+        Self.animated { library.setPinned([id], !n.pinned, undo: undo) }
+    }
+
+    /// Deletes a note. With the list beside it, the next one takes its place.
+    func deleteNote(_ id: UUID) {
+        var next: UUID?
+        if noteID == id {
+            if showsNotesBeside, let shown {
+                let all = library.snapshot.noteSections(in: shown, today: library.today, calendar: library.calendar).flatMap(\.notes).map(\.id)
+                if let i = all.firstIndex(of: id) { next = i + 1 < all.count ? all[i + 1] : i > 0 ? all[i - 1] : nil }
+            }
+            note?.stopEditing()
+        }
+        Self.animated { library.deleteNotes([id], undo: undo) }
+        guard noteID == id else { return }
+        if let next { openNote(next) } else { closeNote() }
+    }
+
+    func move(_ notes: [UUID], to place: NotePlace) {
+        Self.animated { library.moveNotes(notes, to: place, undo: undo) }
+    }
+}
+
+extension Note {
+    /// The project or area it's in.
+    func home(in s: LibrarySnapshot) -> (title: String, symbol: String, list: ListID)? {
+        if let p = s.project(project) { return (p.title.isEmpty ? "New Project" : p.title, "circle", .project(p.id)) }
+        if let a = s.area(area) { return (a.title.isEmpty ? "New Area" : a.title, areaSymbol(a.title), .area(a.id)) }
+        return nil
+    }
+}
+
+extension DayText {
+    /// When a note was last edited, on its row: a time today, a weekday this week, otherwise the date.
+    nonisolated static func edited(_ date: Date, today: Day, calendar: Calendar) -> String {
+        let day = Day(date, calendar: calendar)
+        return switch day.days(until: today, calendar: calendar) {
+        case ...0: time(date)
+        case 1: "Yesterday"
+        case 2...6: date.formatted(.dateTime.weekday(.wide))
+        default: date.formatted(day.year == today.year ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated).day().year())
+        }
+    }
+}
