@@ -189,6 +189,42 @@ func scriptedEngine(_ store: ReplicaStore, _ transport: ScriptedTransport,
     }
 }
 
+@Suite struct SyncEngineBackoff {
+    /// After Sync Now gets through, the loop doesn't sleep out the rest of a long backoff: changes go at once. Also when
+    /// it was stopped and started, with the first backoff ending after the second began.
+    @Test(arguments: [false, true]) func syncNowEndsABackoff(restarted: Bool) async throws {
+        let server = try ServerStore()
+        let store = try ReplicaStore(actor: .user(device: "mac"), node: "mac")
+        let transport = ScriptedTransport(server: server, device: "mac"), sleeps = Mutex(0)
+        transport.state.withLock { $0.failNextCall = true }
+        let engine = scriptedEngine(store, transport) { c in
+            c.sleep = { _ in
+                sleeps.withLock { $0 += 1 }
+                try? await Task.sleep(for: .seconds(3600))
+                // Takes a moment to notice it was cancelled.
+                await withCheckedContinuation { k in DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { k.resume() } }
+            }
+        }
+        func sleeping(_ n: Int) async throws { while sleeps.withLock({ $0 }) < n { try await Task.sleep(for: .milliseconds(2)) } }
+        await engine.start()
+        try await sleeping(1)
+        if restarted {
+            await engine.stop()
+            transport.state.withLock { $0.failNextCall = true }
+            await engine.start()
+            try await sleeping(2)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        await engine.syncNow()
+        let todo = RecordRef(.todo, .v7())
+        try store.perform(.create(["title": "Soon", "state": "open"]), on: todo)
+        await engine.kick()
+        for _ in 0..<200 where try server.record(todo) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try server.record(todo) != nil)
+        await engine.stop()
+    }
+}
+
 @Suite struct SyncEngineRefusals {
     /// A batch over the server's size limit goes in smaller ones, and one change that's too big by itself doesn't
     /// hold up the rest, or disappear.

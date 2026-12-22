@@ -147,6 +147,8 @@ public actor SyncEngine {
         do {
             try await syncPass()
             failures = 0
+            // The server is back, so the loop needn't sleep out its backoff.
+            backingOff?.cancel()
         } catch {
             handle(error)
         }
@@ -231,7 +233,8 @@ public actor SyncEngine {
         let task = Task { try await sleep(delay) }
         backingOff = task
         _ = await task.result
-        backingOff = nil
+        // Stopped and started meanwhile, the loop may be in another backoff by now.
+        if backingOff == task { backingOff = nil }
     }
 
     /// `minimum · 2^(attempt − 1)`, jittered by ±25 %, kept within `minimum...maximum`.
