@@ -8,7 +8,8 @@
 # bureau-*.tar.age from the bucket, decrypts it and checks its integrity. Then it starts the restored database as
 # bureau-drill (scripts/testenv.sh, port 2381, /opt/bureau-drill), mints a token for the device `drill`, pulls every
 # record through the sealed API (Server/Tests/BureauServerTests/RestoreDrillTests.swift) and compares the counts by
-# type with the backup's manifest. It always removes the server, its image, the directory and the restored data.
+# type with the backup's manifest. It also checks that the bucket has every image and file the database names, fetches 20
+# of them (all with DRILL_BLOBS=all, or another number) and opens each through the server. It always removes the server, its image, the directory and the restored data.
 #
 # Bucket settings: the same BACKUP_S3_* variables as the sidecar (docs/BACKUPS.md), from the environment or from
 # --env-file (KEY=VALUE lines; other lines are ignored). The age private key: the file in AGE_IDENTITY_FILE, or stdin.
@@ -38,16 +39,20 @@ done
 # The settings, as KEY=VALUE lines, from the file or the environment.
 settings=""
 if [[ -n $envfile ]]; then
-  settings=$(grep -E '^BACKUP_S3_[A-Z_]+=' "$envfile" || true)
+  settings=$(grep -E '^BACKUP_(S3_[A-Z_]+|BLOBS_PREFIX)=' "$envfile" || true)
 else
   for v in BACKUP_S3_ENDPOINT BACKUP_S3_BUCKET BACKUP_S3_PREFIX BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY \
-           BACKUP_S3_REGION BACKUP_S3_PROVIDER; do
+           BACKUP_S3_REGION BACKUP_S3_PROVIDER BACKUP_BLOBS_PREFIX; do
     [[ -n ${!v:-} ]] && settings+="$v=${!v}"$'\n'
   done
 fi
 for v in BACKUP_S3_ENDPOINT BACKUP_S3_BUCKET BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY; do
   grep -q "^$v=." <<<"$settings" || { echo "missing $v (environment or --env-file)" >&2; exit 1; }
 done
+
+blobs=${DRILL_BLOBS:-20}
+[[ $blobs =~ ^(all|[0-9]+)$ ]] || { echo "DRILL_BLOBS must be a number or all" >&2; exit 1; }
+settings+=$'\n'"BACKUP_RESTORE_BLOBS=$blobs"
 
 if [[ -n ${AGE_IDENTITY_FILE:-} ]]; then
   identity=$(cat "$AGE_IDENTITY_FILE")
@@ -84,6 +89,8 @@ fetched=$(printf '%s\n---AGE-IDENTITY---\n%s\n' "$settings" "$identity" |
     --security-opt no-new-privileges -v '$DIR/restore':/restore $IMAGE restore")
 unset identity settings
 backup=$(sed -n 's/^backup=//p' <<<"$fetched")
+blobs_named=$(sed -n 's/^blobs=//p' <<<"$fetched")
+blobs_checked=$(sed -n 's/^blobs_checked=//p' <<<"$fetched")
 # backup.sh refuses links; this checks again, on the host, where following one would read the host's files.
 manifest=$(ssh "$HOST" "cd '$DIR/restore' && [ ! -L manifest.json ] && [ ! -L bureau.sqlite ] && cat manifest.json")
 expected=$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["counts"]))' "$manifest")
@@ -100,6 +107,8 @@ print(f"  oplog:   {m['rows']['oplog']} rows, last seq {m['maxOplogSeq']}; revis
 PY
 )
 
+detail+=$'\n'"  images:  ${blobs_named:-0} images and files, all in the bucket; ${blobs_checked:-0} fetched"
+
 echo "==> starting $BUREAU_TEST_NAME on the restored database"
 BUREAU_TEST_RESTORE="$DIR/restore/bureau.sqlite" scripts/testenv.sh up
 
@@ -109,7 +118,7 @@ token=$(ssh "$HOST" "docker exec $BUREAU_TEST_NAME BureauServer admin new-token 
 keyconfig=$(curl -sf "$URL/key-config" | base64 | tr -d '\n')
 log=$(mktemp)
 if (cd Server && BUREAU_DRILL_URL=$URL BUREAU_DRILL_KEY_CONFIG=$keyconfig BUREAU_DRILL_TOKEN=$token \
-      BUREAU_DRILL_EXPECTED=$expected swift test --filter RestoreDrill) >"$log" 2>&1; then
+      BUREAU_DRILL_EXPECTED=$expected BUREAU_DRILL_BLOBS=${blobs_checked:-0} swift test --filter RestoreDrill) >"$log" 2>&1; then
   grep -q 'drill: .* records in' "$log" && result=PASS
 fi
 unset token

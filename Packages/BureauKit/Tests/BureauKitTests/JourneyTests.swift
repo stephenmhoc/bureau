@@ -132,6 +132,37 @@ struct Journeys {
         for d in [a, b] { #expect(try d.store.unconfirmedCount() == 0 && d.store.rejected().isEmpty) }
     }
 
+    @Test func anImageSyncsBetweenTwoDevices() async throws {
+        let (a, b) = try await JourneyDevice.pair()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "journey-\(a.tag)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let onA = try AttachmentStore(library: a.library, folder: folder.appending(path: "a"), transport: a.link)
+        let onB = try AttachmentStore(library: b.library, folder: folder.appending(path: "b"), transport: b.link)
+        let note = try #require(a.library.addNote("Pictures \(a.tag)"))
+        try await a.sync()
+        a.link.offline = true
+        let photo = picture(1200, 800, .jpeg, location: true)
+        let added = try await onA.addImage(photo, to: note, alt: "Harbour")
+        let session = try #require(a.library.noteSession(note))
+        session.edit(text: "Look:\n\n\(added.markdown)\n")
+        session.save()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(onA.isSending)
+        a.link.offline = false
+        try await a.sync()
+        onA.kick()
+        try await syncEventually("the upload") { onA.state(of: added.attachment.id) == .stored }
+
+        try await b.sync()
+        let body = try #require(b.library.snapshot.note(note)?.body)
+        #expect(AttachmentLink.ids(in: body) == [added.attachment.id])
+        let there = try await onB.data(for: added.attachment.id), here = try await onA.data(for: added.attachment.id)
+        #expect(there == here && there != photo, "the same picture, without where it was taken")
+        #expect(try await onB.thumbnail(for: added.attachment.id, maxPixels: 120)?.width == 120)
+        b.link.offline = true
+        #expect(try await onB.data(for: added.attachment.id) == there, "kept for when it's offline")
+    }
+
     @Test func searchWorksOffline() async throws {
         let (a, b) = try await JourneyDevice.pair()
         // A word of its own, since the server's other to-dos are here too.
@@ -153,7 +184,7 @@ struct Journeys {
 }
 
 /// The real sealed client, and the same client pointed at a port where nothing listens, for being offline.
-final class JourneyLink: SyncTransport {
+final class JourneyLink: SyncTransport, AttachmentTransport {
     private let online: SealedClient, unreachable: SealedClient
     private let state = Mutex(false)
 
@@ -173,6 +204,8 @@ final class JourneyLink: SyncTransport {
     func push(_ request: PushRequest) async throws -> PushResponse { try await client.push(request) }
     func pull(_ request: PullRequest) async throws -> PullResponse { try await client.pull(request) }
     func wait(since: Int64) async throws -> WaitResponse { try await client.wait(since: since) }
+    func upload(_ ciphertext: Data, for attachment: UUID) async throws { try await client.upload(ciphertext, for: attachment) }
+    func download(attachment: UUID) async throws -> Data { try await client.download(attachment: attachment) }
 }
 
 @MainActor

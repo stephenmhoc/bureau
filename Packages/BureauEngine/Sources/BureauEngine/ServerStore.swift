@@ -140,6 +140,21 @@ public final class ServerStore: Sendable {
                 CREATE UNIQUE INDEX revision_note_rev ON revision(note_id, rev) WHERE rev IS NOT NULL;
                 """)
         }
+        m.registerMigration("v2 blobs") { db in
+            try db.execute(sql: """
+                -- Encrypted images and files: the bytes are in files named by id. `unused_since` is when the daily tidy
+                -- first found no attachment naming it. `removed_at` tells the backups to drop their copy too.
+                CREATE TABLE blob (
+                    id TEXT PRIMARY KEY,
+                    bytes INTEGER NOT NULL,
+                    stored_at INTEGER NOT NULL,
+                    unused_since INTEGER,
+                    removed_at INTEGER
+                ) WITHOUT ROWID;
+                -- Attachments that nothing written mentions, and since when.
+                CREATE TABLE unused_attachment (id TEXT PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
+                """)
+        }
         return m
     }
 
@@ -215,10 +230,23 @@ public final class ServerStore: Sendable {
             try AccessCheck.check(op, agent: policy, existing: current, placement: placement)
         }
 
-        var outcome = try Reducer.reduce(op, existing) { rev in
+        let outcome = try Reducer.reduce(op, existing) { rev in
             try? String.fetchOne(db, sql: "SELECT body FROM revision WHERE note_id = ? AND rev = ?", arguments: [op.record.id.uuidString, rev])
         }
 
+        let committed = try commit(op, outcome, isNew: existing == nil, now: now, db)
+        if outcome.before[Schema.purged] != nil { try purgeAttachments(of: op.record, clock: op.clock, now: now, db) }
+        // Added on a device that hadn't heard its note was deleted for good.
+        if case .create(let f) = op.kind, op.record.type == .attachment, let owner = f["owner"]?.string.flatMap(Schema.parseRef),
+           try load(owner, db)?.purged == true {
+            try purgeAttachment(committed.state, clock: op.clock, now: now, db)
+        }
+        return committed.result
+    }
+
+    /// Writes what the reducer made of an op: the record, its revision, and the op log entry.
+    func commit(_ op: Op, _ reduced: Reducer.Outcome, isNew: Bool, now: Date, _ db: Database) throws -> (state: RecordState, result: OpResult) {
+        var outcome = reduced
         let seq = (try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0) + 1
         outcome.state.seq = seq
 
@@ -239,7 +267,7 @@ public final class ServerStore: Sendable {
         }
 
         let result: OpResult = if outcome.conflicts > 0 { .merged(seq: seq, conflicts: outcome.conflicts) }
-            else if outcome.changed || existing == nil { .applied(seq: seq) }
+            else if outcome.changed || isNew { .applied(seq: seq) }
             else { .superseded(seq: seq) }
 
         try db.execute(sql: """
@@ -257,7 +285,7 @@ public final class ServerStore: Sendable {
             || outcome.before[Schema.purged] != nil {
             try touchDependents(of: op.record, seq: seq, db)
         }
-        return result
+        return (outcome.state, result)
     }
 
     /// After a purge, takes the record's content out of the rest of the database too: its note revisions and conflict

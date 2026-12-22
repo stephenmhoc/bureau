@@ -64,13 +64,13 @@ The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every requ
 4. **Replay protection.** The sealed request carries a timestamp and a request id. The server rejects anything more than 5 minutes off, or a request id it has already seen. Operation ids add idempotency on top.
 5. **CryptoKit** has HPKE built in on Apple platforms, and **swift-crypto** has the same API on Linux. The envelope code lives in `BureauCore` and is tested against the RFC test vectors.
 
-**What Cloudflare still sees:** that `bureau.merimerimeri.com` exists, client IP addresses, request times and sizes, and the server's public key. **What it can't see:** paths, tokens, to-dos, notes, search queries, agent names or which records changed.
+**What Cloudflare still sees:** that `bureau.merimerimeri.com` exists, client IP addresses, request times and sizes, that an image or file (always encrypted) was sent or fetched, and the server's public key. **What it can't see:** paths, tokens, to-dos, notes, search queries, agent names or which records changed.
 
 **Consequences:**
 
 - **Live updates use a sealed long poll, not SSE.** A `wait` request returns when the sequence number advances, or after 50 seconds. That also stays under Cloudflare's idle timeout of about 100 seconds.
 - **Rate limiting happens in the server**, because Cloudflare can't see paths. A Cloudflare rule still caps requests per IP on `/x`.
-- **Blobs (images, page scans) are encrypted on the device** with a random AES-GCM key per blob before upload. The key lives in the `Attachment` record, which only travels sealed. Upload and download go through single-use tickets issued by sealed requests, so Cloudflare sees only ciphertext.
+- **Blobs (images, page scans) are encrypted on the device** with a random AES-GCM key per blob before upload. The key lives in the `Attachment` record, which only travels sealed. Upload and download go through single-use tickets issued by sealed requests, so Cloudflare sees only ciphertext. See [Images and files](#images-and-files).
 - **Server key rotation.** The server keeps its current and previous keys. A new key is announced in sealed responses and pinned by clients, and the old one is retired after 30 days.
 
 **Third parties that do see content** (also stated in VISION):
@@ -320,6 +320,20 @@ The app writes each local change to its replica and its outbox in one GRDB trans
 - **Undo remaining edits** (the session button in History) does the same for every `unreviewed` revision in the session, newest first. Revisions I kept are skipped.
 - **Review works offline**, because reviews are ordinary operations.
 
+### Images and files
+
+An `Attachment` record says what an image or file is and whose (`owner`, usually a note), and holds the key to its bytes. The bytes are a *blob*: AES-GCM under a random 256-bit key made for it on the device, nonce in front and tag behind.
+
+- **A blob's id is the SHA-256 of its ciphertext.** Nobody can work it out without having had the blob or its record, whoever holds the bytes can check them, and it's the only thing that ever names a file: 64 hex digits, checked before they become a path. The server can't be talked into replacing a blob.
+- **The record goes first, the bytes after.** Owner, blob, key, type and size never change once it's made; another image is another attachment. Agents can't add files.
+- **Sending:** a sealed `POST /v1/blobs/upload` names the attachment. The server checks the caller against the record exactly as a pull would (its owner's place, and the agent's permissions), then answers with a ticket: 256 random bits, good for one `PUT /b` of exactly that blob, begun within two minutes. If it has the blob already there's no ticket and nothing to send. The body is written to disk as it arrives and kept only if its size and hash are right.
+- **Fetching:** `POST /v1/blobs/download` and `GET /b`, in the same way. Until the bytes have arrived the answer is 404 `not uploaded yet`; an attachment that's out of scope gets the same 404 as one that doesn't exist. The ticket travels in the `bureau-ticket` header, so it isn't in a URL. Outside the envelope Cloudflare sees a ticket that's been used and ciphertext.
+- **Limits:** 25 MB a file, 5 GB in all (`BUREAU_BLOBS_MAX_MB`), and never the last gigabyte of the disk (507 `storage full`). Tickets are in memory: after a restart devices ask again.
+- **Showing one image in two notes** takes two attachments with the same blob and key, since an attachment goes with its owner. `AttachmentStore.adopt` does that for pasted text.
+- **Deleting.** Purging a note purges its attachments in the same transaction, as `system/purge`, and with them the only copies of the keys outside the backups. One that a late device adds to a purged note is purged on arrival. The daily tidy purges an attachment that no text anywhere, old revisions included, has mentioned for 90 days, and deletes a file 30 days after the last attachment naming it went. Backups are kept for 30 days, so any one that's restored finds its images. Scans behind handwritten notes stay as long as the note.
+- **On the device** (`AttachmentStore` in BureauKit): huge images are made smaller (4096 pixels) and the place a photo was taken is removed before it's encrypted. Its folder keeps ciphertext only: what's waiting to be sent, and a cache of what was downloaded.
+- **Older versions.** A server without these routes answers 404 `not found`; the device keeps the file and says the server needs an update. An older app ignores attachments and leaves their Markdown as it is.
+
 ## Agents, permissions and limits
 
 ### Permissions
@@ -555,8 +569,10 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
   2. It encrypts the snapshot and a manifest of record counts with `age` to a recipient key whose private half is kept off the box, in 1Password.
   3. It uploads the result to an R2 bucket with rclone; `scripts/deploy.sh backup-now` takes one on demand.
 
-  Blobs are already encrypted on the device and are uploaded as soon as they arrive. Snapshots are kept for 30 days, and the bucket has lifecycle rules. Every device also holds a full replica of its scope, so losing up to an hour on the server loses nothing that a device has synced. Litestream isn't used: its current versions don't encrypt on the client. Setup steps: `docs/BACKUPS.md`.
-- **Restore drill.** `scripts/restore-drill.sh` restores the latest snapshot into a throwaway server on docker-server each month and checks that every record comes back through the sealed API.
+  4. Images and files are encrypted on the device already, so it copies the ones the bucket doesn't have, as they are, under a prefix of their own with no lifecycle rule. One the server has deleted goes from the bucket once no kept snapshot names it.
+
+  Snapshots are kept for 30 days, and the bucket has lifecycle rules. Every device also holds a full replica of its scope, so losing up to an hour on the server loses nothing that a device has synced. Litestream isn't used: its current versions don't encrypt on the client. Setup steps: `docs/BACKUPS.md`.
+- **Restore drill.** `scripts/restore-drill.sh` restores the latest snapshot into a throwaway server on docker-server each month and checks that every record comes back through the sealed API. It also checks that the bucket has every image and file the snapshot names, and opens a sample of them.
 - **Images.** `.github/workflows/server-image.yml` publishes `bureau-server` and `bureau-backup` to GHCR on each `v*` tag; `scripts/deploy.sh up --tag <tag>` deploys one instead of building on the host.
 - **Observability.**
   - Logs contain no note text, titles, search queries or keys.
@@ -620,7 +636,7 @@ These changed after the first review, by Fable and Gemini Neon, on 2026-12-20:
   - Background refresh backs up silent pushes.
   - Silent pushes are debounced.
   - Notification text is filled in by an extension.
-- **Backups** are `age`-encrypted snapshots, replacing Litestream. Blobs are uploaded as they arrive.
+- **Backups** are `age`-encrypted snapshots, replacing Litestream. Blobs are copied by the same hourly run.
 - **No importers.** Bureau starts fresh; Things and Apple Notes are compared by hand, not imported.
 - **Missing pieces in the model:** headings, repeating to-dos, checklists, tags, the dismissed state, journal read state, my note for Nightly, and the time zone.
 - **Highlighting handwriting** is page-level in v1.

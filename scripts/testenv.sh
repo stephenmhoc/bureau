@@ -13,7 +13,8 @@
 #           BUREAU_TEST_PORT (loopback port on the host and here, default 2380),
 #           BUREAU_TEST_DIR  (remote directory, default /opt/bureau-testenv),
 #           BUREAU_TEST_RESTORE (at `up`: a SQLite file on the host to start from, copied to the data directory;
-#                             replaces any data there. The restore drill uses it.)
+#                             with the `blobs` folder beside it, if any. Replaces any data there. The restore drill
+#                             uses it.)
 #           BUREAU_WAIT_SECONDS, LOG_LEVEL (passed to the server)
 # Secrets (the server's X25519 key and a test device token) are made on the host at `up` and
 # never enter the repo. .dev/ is gitignored.
@@ -81,8 +82,9 @@ restore() {
   echo "==> starting from $RESTORE"
   ssh "$HOST" "set -e; cd '$DIR'; test -f '$RESTORE'; mkdir -p data
     if [ -f docker-compose.yml ]; then docker compose -p '$NAME' down >/dev/null 2>&1 || true; fi
-    rm -f data/bureau.sqlite data/bureau.sqlite-*
-    cp '$RESTORE' data/bureau.sqlite; chown -R 10001:10001 data; chmod 600 data/bureau.sqlite"
+    rm -rf data/bureau.sqlite data/bureau.sqlite-* data/blobs
+    cp '$RESTORE' data/bureau.sqlite; if [ -d \"\$(dirname '$RESTORE')/blobs\" ]; then cp -R \"\$(dirname '$RESTORE')/blobs\" data/blobs; fi
+    chown -R 10001:10001 data; chmod 600 data/bureau.sqlite"
 }
 
 # Generates the server key and one test device token on the host, once; `destroy` deletes them.
@@ -141,5 +143,5 @@ case "${1:-}" in
       rm -rf '$DIR'; docker image rm -f $IMAGE >/dev/null 2>&1 || true"
     rm -f "$ENVFILE" ;;
   *)
-    sed -n '2,20p' "$0"; exit 1 ;;
+    sed -n '2,21p' "$0"; exit 1 ;;
 esac

@@ -110,8 +110,8 @@ func syncConverged(_ devices: [SyncDevice], with server: ServerStore) throws -> 
 }
 
 /// Polls until `condition` holds, or fails the test after `timeout`.
-func syncEventually(_ what: String, timeout: Duration = .seconds(10), _ condition: () async throws -> Bool,
-                sourceLocation: SourceLocation = #_sourceLocation) async throws {
+func syncEventually(_ what: String, timeout: Duration = .seconds(10), isolation: isolated (any _Concurrency.Actor)? = #isolation,
+                    _ condition: () async throws -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
     let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
         if try await condition() { return }

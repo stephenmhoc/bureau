@@ -114,9 +114,18 @@ public enum OpValidator {
                 throw .invalid("\(spec.name) is required")
             }
             try checkFields(fields, type: op.record.type, allowBody: true)
+            if op.record.type == .attachment {
+                guard Blob.isValidID(fields["blob"]?.string ?? "") else { throw .invalid("blob isn't a blob id") }
+                guard Blob.isValidKey(fields["key"]?.string ?? "") else { throw .invalid("key isn't a blob key") }
+                guard (0...Int64(Blob.maxPlainBytes)).contains(fields["size"]?.int ?? -1) else { throw .invalid("size is missing or too large") }
+            }
         case .set(let fields):
             guard !fields.isEmpty else { throw .invalid("nothing to change") }
             try checkFields(fields, type: op.record.type, allowBody: false)
+            // Which bytes it is and whose never change: another image is another attachment.
+            if op.record.type == .attachment, let fixed = fields.keys.sorted().first(where: Schema.fixedAttachmentFields.contains) {
+                throw .invalid("\(fixed) can't change")
+            }
         case .delete, .restore:
             break
         case .purge:

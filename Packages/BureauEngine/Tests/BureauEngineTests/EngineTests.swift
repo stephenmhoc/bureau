@@ -3,6 +3,9 @@ import Foundation
 import Testing
 @testable import BureauEngine
 
+/// Well-formed, naming nothing.
+let testBlob = Value.string(String(repeating: "ab", count: 32)), testKey = Value.string(Data(repeating: 7, count: 32).base64EncodedString())
+
 struct Rng: RandomNumberGenerator {
     var state: UInt64
     mutating func next() -> UInt64 {
@@ -378,7 +381,7 @@ struct Device {
         workMac.principal = .device(name: "work-mac", scope: Scope(areas: [work], unfiled: true))
         let note = RecordRef(.note, .v7()), att = RecordRef(.attachment, .v7())
         try phone.store.perform(.create(["kind": "handwritten", "area": .ref(home), "body": "private\n"]), on: note)
-        try phone.store.perform(.create(["owner": .string(note.description), "blob": "b1", "key": "secret-key", "mime": "image/png"]), on: att)
+        try phone.store.perform(.create(["owner": .string(note.description), "blob": testBlob, "key": testKey, "size": 3, "mime": "image/png"]), on: att)
         try phone.push(to: server)
         try workMac.pull(from: server)
         #expect(try workMac.store.records().isEmpty)

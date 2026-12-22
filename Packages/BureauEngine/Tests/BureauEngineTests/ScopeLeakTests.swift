@@ -32,7 +32,7 @@ import Testing
     }
 
     func attachment(to ref: RecordRef) throws -> RecordRef {
-        try make(.attachment, ["owner": .string(ref.description), "blob": "b", "key": "secret", "mime": "image/png"])
+        try make(.attachment, ["owner": .string(ref.description), "blob": testBlob, "key": testKey, "size": 3, "mime": "image/png"])
     }
 
     func seen(by principal: Principal, since: Int64 = 0) throws -> Set<RecordRef> {
@@ -76,7 +76,7 @@ import Testing
         let nowhere = try attachment(to: RecordRef(.note, .v7()))
         let a = RecordRef(.attachment, .v7()), b = RecordRef(.attachment, .v7())
         for (x, y) in [(a, b), (b, a)] {
-            try owner.store.perform(.create(["owner": .string(y.description), "blob": "b", "key": "k", "mime": "m"]), on: x)
+            try owner.store.perform(.create(["owner": .string(y.description), "blob": testBlob, "key": testKey, "size": 3, "mime": "m"]), on: x)
         }
         try sync()
         let nosy = Scope(areas: [work], journal: true, unfiled: true)
