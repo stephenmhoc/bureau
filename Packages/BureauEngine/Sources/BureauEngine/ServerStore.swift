@@ -155,6 +155,15 @@ public final class ServerStore: Sendable {
                 CREATE TABLE unused_attachment (id TEXT PRIMARY KEY, since INTEGER NOT NULL) WITHOUT ROWID;
                 """)
         }
+        m.registerMigration("v3 review") { db in
+            try db.execute(sql: """
+                -- What I made of an agent's change or a conflict copy: unreviewed, kept, undone or conflict. Null for mine.
+                ALTER TABLE revision ADD COLUMN review TEXT;
+                UPDATE revision SET review = 'unreviewed' WHERE kind = 'conflict' OR (actor LIKE 'agent/%' AND rev > 0);
+                CREATE INDEX revision_seq ON revision(seq);
+                CREATE INDEX revision_note ON revision(note_id, id);
+                """)
+        }
         return m
     }
 
@@ -165,7 +174,7 @@ public final class ServerStore: Sendable {
 
     public func push(_ ops: [Op], as principal: Principal, now: Date = Date()) throws -> [UUID: OpResult] {
         try db.write { db in
-            var results: [UUID: OpResult] = [:]
+            var results: [UUID: OpResult] = [:], sessionNoted = false
             for op in ops {
                 if let row = try Row.fetchOne(db, sql: "SELECT actor, result FROM op_result WHERE op_id = ?", arguments: [op.id.uuidString]) {
                     results[op.id] = row["actor"] == op.actor.description && principal.owns(op.actor)
@@ -175,9 +184,19 @@ public final class ServerStore: Sendable {
                 }
                 let result: OpResult
                 do {
-                    result = try apply(op, as: principal, now: now, db)
+                    // An op of several steps, such as undoing a session, happens whole or not at all.
+                    var applied: OpResult?
+                    try db.inSavepoint {
+                        applied = try apply(op, as: principal, now: now, db)
+                        return .commit
+                    }
+                    result = applied!
                 } catch let error as OpError {
                     result = .rejected(code: error.code, reason: error.description)
+                }
+                if result.seq != nil, !sessionNoted {
+                    try noteSession(of: op.actor, now: now, db)
+                    sessionNoted = true
                 }
                 if case .rejected(let code, _) = result, Self.temporaryCodes.contains(code) {} else {
                     try db.execute(sql: "INSERT INTO op_result (op_id, actor, result) VALUES (?, ?, ?)",
@@ -230,6 +249,17 @@ public final class ServerStore: Sendable {
             try AccessCheck.check(op, agent: policy, existing: current, placement: placement)
         }
 
+        try refuseRepeat(op, now: now, db)
+        switch op.kind {
+        case .review:
+            guard let existing else { throw OpError.notFound }
+            return try review(op, existing, floor: scope.everything ? HistoryFloor() : historyFloor(op.record, scope: scope, db), now: now, db)
+        case .undoSession:
+            guard let existing else { throw OpError.notFound }
+            return try undoSession(op, existing, now: now, db)
+        default: break
+        }
+
         let outcome = try Reducer.reduce(op, existing) { rev in
             try? String.fetchOne(db, sql: "SELECT body FROM revision WHERE note_id = ? AND rev = ?", arguments: [op.record.id.uuidString, rev])
         }
@@ -245,7 +275,8 @@ public final class ServerStore: Sendable {
     }
 
     /// Writes what the reducer made of an op: the record, its revision, and the op log entry.
-    func commit(_ op: Op, _ reduced: Reducer.Outcome, isNew: Bool, now: Date, _ db: Database) throws -> (state: RecordState, result: OpResult) {
+    /// - Parameter conflictText: what to keep as a conflict copy when it isn't the text of a note edit.
+    func commit(_ op: Op, _ reduced: Reducer.Outcome, isNew: Bool, conflictText: String? = nil, now: Date, _ db: Database) throws -> (state: RecordState, result: OpResult) {
         var outcome = reduced
         let seq = (try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0) + 1
         outcome.state.seq = seq
@@ -254,16 +285,16 @@ public final class ServerStore: Sendable {
             if case .create(let f) = op.kind {
                 try insertRevision(op.record.id, rev: 0, kind: "edit", body: f[Schema.body]?.string ?? "", actor: op.actor, seq: seq, db)
             }
-            if case .noteEdit(_, let incoming, _) = op.kind {
-                if let body = outcome.state.fields[Schema.body]?.string, outcome.before[Schema.body] != nil {
-                    let rev = outcome.state.revision + 1
-                    outcome.state.fields[Schema.revision] = .int(rev)
-                    try insertRevision(op.record.id, rev: rev, kind: "edit", body: body, actor: op.actor, seq: seq, db)
-                }
-                if outcome.conflicts > 0 {
-                    try insertRevision(op.record.id, rev: nil, kind: "conflict", body: incoming, actor: op.actor, seq: seq, db)
-                }
+            else if let body = outcome.state.fields[Schema.body]?.string, outcome.before[Schema.body] != nil {
+                let rev = outcome.state.revision + 1
+                outcome.state.fields[Schema.revision] = .int(rev)
+                try insertRevision(op.record.id, rev: rev, kind: "edit", body: body, actor: op.actor, seq: seq, db)
             }
+            if outcome.conflicts > 0 {
+                let incoming: String? = if case .noteEdit(_, let text, _) = op.kind { text } else { conflictText }
+                if let incoming { try insertRevision(op.record.id, rev: nil, kind: "conflict", body: incoming, actor: op.actor, seq: seq, db) }
+            }
+            if !outcome.state.purged { try countWaiting(&outcome.state, db) }
         }
 
         let result: OpResult = if outcome.conflicts > 0 { .merged(seq: seq, conflicts: outcome.conflicts) }
@@ -327,8 +358,9 @@ public final class ServerStore: Sendable {
     }
 
     private func insertRevision(_ note: UUID, rev: Int64?, kind: String, body: String, actor: Actor, seq: Int64, _ db: Database) throws {
-        try db.execute(sql: "INSERT INTO revision (note_id, rev, kind, body, actor, seq) VALUES (?, ?, ?, ?, ?, ?)",
-                       arguments: [note.uuidString, rev, kind, body, actor.description, seq])
+        let review = kind == "conflict" || (actor.isAgent && rev != 0) ? Revision.Review.unreviewed.rawValue : nil
+        try db.execute(sql: "INSERT INTO revision (note_id, rev, kind, body, actor, seq, review) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       arguments: [note.uuidString, rev, kind, body, actor.description, seq, review])
     }
 
     // MARK: Pull

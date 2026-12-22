@@ -33,6 +33,8 @@ import Testing
         #expect(try stores[0].pending().map(\.clock) == clocks.sorted())
     }
 
+    #if canImport(Darwin)
+    // Processes take turns through NSFileCoordinator, which only Apple platforms have, and only iOS shares a replica.
     @Test func openingAtOnceSetsTheFileUpOnce() async throws {
         let path = path
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -46,6 +48,7 @@ import Testing
         }
         #expect(try open().records(.todo).count == 6)
     }
+    #endif
 
     @Test func aSuspendedReplicaReadsButTakesNoLocks() throws {
         let store = try open()

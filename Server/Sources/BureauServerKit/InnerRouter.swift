@@ -96,7 +96,8 @@ public struct InnerRouter: Sendable {
 
         do {
             // Sync requests change nothing the second time, and their replies are sealed to whoever sent them first.
-            if ![Wire.Route.push, Wire.Route.pull, Wire.Route.wait, Wire.Route.history].contains(request.path) {
+            if ![Wire.Route.push, Wire.Route.pull, Wire.Route.wait, Wire.Route.history, Wire.Route.revisions, Wire.Route.revision,
+                 Wire.Route.agentSelf].contains(request.path) {
                 let keep = 2 * replay.window
                 guard try await blocking({ try auth.isFirstUse(ofRequest: requestID, keep: keep) }) else { return Self.error(409, "replayed") }
             }
@@ -130,6 +131,19 @@ public struct InnerRouter: Sendable {
                 let body = try JSONDecoder().decode(HistoryRequest.self, from: request.body)
                 let store = self.store
                 return try Self.json(try await blocking { try store.history(body, as: principal) })
+            case Wire.Route.revisions:
+                let body = try JSONDecoder().decode(RevisionsRequest.self, from: request.body)
+                let store = self.store
+                return try Self.json(try await blocking { try store.revisions(body, as: principal) })
+            case Wire.Route.revision:
+                let body = try JSONDecoder().decode(RevisionRequest.self, from: request.body)
+                let store = self.store
+                return try Self.json(try await blocking { try store.revision(body, as: principal) })
+            case Wire.Route.agentSelf:
+                guard case .agent(let policy, _) = principal else { return Self.error(403, "only for an agent's key") }
+                if policy.revoked { throw PullError.revoked }
+                if policy.paused { throw PullError.agentPaused }
+                return try Self.json(AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope))
             case Wire.Route.uploadTicket, Wire.Route.downloadTicket:
                 guard let blobs else { return Self.error(404, "not found") }
                 let body = try JSONDecoder().decode(BlobTicketRequest.self, from: request.body)

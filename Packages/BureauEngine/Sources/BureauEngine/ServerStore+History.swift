@@ -73,7 +73,7 @@ extension ServerStore {
     /// Where a scoped caller's view of a record's history begins. The record may have come into scope from somewhere
     /// private, and what it said there stays there: only changes since it was last out of scope are shown, and not
     /// ones made (by their clock) before it came in. A project or heading it has been in counts too, since those move.
-    private func historyFloor(_ ref: RecordRef, scope: Scope, _ db: Database, depth: Int = 0) throws -> HistoryFloor {
+    func historyFloor(_ ref: RecordRef, scope: Scope, _ db: Database, depth: Int = 0) throws -> HistoryFloor {
         // Where a purged project or heading was filed is gone too, so all of a record's time in it counts as private.
         guard depth < 4, let record = try load(ref, db), !record.purged else { return .never }
         let lookup = { (ref: RecordRef) in self.current(ref, db)?.fields }

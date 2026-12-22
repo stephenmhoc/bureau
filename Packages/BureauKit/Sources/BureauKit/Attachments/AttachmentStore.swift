@@ -78,7 +78,7 @@ public final class AttachmentStore {
     /// The pause between tries, which `kick()` cuts short.
     @ObservationIgnored private var pausing: Task<Void, any Error>?
     @ObservationIgnored private var kicked = false
-    @ObservationIgnored private var fetching: [String: Task<Data, any Error>] = [:]
+    @ObservationIgnored private var fetching: [UUID: Task<Data, any Error>] = [:]
     @ObservationIgnored private let thumbnails = NSCache<NSString, CGImage>()
 
     /// - Parameters:
@@ -172,7 +172,8 @@ public final class AttachmentStore {
         let files = files
         let kept = try? await Self.offMain { try Blob.open(files.read(a.blob), id: a.blob, key: a.key) }
         if let kept { return kept }
-        let running = fetching[a.blob] ?? Task { [transport, configuration] in
+        if let running = fetching[id] { return try await running.value }
+        let running = Task { [transport, configuration] in
             guard let transport else { throw Failure.offline }
             let ciphertext: Data
             do { ciphertext = try await transport.download(attachment: id) } catch { throw Self.failure(error) }
@@ -184,8 +185,8 @@ public final class AttachmentStore {
                 return data
             }
         }
-        fetching[a.blob] = running
-        defer { fetching[a.blob] = nil }
+        fetching[id] = running
+        defer { fetching[id] = nil }
         return try await running.value
     }
 
@@ -207,7 +208,9 @@ public final class AttachmentStore {
 
     /// Drops what was deleted for good while the app was closed, and sends what's waiting.
     public func start() {
-        let live = Dictionary(((try? library.store.records(.attachment)) ?? []).compactMap(Attachment.init).map { ($0.id, $0.blob) }) { a, _ in a }
+        // Never a guess: without the records there's no telling what's needed.
+        guard let records = try? library.store.records(.attachment) else { return kick() }
+        let live = Dictionary(records.compactMap(Attachment.init).map { ($0.id, $0.blob) }) { a, _ in a }
         for id in states.keys where live[id] == nil { forget(id) }
         let files = files, limit = configuration.maxCacheBytes
         let used = Set(live.values), keep = Set(states.keys.compactMap { live[$0] })
@@ -263,8 +266,11 @@ public final class AttachmentStore {
         states[id] = .uploading
         do {
             let files = files
-            // Not here: it's an image from another note, which the server already has.
-            guard let ciphertext = try? await Self.offMain({ try files.read(a.blob) }) else { return forget(id) }
+            guard let ciphertext = try? await Self.offMain({ try files.read(a.blob) }) else {
+                // An image from another note that isn't kept here: the server should have it already.
+                _ = try await transport.download(attachment: id)
+                return forget(id)
+            }
             try await transport.upload(ciphertext, for: id)
             forget(id)
         } catch {
@@ -284,6 +290,8 @@ public final class AttachmentStore {
         case SealedClient.Failure.server(404, HistoryRequest.noRecord):
             // Its record hasn't synced yet.
             return .waiting
+        case SealedClient.Failure.server(404, BlobTicketRequest.notUploaded):
+            return .failed("This isn't on this device any more, and the server doesn't have it yet.")
         case SealedClient.Failure.server(404, _):
             return .failed(Failure.serverNeedsUpdate.description)
         case SealedClient.Failure.server(507, _):
@@ -351,9 +359,12 @@ struct AttachmentFiles: Sendable {
         if waiting { try Data().write(to: url) } else { try FileManager.default.removeItem(at: url) }
     }
 
+    /// Leaves anything from the last day alone: `used` may be from before it was added.
     func removeAll(except used: Set<String>) {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: blobs.path)) ?? [] where !used.contains(name) {
-            try? FileManager.default.removeItem(at: blobs.appending(path: name))
+            let url = blobs.appending(path: name)
+            guard let made = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, made < Date() - 86_400 else { continue }
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

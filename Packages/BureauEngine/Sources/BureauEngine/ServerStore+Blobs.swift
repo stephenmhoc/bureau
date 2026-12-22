@@ -44,9 +44,15 @@ extension ServerStore {
         }
     }
 
-    /// Call once the file is in place.
-    public func blobStored(_ id: String, bytes: Int, now: Date = Date()) throws {
-        try db.write { try Self.noteBlob(id, bytes: bytes, now: now, $0) }
+    /// Notes that the server has a blob. `inPlace` puts its file there, or checks it's there, while nothing can be sweeping;
+    /// if it returns false nothing is noted.
+    @discardableResult
+    public func blobStored(_ id: String, bytes: Int, now: Date = Date(), inPlace: () throws -> Bool) throws -> Bool {
+        try db.write { db in
+            guard try inPlace() else { return false }
+            try Self.noteBlob(id, bytes: bytes, now: now, db)
+            return true
+        }
     }
 
     public func blobBytes() throws -> Int {
@@ -63,14 +69,18 @@ extension ServerStore {
     static func millis(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
 
     /// The daily tidy. Makes the table match the files there are (after a restore they can differ), purges attachments
-    /// nothing has mentioned for a long time, and returns the blobs whose files should go now.
-    /// - Parameter files: every blob file, with its size.
-    public func sweepBlobs(files: [String: Int], now: Date = Date()) throws -> [String] {
+    /// nothing has mentioned for a long time, and deletes the files of blobs that have gone unused. Returns how many.
+    /// Files are listed and deleted while the table is locked, so one being stored can't be taken for one that's unused.
+    /// - Parameters:
+    ///   - files: every blob file, with its size.
+    ///   - remove: deletes one.
+    public func sweepBlobs(files: () throws -> [String: Int], now: Date = Date(), remove: (String) -> Void) throws -> Int {
         try db.write { db in
+            let files = try files()
             let at = Self.millis(now), day: Int64 = 86_400_000
             let known = Set(try String.fetchAll(db, sql: "SELECT id FROM blob WHERE removed_at IS NULL"))
             for (id, bytes) in files where !known.contains(id) { try Self.noteBlob(id, bytes: bytes, now: now, db) }
-            // Gone from the disk: say so, and a device that still has it can send it again.
+            // Gone from the disk: say so, and it can be sent again.
             for id in known where files[id] == nil { try db.execute(sql: "DELETE FROM blob WHERE id = ?", arguments: [id]) }
 
             // Everything written anywhere, old revisions included, so going back in a note's history finds its images.
@@ -99,7 +109,7 @@ extension ServerStore {
                 if let blob = a.fields["blob"]?.string { used.insert(blob) }
             }
 
-            var remove: [String] = []
+            var removed = 0
             for row in try Row.fetchAll(db, sql: "SELECT id, unused_since FROM blob WHERE removed_at IS NULL") {
                 let id: String = row["id"], since: Int64? = row["unused_since"]
                 if used.contains(id) {
@@ -107,13 +117,14 @@ extension ServerStore {
                 } else if let since {
                     guard at - since >= Int64(Self.unusedBlobDays) * day else { continue }
                     try db.execute(sql: "UPDATE blob SET removed_at = ? WHERE id = ?", arguments: [at, id])
-                    remove.append(id)
+                    remove(id)
+                    removed += 1
                 } else {
                     try db.execute(sql: "UPDATE blob SET unused_since = ? WHERE id = ?", arguments: [at, id])
                 }
             }
             try db.execute(sql: "DELETE FROM blob WHERE removed_at < ?", arguments: [at - Int64(Self.removedBlobDays) * day])
-            return remove
+            return removed
         }
     }
 
@@ -126,11 +137,21 @@ extension ServerStore {
         return owner.type == .note && state.fields["kind"]?.string != NoteKind.handwritten.rawValue
     }
 
-    /// Purging something takes its attachments with it, keys and all: from then on nobody can read their blobs.
+    /// Purging something takes its attachments with it, keys and all: from then on nobody can read their blobs. One that
+    /// another note's text shows, because its link was copied there as text, becomes that note's instead.
     func purgeAttachments(of owner: RecordRef, clock: HLC, now: Date, _ db: Database) throws {
         let rows = try Row.fetchAll(db, sql: "SELECT * FROM record WHERE type = 'attachment' AND lower(json_extract(fields, '$.owner')) = ?",
                                     arguments: [owner.description.lowercased()])
-        for row in rows { try purgeAttachment(Self.state(row), clock: clock, now: now, db) }
+        for a in try rows.map(Self.state) where !a.purged {
+            let other = try String.fetchOne(db, sql: """
+                SELECT id FROM record WHERE type = 'note' AND id != ? AND lower(fields) LIKE ? ORDER BY deleted, id LIMIT 1
+                """, arguments: [owner.id.uuidString, "%bureau://attachment/\(a.ref.id.uuidString.lowercased())%"])
+            guard let other = other.flatMap(UUID.init(uuidString:)) else { try purgeAttachment(a, clock: clock, now: now, db); continue }
+            let top = max(clock, a.clocks.values.max() ?? .zero)
+            let op = Op(actor: .system(job: "purge"), record: a.ref, kind: .set(["owner": .string(RecordRef(.note, other).description)]),
+                        clock: HLC(millis: top.millis, counter: top.counter &+ 1, node: top.node))
+            _ = try commit(op, Reducer.reduce(op, a) { _ in nil }, isNew: false, now: now, db)
+        }
     }
 
     func purgeAttachment(_ attachment: RecordState, clock: HLC, now: Date, _ db: Database) throws {

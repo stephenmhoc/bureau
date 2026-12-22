@@ -49,6 +49,10 @@ public enum Schema {
     public static let body = "body"
     /// The server revision the note's body is at.
     public static let revision = "revision"
+    /// How many of an agent's changes to a note's text I haven't kept or undone yet, and how many conflict copies wait
+    /// for me. Missing for none.
+    public static let unreviewed = "unreviewed"
+    public static let conflicts = "conflicts"
     /// Set just before deleting a record whose creation was undone, or a repeating to-do's next copy that went
     /// unused. A deleted record keeps a tombstone, so this is what keeps it out of the Trash.
     public static let discarded = "discarded"
@@ -110,6 +114,8 @@ public enum Schema {
             FieldSpec("title", .string),
             FieldSpec(body, .text),
             FieldSpec(revision, .int, serverOnly: true),
+            FieldSpec(unreviewed, .int, serverOnly: true),
+            FieldSpec(conflicts, .int, serverOnly: true),
             FieldSpec("kind", .oneOf(NoteKind.allCases.map(\.rawValue)), required: true),
             FieldSpec("area", .ref(.area)),
             FieldSpec("project", .ref(.project)),
@@ -156,6 +162,12 @@ public enum Schema {
             FieldSpec("machine", .string),
             FieldSpec("startedAt", .timestamp),
             FieldSpec("endedAt", .timestamp),
+            /// The id its ops carry. The server makes the record when a session's first change arrives.
+            FieldSpec("session", .string, serverOnly: true),
+            /// When I last undid it, how many changes that undid, and which it left: `<type>/<id> <reason>`.
+            FieldSpec("undoneAt", .timestamp, serverOnly: true),
+            FieldSpec("undone", .int, serverOnly: true),
+            FieldSpec("skipped", .strings, serverOnly: true),
         ],
         .settings: [
             FieldSpec("timeZone", .string),

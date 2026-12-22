@@ -93,6 +93,7 @@ blobs_named=$(sed -n 's/^blobs=//p' <<<"$fetched")
 blobs_checked=$(sed -n 's/^blobs_checked=//p' <<<"$fetched")
 # backup.sh refuses links; this checks again, on the host, where following one would read the host's files.
 manifest=$(ssh "$HOST" "cd '$DIR/restore' && [ ! -L manifest.json ] && [ ! -L bureau.sqlite ] && cat manifest.json")
+blob_ids=$(ssh "$HOST" "cd '$DIR/restore/blobs' && find . -type f" | sed 's|.*/||' | grep -E '^[0-9a-f]{64}$' | paste -sd, - || true)
 expected=$(python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["counts"]))' "$manifest")
 detail=$(python3 - "$manifest" <<'PY'
 import json, sys, datetime
@@ -118,7 +119,7 @@ token=$(ssh "$HOST" "docker exec $BUREAU_TEST_NAME BureauServer admin new-token 
 keyconfig=$(curl -sf "$URL/key-config" | base64 | tr -d '\n')
 log=$(mktemp)
 if (cd Server && BUREAU_DRILL_URL=$URL BUREAU_DRILL_KEY_CONFIG=$keyconfig BUREAU_DRILL_TOKEN=$token \
-      BUREAU_DRILL_EXPECTED=$expected BUREAU_DRILL_BLOBS=${blobs_checked:-0} swift test --filter RestoreDrill) >"$log" 2>&1; then
+      BUREAU_DRILL_EXPECTED=$expected BUREAU_DRILL_BLOBS=$blob_ids swift test --filter RestoreDrill) >"$log" 2>&1; then
   grep -q 'drill: .* records in' "$log" && result=PASS
 fi
 unset token

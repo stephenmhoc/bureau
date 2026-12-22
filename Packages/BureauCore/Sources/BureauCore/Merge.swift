@@ -94,6 +94,13 @@ public enum TextMerge {
 
     // MARK: - Diffing
 
+    /// Runs of `old` and `new` that differ, in order; what's between them is the same. nil when they're too long to
+    /// compare.
+    public static func changes(from old: [Substring], to new: [Substring]) -> [(old: Range<Int>, new: Range<Int>)]? {
+        guard diffCost(old, new) <= maxDiffCells else { return nil }
+        return diff(old, new).map { ($0.oStart..<$0.oEnd, $0.sStart..<$0.sEnd) }
+    }
+
     /// A change in base coordinates: base lines `oStart..<oEnd` became side lines `sStart..<sEnd`.
     struct Change: Equatable {
         let oStart: Int, oEnd: Int, sStart: Int, sEnd: Int
