@@ -1,9 +1,39 @@
 import BureauCore
 import BureauEngine
 import Foundation
+import GRDB
+import ImageIO
+import Synchronization
 import Testing
+import UniformTypeIdentifiers
 @testable import BureauKit
 @testable import BureauPublish
+
+/// The server's side of attachments: nothing there, and perhaps no way to it.
+final class NoBlobs: AttachmentTransport {
+    private let failure = Mutex<(any Error)?>(nil)
+    func fail(_ error: any Error) { failure.withLock { $0 = error } }
+    func upload(_ ciphertext: Data, for attachment: UUID) async throws { if let e = failure.withLock({ $0 }) { throw e } }
+    func download(attachment: UUID) async throws -> Data { throw failure.withLock { $0 } ?? AttachmentStore.Failure.notUploadedYet }
+}
+
+/// A picture that says where it was taken, if asked to.
+func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false, orientation: Int = 1) -> Data {
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height / 2))
+    let out = NSMutableData(), destination = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil)!
+    var properties: [CFString: Any] = [kCGImagePropertyOrientation: orientation]
+    if location {
+        properties[kCGImagePropertyGPSDictionary] = [kCGImagePropertyGPSLatitude: 12.5, kCGImagePropertyGPSLatitudeRef: "N",
+                                                     kCGImagePropertyGPSLongitude: 45.5, kCGImagePropertyGPSLongitudeRef: "E"]
+        properties[kCGImagePropertyIPTCDictionary] = [kCGImagePropertyIPTCCity: "Somewhere"]
+    }
+    CGImageDestinationAddImage(destination, context.makeImage()!, properties as CFDictionary)
+    CGImageDestinationFinalize(destination)
+    return out as Data
+}
 
 /// A device: a library, an outbox on disk, and a clock the test moves.
 @MainActor
@@ -14,17 +44,29 @@ final class Device {
     let url: URL
     var time = Date()
     var publishing: Publishing!
-    var images: (any PublishImages)?
+    /// The device's attachments, whose bytes are in `files`.
+    let pictures: AttachmentStore
+    let blobs = NoBlobs()
+    let files = FileManager.default.temporaryDirectory.appending(path: "bureau-publish-files-\(UUID().uuidString)")
+    lazy var images: (any PublishImages)? = pictures
 
     init(_ name: String, _ sites: FakeSites, blogs: [PublishSite] = [FakeSites.ghostSite, FakeSites.microSite]) {
         library = Library(store: try! ReplicaStore(actor: .user(device: name), node: name))
         keeper = FakeKeeper(blogs)
+        pictures = try! AttachmentStore(library: library, folder: files, transport: blobs)
         self.sites = sites
         url = FileManager.default.temporaryDirectory.appending(path: "bureau-publish-\(UUID().uuidString)/outbox.sqlite")
         launch()
     }
 
-    deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    deinit { for u in [url.deletingLastPathComponent(), files] { try? FileManager.default.removeItem(at: u) } }
+
+    func edit(_ note: UUID, _ body: String) {
+        try! library.store.editNote(.init(.note, note), body: body)
+        library.reload()
+    }
+
+    func outboxCount(_ table: String) throws -> Int { try DatabaseQueue(path: url.path).read { try Int.fetchOne($0, sql: "SELECT count(*) FROM \(table)") ?? 0 } }
 
     /// Starts again from what's on disk, as after a crash.
     func launch() {
@@ -528,23 +570,163 @@ final class Device {
 
     // MARK: Images
 
-    private struct Cat: PublishImages {
-        func image(_ attachment: UUID) async throws -> (data: Data, filename: String, mimeType: String) { (Data([1, 2, 3]), "cat.png", "image/png") }
+    /// The note's picture as an iPhone takes it: HEIC or JPEG, saying where it was.
+    private func deviceWithPicture(_ type: UTType = .jpeg, body: (UUID) -> String = { "Look:\n\n![A \\[tabby\\] cat](\(AttachmentLink.url($0)))\n\nBye." }) async throws -> (Device, note: UUID, image: UUID) {
+        let d = Device("mac", sites), id = d.note("Cat", "")
+        let image = try await d.pictures.addImage(picture(80, 40, type, location: true), to: id, alt: "A cat").attachment.id
+        d.edit(id, body(image))
+        return (d, id, image)
     }
 
-    @Test func imagesAreRefusedUntilTheyCanBeSentAndThenUploadedOnce() async throws {
-        let d = Device("mac", sites), image = UUID()
-        let id = d.note("Cat", "Look:\n\n![A cat](bureau://attachment/\(image.uuidString.lowercased()))\n")
-        #expect(throws: Publishing.Refusal.hasImages) { try d.publish(id) }
-        #expect(d.publishing.jobs.isEmpty)
-        d.images = Cat()
+    private func sheet(_ d: Device, _ id: UUID, on chosen: [PublishSite] = [FakeSites.ghostSite]) throws -> PublishDraft {
+        let s = try #require(PublishDraft(id, publishing: d.publishing, library: d.library, defaults: UserDefaults(suiteName: UUID().uuidString)!))
+        for site in d.publishing.sites where s.chosen.contains(site.id) != chosen.contains(site) { s.toggle(site.id) }
+        return s
+    }
+
+    private func ready(_ s: PublishDraft) async throws {
+        for _ in 0..<500 where s.checks.contains(where: { $0.result == .working }) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!s.checks.contains { $0.result == .working })
+    }
+
+    @Test(arguments: both, [UTType.jpeg, .heic]) func imagesGoWithoutWhereTheyWereTaken(_ site: PublishSite, _ type: UTType) async throws {
+        let (d, id, _) = try await deviceWithPicture(type)
+        let s = try sheet(d, id, on: [site])
+        try await ready(s)
+        #expect(s.checks.map(\.title) == ["The image goes with it"])
+        #expect(s.publish())
+        await d.settle()
+        #expect(made(site) == 1 && d.publishing.jobs.isEmpty && sites.uploads.count == 1)
+        let sent = try file(in: #require(sites.uploads.first))
+        let source = try #require(CGImageSourceCreateWithData(sent as CFData, nil))
+        #expect(CGImageSourceGetType(source) as String? == UTType.jpeg.identifier)
+        #expect(!ImagePreparation.hasLocation(source))
+        #expect(sent.range(of: Data("Somewhere".utf8)) == nil)
+        let host = site.kind == .ghost ? "https://blog.example.com/content/images/1.png" : "https://example.micro.blog/uploads/1.png"
+        #expect(text(site).contains(host) && text(site).contains("tabby") && !text(site).lowercased().contains("bureau://"))
+        #expect(d.posts(id).first?.images.values.map(\.absoluteString) == [host])
+        #expect(d.publishing.status(of: d.library.snapshot.note(id)!) == .published(d.posts(id), isBehind: false))
+    }
+
+    /// The last line of defence, whoever supplies the picture.
+    @Test func webImagesDropAPlaceStillInThePicture() throws {
+        for type in [UTType.jpeg, .png, .heic] {
+            let source = picture(60, 30, type, location: true, orientation: 6)
+            let out = try WebImage.make(source), read = try #require(CGImageSourceCreateWithData(out.data as CFData, nil))
+            #expect(["image/jpeg", "image/png"].contains(out.mime) && !ImagePreparation.hasLocation(read), "\(type)")
+            let size = try #require(ImagePreparation.dimensions(read)), before = try #require(ImagePreparation.dimensions(CGImageSourceCreateWithData(source as CFData, nil)!))
+            #expect(size == before, "\(type) is still the right way up")
+        }
+        let plain = picture(60, 30, .png)
+        #expect(try WebImage.make(plain) == WebImage(data: plain, mime: "image/png"))
+        #expect(throws: (any Error).self) { try WebImage.make(Data("no".utf8)) }
+    }
+
+    @Test(arguments: both) func picturesAreKeptAsTheyWereWhenPublishWasTapped(_ site: PublishSite) async throws {
+        let (d, id, image) = try await deviceWithPicture()
+        let s = try sheet(d, id, on: [site])
+        try await ready(s)
+        sites.failNext(.unreachable)
+        #expect(s.publish())
+        await d.settle()
+        #expect(d.publishing.jobs.count == 1 && made(site) == 0)
+        // The picture is taken out, its bytes are gone, and the app starts again.
+        d.edit(id, "No cat.")
+        try FileManager.default.removeItem(at: d.files)
+        d.images = nil
         d.launch()
+        await d.settle(3)
+        #expect(made(site) == 1 && sites.uploads.count == 1 && d.publishing.jobs.isEmpty)
+        #expect(text(site).contains("tabby") && !text(site).contains("bureau://"))
+        #expect(d.posts(id).first?.images[image] != nil && d.posts(id).first?.isBehind(d.library.snapshot.note(id)!) == true)
+        #expect(try d.outboxCount("image") == 0, "the copies go when the post is there")
+    }
+
+    @Test(arguments: both) func imagesAreUploadedOnceForRetriesAndUpdates(_ site: PublishSite) async throws {
+        let (d, id, image) = try await deviceWithPicture()
+        let s = try sheet(d, id, on: [site])
+        try await ready(s)
         sites.failNext(.lostReply, \.isMake)
-        try d.publish(id)
+        #expect(s.publish())
+        await d.settle()
+        #expect(sites.uploads.count == 1)
+        d.launch()
+        await d.settle(3)
+        #expect(made(site) == 1 && sites.uploads.count == 1 && d.publishing.jobs.isEmpty)
+        d.edit(id, "New words.\n\n![A cat](\(AttachmentLink.url(image)))")
+        let again = try sheet(d, id, on: [site])
+        #expect(again.canPublish && again.publish(), "nothing to wait for: it's there already")
+        await d.settle()
+        #expect(made(site) == 1 && sites.uploads.count == 1 && text(site).contains("New words") && !text(site).contains("bureau://"))
+
+        // Another device knows from the note.
+        let phone = Device("phone", sites)
+        try phone.pull(id, from: d)
+        let n = phone.library.snapshot.note(id)!
+        #expect(phone.publishing.uploads(of: n.id, to: site.id).keys.contains(image))
+    }
+
+    @Test func aPictureOnTheSiteIsRememberedEvenIfThePostIsCancelled() async throws {
+        let (d, id, _) = try await deviceWithPicture()
+        let s = try sheet(d, id)
+        try await ready(s)
+        sites.failNext(.status(422), \.isMake)
+        #expect(s.publish())
+        await d.settle()
+        #expect(sites.uploads.count == 1 && sites.ghostPosts.isEmpty)
+        #expect(d.publishing.cancel(d.publishing.jobs[0].id))
+        #expect(try d.outboxCount("image") == 0)
+        #expect(try sheet(d, id).publish())
         await d.settle(2)
-        #expect(sites.ghostPosts.count == 1 && sites.requests.filter { $0.url.path().contains("upload") }.count == 1)
-        #expect(text(FakeSites.ghostSite).contains("https://blog.example.com/content/images/cat.png"))
-        #expect(!text(FakeSites.ghostSite).contains("bureau://"))
+        #expect(sites.ghostPosts.count == 1 && sites.uploads.count == 1)
+    }
+
+    @Test func aPictureThatCantBeHadIsSaidBeforeAnythingIsSent() async throws {
+        let (d, id, _) = try await deviceWithPicture()
+        try FileManager.default.removeItem(at: d.files)
+        d.blobs.fail(URLError(.notConnectedToInternet))
+        let s = try sheet(d, id, on: Self.both)
+        try await ready(s)
+        let check = try #require(s.checks.first { $0.id == "images" })
+        #expect(check.result == .blocked && check.remedy == .tryAgain && !s.canPublish && !s.publish())
+        #expect(throws: Publishing.Refusal.missingImage) { try d.publish(id) }
+        #expect(d.publishing.jobs.isEmpty && sites.requests.isEmpty)
+        // Only the link and the first words go to Micro.blog, but the whole note's site still needs it.
+        #expect(!s.canPublish)
+    }
+
+    @Test func aLinkTakesOnlyTheFirstParagraphsPictures() async throws {
+        let (d, id, _) = try await deviceWithPicture()
+        let s = try sheet(d, id, on: Self.both)
+        try await ready(s)
+        #expect(s.publish())
+        await d.settle(3)
+        #expect(sites.ghostPosts.count == 1 && sites.blogPosts.count == 1 && d.publishing.jobs.isEmpty)
+        #expect(sites.uploads.count == 1 && !text(FakeSites.microSite).contains("bureau://"))
+    }
+
+    @Test func nothingThatOpensBureauGoesOut() async throws {
+        let d = Device("mac", sites), id = d.note("Files", "")
+        let file = try await d.pictures.addFile(Data("hello".utf8), name: "plan.pdf", mime: "application/pdf", to: id).attachment.id
+        let gone = AttachmentLink.url(UUID())
+        for body in ["[plan.pdf](\(AttachmentLink.url(file)))", "[P](\(AttachmentLink.url(file).uppercased()))", "![](\(gone))", "[x](bureau://note/1)", "[x](BUREAU://note/1)",
+                     "[x][1]\n\n[1]: bureau://note/1", "<bureau://note/1>", "<a href='bureau://note/1'>x</a>", "<img src=\"\(gone)\">", "![](bureau://attachment/odd)"] {
+            d.edit(id, body)
+            let s = try sheet(d, id)
+            #expect(s.checks.contains { $0.result == .blocked } && !s.canPublish, "\(body)")
+            #expect(throws: (any Error).self, "\(body)") { try d.publish(id) }
+        }
+        #expect(d.publishing.jobs.isEmpty && sites.requests.isEmpty)
+        d.edit(id, "The app opens `bureau://note/1` itself.")
+        #expect(try sheet(d, id).canPublish, "words about an address are only words")
+    }
+
+    private func file(in upload: FakeSites.Request) throws -> Data {
+        let start = try #require(upload.body.range(of: Data("filename=".utf8))), head = try #require(upload.body.range(of: Data("\r\n\r\n".utf8), in: start.upperBound..<upload.body.endIndex))
+        let end = try #require(upload.body.range(of: Data("\r\n--".utf8), options: .backwards, in: head.upperBound..<upload.body.endIndex - 4))
+        // The last boundary ends the body; the one before the purpose field, if any, ends the file.
+        let first = upload.body.range(of: Data("\r\n--".utf8), in: head.upperBound..<upload.body.endIndex) ?? end
+        return upload.body[head.upperBound..<first.lowerBound]
     }
 
     // MARK: Setting up
@@ -561,8 +743,8 @@ final class Device {
 }
 
 @Suite struct ChecksTests {
-    private func run(_ body: String, edits: (Int, Int)? = nil) -> [String: PublishCheck] {
-        Dictionary(uniqueKeysWithValues: PublishChecks.run(title: "T", body: body, edits: edits.map { (reviewed: $0.0, total: $0.1) }, canSendImages: false).map { ($0.id, $0) })
+    private func run(_ body: String, kind: PublishAttachment = .image) -> [String: PublishCheck] {
+        Dictionary(uniqueKeysWithValues: PublishChecks.run(title: "T", body: body) { _ in kind }.map { ($0.id, $0) })
     }
 
     @Test func saysNothingAboutWhatIsntThere() { #expect(run("Just words.").isEmpty) }
@@ -577,24 +759,29 @@ final class Device {
 
     @Test func links() {
         #expect(run("[a](https://example.com) and [b](mailto:me@example.com)")["links"]?.result == .passed)
-        for bad in ["[a](example.com)", "[a]()", "[a](https://exa mple.com)", "[a](bureau://note/1)", "[a](javascript:x)"] { #expect(run(bad)["links"]?.result == .warning, "\(bad)") }
+        for bad in ["[a](example.com)", "[a]()", "[a](https://exa mple.com)", "[a](javascript:x)"] { #expect(run(bad)["links"]?.result == .warning, "\(bad)") }
     }
 
-    @Test func images() {
-        #expect(run("![](bureau://attachment/\(UUID().uuidString))")["images"]?.result == .blocked)
-        #expect(run("![](bureau://attachment/odd)")["images"]?.result == .blocked)
-        let good = "![](bureau://attachment/\(UUID().uuidString))"
-        #expect(PublishChecks.run(title: "T", body: good + "\n\n![](bureau://attachment/odd)", edits: nil, canSendImages: true).map(\.result) == [.blocked])
-        #expect(PublishChecks.run(title: "T", body: good, edits: nil, canSendImages: true).map(\.result) == [.passed])
-        #expect(run("![](https://example.com/a.png)")["images"] == nil)
-        #expect(run("![](a.png)")["images"]?.result == .warning)
+    @Test func imagesAndFiles() {
+        let own = "![](bureau://attachment/\(UUID().uuidString))"
+        #expect(run(own).isEmpty, "how it's getting on is said apart")
+        #expect(run(own, kind: .missing)["missing"]?.result == .blocked)
+        #expect(run("[plan.pdf](bureau://attachment/\(UUID().uuidString.lowercased()))", kind: .file)["files"]?.detail == "Take out “plan.pdf” to publish the rest.")
+        #expect(run("![](bureau://attachment/odd)")["missing"]?.result == .blocked)
+        #expect(run("[a](bureau://note/1)")["links"]?.result == .blocked)
+        #expect(run("![](https://example.com/a.png)").isEmpty)
+        #expect(run("![](a.png)")["strays"]?.result == .warning)
+        #expect(PublishChecks.images([]).isEmpty)
+        #expect(PublishChecks.images([.ready, .loading]).map(\.result) == [.working])
+        #expect(PublishChecks.images([.loading, .failed("Why.")]).map(\.detail) == ["Why."])
+        #expect(PublishChecks.images([.ready, .ready]).map(\.title) == ["The images go with it"])
     }
 
     @Test func agentEdits() {
-        #expect(run("x")["edits"] == nil)
-        #expect(run("x", edits: (2, 2))["edits"]?.result == .passed)
-        #expect(run("x", edits: (1, 2))["edits"]?.note == "1 of 2")
-        #expect(run("x", edits: (1, 2))["edits"]?.result == .warning)
+        #expect(PublishChecks.review(unreviewed: 0, conflicts: 0).isEmpty)
+        #expect(PublishChecks.review(unreviewed: 1, conflicts: 0) == [PublishCheck(id: "edits", title: "1 edit by an agent to review", result: .warning, remedy: .showHistory)])
+        #expect(PublishChecks.review(unreviewed: 2, conflicts: 1).map(\.title) == ["2 edits by an agent to review", "Changed in two places"])
+        #expect(PublishChecks.review(unreviewed: 2, conflicts: 1).allSatisfy { $0.result == .warning })
     }
 
     @Test func firstParagraphs() {

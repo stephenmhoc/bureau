@@ -7,12 +7,18 @@ import SwiftUI
 struct PublishForm: View {
     @Bindable var draft: PublishDraft
     let publishing: Publishing
-    @State private var showsOptions = false
+    /// Set while a text field has the keyboard, where Return finishes the field rather than publishing.
+    var isTyping: Binding<Bool> = .constant(false)
+    /// Opens the note's History, where there is one to open.
+    var showHistory: (() -> Void)?
+    @State var showsOptions = false
     @State private var adding: SiteKind?
+    @FocusState private var focused: String?
 
     static let offlineNote = "If you’re offline, it waits in the Outbox and sends itself."
 
     var body: some View {
+        let checks = draft.checks
         VStack(alignment: .leading, spacing: 18) {
             if draft.isOutdated { outdated }
             PublishCard(title: "To") {
@@ -26,17 +32,18 @@ struct PublishForm: View {
             if !draft.destinations.isEmpty {
                 PublishCard { options }
             }
-            if !draft.checks.isEmpty {
+            if !checks.isEmpty {
                 PublishCard(title: "Before you publish") {
-                    ForEach(draft.checks) { check in
-                        if check.id != draft.checks.first?.id { PublishDivider() }
-                        CheckRow(check: check)
+                    ForEach(checks) { check in
+                        if check.id != checks.first?.id { PublishDivider() }
+                        CheckRow(check: check, act: remedy(check.remedy))
                     }
                 }
             }
         }
         .font(Self.body)
         .foregroundStyle(Palette.ink)
+        .onChange(of: focused) { isTyping.wrappedValue = focused != nil }
         .sheet(item: $adding) { SiteSheet(kind: $0, site: nil, publishing: publishing) }
     }
 
@@ -45,6 +52,14 @@ struct PublishForm: View {
     #else
     static let body = Font.body, detail = Font.subheadline
     #endif
+
+    private func remedy(_ remedy: PublishCheck.Remedy?) -> (title: String, run: () -> Void)? {
+        switch remedy {
+        case .showHistory: showHistory.map { ("Show History", $0) }
+        case .tryAgain: ("Try Again", draft.loadPictures)
+        case nil: nil
+        }
+    }
 
     private var noSites: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -103,10 +118,10 @@ struct PublishForm: View {
                 }
             }
             PublishDivider()
-            field("Tags", "Separated by commas", $draft.tags)
+            field("Tags", "Separated by commas", $draft.tags, isLong: false)
             if draft.hasGhost {
                 PublishDivider()
-                field("Address", "Made from the title", $draft.slug, isLiteral: true)
+                field("Address", "Made from the title", $draft.slug, isLiteral: true, isLong: false)
                 PublishDivider()
                 field("Excerpt", "The first words", $draft.excerpt)
             }
@@ -117,11 +132,20 @@ struct PublishForm: View {
         HStack(spacing: 12) { Text(title); Spacer(minLength: 8); content() }.frame(minHeight: PublishCard<EmptyView>.rowHeight)
     }
 
-    private func field(_ title: String, _ prompt: String, _ text: Binding<String>, isLiteral: Bool = false) -> some View {
+    private func field(_ title: String, _ prompt: String, _ text: Binding<String>, isLiteral: Bool = false, isLong: Bool = true) -> some View {
         HStack(spacing: 12) {
             Text(title).frame(width: 84, alignment: .leading)
-            TextField(title, text: text, prompt: Text(prompt).foregroundStyle(Palette.muted), axis: isLiteral ? .horizontal : .vertical)
-                .textFieldStyle(.plain).labelsHidden().lineLimit(1...4)
+            TextField(title, text: text, prompt: Text(prompt).foregroundStyle(Palette.muted), axis: isLong ? .vertical : .horizontal)
+                .textFieldStyle(.plain).labelsHidden().lineLimit(1...(isLong ? 4 : 1))
+                .focused($focused, equals: title)
+                .submitLabel(.done)
+                .onSubmit { focused = nil }
+                // A field that wraps takes Return as a new line, which none of these has.
+                .onChange(of: text.wrappedValue) { _, new in
+                    guard isLong, new.contains(where: \.isNewline) else { return }
+                    text.wrappedValue = new.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    focused = nil
+                }
                 .modifier(LiteralEntry(isOn: isLiteral))
         }
         .padding(.vertical, 8).frame(minHeight: PublishCard<EmptyView>.rowHeight)
@@ -253,10 +277,15 @@ struct OutboxButtons: View {
 
 private struct CheckRow: View {
     let check: PublishCheck
+    let act: (title: String, run: () -> Void)?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 11) {
-            Image(systemName: symbol).fontWeight(.semibold).foregroundStyle(color).frame(width: 18).accessibilityLabel(label)
+            if check.result == .working {
+                ProgressView().controlSize(.small).frame(width: 18)
+            } else {
+                Image(systemName: symbol).fontWeight(.semibold).foregroundStyle(color).frame(width: 18).accessibilityLabel(label)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(check.title)
                 if let detail = check.detail { Text(detail).font(PublishForm.detail).foregroundStyle(Palette.muted) }
@@ -264,9 +293,10 @@ private struct CheckRow: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let note = check.note { Text(note).font(PublishForm.detail).foregroundStyle(Palette.muted) }
+            if let act { Button(act.title, action: act.run).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small) }
         }
         .padding(.vertical, 8).frame(minHeight: PublishCard<EmptyView>.rowHeight)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: act == nil ? .combine : .contain)
     }
 
     private var symbol: String {
@@ -274,6 +304,7 @@ private struct CheckRow: View {
         case .passed: "checkmark"
         case .warning: "exclamationmark.triangle"
         case .blocked: "xmark"
+        case .working: "ellipsis"
         }
     }
     private var color: Color {
@@ -281,6 +312,7 @@ private struct CheckRow: View {
         case .passed: Palette.logbook
         case .warning: Palette.star
         case .blocked: Palette.due
+        case .working: Palette.muted
         }
     }
     private var label: String {
@@ -288,6 +320,7 @@ private struct CheckRow: View {
         case .passed: "Passed"
         case .warning: "Check this"
         case .blocked: "Stops publishing"
+        case .working: "Not ready yet"
         }
     }
 }

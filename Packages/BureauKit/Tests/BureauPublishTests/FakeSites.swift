@@ -19,7 +19,8 @@ final class FakeSites: @unchecked Sendable {
         var body: Data
         var headers: [String: String] = [:]
         var json: [String: Any] { (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:] }
-        var isMake: Bool { method == "POST" && !(json["action"] is String) && !url.path.contains("upload") }
+        var isMake: Bool { method == "POST" && !(json["action"] is String) && !isUpload }
+        var isUpload: Bool { method == "POST" && (url.path.contains("images/upload") || url.path.hasSuffix("/media")) }
         var query: [String: String] {
             Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { a, _ in a }
         }
@@ -29,6 +30,7 @@ final class FakeSites: @unchecked Sendable {
     private var ghost: [[String: Any]] = []
     private var blog: [[String: Any]] = []
     private var log: [Request] = []
+    private var taken: [Request] = []
     private var faults: [(match: (Request) -> Bool, fault: Fault)] = []
     private var clock = 0
 
@@ -56,6 +58,8 @@ final class FakeSites: @unchecked Sendable {
     var ghostPosts: [[String: Any]] { locked { ghost } }
     var blogPosts: [[String: Any]] { locked { blog } }
     var requests: [Request] { locked { log } }
+    /// The images that got there.
+    var uploads: [Request] { locked { taken } }
     /// The next request that matches goes wrong this way.
     func failNext(_ fault: Fault, _ match: @escaping (Request) -> Bool = { _ in true }) { locked { faults.append((match, fault)) } }
 
@@ -129,12 +133,15 @@ final class FakeSites: @unchecked Sendable {
                 ghost[i]["updated_at"] = stamp()
             }
             return reply(["posts": [ghost[i]]])
-        case ("POST", "images", _): return reply(["images": [["url": "https://blog.example.com/content/images/cat.png"]]], 201)
+        case ("POST", "images", _):
+            taken.append(r)
+            return reply(["images": [["url": "https://blog.example.com/content/images/\(uploads.count).png"]]], 201)
         default: return reply([:], 404)
         }
     }
 
     private func micropub(_ r: Request) -> Answer {
+        if r.isUpload { taken.append(r); return .reply(202, Data(), ["Location": "https://example.micro.blog/uploads/\(uploads.count).png"]) }
         func item(_ p: [String: Any]) -> [String: Any] { ["properties": p] }
         func at(_ url: String?) -> Int? { blog.firstIndex { ($0["url"] as? [String])?.first == url } }
         let missing = reply(["error_description": "Post not found."], 400)

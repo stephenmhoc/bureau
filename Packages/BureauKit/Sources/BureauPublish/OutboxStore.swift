@@ -28,6 +28,13 @@ final class OutboxStore: Sendable {
                 CREATE TABLE attempt (note TEXT NOT NULL, site TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (note, site));
                 """)
         }
+        m.registerMigration("images") { db in
+            // The pictures as they were when Publish was tapped, and where ones already on a site are.
+            try db.execute(sql: """
+                CREATE TABLE image (job TEXT NOT NULL, attachment TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY (job, attachment));
+                CREATE TABLE upload (site TEXT NOT NULL, attachment TEXT NOT NULL, url TEXT NOT NULL, PRIMARY KEY (site, attachment));
+                """)
+        }
         try m.migrate(db)
     }
 
@@ -44,12 +51,44 @@ final class OutboxStore: Sendable {
     }
 
     /// Adds jobs, or saves them as they are now, all or none.
-    func save(_ jobs: [PublishJob]) throws {
-        try db.write { db in for job in jobs { try Self.save(job, db) } }
+    /// - Parameter images: what each new job has to upload, kept with it.
+    func save(_ jobs: [PublishJob], images: [UUID: WebImage] = [:]) throws {
+        try db.write { db in
+            for job in jobs {
+                try Self.save(job, db)
+                for id in job.images where job.uploaded[id] == nil {
+                    guard let image = images[id] else { continue }
+                    try db.execute(sql: "INSERT OR REPLACE INTO image (job, attachment, mime, data) VALUES (?, ?, ?, ?)",
+                                   arguments: [job.id.uuidString, id.uuidString, image.mime, image.data])
+                }
+            }
+        }
+    }
+
+    func image(_ id: UUID, of job: UUID) throws -> WebImage? {
+        try db.read { try Row.fetchOne($0, sql: "SELECT mime, data FROM image WHERE job = ? AND attachment = ?", arguments: [job.uuidString, id.uuidString]) }
+            .map { WebImage(data: $0["data"], mime: $0["mime"]) }
+    }
+
+    /// An image is on the site: said in its job, and for any later one, even if this one is cancelled.
+    func uploaded(_ id: UUID, to url: URL, for job: PublishJob) throws {
+        try db.write { db in
+            try Self.save(job, db)
+            try db.execute(sql: "INSERT OR REPLACE INTO upload (site, attachment, url) VALUES (?, ?, ?)", arguments: [job.site, id.uuidString, url.absoluteString])
+        }
+    }
+
+    func uploads(to site: String) throws -> [UUID: URL] {
+        let rows = try db.read { try Row.fetchAll($0, sql: "SELECT attachment, url FROM upload WHERE site = ?", arguments: [site]) }
+        return Dictionary(rows.compactMap { row in UUID(uuidString: row["attachment"]).flatMap { id in URL(string: row["url"]).map { (id, $0) } } }) { $1 }
     }
 
     private static func save(_ job: PublishJob, _ db: Database) throws {
         try db.execute(sql: "INSERT INTO job (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json", arguments: [job.id.uuidString, try json(job)])
+    }
+
+    private static func remove(_ job: PublishJob, _ db: Database) throws {
+        for sql in ["DELETE FROM job WHERE id = ?", "DELETE FROM image WHERE job = ?"] { try db.execute(sql: sql, arguments: [job.id.uuidString]) }
     }
 
     /// The post is on the site: the job goes and what's known of the post stays, in one step, with the jobs that were
@@ -57,7 +96,7 @@ final class OutboxStore: Sendable {
     func finish(_ job: PublishJob, _ post: Publication, followers: [PublishJob]) throws {
         try db.write { db in
             try Self.save(post, note: job.note, db)
-            try db.execute(sql: "DELETE FROM job WHERE id = ?", arguments: [job.id.uuidString])
+            try Self.remove(job, db)
             try db.execute(sql: "DELETE FROM attempt WHERE note = ? AND site = ?", arguments: [job.note.uuidString, job.site])
             for f in followers { try Self.save(f, db) }
         }
@@ -66,7 +105,7 @@ final class OutboxStore: Sendable {
     /// Takes a job out, remembering tries that may have reached the site for the next one to look for.
     func cancel(_ job: PublishJob, followers: [PublishJob]) throws {
         try db.write { db in
-            try db.execute(sql: "DELETE FROM job WHERE id = ?", arguments: [job.id.uuidString])
+            try Self.remove(job, db)
             if !job.attempts.isEmpty {
                 try db.execute(sql: "INSERT OR REPLACE INTO attempt (note, site, json) VALUES (?, ?, ?)", arguments: [job.note.uuidString, job.site, try Self.json(job.attempts)])
             }

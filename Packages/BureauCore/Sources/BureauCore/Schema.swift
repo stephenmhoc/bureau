@@ -221,6 +221,7 @@ public enum Schema {
     /// - `post`, the post's id there;
     /// - `status`: `published`, `draft`, or `gone` once it's no longer there;
     /// - `at` and `changed`, when it was first sent and when this entry last changed: the newer entry for a site wins;
+    /// - optionally `images`, where the note's images are on the site: attachment ids and web addresses;
     /// - and optionally `url`, `name` and others, which are kept even when this version doesn't know them.
     /// Never a key or password.
     static func checkPublished(_ items: [Value]) -> String? {
@@ -241,6 +242,11 @@ public enum Schema {
             // It's opened when clicked, on every device.
             if let url = entry["url"], url != .null {
                 guard let s = url.string, s.hasPrefix("https://") || s.hasPrefix("http://") else { return "has a link that isn't a web address" }
+            }
+            if let images = entry["images"], images != .null {
+                guard case .object(let list) = images, list.count <= 500, list.allSatisfy({ id, url in
+                    UUID(uuidString: id) != nil && url.string.map { $0.utf8.count <= 4000 && ($0.hasPrefix("https://") || $0.hasPrefix("http://")) } == true
+                }) else { return "has images that aren't web addresses" }
             }
         }
         return nil

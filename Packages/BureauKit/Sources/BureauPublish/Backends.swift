@@ -170,8 +170,9 @@ struct MicroblogBackend: PublishBackend {
         Landed(post: url, url: URL(string: url), version: post.version, isDraft: post.status == .draft, slug: nil)
     }
 
+    /// Pictures count by their descriptions, since each device puts its own copies on the site.
     private func same(_ post: MicropubPost, title: String, content: String, since: Date) -> Bool {
-        Self.plain(post.content) == Self.plain(content) && Self.plain(post.title) == Self.plain(title) && (post.published ?? .distantPast) >= since
+        (Self.plain(post.content) == Self.plain(content) || Self.words(post.content).map { $0 == Self.words(content) } == true) && Self.plain(post.title) == Self.plain(title) && (post.published ?? .distantPast) >= since
     }
 
     private func isFrom(_ attempts: [PublishJob.Attempt], _ post: MicropubPost) -> Bool {
@@ -181,6 +182,12 @@ struct MicroblogBackend: PublishBackend {
             // Two minutes, for clocks that differ.
             return same(post, title: a.title, content: a.content, since: min(a.date, a.at).addingTimeInterval(-120))
         }
+    }
+
+    /// The text without its pictures' addresses, or nil when there's nothing else to know it by.
+    private static func words(_ text: String) -> String? {
+        let out = plain(text).replacing(/!\[([^\]]*)\]\([^)]*\)/) { "![\($0.output.1)]" }
+        return out.contains { $0.isLetter } ? out : nil
     }
 
     private static func start(_ text: String) -> String { String(text.lazy.filter { $0.isLetter || $0.isNumber }.prefix(60)) }

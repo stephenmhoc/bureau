@@ -548,8 +548,8 @@ its own copy, so a fix to one is made in the other by hand.
 
 - **Sites and their keys** are in each device's Keychain, in one item that isn't synced. They're never logged, never in an
   operation and never sent to Bureau's server, so each device I publish from is set up on its own, in Settings › Publishing.
-- **Pinned text.** Tapping Publish copies the note's title and body into a job in the device's outbox, on disk before the
-  sheet closes, and only that copy is ever sent. The sheet's checks read the same copy. An edit that arrives meanwhile
+- **Pinned text and images.** Tapping Publish copies the note's title, body and images into a job in the device's outbox, on
+  disk before the sheet closes, and only that copy is ever sent. The sheet's checks read the same copy. An edit that arrives meanwhile
   makes the note show Update Post. This replaces pinning to a revision, which would need the server.
 - **The outbox** is an SQLite file of its own, `Outbox/` beside the Mac's replica and in the app's own folder on the iPhone,
   since the App Group's replica is closed in the background. Jobs go one at a time and wait 15 seconds, then longer up to
@@ -557,13 +557,18 @@ its own copy, so a fix to one is made in the other by hand.
   the job until I choose Retry, Replace It, Publish It Again or Cancel.
 - **`Note.published`** says where a note is: a JSON list with one entry per site. Each has `site` (`ghost:https://…` or
   `microblog:https://…`), the site's id for the `post`, `status` (`published`, `draft` or `gone`), `at` and `changed`
-  times, and optionally `name`, `url`, `version`, `digest` (of the text last sent, for Update Post), `slug`, `excerpt`, `tags`
-  and `link`. `Schema` checks it, and an entry's unknown keys are kept. Only my devices can write it, as an ordinary `set`.
+  times, and optionally `name`, `url`, `version`, `digest` (of the text last sent, for Update Post), `slug`, `excerpt`, `tags`,
+  `link` and `images` (where each of the note's images is on the site). `Schema` checks it, and an entry's unknown keys are kept. Only my devices can write it, as an ordinary `set`.
   It's one field, so two devices writing it at once would lose an entry: each device keeps its own receipts and puts
   back what's missing after a sync. **Servers from before this refuse the field, so deploy the server before the apps.**
-- **The checks** cover tables, links and images. Agent edits reviewed goes through `AgentEditReviews`, which nothing answers
-  until notes have revisions to review (M5). Images go through `PublishImages`: until attachments are connected to it,
-  a note with `bureau://attachment/` images can't be published.
+- **Images** are fetched as the sheet opens, so one that isn't on the device and can't be had is said before anything is
+  posted. They're turned into JPEG or PNG when a browser can't show them (an iPhone's HEIC), checked again for where they were
+  taken, uploaded to the site, and their addresses put in the text. Where each one went is kept on the device and in
+  `published`, so a retry or an update, from any device, doesn't upload it again. If an upload's own answer is lost, the site
+  may keep a copy no post shows, since neither service says what it has. Other files, and links that open Bureau, stop a note
+  from being published: no `bureau://` address ever goes out.
+- **The checks** cover tables, links, images and files, and how many of an agent's edits are still to review
+  (`Note.unreviewed` and `conflicts`), which warns but doesn't stop.
 - **Agents can't publish in v1**, and can't write `published`.
 
 ### Never posting twice

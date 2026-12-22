@@ -26,9 +26,7 @@ public final class Publishing {
     private var sitesFailure: String?
     private var outboxFailure: String?
 
-    /// Answers "agent edits reviewed" (M5). Nil until notes have revisions to review.
-    @ObservationIgnored public weak var reviews: (any AgentEditReviews)?
-    /// Supplies a note's images. Nil until attachments exist, and then notes with images can't be published.
+    /// Supplies a note's images. Without it, notes with images can't be published.
     @ObservationIgnored public var images: (any PublishImages)?
 
     private var receipts: [UUID: [Publication]] = [:]
@@ -182,10 +180,12 @@ public final class Publishing {
     // MARK: Publishing
 
     public enum Refusal: LocalizedError, Equatable {
-        case hasImages, empty, cannotSave
+        case missingImage, file, leadsToBureau, empty, cannotSave
         public var errorDescription: String? {
             switch self {
-            case .hasImages: "Notes with images can’t be published yet."
+            case .missingImage: "One of the note’s images isn’t on this device, so nothing was sent."
+            case .file: "Files in a note can’t be published. Take them out to publish the rest."
+            case .leadsToBureau: "Something in the note opens your Bureau, where nobody else can go. Take it out to publish the rest."
             case .empty: "There’s nothing to publish yet."
             case .cannotSave: "Bureau couldn’t save this to its Outbox, so nothing was sent."
             }
@@ -194,22 +194,37 @@ public final class Publishing {
 
     /// Puts jobs in the outbox, on disk before this returns, and starts sending. A note already on its way to a site isn't
     /// queued for it again.
-    public func publish(_ new: [PublishJob]) throws {
+    /// - Parameter images: the note's images that aren't on every site yet. They're kept with the jobs, so neither an edit nor
+    ///   a deleted note changes what goes out.
+    public func publish(_ new: [PublishJob], images: [UUID: WebImage] = [:]) throws {
         guard let store else { throw Refusal.cannotSave }
         var added: [PublishJob] = []
         for var job in new where self.job(for: job.note, on: job.site) == nil && !added.contains(where: { $0.site == job.site && $0.note == job.note }) {
             if job.action == .post {
                 guard !job.title.allSatisfy(\.isWhitespace) || !job.body.allSatisfy(\.isWhitespace) else { throw Refusal.empty }
-                guard images != nil || !MarkdownOutline(job.body).images.contains(where: { $0.url.lowercased().hasPrefix("bureau:") }) else { throw Refusal.hasImages }
+                let own = PublishText.attachments(in: job.body)
+                if own.contains(where: { self.images?.kind(of: $0) == .file }) { throw Refusal.file }
+                let nowhere = URL(string: "https://example.com")!
+                guard !PublishText.leadsToBureau(PublishText.replacingImages(Dictionary(uniqueKeysWithValues: own.map { ($0, nowhere) }), in: job.body)) else { throw Refusal.leadsToBureau }
+                let there = uploads(of: job.note, to: job.site)
+                for id in job.images {
+                    job.uploaded[id] = there[id]
+                    guard there[id] != nil || images[id] != nil else { throw Refusal.missingImage }
+                }
             }
             do { job.attempts = try store.attempts(note: job.note, site: job.site) } catch { throw Refusal.cannotSave }
             job.notBefore = job.attempts.last?.at.addingTimeInterval(Self.settling)
             added.append(job)
         }
         guard !added.isEmpty else { return }
-        do { try store.save(added) } catch { throw Refusal.cannotSave }
+        do { try store.save(added, images: images) } catch { throw Refusal.cannotSave }
         jobs += added
         flush()
+    }
+
+    /// A note's images that are on a site already, put there by this device or, as the note says, by another.
+    func uploads(of note: UUID, to site: String) -> [UUID: URL] {
+        ((try? store?.uploads(to: site)) ?? [:]).merging(known(note, on: site)?.images ?? [:]) { mine, _ in mine }
     }
 
     /// Takes a public post back to a draft on its site, without sending the note as it is now.
@@ -330,7 +345,7 @@ public final class Publishing {
                 return stop(job, .noSite, "\(job.siteName) isn’t set up on this device. Add it in Settings › Publishing.")
             }
             let backend = try site.backend(session: session)
-            try await sendImages(of: &job, backend)
+            try await sendImages(of: &job, backend, store)
             let id = job.id
             let landed = try await backend.send(job, since: earliest(job.note)) { try await self.making(id, store) }
             guard self.store === store else { return }
@@ -351,9 +366,7 @@ public final class Publishing {
     /// brought word since Publish was tapped that another device made it.
     private func making(_ id: UUID, _ store: OutboxStore) throws {
         guard self.store === store, var job = jobs.first(where: { $0.id == id }) else { throw CancellationError() }
-        if let there = known(job.note, on: job.site), there.status != .gone {
-            throw SendStop.postedElsewhere(Landed(post: there.post, url: there.url, version: there.version, isDraft: there.status == .draft, slug: there.slug))
-        }
+        try checkNotPosted(job)
         let (title, content) = job.content()
         // On disk with the attempt, so a crash now waits like a lost answer does.
         job.notBefore = now().addingTimeInterval(Self.settling)
@@ -362,15 +375,27 @@ public final class Publishing {
         replace(job)
     }
 
-    private func sendImages(of job: inout PublishJob, _ backend: any PublishBackend) async throws {
-        guard job.action == .post, job.form == .whole else { return }
-        for id in PublishText.attachments(in: job.body) where job.uploaded[id] == nil {
-            guard let images else { throw Refusal.hasImages }
-            let image = try await images.image(id)
-            job.uploaded[id] = try await backend.upload(image.data, filename: image.filename, mimeType: image.mimeType)
-            guard !Task.isCancelled else { throw CancellationError() }
-            update(job)
+    private func sendImages(of job: inout PublishJob, _ backend: any PublishBackend, _ store: OutboxStore) async throws {
+        let missing = job.images.filter { job.uploaded[$0] == nil }
+        guard !missing.isEmpty else { return }
+        // Not for a post that a sync has said is another device's.
+        if job.post == nil { try checkNotPosted(job) }
+        for id in missing {
+            guard let image = try store.image(id, of: job.id) else { throw Refusal.missingImage }
+            let url = try await backend.upload(image.data, filename: "image-\(id.uuidString.suffix(8).lowercased()).\(image.fileExtension)", mimeType: image.mime)
+            guard self.store === store else { throw CancellationError() }
+            guard ["http", "https"].contains(url.scheme?.lowercased()) else { throw GhostError.unexpectedResponse("") }
+            job.uploaded[id] = url
+            replace(job)
+            // It's up there whether or not that can be saved, and the post needs it.
+            try? store.uploaded(id, to: url, for: job)
         }
+    }
+
+    /// Stops when a sync brought word, since Publish was tapped, that another device made the post.
+    private func checkNotPosted(_ job: PublishJob) throws {
+        guard let there = known(job.note, on: job.site), there.status != .gone else { return }
+        throw SendStop.postedElsewhere(Landed(post: there.post, url: there.url, version: there.version, isDraft: there.status == .draft, slug: there.slug))
     }
 
     private func finish(_ job: PublishJob, _ landed: Landed, _ store: OutboxStore) {
@@ -404,6 +429,7 @@ public final class Publishing {
         p.slug = landed.slug
         if sent, job.action == .post {
             p.tags = job.tags
+            p.images = job.uploaded.filter { job.images.contains($0.key) }
             if let excerpt = job.excerpt { p.excerpt = excerpt }
             if case .link(let url) = job.form {
                 // It only points at the whole post, so it isn't out of date when the note changes.

@@ -1,23 +1,13 @@
+import BureauCore
 import BureauKit
 import Foundation
 import GhostKit
 
-/// Says how much of what agents wrote in a note I've looked at. For the note's revisions to answer (M5); until something
-/// does, the sheet doesn't mention it.
-@MainActor
-public protocol AgentEditReviews: AnyObject {
-    /// Nil when no agent has edited the note, or it isn't known.
-    func agentEdits(in note: UUID) -> (reviewed: Int, total: Int)?
-}
-
-/// Gives a note's images to be put on a site. Until something does, a note with images can't be published.
-public protocol PublishImages: Sendable {
-    func image(_ attachment: UUID) async throws -> (data: Data, filename: String, mimeType: String)
-}
-
 /// One line under "Before you publish".
 public struct PublishCheck: Identifiable, Equatable, Sendable {
-    public enum Result: Sendable { case passed, warning, blocked }
+    public enum Result: Sendable { case passed, warning, blocked, working }
+    /// What the sheet offers beside it.
+    public enum Remedy: Sendable { case showHistory, tryAgain }
 
     public var id: String
     public var title: String
@@ -26,25 +16,49 @@ public struct PublishCheck: Identifiable, Equatable, Sendable {
     /// What's wrong and what to do about it.
     public var detail: String?
     public var result: Result
+    public var remedy: Remedy?
 }
 
 public enum PublishChecks {
-    /// - Parameter edits: agent edits looked at and made, from `AgentEditReviews`.
-    public static func run(title: String, body: String, edits: (reviewed: Int, total: Int)?, canSendImages: Bool) -> [PublishCheck] {
+    /// How far a note's own image has got on its way into the post.
+    public enum ImageState: Sendable, Equatable { case ready, loading, failed(String) }
+
+    /// About the text itself. `review` and `images` change while the sheet is open.
+    /// - Parameter kind: what each attachment in the text is.
+    public static func run(title: String, body: String, kind: (UUID) -> PublishAttachment) -> [PublishCheck] {
         var out: [PublishCheck] = []
         let outline = MarkdownOutline(body)
         if title.allSatisfy(\.isWhitespace), body.allSatisfy(\.isWhitespace) {
             out.append(PublishCheck(id: "empty", title: "There’s nothing to publish yet", result: .blocked))
         }
-        if let edits, edits.total > 0 {
-            let done = edits.reviewed >= edits.total
-            out.append(PublishCheck(id: "edits", title: done ? "Agent edits reviewed" : "Agent edits to review", note: "\(edits.reviewed) of \(edits.total)",
-                                    detail: done ? nil : "An agent changed this note, and you haven’t kept or undone it all.", result: done ? .passed : .warning))
-        }
         out += tables(body, outline)
         out += links(outline)
-        out += images(body, outline, canSendImages: canSendImages)
+        out += attachments(body, outline, kind)
         return out
+    }
+
+    /// Agents' edits I haven't kept or undone, and changes made in two places.
+    public static func review(unreviewed: Int, conflicts: Int) -> [PublishCheck] {
+        var out: [PublishCheck] = []
+        if unreviewed > 0 {
+            out.append(PublishCheck(id: "edits", title: "\(unreviewed) edit\(unreviewed == 1 ? "" : "s") by an agent to review", result: .warning, remedy: .showHistory))
+        }
+        if conflicts > 0 {
+            out.append(PublishCheck(id: "conflicts", title: "Changed in two places", detail: "Choose which version to keep first, or this one goes out.", result: .warning,
+                                    remedy: out.isEmpty ? .showHistory : nil))
+        }
+        return out
+    }
+
+    /// - Parameter states: the note's images that the chosen sites need.
+    public static func images(_ states: [ImageState]) -> [PublishCheck] {
+        guard !states.isEmpty else { return [] }
+        let one = states.count == 1
+        for case .failed(let why) in states {
+            return [PublishCheck(id: "images", title: one ? "The image can’t go with it yet" : "An image can’t go with it yet", detail: why, result: .blocked, remedy: .tryAgain)]
+        }
+        if states.contains(.loading) { return [PublishCheck(id: "images", title: one ? "Getting the image…" : "Getting the images…", result: .working)] }
+        return [PublishCheck(id: "images", title: one ? "The image goes with it" : "The images go with it", result: .passed)]
     }
 
     // MARK: Tables
@@ -106,7 +120,11 @@ public enum PublishChecks {
         for link in outline.links {
             let name = link.text.isEmpty ? link.url : link.text, scheme = URLComponents(string: link.url)?.scheme?.lowercased()
             if link.url.trimmingCharacters(in: .whitespaces).isEmpty { return fails("“\(name)” doesn’t go anywhere.") }
-            if scheme == "bureau" { return fails("“\(name)” opens something in your Bureau, which nobody else can.") }
+            if scheme == "bureau" {
+                // An attachment has a line of its own.
+                if !PublishText.attachments(in: link.url).isEmpty { continue }
+                return [PublishCheck(id: "links", title: "A link opens your Bureau", detail: "Nobody else can follow “\(name)”. Take the link out to publish the rest.", result: .blocked)]
+            }
             // Within the page or the site.
             if link.url.hasPrefix("#") || link.url.hasPrefix("/") { continue }
             guard let scheme else { return fails("“\(name)” goes to “\(link.url)”, which isn’t a whole address. Should it start with https://?") }
@@ -120,22 +138,27 @@ public enum PublishChecks {
         return [PublishCheck(id: "links", title: outline.links.count == 1 ? "The link is complete" : "The links are complete", result: .passed)]
     }
 
-    // MARK: Images
+    // MARK: Images and files
 
-    private static func images(_ body: String, _ outline: MarkdownOutline, canSendImages: Bool) -> [PublishCheck] {
-        guard !outline.images.isEmpty else { return [] }
+    private static func attachments(_ body: String, _ outline: MarkdownOutline, _ kind: (UUID) -> PublishAttachment) -> [PublishCheck] {
+        var out: [PublishCheck] = []
         let own = PublishText.attachments(in: body)
+        if let file = own.first(where: { kind($0) == .file }) {
+            let name = outline.links.first { $0.url.lowercased() == AttachmentLink.url(file) }?.text ?? ""
+            out.append(PublishCheck(id: "files", title: "Files can’t be published", detail: "Take out \(name.isEmpty ? "the file" : "“\(name)”") to publish the rest.", result: .blocked))
+        }
         func scheme(_ url: String) -> String { URLComponents(string: url)?.scheme?.lowercased() ?? "" }
-        let inBureau = outline.images.contains { scheme($0.url) == "bureau" }
-        let others = outline.images.count { !["http", "https", "bureau"].contains(scheme($0.url)) }
-        if canSendImages, outline.images.contains(where: { scheme($0.url) == "bureau" && PublishText.attachments(in: "![](\($0.url))").isEmpty }) {
-            return [PublishCheck(id: "images", title: "An image’s address isn’t right", detail: "It isn’t one of this note’s images. Take it out or add it again.", result: .blocked)]
+        if own.contains(where: { kind($0) == .missing }) || outline.images.contains(where: { scheme($0.url) == "bureau" && PublishText.attachments(in: $0.url).isEmpty }) {
+            out.append(PublishCheck(id: "missing", title: "An image isn’t there any more", detail: "Take it out or add it again to publish the rest.", result: .blocked))
         }
-        if inBureau, !canSendImages {
-            return [PublishCheck(id: "images", title: "Notes with images can’t be published yet",
-                                 detail: "Bureau can’t put this note’s images on a site yet. Take them out to publish the rest.", result: .blocked)]
+        if outline.images.contains(where: { !["http", "https", "bureau"].contains(scheme($0.url)) }) {
+            out.append(PublishCheck(id: "strays", title: "An image won’t show", detail: "It isn’t in this note or on the web.", result: .warning))
         }
-        if others > 0 { return [PublishCheck(id: "images", title: "An image won’t show", detail: "It isn’t in this note or on the web.", result: .warning)] }
-        return own.isEmpty ? [] : [PublishCheck(id: "images", title: own.count == 1 ? "The image goes with it" : "The images go with it", result: .passed)]
+        // Written as HTML, say, where the outline doesn't look.
+        let rest = PublishText.replacingImages(Dictionary(uniqueKeysWithValues: own.map { ($0, URL(string: "https://example.com")!) }), in: body)
+        if out.isEmpty, !outline.links.contains(where: { scheme($0.url) == "bureau" }), PublishText.leadsToBureau(rest) {
+            out.append(PublishCheck(id: "bureau", title: "Something in it opens your Bureau", detail: "Nobody else can go there. Take it out to publish the rest.", result: .blocked))
+        }
+        return out
     }
 }

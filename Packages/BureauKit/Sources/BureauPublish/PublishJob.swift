@@ -77,7 +77,7 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     public var notBefore: Date?
     /// Attempts at making the post whose answer never came, this job's and those of ones cancelled before it.
     public var attempts: [Attempt] = []
-    /// Images already on the site, by attachment, so a retry doesn't upload them twice.
+    /// Images already on the site, by attachment, so a retry or an update doesn't upload them twice.
     public var uploaded: [UUID: URL] = [:]
     /// Why it hasn't been sent yet, in words.
     public var message: String?
@@ -104,10 +104,15 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
         self.date = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
     }
 
+    /// The images that go with it: all of the note's, or for a link only those in the first paragraph.
+    var images: [UUID] {
+        guard action == .post else { return [] }
+        return PublishText.attachments(in: form == .whole ? body : PublishText.firstParagraph(body))
+    }
+
     /// The title and Markdown that go to the site.
     func content() -> (title: String, markdown: String) {
-        var text = body
-        for (id, url) in uploaded { text = PublishText.replacingImage(id, with: url, in: text) }
+        let text = PublishText.replacingImages(uploaded, in: body)
         guard case .link(let url) = form else { return (title.trimmingCharacters(in: .whitespacesAndNewlines), text) }
         return ("", PublishText.link(to: url, title: title, body: text))
     }

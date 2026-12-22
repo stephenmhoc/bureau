@@ -13,13 +13,20 @@ struct PublishSheet: View {
     private let note: UUID
     private let library: Library
 
+    #if DEBUG
+    /// `-BureauSamplePublishOptions YES`.
+    private static let startsWithOptions = UserDefaults.standard.bool(forKey: "BureauSamplePublishOptions")
+    #else
+    private static let startsWithOptions = false
+    #endif
+
     init(note: UUID, library: Library) { (self.note, self.library) = (note, library) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 if let draft {
-                    PublishForm(draft: draft, publishing: app.publishing).padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
+                    PublishForm(draft: draft, publishing: app.publishing, showsOptions: Self.startsWithOptions).padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
                 }
             }

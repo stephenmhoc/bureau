@@ -52,7 +52,7 @@ final class AppModel {
     /// The replica the current library and engine use. Reconnecting to the same server as the same device keeps it.
     @ObservationIgnored private var store: ReplicaStore?
     /// The images and files in notes: this connection's, next to its library. Views show and add them through it.
-    private(set) var attachments: AttachmentStore?
+    private(set) var attachments: AttachmentStore? { didSet { publishing.images = attachments } }
     /// Stops the engines being replaced, then starts the new one, so two never sync one replica at once.
     @ObservationIgnored private var engineHandoff: Task<Void, Never>?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
@@ -123,9 +123,10 @@ final class AppModel {
             state = .ready(library)
             // Images added to it last as long as the app does.
             attachments = try? AttachmentStore(library: library, folder: FileManager.default.temporaryDirectory.appending(path: "BureauFiles-" + UUID().uuidString), transport: nil)
+            publishing.images = attachments
             publishing.attach(library, outbox: nil)
             #if DEBUG
-            if UserDefaults.standard.bool(forKey: "BureauSampleData") { SamplePublishing.fill(publishing, library) }
+            if UserDefaults.standard.bool(forKey: "BureauSampleData") { SamplePublishing.fill(publishing, library, attachments) }
             #endif
             // The sample library is in memory and not real: it only notifies with `-BureauSampleNotify YES`.
             if UserDefaults.standard.bool(forKey: "BureauSampleNotify") { reminders.attach(library) }

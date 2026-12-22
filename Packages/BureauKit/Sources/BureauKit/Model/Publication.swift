@@ -61,6 +61,18 @@ public struct Publication: Hashable, Sendable, Identifiable {
         set { fields["tags"] = .array(newValue.map { .string($0) }) }
     }
 
+    /// Where the note's images are on the site, by attachment, so another device's update needn't put them there again.
+    public var images: [UUID: URL] {
+        get {
+            guard case .object(let o) = fields["images"] else { return [:] }
+            return Dictionary(o.compactMap { key, value in
+                guard let id = UUID(uuidString: key), let url = value.string.flatMap(URL.init(string:)), ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+                return (id, url)
+            }) { a, _ in a }
+        }
+        set { fields["images"] = newValue.isEmpty ? nil : .object(Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.uuidString.lowercased(), .string($0.value.absoluteString)) })) }
+    }
+
     /// Whether the note no longer says what was sent.
     public func isBehind(_ note: Note) -> Bool { status != .gone && digest != nil && digest != Self.digest(title: note.title, body: note.body) }
 

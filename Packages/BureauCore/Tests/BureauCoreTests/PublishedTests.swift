@@ -19,6 +19,13 @@ import Testing
         #expect(problem(with("site", "microblog:https://example.micro.blog/")) == nil)
     }
 
+    @Test func imagesAreWebAddresses() {
+        let id = UUID().uuidString.lowercased()
+        #expect(problem(with("images", .object([id: "https://blog.example.com/a.png"]))) == nil)
+        #expect(problem(with("images", .object([:]))) == nil)
+        for bad: Value in [.object([id: "bureau://attachment/\(id)"]), .object(["a": "https://blog.example.com/a.png"]), .object([id: 3]), .array([]), "x"] { #expect(problem(with("images", bad)) != nil) }
+    }
+
     @Test func refusesWhatIsntAPost() {
         #expect(problem("yes") != nil)
         #expect(problem(.array(["https://blog.example.com"])) != nil)

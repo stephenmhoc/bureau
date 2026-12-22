@@ -54,7 +54,7 @@ enum ImagePreparation {
         ] as CFDictionary)
     }
 
-    private static func encode(_ image: CGImage, as type: UTType) -> Data? {
+    static func encode(_ image: CGImage, as type: UTType) -> Data? {
         let out = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)

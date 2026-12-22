@@ -20,7 +20,11 @@ public final class PublishDraft: Identifiable {
     public let note: UUID
     public private(set) var title: String
     public private(set) var body: String
-    public private(set) var checks: [PublishCheck] = []
+    private var textChecks: [PublishCheck] = []
+    /// The note's images, copied as soon as the sheet opens, so a picture that can't be had is known before anything is sent.
+    private enum Picture { case loading, ready(WebImage), failed(String) }
+    private var pictures: [UUID: Picture] = [:]
+    @ObservationIgnored private var loading: Task<Void, Never>?
     /// `PublishSite.id`s.
     public private(set) var chosen: Set<String> = []
     public var isDraft = false
@@ -63,7 +67,60 @@ public final class PublishDraft: Identifiable {
     }
 
     private func check() {
-        checks = PublishChecks.run(title: title, body: body, edits: publishing.reviews?.agentEdits(in: note), canSendImages: publishing.images != nil)
+        let images = publishing.images
+        textChecks = PublishChecks.run(title: title, body: body) { images?.kind(of: $0) ?? .missing }
+        loadPictures()
+    }
+
+    /// Gets the pictures that some site here hasn't got yet, one at a time.
+    public func loadPictures() {
+        loading?.cancel()
+        guard let images = publishing.images else { return }
+        let sites = publishing.sites.map { publishing.uploads(of: note, to: $0.id) }
+        let wanted = PublishText.attachments(in: body).filter { id in images.kind(of: id) == .image && sites.contains { $0[id] == nil } }
+        pictures = pictures.filter { if case .ready = $0.value { wanted.contains($0.key) } else { false } }
+        let missing = wanted.filter { pictures[$0] == nil }
+        for id in missing { pictures[id] = .loading }
+        loading = Task { [weak self] in
+            for id in missing {
+                let got: Picture
+                do { got = .ready(try await images.webImage(for: id)) } catch { got = .failed(Self.words(for: error)) }
+                guard !Task.isCancelled, let self else { return }
+                self.pictures[id] = got
+            }
+        }
+    }
+
+    private static func words(for error: any Error) -> String {
+        switch error {
+        case AttachmentStore.Failure.offline: "It isn’t on this device yet. Try again when you’re online."
+        case AttachmentStore.Failure.notUploadedYet: "The device that added it hasn’t sent it yet. Open Bureau there, then try again."
+        case let e as AttachmentStore.Failure: e.description.replacingOccurrences(of: "'", with: "’")
+        default: "It couldn’t be read."
+        }
+    }
+
+    /// The pictures the chosen sites still need.
+    private var neededPictures: [UUID] {
+        var out: [UUID] = []
+        for job in makeJobs(date: .now) {
+            let there = publishing.uploads(of: note, to: job.site)
+            out += job.images.filter { there[$0] == nil && !out.contains($0) }
+        }
+        return out
+    }
+
+    public var checks: [PublishCheck] {
+        let states: [PublishChecks.ImageState] = neededPictures.compactMap {
+            switch pictures[$0] {
+            case .loading: .loading
+            case .ready: .ready
+            case .failed(let why): .failed(why)
+            // Not an image, or gone: the text's own checks say so.
+            case nil: nil
+            }
+        }
+        return PublishChecks.review(unreviewed: current?.unreviewed ?? 0, conflicts: current?.conflicts ?? 0) + textChecks + PublishChecks.images(states)
     }
 
     /// The note as it is now.
@@ -101,7 +158,7 @@ public final class PublishDraft: Identifiable {
 
     private var linkTarget: URL? { destinations.first { $0.site.kind == .ghost && $0.existing?.status == .published && $0.existing?.url != nil }?.existing?.url }
 
-    public var canPublish: Bool { !ready.isEmpty && !checks.contains { $0.result == .blocked } }
+    public var canPublish: Bool { !ready.isEmpty && !checks.contains { $0.result == .blocked || $0.result == .working } }
 
     /// What a site will get, or has, in a few words.
     public func summary(_ d: Destination) -> String {
@@ -138,8 +195,21 @@ public final class PublishDraft: Identifiable {
     /// Puts the posts in the outbox. Returns whether it did; `error` says why not.
     public func publish() -> Bool {
         guard canPublish else { return false }
+        let jobs = makeJobs(date: Date())
+        do {
+            try publishing.publish(jobs, images: pictures.compactMapValues { if case .ready(let image) = $0 { image } else { nil } })
+            defaults.set(jobs.map(\.site), forKey: Self.lastUsedKey)
+            error = nil
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    private func makeJobs(date: Date) -> [PublishJob] {
         let tags = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let slug = slug.trimmingCharacters(in: .whitespaces), excerpt = excerpt.trimmingCharacters(in: .whitespacesAndNewlines), date = Date()
+        let slug = slug.trimmingCharacters(in: .whitespaces), excerpt = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
         // Ghost's first, for the others to link to.
         var jobs: [PublishJob] = []
         for d in ready.sorted(by: { $0.site.kind == .ghost && $1.site.kind != .ghost }) {
@@ -155,15 +225,7 @@ public final class PublishDraft: Identifiable {
             }
             jobs.append(job)
         }
-        do {
-            try publishing.publish(jobs)
-            defaults.set(jobs.map(\.site), forKey: Self.lastUsedKey)
-            error = nil
-            return true
-        } catch {
-            self.error = error.localizedDescription
-            return false
-        }
+        return jobs
     }
 }
 
