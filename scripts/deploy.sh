@@ -11,8 +11,9 @@
 #   scripts/deploy.sh status      containers, the last backup's age and the public health check
 #   scripts/deploy.sh logs        recent logs from all containers
 #   scripts/deploy.sh backup-now  take one encrypted backup now (needs /opt/bureau/secrets/backup.env; docs/BACKUPS.md)
-#   scripts/deploy.sh new-token <device> [--print]   add a device token; print the device's setup link and copy it
-#                                 to the clipboard. --print leaves the clipboard alone
+#   scripts/deploy.sh new-token <device> [--print] [--replace]   add a device; print its setup link and copy it to
+#                                 the clipboard (--print leaves that alone). A name in use gets a number, so
+#                                 every device keeps working; --replace gives that device a new token instead
 #   scripts/deploy.sh setup-code  print a one-time bureau://connect setup link (first device, or recovery)
 #   scripts/deploy.sh key-config  the server's key config (base64) and fingerprint, read over SSH, for pinning
 #
@@ -158,20 +159,31 @@ key_config() {
 # The setup link carries the token, so it's as good as a password: printed because the owner asked for that, and kept in
 # the terminal's scrollback, or an agent's transcript if one runs this. It never goes to a file or a log.
 new_token() {
-  local device="" print=0 token key link
+  local device="" print=0 replace=0 token key link names n=2
   for arg in "$@"; do
     case $arg in
       --print) print=1 ;;
+      --replace) replace=1 ;;
       -*) echo "unknown option $arg" >&2; exit 1 ;;
       *) [[ -z $device ]] || { echo "one device name only" >&2; exit 1; }; device=$arg ;;
     esac
   done
-  [[ -n $device ]] || { echo "usage: $0 new-token <device> [--print]" >&2; exit 1; }
+  [[ -n $device ]] || { echo "usage: $0 new-token <device> [--print] [--replace]" >&2; exit 1; }
   [[ $device =~ ^[a-z0-9-]{1,40}$ ]] || { echo "device names are lowercase letters, digits and dashes" >&2; exit 1; }
   # Read the key config first, so a failure there doesn't leave a new token nobody has.
   # bureau://connect?u=<server url>&k=<key config, base64url>&t=<token>&d=<device name>: one paste sets up the device.
   key=$(key_config | sed -n 's/^key config: *//p' | tr '+/' '-_' | tr -d '=\n')
   [[ -n $key ]] || { echo "couldn't read the key config for the setup link; run: $0 key-config" >&2; exit 1; }
+  # A token for a name in use would take the place of that device's, and it would stop syncing.
+  names=$(ssh "$HOST" "docker exec bureau-server BureauServer admin devices" | cut -f1)
+  if (( replace )); then
+    grep -qxF -- "$device" <<< "$names" || { echo "there's no device called $device to replace" >&2; exit 1; }
+    echo "$device gets a new token; whatever uses its old one stops syncing" >&2
+  elif grep -qxF -- "$device" <<< "$names"; then
+    while grep -qxF -- "${device:0:37}-$n" <<< "$names"; do n=$((n + 1)); done
+    echo "there's already a device called $device, so this one is ${device:0:37}-$n (--replace gives $device a new token instead)" >&2
+    device=${device:0:37}-$n
+  fi
   # The running server writes the token to its database and prints it, one line, so no restart is needed.
   token=$(ssh "$HOST" "docker exec bureau-server BureauServer admin new-token '$device'")
   [[ $token =~ ^[A-Za-z0-9_-]{20,}$ ]] || { unset token; echo "the server didn't return a token" >&2; exit 1; }

@@ -109,6 +109,33 @@ struct AddButton: View {
     }
 }
 
+/// The add button on the iPhone's lists: a new to-do, which goes in the Inbox, or a new list.
+struct NewMenu: View {
+    let model: ScreenModel
+    let newProject: () -> Void
+    let newArea: () -> Void
+    @State private var frame: CGRect = .zero
+
+    var body: some View {
+        Menu {
+            Button("New To-Do", systemImage: "checkmark.square") { model.addButtonFrame = frame; model.newTodo() }
+            Button("New Project", systemImage: "circle", action: newProject)
+            Button("New Area", systemImage: "square.stack", action: newArea)
+        } label: {
+            Circle().fill(Palette.blue)
+                .overlay { Glyph("plus", size: 30).foregroundStyle(.white) }
+                .frame(width: AddButton.size, height: AddButton.size)
+                .contentShape(Circle())
+        }
+        // New To-Do nearest the finger, though the menu opens upwards.
+        .menuOrder(.priority)
+        .buttonStyle(.plain)
+        .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: 12, y: 8)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
+        .accessibilityLabel("Add")
+    }
+}
+
 extension ScreenModel {
     /// Something's being dragged over the list: finds where it would land, and scrolls near the ends.
     func dragMoved(to point: CGPoint, addsTodo: Bool) {

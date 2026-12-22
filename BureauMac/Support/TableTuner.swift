@@ -48,51 +48,63 @@ struct RowHighlight: ViewModifier {
 /// Things' drag feedback: the rows slide apart to open a gap where the dragged to-dos will land.
 ///
 /// AppKit's `.gap` style does this, but when a drag leaves a gap-style table AppKit asks it to try the drop, and
-/// SwiftUI's `List` asserts there. So the table gets a subclass, made at run time because SwiftUI's own table class
-/// is private, whose `draggingExited:` switches back to the plain style for that one call. The gap closes as the drag
-/// leaves, and opens again when it comes back.
+/// SwiftUI's `List` asserts there. So `draggingExited:` switches back to the plain style for that one call. The gap closes
+/// as the drag leaves, and opens again when it comes back.
+///
+/// SwiftUI's own table class is private, so its methods are wrapped at run time, once, and only do something different
+/// for the tables tuned here. A table is never given another class of its own: AppKit observes these tables, which works
+/// by changing their class too, and the two together crash.
+@MainActor
 enum GapDragFeedback {
-    private static let suffix = "_BureauGapDrag"
+    private static let tuned = NSHashTable<NSTableView>.weakObjects()
+    private static var wrapped: Set<ObjectIdentifier> = []
 
-    @MainActor static func enable(on table: NSTableView) {
-        guard let base: AnyClass = object_getClass(table) else { return }
-        let baseName = NSStringFromClass(base)
-        if !baseName.hasSuffix(suffix) {
-            guard let sub = subclass(of: base, named: baseName + suffix) else { return }
-            object_setClass(table, sub)
+    static func enable(on table: NSTableView) {
+        guard let base = plainClass(of: table) else { return }
+        if wrapped.insert(ObjectIdentifier(base)).inserted {
+            wrapExit(of: base)
+            FadeInPlace.wrap(base)
         }
+        tuned.add(table)
         if table.draggingDestinationFeedbackStyle != .gap { table.draggingDestinationFeedbackStyle = .gap }
     }
 
-    private static func subclass(of base: AnyClass, named name: String) -> AnyClass? {
-        if let existing = NSClassFromString(name) { return existing }
-        guard let sub = objc_allocateClassPair(base, name, 0) else { return nil }
+    static func isTuned(_ table: AnyObject) -> Bool { (table as? NSTableView).map(tuned.contains) ?? false }
+
+    /// The table's class without the one AppKit puts in front of it while it's observed.
+    private static func plainClass(of table: NSTableView) -> AnyClass? {
+        var c: AnyClass? = object_getClass(table)
+        while let now = c, NSStringFromClass(now).hasPrefix("NSKVONotifying_") { c = class_getSuperclass(now) }
+        return c
+    }
+
+    private static func wrapExit(of base: AnyClass) {
         let selector = #selector(NSDraggingDestination.draggingExited(_:))
-        guard let method = class_getInstanceMethod(base, selector) else { return nil }
         typealias Exited = @convention(c) (AnyObject, Selector, NSDraggingInfo?) -> Void
-        let block: @convention(block) (NSTableView, NSDraggingInfo?) -> Void = { table, info in
-            // Call the class's own implementation with the plain style, then return to the gap.
-            let original = unsafeBitCast(method_getImplementation(method), to: Exited.self)
-            table.draggingDestinationFeedbackStyle = .regular
-            original(table, selector, info)
-            table.draggingDestinationFeedbackStyle = .gap
+        replace(selector, in: base) { original in
+            let original = unsafeBitCast(original, to: Exited.self)
+            let block: @convention(block) (NSTableView, NSDraggingInfo?) -> Void = { table, info in
+                guard isTuned(table) else { return original(table, selector, info) }
+                // The class's own implementation with the plain style, then back to the gap.
+                table.draggingDestinationFeedbackStyle = .regular
+                original(table, selector, info)
+                table.draggingDestinationFeedbackStyle = .gap
+            }
+            return imp_implementationWithBlock(block)
         }
-        class_addMethod(sub, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
-        FadeInPlace.add(to: sub, base: base)
-        // Keep `-class` answering with the original class, so SwiftUI and AppKit see the table they made.
-        let getClass: @convention(block) (AnyObject) -> AnyClass = { _ in base }
-        if let classMethod = class_getInstanceMethod(base, NSSelectorFromString("class")) {
-            class_addMethod(sub, NSSelectorFromString("class"), imp_implementationWithBlock(getClass), method_getTypeEncoding(classMethod))
-        }
-        objc_registerClassPair(sub)
-        return sub
+    }
+
+    /// Puts `make`'s implementation, given the one there now, in this class alone and not in those it inherits from.
+    static func replace(_ selector: Selector, in base: AnyClass, with make: (IMP) -> IMP) {
+        guard let method = class_getInstanceMethod(base, selector) else { return }
+        class_replaceMethod(base, selector, make(method_getImplementation(method)), method_getTypeEncoding(method))
     }
 }
 
 /// Rows that arrive or leave fade where they are while the rows around them slide, as in Things: a to-do's card grows
 /// out of its row, and a done to-do fades as the rows below close up. SwiftUI's `List` asks the table to slide them as
 /// well, the leaving row up under the one above and the arriving one down from it, which made a card drop in from
-/// above its row. So the table's subclass keeps the fade and drops the slide.
+/// above its row. So a tuned table keeps the fade and drops the slide.
 ///
 /// A closing card goes at once instead, as in Things, where the card's edges vanish and its title settles into the
 /// row: fading, it showed its title doubled with the row's.
@@ -100,18 +112,21 @@ enum FadeInPlace {
     /// The views marking cards, from `CardMarker`.
     private static let cards = NSHashTable<NSView>.weakObjects()
 
-    static func add(to sub: AnyClass, base: AnyClass) {
+    static func wrap(_ base: AnyClass) {
         for name in ["insertRowsAtIndexes:withAnimation:", "removeRowsAtIndexes:withAnimation:"] {
-            let selector = NSSelectorFromString(name)
-            guard let method = class_getInstanceMethod(base, selector) else { continue }
-            let removing = name.hasPrefix("remove")
+            let selector = NSSelectorFromString(name), removing = name.hasPrefix("remove")
             typealias Change = @convention(c) (AnyObject, Selector, NSIndexSet, UInt) -> Void
-            let block: @convention(block) (AnyObject, NSIndexSet, UInt) -> Void = { table, rows, options in
-                let original = unsafeBitCast(method_getImplementation(method), to: Change.self)
-                let closing = removing && MainActor.assumeIsolated { holdsCard(table as? NSTableView, rows) }
-                original(table, selector, rows, closing ? 0 : fadeOnly(options))
+            GapDragFeedback.replace(selector, in: base) { original in
+                let original = unsafeBitCast(original, to: Change.self)
+                let block: @convention(block) (AnyObject, NSIndexSet, UInt) -> Void = { table, rows, options in
+                    let animation = MainActor.assumeIsolated {
+                        guard GapDragFeedback.isTuned(table) else { return options }
+                        return removing && holdsCard(table as? NSTableView, rows) ? 0 : fadeOnly(options)
+                    }
+                    original(table, selector, rows, animation)
+                }
+                return imp_implementationWithBlock(block)
             }
-            class_addMethod(sub, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
         }
     }
 
@@ -123,10 +138,16 @@ enum FadeInPlace {
 
     static func mark(_ view: NSView) { cards.add(view) }
 
+    /// Whether a card is in the rows leaving. It starts from the cards and asks where they are: by now the table counts
+    /// only the rows that stay, and asking it for one past the end (`rowView(atRow:)`) raises an exception, which ends
+    /// the app. A card in such a row has no index any more, so it's leaving too.
     private static func holdsCard(_ table: NSTableView?, _ rows: NSIndexSet) -> Bool {
         guard let table else { return false }
-        let rowViews = rows.compactMap { table.rowView(atRow: $0, makeIfNecessary: false) }
-        return cards.allObjects.contains { card in rowViews.contains { card.isDescendant(of: $0) } }
+        return cards.allObjects.contains { card in
+            guard card.isDescendant(of: table) else { return false }
+            let row = table.row(for: card)
+            return row < 0 || row >= table.numberOfRows || rows.contains(row)
+        }
     }
 }
 

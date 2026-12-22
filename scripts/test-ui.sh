@@ -18,7 +18,7 @@ run() {
   xcodebuild test-without-building -project Bureau.xcodeproj -scheme BureauUITests -destination "platform=iOS Simulator,name=$name" \
     -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO "${@:3}" > "build/$log.log" 2>&1 || ok=1
   [ -z "$rec" ] || { kill -INT "$rec"; wait "$rec" 2>/dev/null || true; }
-  echo "== $name"; grep -E "Test Case .*(passed|failed)|: error:" "build/$log.log" | sed -E 's/^.*(Bureau\/|GestureTests )//' | cut -c1-220
+  echo "== $name"; grep -E "Test Case .*(passed|failed|skipped)|: error:" "build/$log.log" | sed -E 's/^.*(Bureau\/|GestureTests )//' | cut -c1-220
   return $ok
 }
 run "$PHONE" ui-phone "$@" & a=$!

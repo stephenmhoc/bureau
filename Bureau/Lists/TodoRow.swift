@@ -6,6 +6,7 @@ import SwiftUI
 struct TodoRow: View {
     let todo: Todo
     let model: ScreenModel
+    @Environment(Library.self) private var library
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var deadline: Day? { todo.isOpen && model.session.list != .logbook ? todo.deadline : nil }
@@ -25,11 +26,18 @@ struct TodoRow: View {
             }
             .frame(width: 23, height: 23)
             VStack(alignment: .leading, spacing: 2) {
-                Text(todo.title.isEmpty ? "New To-Do" : todo.title)
-                    .strikethrough(todo.state == .canceled)
-                    .foregroundStyle(isMuted ? Palette.muted : Palette.ink)
-                    .lineLimit(textSize.isAccessibilitySize ? 6 : 3)
-                    .lineHeight(.multiple(factor: 22 / 17))
+                HStack(alignment: .top, spacing: 6) {
+                    if isForToday {
+                        // As tall as a line, so it sits in the middle of the first one.
+                        Text(" ").lineHeight(.multiple(factor: 22 / 17)).accessibilityHidden(true).frame(width: 16)
+                            .overlay { Glyph("star", size: 16).foregroundStyle(Palette.star).accessibilityHidden(false).accessibilityLabel("Today") }
+                    }
+                    Text(todo.title.isEmpty ? "New To-Do" : todo.title)
+                        .strikethrough(todo.state == .canceled)
+                        .foregroundStyle(isMuted ? Palette.muted : Palette.ink)
+                        .lineLimit(textSize.isAccessibilitySize ? 6 : 3)
+                        .lineHeight(.multiple(factor: 22 / 17))
+                }
                 if textSize.isAccessibilitySize, let deadline { DeadlineText(deadline: deadline) }
                 TodoMeta(todo: todo, list: list, isGrouped: list == .today && model.session.groupsToday && !todo.evening)
             }
@@ -50,6 +58,12 @@ struct TodoRow: View {
         .accessibilityActions {
             if list != .trash { Button(todo.isDone ? "Mark as Open" : "Complete") { model.toggleDone(todo.id) } }
         }
+    }
+
+    /// Lists other than Today mark what's in it with a star, as Things does.
+    private var isForToday: Bool {
+        let list = model.session.list
+        return !list.usesTodayOrder && list != .logbook && todo.isOpen && todo.when.map { $0 <= library.today } ?? false
     }
 
     private var isMuted: Bool {
@@ -106,12 +120,8 @@ struct TodoMeta: View {
             if todo.needsYou { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
             if let agent = todo.agentName { AgentBadge(name: agent) }
             if let r = todo.reminder { MetaItem(text: DayText.time(r), symbol: "clock") }
-            if !list.usesTodayOrder, list != .logbook, let w = todo.when {
-                if w > library.today {
-                    MetaItem(text: DayText.when(w, evening: todo.evening, today: library.today, calendar: library.calendar), symbol: "calendar")
-                } else if todo.isOpen {
-                    Glyph("star", size: 14).foregroundStyle(Palette.star).accessibilityHidden(false).accessibilityLabel("Today")
-                }
+            if !list.usesTodayOrder, list != .logbook, let w = todo.when, w > library.today {
+                MetaItem(text: DayText.when(w, evening: todo.evening, today: library.today, calendar: library.calendar), symbol: "calendar")
             }
             if list.showsContext, !isGrouped {
                 if let p = s.project(s.projectID(of: todo)) {

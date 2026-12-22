@@ -25,11 +25,13 @@ struct ListScreen: View {
     var body: some View {
         let dated = library.addingDatedProjects(to: model.content, of: model.session.list)
         let content = dated.content
+        let trashed = model.session.list == .trash ? library.trashedLists() : []
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ListHeader(model: model, list: list).modifier(Dimmed(model: model, isOn: fillsWindow))
                     ForEach(content.projects) { ProjectRow(project: $0, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
+                    ForEach(trashed) { TrashedListRow(list: $0, model: model).transition(.opacity) }
                     ForEach(content.sections) { section in
                         if let title = SectionTitle(section, list: model.session.list, library: library) {
                             SectionHeader(title: title, model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
@@ -49,9 +51,10 @@ struct ListScreen: View {
                     if model.session.list == .today, !content.suggested.isEmpty {
                         SuggestionsTray(todos: content.suggested, model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
-                    if isEmpty(content), dated.projects.isEmpty { EmptyList(list: model.session.list).transition(.opacity) }
+                    if isEmpty(content), dated.projects.isEmpty, trashed.isEmpty { EmptyList(list: model.session.list).transition(.opacity) }
                 }
                 .animation(Motion.rows(reduce: reduceMotion), value: ListLayoutKey(content))
+                .animation(Motion.rows(reduce: reduceMotion), value: trashed.map(\.id))
                 .background { RowDrag(model: model) }
                 .gesture(CirclesPan(isEnabled: model.isSelecting, width: 46) { model.slideSelection(to: $0, began: $1) })
                 .frame(maxWidth: 640)
@@ -151,7 +154,7 @@ struct ListScreen: View {
         }
         .padding(.horizontal, fillsWindow ? 16 : 18)
         .offset(y: fillsWindow ? -4 : 3)
-        .frame(height: fillsWindow ? 50 : 56, alignment: .top)
+        .frame(height: fillsWindow ? 62 : 56, alignment: .top)
     }
 
     @ViewBuilder private var bottomBar: some View {
@@ -424,6 +427,33 @@ struct ProjectRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A deleted project, area or heading in the Trash, and its way back.
+private struct TrashedListRow: View {
+    let list: TrashedList
+    let model: ScreenModel
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let (kind, symbol) = switch list.ref.type {
+        case .area: ("Area", areaSymbol(list.title))
+        case .heading: ("Heading", "list.bullet")
+        default: ("Project", "circle")
+        }
+        HStack(spacing: 14) {
+            Glyph(symbol, size: 21).foregroundStyle(Palette.metaIcon).frame(width: 23)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(list.title.isEmpty ? "New \(kind)" : list.title).foregroundStyle(Palette.ink).lineLimit(1)
+                Text(kind).type(14).foregroundStyle(Palette.muted)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            Button("Put Back") { library.putBack([list.id], undo: model.undo) }
+                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+        }
+        .padding(10)
     }
 }
 
