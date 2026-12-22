@@ -23,7 +23,7 @@ struct SearchView: View {
                     }
                 }
                 if !q.isEmpty {
-                    let notes = library.searchNotes(q, limit: 50)
+                    let notes = library.searchNotes(q, limit: 50).filter { $0.kind != .nightlyNote }
                     if !notes.isEmpty {
                         Section("Notes") {
                             ForEach(notes) { n in Button { model.reveal(note: n.id) } label: { NoteRow(note: n) } }

@@ -83,7 +83,9 @@ struct MainView: View {
             if phase == .background { model.dragEnded(); model.putDown() }
         }
         // A wide window always shows a list.
-        .onChange(of: sizeClass, initial: true) { _, new in if new != .compact, model.shown == nil { model.shown = .today } }
+        .onChange(of: sizeClass, initial: true) { _, new in
+            if new == .compact { model.showsNotesBeside = false } else if model.shown == nil { model.shown = .today }
+        }
     }
 
     private var stack: some View {

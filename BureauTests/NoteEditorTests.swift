@@ -89,6 +89,52 @@ struct NoteEditorTests {
         #expect(e.session.conflict == nil)
     }
 
+    @Test func aWordAcceptedAsItStandsLetsTheChangeIn() async throws {
+        let e = try open("one\ntwo\nthree\n")
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 13, length: 0)
+        e.view.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0))
+        try arrive(e.id, "one, theirs\ntwo\nthree\n")
+        try await Task.sleep(for: .milliseconds(100))
+        e.view.unmarkText()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.text == "one, theirs\ntwo\nthree日本\n")
+        #expect(e.session.text == e.view.text)
+    }
+
+    @Test func aClosedNotesEditorGoesAway() async throws {
+        weak var editor: NoteEditor?
+        weak var session: NoteSession?
+        try autoreleasepool {
+            let id = try #require(library.addNote("Trip", body: "one"))
+            model.openNote(id)
+            _ = model.note?.page
+            (editor, session) = (model.note, model.note?.session)
+            #expect(editor != nil)
+            model.closeNote()
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(editor == nil)
+        #expect(session == nil)
+    }
+
+    @Test func voiceOverCanTickAndOpenWhatIsOnlyDrawn() throws {
+        let e = try open("- [ ] Milk\n\nSee [the shop](https://example.com/a)\n")
+        var opened: [String] = []
+        e.openLink = { opened.append($0) }
+        let actions = try #require(e.view.accessibilityCustomActions)
+        #expect(actions.map(\.name) == ["Tick Milk", "Open the shop"])
+        for a in actions { _ = a.actionHandler?(a) }
+        #expect(e.view.text.hasPrefix("- [x] Milk"))
+        #expect(opened == ["https://example.com/a"])
+    }
+
+    @Test func linksInNotesOnlyGoWhereTheyMay() {
+        for ok in ["https://example.com", "mailto:a@example.com", "bureau://show?id=today"] { #expect(NoteEditor.url(ok)?.absoluteString == ok) }
+        #expect(NoteEditor.url("example.com:8080/path")?.absoluteString == "https://example.com:8080/path")
+        for no in ["bureau://connect?server=https://example.com", "javascript:alert(1)", "file:///etc/hosts", "shortcuts://run-shortcut?name=a"] { #expect(NoteEditor.url(no) == nil, "\(no)") }
+    }
+
     @Test func typingJustAsAChangeArrivesKeepsBoth() async throws {
         let e = try open("one\ntwo\nthree\n")
         e.view.selectedRange = NSRange(location: 13, length: 0)

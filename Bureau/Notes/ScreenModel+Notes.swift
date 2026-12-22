@@ -60,6 +60,8 @@ extension ScreenModel {
             // Left before it goes, or its page would say for a moment that another device deleted it, and could stay there.
             if let next { openNote(next) } else { closeNote() }
         }
+        // A blank one is gone already.
+        guard library.snapshot.note(id) != nil else { return }
         Self.animated { library.deleteNotes([id], undo: undo) }
     }
 

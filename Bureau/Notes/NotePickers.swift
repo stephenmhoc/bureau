@@ -87,7 +87,7 @@ private struct NoteLinkPicker: View {
     var body: some View {
         let library = model.library, q = query.trimmingCharacters(in: .whitespaces)
         let linked = library.snapshot.linkedTodos(of: ref), on = Set(linked.map(\.id))
-        let list = q.isEmpty ? linked + Array((library.list(.today).allTodos + library.list(.anytime).allTodos).filter { $0.isOpen && !on.contains($0.id) }.uniqued.prefix(40))
+        let list = q.isEmpty ? linked + Array((library.list(.today).allTodos + library.list(.inbox).allTodos + library.list(.anytime).allTodos).filter { $0.isOpen && !on.contains($0.id) }.uniqued.prefix(40))
             : Array(library.search(q, limit: 40).filter { $0.state != .suggested })
         PickerFrame(title: "Link to To-Do", prompt: "Search to-dos", query: $query, inPopover: false, isLong: true,
                     highlighted: highlight.flatMap { list.indices.contains($0) ? AnyHashable(list[$0].id) : nil }, done: "Done", onKey: { key in
@@ -99,7 +99,7 @@ private struct NoteLinkPicker: View {
                           isOn: on.contains(t.id), isHighlighted: i == highlight) { toggle(t, on) }
                     .id(t.id)
             }
-            if list.isEmpty { PickerNote(text: q.isEmpty ? "There are no open to-dos to link to." : "No to-do matches “\(query)”") }
+            if list.isEmpty { PickerNote(text: q.isEmpty ? "Search for a to-do to link to." : "No to-do matches “\(query)”") }
         }
         .sensoryFeedback(.selection, trigger: changes)
         .onChange(of: query) { highlight = q.isEmpty ? nil : 0 }

@@ -16,7 +16,7 @@ struct BureauCommands: Commands {
 
     /// ⌘N makes what I'm looking at, and ⇧⌘N the other.
     private var isInNotes: Bool { screen.map { $0.note != nil || $0.shown?.isNotes ?? false } ?? false }
-    private var editor: NoteEditor? { screen?.note.flatMap { $0.isEditing ? $0 : nil } }
+    private var editor: NoteEditor? { screen?.note.flatMap { $0.isInText ? $0 : nil } }
 
     var body: some Commands {
         CommandGroup(after: .newItem) {

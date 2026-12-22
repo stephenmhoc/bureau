@@ -21,6 +21,11 @@ final class NoteTextView: UITextView {
     /// Return, and Backspace, at a place in a list. Returns whether there was something else to do than usual.
     var onReturn: (NSRange) -> Bool = { _ in false }
     var onDeleteMark: (Int) -> Bool = { _ in false }
+    /// A word was being composed, and isn't any more.
+    var onComposed: () -> Void = {}
+    /// VoiceOver's ways to tick a line and open a link.
+    var onTick: (Int) -> Void = { _ in }
+    var onOpen: (String) -> Void = { _ in }
     /// Backspace at the very start, which goes back to the title.
     var onDeleteAtStart: () -> Void = {}
     var bodySize: CGFloat = 17 { didSet { setNeedsLayout() } }
@@ -133,6 +138,27 @@ final class NoteTextView: UITextView {
         return textStorage.attribute(.noteLink, at: i, effectiveRange: nil) as? String
     }
 
+    /// The boxes and links in sight, which are only drawn, as VoiceOver's actions.
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard let manager = textLayoutManager else { return nil }
+            var out: [UIAccessibilityCustomAction] = []
+            visibleFragments { f, _ in
+                guard let text = (f.textElement as? NSTextParagraph)?.attributedString else { return }
+                if isEditable, case .check(let done) = f.mark {
+                    let location = manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location)
+                    out.append(UIAccessibilityCustomAction(name: "\(done ? "Untick" : "Tick") \(Note.plainText(text.string) ?? "Empty Item")") { [weak self] _ in self?.onTick(location); return true })
+                }
+                text.enumerateAttribute(.noteLink, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+                    guard let link = value as? String else { return }
+                    out.append(UIAccessibilityCustomAction(name: "Open \((text.string as NSString).substring(with: range))") { [weak self] _ in self?.onOpen(link); return true })
+                }
+            }
+            return out
+        }
+        set {}
+    }
+
     func textRange(_ r: NSRange) -> UITextRange? {
         guard let a = position(from: beginningOfDocument, offset: r.location), let b = position(from: a, offset: r.length) else { return nil }
         return textRange(from: a, to: b)
@@ -167,6 +193,11 @@ final class NoteTextView: UITextView {
     override func insertText(_ new: String) {
         if new == "\n", markedTextRange == nil, onReturn(selectedRange) { return }
         super.insertText(new)
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        onComposed()
     }
 
     override func deleteBackward() {
@@ -217,6 +248,6 @@ final class NoteTitleView: UITextView {
 
     override func insertText(_ new: String) {
         // Not every way of typing asks the delegate first.
-        if new == "\n" { _ = delegate?.textView?(self, shouldChangeTextIn: selectedRange, replacementText: new) } else { super.insertText(new) }
+        if new == "\n", markedTextRange == nil { _ = delegate?.textView?(self, shouldChangeTextIn: selectedRange, replacementText: new) } else { super.insertText(new) }
     }
 }

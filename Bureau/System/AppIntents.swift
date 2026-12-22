@@ -177,7 +177,7 @@ struct NoteQuery: EntityStringQuery {
         try await MainActor.run { try Replica.read { s in identifiers.compactMap { s.note($0) }.map { NoteEntity($0, in: s) } } }
     }
 
-    func entities(matching string: String) async throws -> [NoteEntity] { try await found { $0.searchNotes(string, limit: 30) } }
+    func entities(matching string: String) async throws -> [NoteEntity] { try await found { $0.searchNotes(string, limit: 30).filter { [.note, .handwritten].contains($0.kind) } } }
 
     /// The ones edited last.
     func suggestedEntities() async throws -> [NoteEntity] { try await found { Array($0.snapshot.notes(in: .notes).prefix(20)) } }

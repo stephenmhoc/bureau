@@ -50,7 +50,7 @@ struct NoteScreen: View {
         .environment(\.colorScheme, isNight ? .dark : scheme).environment(\.isNight, isNight)
         .toolbarVisibility(.hidden, for: .navigationBar)
         .background { if fillsWindow { SwipeBackEnabler(isNight: isNight) } }
-        .onAppear { editor.openLink = open }
+        .onAppear { editor.openLink = { [app] in Self.open($0, app) } }
         .onChange(of: note == nil) { _, isGone in if isGone { editor.stopEditing() } }
     }
 
@@ -97,10 +97,10 @@ struct NoteScreen: View {
     }
 
     /// Links come from whoever wrote the note, agents included, so only ones that can do no harm are opened.
-    private func open(_ link: String) {
-        let hasScheme = link.contains(":")
-        guard let url = URL(string: hasScheme ? link : "https://" + link), let scheme = url.scheme?.lowercased(), NoteEditor.schemes.contains(scheme) else { return }
-        if scheme == "bureau" { app.open(url) } else { UIApplication.shared.open(url) }
+    // Static, since the editor keeps it, and this view keeps the editor.
+    private static func open(_ link: String, _ app: AppModel) {
+        guard let url = NoteEditor.url(link) else { return }
+        if url.scheme?.lowercased() == "bureau" { app.open(url) } else { UIApplication.shared.open(url) }
     }
 }
 

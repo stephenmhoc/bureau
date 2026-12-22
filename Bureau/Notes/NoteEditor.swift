@@ -11,6 +11,8 @@ final class NoteEditor: NSObject {
     let isReadOnly: Bool
     /// Whether the text or the title has the keyboard.
     private(set) var isEditing = false
+    /// Whether the text itself has it, for what only the text can be given.
+    private(set) var isInText = false
     /// The title has scrolled out of sight.
     private(set) var isScrolled = false
 
@@ -60,6 +62,10 @@ final class NoteEditor: NSObject {
         view.onPasteLink = { [weak self] in self?.pasteLink($0) ?? false }
         view.onReturn = { [weak self] in self?.newline($0) ?? false }
         view.onDeleteMark = { [weak self] in self?.deleteMark($0) ?? false }
+        // After the event that did it: the text view may be halfway through putting the word in.
+        view.onComposed = { [weak self] in Task { self?.composed() } }
+        view.onTick = { [weak self] in self?.toggleCheck(at: $0) }
+        view.onOpen = { [weak self] in self?.openLink($0) }
         view.onDeleteAtStart = { [weak self] in self?.view.title.becomeFirstResponder() }
         bar.perform = { [weak self] in self?.format($0) }
         bar.hide = { [weak self] in self?.stopEditing() }
@@ -114,6 +120,7 @@ final class NoteEditor: NSObject {
         let start = moved(selection.location), end = moved(NSMaxRange(selection))
         view.selectedRange = NSRange(location: start, length: max(0, end - start))
         lastCaret = start
+        active = active.map { NSRange(location: moved($0.location), length: 0) }
         styleEdited()
         if let anchor { restore(anchor, at: moved(anchor.location)) }
     }
@@ -156,6 +163,13 @@ final class NoteEditor: NSObject {
         if session.text != new { pull() }
     }
 
+    /// A word that was being composed is done. Accepting it as it stands changes no text, so nothing else says so.
+    private func composed() {
+        guard view.markedTextRange == nil, !isApplying, edited != nil || view.text != session.text else { return }
+        typed()
+        activate()
+    }
+
     /// Saves, and takes a blank note away. The page stays as it is while it leaves the screen.
     func close() {
         guard !isClosed else { return }
@@ -190,15 +204,18 @@ final class NoteEditor: NSObject {
     }
 
     private func styleEdited() {
-        let new = activeLines
+        let new = activeLines, storage = view.textStorage
         if let edited {
-            // The lines that were active may have moved, so they're done again with the rest.
-            let old = active.map { NSRange(location: min($0.location, view.textStorage.length), length: 0) }
-            styler.style(view.textStorage, around: old.map { NSUnionRange($0, edited) } ?? edited, active: view.isFirstResponder ? view.selectedRange : nil)
+            let selection = view.isFirstResponder ? view.selectedRange : nil
+            styler.style(storage, around: edited, active: selection)
+            // The line that was active too, unless that did it. Not what's between them, which can be most of a long note.
+            let done = storage.mutableString.lineRange(for: NSIntersectionRange(edited, NSRange(location: 0, length: storage.length)))
+            if let old = active, !NSLocationInRange(old.location, done) { styler.style(storage, around: NSRange(location: old.location, length: 0), active: selection) }
         }
         edited = nil
         active = new
         view.typingAttributes = styler.base
+        showKind()
         view.setNeedsLayout()
     }
 
@@ -207,18 +224,17 @@ final class NoteEditor: NSObject {
         guard view.markedTextRange == nil, edited == nil else { return }
         let new = activeLines
         if new != active {
-            let old = active, whole = NSRange(location: 0, length: view.textStorage.length), selection = view.isFirstResponder ? view.selectedRange : nil
+            let old = active, selection = view.isFirstResponder ? view.selectedRange : nil
             active = new
-            for r in [old, new].compactMap(\.self) {
-                styler.style(view.textStorage, around: NSIntersectionRange(r, whole).length > 0 ? NSIntersectionRange(r, whole) : NSRange(location: min(r.location, whole.length), length: 0),
-                             active: selection)
-            }
+            for r in [old, new].compactMap(\.self) { styler.style(view.textStorage, around: r, active: selection) }
             view.typingAttributes = styler.base
             view.setNeedsLayout()
         }
-        let s = view.textStorage.mutableString
-        bar.show(MarkdownLine(s.substring(with: s.lineRange(for: NSRange(location: min(view.selectedRange.location, s.length), length: 0))).trimmingCharacters(in: .newlines)).kind)
+        showKind()
     }
+
+    /// Lights the format bar's button for the kind of line the cursor is on.
+    private func showKind() { bar.show(line(at: view.selectedRange.location).line.kind) }
 
     private func titleChanged() {
         view.title.placeholder.isHidden = !view.title.text.isEmpty || isReadOnly
@@ -320,7 +336,16 @@ final class NoteEditor: NSObject {
     }
 
     /// Where links in notes may go. Agents write notes too, so nothing else is opened.
-    static let schemes: Set<String> = ["http", "https", "mailto", "tel", "bureau"]
+    private static let schemes: Set<String> = ["http", "https", "mailto", "tel", "bureau"]
+
+    /// Where a link in a note goes, or nil if it may not. One without a scheme, such as `example.com:8080`, is a web address.
+    static func url(_ link: String) -> URL? {
+        func allowed(_ s: String) -> URL? { URL(string: s).flatMap { schemes.contains($0.scheme?.lowercased() ?? "") ? $0 : nil } }
+        guard let url = allowed(link) ?? (link.contains("://") ? nil : allowed("https://" + link)) else { return nil }
+        // No note has a reason to point Bureau at another server.
+        if url.scheme?.lowercased() == "bureau" { guard case .route = AppLink(url) else { return nil } }
+        return url
+    }
 }
 
 // MARK: Text view
@@ -336,7 +361,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText new: String) -> Bool {
         if textView === view.title {
-            guard new.contains(where: \.isNewline) else { return true }
+            guard textView.markedTextRange == nil, new.contains(where: \.isNewline) else { return true }
             if new == "\n" {
                 view.selectedRange = NSRange(location: 0, length: 0)
                 view.becomeFirstResponder()
@@ -380,19 +405,21 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         isEditing = true
+        isInText = textView === view
         if textView === view { activate() }
         page.barShows = textView === view
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
         if textView === view {
-            if view.text != session.text { pull() }
+            composed()
             activate()
         }
         // The cursor may be on its way from the title to the text.
         Task {
             isEditing = view.isFirstResponder || view.title.isFirstResponder
-            page.barShows = view.isFirstResponder
+            isInText = view.isFirstResponder
+            page.barShows = isInText
         }
         if textView === view.title || !view.title.isFirstResponder { session.save() }
     }
@@ -420,8 +447,9 @@ extension NoteEditor: UIGestureRecognizerDelegate {
     /// A link opens unless I'm editing, when a tap puts the cursor in it.
     private func link(at point: CGPoint) -> String? { view.isFirstResponder && !isReadOnly ? nil : view.link(at: point) }
 
-    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        let p = g.location(in: view)
+    // Asked as the finger lands, so that every other touch goes to the text at once.
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let p = touch.location(in: view)
         return (!isReadOnly && view.check(at: p) != nil) || link(at: p) != nil
     }
 
@@ -440,8 +468,8 @@ extension NoteEditor: UIGestureRecognizerDelegate {
 
 /// The text view, and the format bar over the keyboard. The bar follows this window's keyboard, also as it's dragged away.
 final class NotePage: UIView {
-    private let editor: NoteEditor
-    private var view: NoteTextView { editor.view }
+    private weak var editor: NoteEditor?
+    private let view: NoteTextView, bar: NoteFormatBar
     private var wanted: UIView?
     /// What covers the page's top and bottom: the glass buttons, and the screen's own edge.
     var covered = UIEdgeInsets.zero { didSet { if covered != oldValue { setNeedsLayout() } } }
@@ -450,22 +478,23 @@ final class NotePage: UIView {
             guard barShows != oldValue else { return }
             setNeedsLayout()
             let reduce = UIAccessibility.isReduceMotionEnabled
-            if barShows, !reduce { editor.bar.transform = CGAffineTransform(translationX: 0, y: 14).scaledBy(x: 0.96, y: 0.96) }
+            if barShows, !reduce { bar.transform = CGAffineTransform(translationX: 0, y: 14).scaledBy(x: 0.96, y: 0.96) }
             UIView.animate(springDuration: 0.35, bounce: 0.15, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                editor.bar.alpha = barShows ? 1 : 0
-                editor.bar.transform = barShows || reduce ? .identity : CGAffineTransform(translationX: 0, y: 14)
+                bar.alpha = barShows ? 1 : 0
+                bar.transform = barShows || reduce ? .identity : CGAffineTransform(translationX: 0, y: 14)
             }
         }
     }
 
     init(editor: NoteEditor) {
         self.editor = editor
+        (view, bar) = (editor.view, editor.bar)
         super.init(frame: .zero)
-        addSubview(editor.view)
-        addSubview(editor.bar)
-        editor.bar.alpha = 0
-        editor.bar.translatesAutoresizingMaskIntoConstraints = false
-        let bar = editor.bar, area = safeAreaLayoutGuide
+        addSubview(view)
+        addSubview(bar)
+        bar.alpha = 0
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        let area = safeAreaLayoutGuide
         let fill = bar.widthAnchor.constraint(equalTo: area.widthAnchor, constant: -24)
         fill.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -487,7 +516,7 @@ final class NotePage: UIView {
         view.contentInset = insets
         view.verticalScrollIndicatorInsets = insets
         if atTop { view.contentOffset.y = -insets.top }
-        editor.scrollViewDidScroll(view)
+        editor?.scrollViewDidScroll(view)
         if bottom > old.bottom { revealCaret() }
     }
 

@@ -251,7 +251,8 @@ struct NotesPane: View {
                 // Something to read, rather than an empty half.
                 if on, model.note == nil, let first = model.library.snapshot.noteSections(in: list, today: model.library.today).first?.notes.first { model.openNote(first.id) }
             }
-            .onDisappear { model.showsNotesBeside = false }
+            // Going from one notes list to another, the next has appeared already.
+            .onDisappear { if model.shown?.isNotes != true { model.showsNotesBeside = false } }
         }
     }
 }
