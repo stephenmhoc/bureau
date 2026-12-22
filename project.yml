@@ -160,6 +160,8 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        # File › Print… and Page Setup….
+        com.apple.security.print: true
         # Lets Sparkle's installer run from inside the sandbox (with SUEnableInstallerLauncherService).
         # Downloads need no XPC service of their own: the app already has network.client.
         com.apple.security.temporary-exception.mach-lookup.global-name:
@@ -200,6 +202,10 @@ targets:
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.merimerimeri.bureau.todo-ids
             UTTypeDescription: Bureau To-Dos
+            UTTypeConformsTo:
+              - public.data
+          - UTTypeIdentifier: com.merimerimeri.bureau.checklist-item
+            UTTypeDescription: Bureau Checklist Item
             UTTypeConformsTo:
               - public.data
         ITSAppUsesNonExemptEncryption: false
