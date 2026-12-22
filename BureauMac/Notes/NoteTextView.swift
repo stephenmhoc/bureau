@@ -98,9 +98,20 @@ final class NoteTextView: NSTextView {
     // MARK: The page
 
     /// The title and what's around it sit inside the text view, where accessibility wouldn't look.
-    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + [above, title, below].compactMap { $0 } }
+    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + [above, title, below].compactMap { $0 } + fileElements() }
 
-    func setSurroundings(above: some View, below: some View) {
+    /// Only while the page is in a window: the views hold the editor, which holds this, and nothing else would let go.
+    private func updateSurroundings() {
+        guard let editor else { return }
+        if window == nil {
+            [above, below].forEach { $0?.removeFromSuperview() }
+            (above, below) = (nil, nil)
+        } else if above == nil {
+            setSurroundings(above: NoteContextLine(editor: editor).environment(editor.library), below: NoteLinkedTodos(editor: editor).environment(editor.library))
+        }
+    }
+
+    private func setSurroundings(above: some View, below: some View) {
         self.above = host(above) { [weak self] height in
             guard let self, abs(height - aboveHeight) > 0.5 else { return }
             aboveHeight = height
@@ -235,6 +246,8 @@ final class NoteTextView: NSTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        updateSurroundings()
+        if window == nil { editor?.files.release() }
         if let window { NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: window) }
         guard let window, wantsFocus else { return }
         wantsFocus = false
@@ -247,6 +260,11 @@ final class NoteTextView: NSTextView {
     private var isPlainCaret: Bool { isEditable && !hasMarkedText() && selectedRange().length == 0 }
 
     override func insertNewline(_ sender: Any?) {
+        // Return on an image goes on below it, rather than replacing it.
+        if isEditable, let image = selectedImage {
+            setSelectedRange(NSRange(location: NSMaxRange(image.range), length: 0))
+            return super.insertNewline(sender)
+        }
         guard isEditable, !hasMarkedText(), let editor, let edit = MarkdownEditing.newline(editor.text, selectedRange()) else { return super.insertNewline(sender) }
         editor.apply(edit, name: NoteHistory.typing)
         scrollRangeToVisible(selectedRange())
@@ -273,11 +291,39 @@ final class NoteTextView: NSTextView {
 
     /// ⌫ just after a list's mark, which looks like the start of the line, takes the mark away rather than its space.
     override func deleteBackward(_ sender: Any?) {
-        if isPlainCaret, let editor, let edit = editor.removingMark(at: selectedRange().location) {
+        if isEditable, !hasMarkedText(), selectedImage != nil {
+            editor?.deleteSelectedImage()
+        } else if isPlainCaret, selectedRange().location > 0, isAtLineEdge(start: true), let image = image(on: (string as NSString).lineRange(for: NSRange(location: selectedRange().location - 1, length: 0))) {
+            // Joining the lines would break the image, so it's selected first.
+            setSelectedRange(image.range)
+        } else if isPlainCaret, let editor, let edit = editor.removingMark(at: selectedRange().location) {
             editor.apply(edit, name: "Remove List")
         } else {
             super.deleteBackward(sender)
         }
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if isEditable, !hasMarkedText(), selectedImage != nil {
+            editor?.deleteSelectedImage()
+        } else if isPlainCaret, isAtLineEdge(start: false), let image = image(on: NSRange(location: NSMaxRange((string as NSString).lineRange(for: selectedRange())), length: 0)) {
+            setSelectedRange(image.range)
+        } else {
+            super.deleteForward(sender)
+        }
+    }
+
+    private func isAtLineEdge(start: Bool) -> Bool {
+        let s = string as NSString, at = selectedRange().location
+        var from = 0, contents = 0
+        s.getLineStart(&from, end: nil, contentsEnd: &contents, for: NSRange(location: at, length: 0))
+        return start ? at == from : at == contents
+    }
+
+    /// Space looks at the selected image, as in the Finder.
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " ", event.modifierFlags.isDisjoint(with: [.command, .option, .control]), !hasMarkedText(), let image = selectedImage { return quickLook(image) }
+        super.keyDown(with: event)
     }
 
     override func moveUp(_ sender: Any?) {
@@ -391,6 +437,7 @@ final class NoteTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if clickFile(event, at: point) { return }
         if event.clickCount == 1, let box = box(at: point) {
             if isEditable { editor?.tick(at: box.character) }
             return
@@ -407,6 +454,7 @@ final class NoteTextView: NSTextView {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
         if box(at: point) != nil { NSCursor.arrow.set() }
+        else if let spot = fileSpot(at: point) { (spot.isImage ? NSCursor.arrow : .pointingHand).set() }
         else if link(at: point) != nil, event.modifierFlags.contains(.command) || !isEditable || window?.firstResponder !== self { NSCursor.pointingHand.set() }
     }
 
@@ -437,13 +485,22 @@ final class NoteTextView: NSTextView {
     /// A web address pasted over some words links them to it.
     override func paste(_ sender: Any?) {
         let selected = selectedRange()
-        if isEditable, !hasMarkedText(), selected.length > 0, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if pasteFiles(from: .general) { return }
+        if isEditable, !hasMarkedText(), selected.length > 0, selectedImage == nil, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
            NoteLinks.isAddress(pasted), !(string as NSString).substring(with: selected).contains(where: \.isNewline),
            !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
             editor.apply(MarkdownEditing.link(editor.text, selected, to: pasted), name: "Add Link")
         } else {
             pasteAsPlainText(sender)
         }
+    }
+
+    override func copy(_ sender: Any?) { if let image = selectedImage { copyFile(image) } else { super.copy(sender) } }
+
+    override func cut(_ sender: Any?) {
+        guard isEditable, let image = selectedImage else { return super.cut(sender) }
+        copyFile(image)
+        editor?.deleteSelectedImage()
     }
 
     /// Only what plain Markdown can use: no fonts, writing direction or layout orientation.
@@ -459,7 +516,7 @@ final class NoteTextView: NSTextView {
             return item.submenu?.items.contains(where: isUnwanted) == true
         }
         for item in menu.items where isUnwanted(item) { menu.removeItem(item) }
-        var mine: [NSMenuItem] = []
+        var mine = fileMenu(at: convert(event.locationInWindow, from: nil))
         func add(_ title: String, _ action: Selector, _ object: Any? = nil) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
@@ -470,8 +527,8 @@ final class NoteTextView: NSTextView {
             add("Open Link", #selector(openLink(_:)), url)
             add("Copy Link", #selector(copyLink(_:)), url)
         }
-        if selectedRange().length > 0 { add("New To-Do from Selection", #selector(makeTodo)) }
-        if isEditable { add("Add Link…", #selector(addLink)) }
+        if selectedRange().length > 0, selectedImage == nil { add("New To-Do from Selection", #selector(makeTodo)) }
+        if isEditable, selectedImage == nil { add("Add Link…", #selector(addLink)) }
         if !mine.isEmpty {
             for (i, item) in (mine + [.separator()]).enumerated() { menu.insertItem(item, at: i) }
         }

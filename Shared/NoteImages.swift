@@ -38,8 +38,15 @@ enum NoteImages {
 
     /// The first image in a note's text, for its row in a list.
     nonisolated static func first(in text: String) -> UUID? {
-        guard let m = pattern.matches(in: text, range: NSRange(location: 0, length: text.utf16.count)).first(where: { $0.range(at: 1).length > 0 }) else { return nil }
-        return UUID(uuidString: (text as NSString).substring(with: m.range(at: 3)))
+        // Most notes have none, and rows ask as they're drawn.
+        guard text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil else { return nil }
+        var found: UUID?
+        pattern.enumerateMatches(in: text, range: NSRange(location: 0, length: text.utf16.count)) { m, _, stop in
+            guard let m, m.range(at: 1).length > 0, let id = UUID(uuidString: (text as NSString).substring(with: m.range(at: 3))) else { return }
+            found = id
+            stop.pointee = true
+        }
+        return found
     }
 
     /// How large to show an image, in points: a screenshot at its own size, a photo as wide as the page, and nothing much
@@ -98,6 +105,9 @@ enum NoteImages {
     private static func chips(_ storage: NSTextStorage, _ s: NSString, _ line: NSRange, active: Bool, styler: NoteStyler) {
         for m in pattern.matches(in: s as String, range: line) where m.range(at: 2).length > 0 {
             guard let id = UUID(uuidString: s.substring(with: m.range(at: 3))) else { continue }
+            // Between backticks it's code.
+            let before = s.substring(with: NSRange(location: line.location, length: m.range.location - line.location))
+            guard before.count(where: { $0 == "`" }).isMultiple(of: 2) else { continue }
             let words = m.range(at: 2), open = NSRange(location: m.range.location, length: words.location - m.range.location)
             let close = NSRange(location: NSMaxRange(words), length: NSMaxRange(m.range) - NSMaxRange(words))
             for r in [open, close] {
@@ -111,7 +121,7 @@ enum NoteImages {
             #endif
             storage.addAttributes([.font: PlatformFont.systemFont(ofSize: styler.size * 0.82, weight: .medium), .foregroundColor: PlatformColor(Palette.ink), .noteFile: id], range: words)
             storage.addAttribute(.kern, value: symbolRoom(styler.size), range: NSRange(location: NSMaxRange(open) - 1, length: 1))
-            storage.addAttribute(.kern, value: styler.size * 0.45, range: NSRange(location: NSMaxRange(words) - 1, length: 1))
+            storage.addAttribute(.kern, value: styler.size * 0.45, range: s.rangeOfComposedCharacterSequence(at: NSMaxRange(words) - 1))
         }
     }
 }

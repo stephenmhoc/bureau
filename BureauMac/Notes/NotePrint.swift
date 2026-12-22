@@ -4,24 +4,39 @@ import BureauKit
 /// A note on paper: its title and text as they look on screen, in black on white, with boxes, bullets and quotes drawn.
 @MainActor
 enum NotePrint {
-    static func print(_ note: Note, window: NSWindow?) {
+    static func print(_ note: Note, app: AppModel?, window: NSWindow?) {
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.horizontalPagination = .fit
         info.verticalPagination = .automatic
         info.isVerticallyCentered = false
-        let op = NSPrintOperation(view: view(for: note, width: info.paperSize.width - info.leftMargin - info.rightMargin), printInfo: info)
-        op.jobTitle = note.displayTitle
-        if let window { op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil) } else { op.run() }
+        let width = info.paperSize.width - info.leftMargin - info.rightMargin, files = NoteFiles(app: app)
+        files.room = width
+        // An image isn't cut in two by the end of a page.
+        files.tallest = max(100, info.paperSize.height - info.topMargin - info.bottomMargin - 40)
+        let hasWindow = window != nil
+        Task { [weak window] in
+            await files.loadAll(in: note.body, scale: 3)
+            // Closed while the images loaded.
+            if hasWindow, window?.isVisible != true { return }
+            let op = NSPrintOperation(view: view(for: note, width: width, files: files), printInfo: info)
+            op.jobTitle = note.displayTitle
+            if let window { op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil) } else { op.run() }
+        }
     }
 
-    static func view(for note: Note, width: CGFloat) -> NSTextView {
-        let size: CGFloat = 12, marks = NoteLayoutManager(), storage = NSTextStorage(string: note.body)
+    /// - Parameter files: with the note's images already loaded.
+    static func view(for note: Note, width: CGFloat, files: NoteFiles? = nil) -> NSTextView {
+        // Without the blank lines at the end: one after an image would be as tall as the image.
+        let body = String(note.body.reversed().drop(while: \.isWhitespace).reversed())
+        let size: CGFloat = 12, marks = NoteLayoutManager(), storage = NSTextStorage(string: body)
         let container = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         marks.size = size
+        marks.files = files
         storage.addLayoutManager(marks)
         marks.addTextContainer(container)
-        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 1), textContainer: container)
+        let view = NotePaper(frame: NSRect(x: 0, y: 0, width: width, height: 1), textContainer: container)
+        view.files = files
         view.appearance = NSAppearance(named: .aqua)
         view.textContainerInset = .zero
         view.isVerticallyResizable = true
@@ -30,6 +45,7 @@ enum NotePrint {
         let styler = NoteStyler(size: size)
         styler.style(storage, active: nil)
         NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: nil, styler: styler)
+        if let files { NoteImages.style(storage, around: NSRange(location: 0, length: storage.length), active: nil, styler: styler, shape: files.shape) }
         if !note.title.isEmpty {
             var d = NSFont.systemFont(ofSize: 21, weight: .semibold).fontDescriptor
             d = d.withDesign(.serif) ?? d
@@ -43,4 +59,9 @@ enum NotePrint {
         view.sizeToFit()
         return view
     }
+}
+
+/// Keeps the images while the page is printed.
+private final class NotePaper: NSTextView {
+    var files: NoteFiles?
 }

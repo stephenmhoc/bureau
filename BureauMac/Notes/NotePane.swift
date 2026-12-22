@@ -7,27 +7,56 @@ struct NotePane: View {
     let editor: NoteEditor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Binding var showsHistory: Bool
+    @Environment(AppModel.self) private var app
+
+    /// Narrower than this, History lies over the page.
+    private static let roomForBoth: CGFloat = NoteHistoryPanel.width + 340
+
     var body: some View {
         @Bindable var editor = editor
-        NotePage(editor: editor)
-            .id(ObjectIdentifier(editor))
-            .ignoresSafeArea(.container, edges: .top)
-            .background { (editor.isNight ? NightStyle.background : Palette.pane).ignoresSafeArea() }
-            .overlay(alignment: .bottom) {
-                if editor.session.conflict != nil { ConflictBanner(editor: editor).transition(.opacity.combined(with: .offset(y: 8))) }
-            }
-            // From the top of the pane, since the note's own top may be scrolled out of sight.
-            .overlay(alignment: .top) {
-                HStack(spacing: 0) {
-                    Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isMoving, arrowEdge: .bottom) {
-                        NotePlacePicker(ids: [editor.id], library: editor.library, undo: editor.undoManager()) { editor.isMoving = false }
-                    }
-                    Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isLinking, arrowEdge: .bottom) {
-                        LinkPicker(from: editor.session.ref, to: .todo, library: editor.library, undo: editor.undoManager()) { editor.isLinking = false }
+        let note = editor.library.snapshot.note(editor.id)
+        GeometryReader { geo in
+            NotePage(editor: editor)
+                .id(ObjectIdentifier(editor))
+                .ignoresSafeArea(.container, edges: .top)
+                .overlay(alignment: .bottom) {
+                    if editor.session.conflict != nil { ConflictBanner(editor: editor).transition(.opacity.combined(with: .offset(y: 8))) }
+                }
+                // From the top of the pane, since the note's own top may be scrolled out of sight.
+                .overlay(alignment: .top) {
+                    HStack(spacing: 0) {
+                        Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isMoving, arrowEdge: .bottom) {
+                            NotePlacePicker(ids: [editor.id], library: editor.library, undo: editor.undoManager()) { editor.isMoving = false }
+                        }
+                        Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isLinking, arrowEdge: .bottom) {
+                            LinkPicker(from: editor.session.ref, to: .todo, library: editor.library, undo: editor.undoManager()) { editor.isLinking = false }
+                        }
                     }
                 }
-            }
-            .animation(Motion.popover(reduce: reduceMotion), value: editor.session.conflict != nil)
+                .padding(.trailing, showsHistory && geo.size.width >= Self.roomForBoth ? NoteHistoryPanel.width + 8 : 0)
+                .overlay(alignment: .trailing) {
+                    if showsHistory {
+                        NoteHistoryPanel(editor: editor).id(ObjectIdentifier(editor))
+                            .frame(width: NoteHistoryPanel.width)
+                            .padding(.init(top: 4, leading: 0, bottom: 8, trailing: 8))
+                            .transition(.opacity.combined(with: .offset(x: 12)))
+                    }
+                }
+        }
+        .background { (editor.isNight ? NightStyle.background : Palette.pane).ignoresSafeArea() }
+        .alert("That Didn’t Work", isPresented: Binding(get: { editor.problem != nil }, set: { if !$0 { editor.problem = nil } })) {
+            Button("OK") { editor.problem = nil }
+        } message: {
+            Text(editor.problem ?? "")
+        }
+        .animation(Motion.popover(reduce: reduceMotion), value: editor.session.conflict != nil)
+        .animation(Motion.popover(reduce: reduceMotion), value: showsHistory)
+        // Asked for only when there's something to show: most notes have nothing to review.
+        .task(id: [AnyHashable(editor.id), AnyHashable(showsHistory), AnyHashable(note?.unreviewed), AnyHashable(note?.conflicts)]) {
+            if showsHistory || (note?.unreviewed ?? 0) > 0 || !editor.page.marks.tints.isEmpty { await editor.review.start() }
+        }
+        .onChange(of: [AnyHashable(app.syncStatus.lastSynced), AnyHashable(app.syncStatus.unconfirmed)]) { Task { await editor.review.syncChanged() } }
     }
 }
 
@@ -115,25 +144,71 @@ struct NoteContextLine: View {
     var body: some View {
         // A note deleted a moment ago has nothing to say.
         let note = library.snapshot.note(editor.id)
+        // What's waiting for me stays readable in a narrow page; the rest makes way for it.
+        ViewThatFits(in: .horizontal) {
+            line(note, place: true, date: true, short: false)
+            line(note, place: true, date: false, short: false)
+            line(note, place: false, date: false, short: false)
+            line(note, place: false, date: false, short: true)
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
+        .lineLimit(1)
+        .frame(height: 18)
+    }
+
+    private func line(_ note: Note?, place showsPlace: Bool, date: Bool, short: Bool) -> some View {
         HStack(spacing: 8) {
-            if let place = note.flatMap({ library.snapshot.place(of: $0) }) {
+            if showsPlace, let place = note.flatMap({ library.snapshot.place(of: $0) }) {
                 Button { editor.onOpenList(place.list) } label: {
                     Label(place.path, systemImage: place.symbol).labelStyle(.tightIcon(place.tint))
                 }
                 .buttonStyle(.plain)
                 .help("Show \(place.path)")
             }
-            if let agent = note?.agentName { AgentBadge(name: agent) }
-            if let note {
+            if let edited = note.flatMap(Self.editedBy) {
+                if short { AgentBadge(name: edited) } else { EditedBadge(name: edited) }
+            } else if let agent = note?.agentName {
+                AgentBadge(name: agent)
+            }
+            if let words = note.flatMap(Self.toReview) {
+                Button(words) { editor.onShowHistory() }
+                    .buttonStyle(.plain)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(note.flatMap(Self.editedBy).map(AgentStyle.text) ?? Palette.due)
+                    .help("Show History")
+            }
+            if date, let note {
                 Text(editor.isNight ? NoteDates.entry(note.createdAt) : NoteDates.edited(note.editedAt, today: library.today, calendar: library.calendar))
                     .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
             }
             if note?.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon).help("Pinned") }
         }
-        .font(.system(size: 11.5))
-        .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
-        .lineLimit(1)
-        .frame(height: 18)
+    }
+
+    /// The agent whose change is waiting for me, when it was the last to change the note.
+    static func editedBy(_ note: Note) -> String? { note.unreviewed > 0 ? note.updatedBy.agentName : nil }
+
+    static func toReview(_ note: Note) -> String? {
+        var parts: [String] = []
+        if note.unreviewed > 0 { parts.append("\(note.unreviewed) edit\(note.unreviewed == 1 ? "" : "s") to review") }
+        if note.conflicts > 0 { parts.append("changed in two places") }
+        guard let first = parts.first else { return nil }
+        return ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: ", ")
+    }
+}
+
+/// "Edited by Claude Code", in the agent's colours.
+private struct EditedBadge: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            AgentAvatar(name: name, size: 14)
+            Text("Edited by \(name)").fontWeight(.semibold).foregroundStyle(AgentStyle.text(name))
+        }
+        .padding(.leading, 3).padding(.trailing, 7).padding(.vertical, 1)
+        .background(Capsule().fill(AgentStyle.tint(name)))
     }
 }
 

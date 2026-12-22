@@ -12,6 +12,7 @@ struct MainWindow: View {
     var opening: String? = nil
 
     @Environment(Library.self) private var library
+    @Environment(AppModel.self) private var app
     @State private var model: WindowModel?
     /// The list shown, kept per window across launches.
     @SceneStorage("window.list") private var savedList = ""
@@ -30,7 +31,7 @@ struct MainWindow: View {
         }
         .onAppear {
             guard model == nil else { return }
-            let m = WindowModel(library: library)
+            let m = WindowModel(library: library, app: app)
             m.session.logMode = logMode
             m.groupsToday = groupToday
             let key = savedList.isEmpty ? (opening ?? "") : savedList
@@ -103,7 +104,7 @@ private struct MainWindowContent: View {
                 } else if model.list.isNotes {
                     NotesView(model: model)
                 } else if let editor = model.noteEditor {
-                    NotePane(editor: editor)
+                    NotePane(editor: editor, showsHistory: $model.showsNoteHistory)
                 } else {
                     TodoListView(model: model)
                         .id(model.list)
@@ -217,8 +218,12 @@ private struct MainWindowContent: View {
             }
         }
         ToolbarSpacer(.flexible)
-        if !model.isSearching, let editor = model.noteEditor, editor.isEditable {
-            ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) }
+        if !model.isSearching, let editor = model.noteEditor {
+            if editor.isEditable {
+                ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) }
+                ToolbarSpacer(.fixed)
+            }
+            ToolbarItemGroup(placement: .primaryAction) { NoteHistoryButton(host: model) }
             ToolbarSpacer(.fixed)
         }
         ToolbarItemGroup(placement: .primaryAction) {

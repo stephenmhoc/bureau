@@ -11,6 +11,11 @@ struct NoteHistory {
         var inserted: String
 
         var reversed: Change { Change(location: location, removed: inserted, inserted: removed) }
+        /// Where a place in the text is after this change.
+        func moved(_ p: Int) -> Int {
+            let end = location + removed.utf16.count, new = inserted.utf16.count
+            return p <= location ? p : p >= end ? p + new - removed.utf16.count : location + min(p - location, new)
+        }
         var removedRange: NSRange { NSRange(location: location, length: removed.utf16.count) }
 
         /// The one replacement that turns a text into another, or nil when they're the same.

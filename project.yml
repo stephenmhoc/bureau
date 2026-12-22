@@ -254,6 +254,8 @@ targets:
         com.apple.security.network.client: true
         # File › Print… and Page Setup….
         com.apple.security.print: true
+        # Choosing images and files to add to a note, and where to save them.
+        com.apple.security.files.user-selected.read-write: true
         # Lets Sparkle's installer run from inside the sandbox (with SUEnableInstallerLauncherService).
         # Downloads need no XPC service of their own: the app already has network.client.
         com.apple.security.temporary-exception.mach-lookup.global-name:

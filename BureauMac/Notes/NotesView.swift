@@ -33,7 +33,7 @@ struct NotesView: View {
                     }
                     .zIndex(1)
                 Group {
-                    if let editor = model.noteEditor { NotePane(editor: editor) } else { placeholder }
+                    if let editor = model.noteEditor { NotePane(editor: editor, showsHistory: Bindable(model).showsNoteHistory) } else { placeholder }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .popover(isPresented: Bindable(model).isMovingNotes, attachmentAnchor: .point(.top), arrowEdge: .bottom) {
@@ -141,6 +141,18 @@ private struct NoteRow: View {
 
     var body: some View {
         let lit = selected && strong, quiet = lit ? Color.white.opacity(0.85) : Palette.muted
+        HStack(spacing: 10) {
+            words(lit: lit, quiet: quiet)
+            if let id = NoteImages.first(in: note.body) { NoteThumbnail(id: id).id(id) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? (strong ? Palette.blue : Palette.pill) : .clear))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func words(lit: Bool, quiet: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 if note.kind == .journal, note.readAt == nil { Circle().fill(lit ? .white : Palette.blue).frame(width: 7, height: 7).accessibilityLabel("Unread") }
@@ -167,11 +179,26 @@ private struct NoteRow: View {
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? (strong ? Palette.blue : Palette.pill) : .clear))
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A note's first image, small, in its row.
+private struct NoteThumbnail: View {
+    let id: UUID
+    @Environment(AppModel.self) private var app
+    @State private var image: CGImage?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        shape.fill(Palette.pill)
+            .frame(width: 38, height: 38)
+            .overlay { if let image { Image(decorative: image, scale: 2).resizable().scaledToFill() } }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Palette.rim, lineWidth: 0.5))
+        // Again once it has synced, if it wasn't here yet.
+        .task(id: [AnyHashable(id), image == nil ? app.syncStatus.lastSynced : nil]) {
+            if let new = try? await app.attachments?.thumbnail(for: id, maxPixels: 160) { image = new }
+        }
     }
 }
 
@@ -189,5 +216,15 @@ struct NoteFormatButtons: View {
         .help("Style")
         Button("Checklist", systemImage: "checklist") { editor.perform(.block(.check)) }.help("Checklist (⇧⌘L)")
         Button("Table", systemImage: "tablecells") { editor.perform(.table) }.help("Insert Table")
+    }
+}
+
+/// The toolbar's clock.
+struct NoteHistoryButton: View {
+    let host: any NoteHost
+
+    var body: some View {
+        Toggle("History", systemImage: "clock", isOn: Binding(get: { host.showsNoteHistory }, set: { host.showsNoteHistory = $0 }))
+            .help(host.showsNoteHistory ? "Hide History" : "Show History")
     }
 }
