@@ -102,9 +102,11 @@ public final class ListSession {
         logTask?.cancel()
         logTask = nil
         keptRows = []
-        // completedAt has whole seconds. Start after every completion so far, and from the next whole second.
+        // completedAt has whole seconds. Start after every completion so far, and from the next whole second. One ahead
+        // of the time here, from a device with a fast clock, waits: starting after it would log what's checked next.
         var since = Date(timeIntervalSince1970: (library.now().timeIntervalSince1970).rounded(.down))
-        if let latest = library.snapshot.todos.compactMap({ $0.isDone ? $0.completedAt : nil }).max(), latest >= since {
+        let now = library.now()
+        if let latest = library.snapshot.todos.compactMap({ $0.isDone ? $0.completedAt : nil }).filter({ $0 <= now }).max(), latest >= since {
             since = latest.addingTimeInterval(1)
         }
         completedSince = since
@@ -267,13 +269,14 @@ public final class ListSession {
                     s.todos.firstIndex { $0.id == a }.flatMap { i in i + 1 < s.todos.count ? s.todos[i + 1].id : nil }
                 }
             }
-            // A date inside a project keeps the project, as in Things.
+            // A date inside a project keeps the project, as in Things, and the heading of the to-do above.
             var place = placement
             var extra: Fields = notes.isEmpty ? [:] : ["notes": .string(notes)]
             if case .project(let p) = list {
+                let heading = after.flatMap(library.snapshot.todo)?.heading
                 switch placement {
-                case .someday: place = .project(p); extra["when"] = "someday"
-                case .day(let d): place = .project(p); extra["when"] = .string(d.description)
+                case .someday: place = .project(p, heading: heading); extra["when"] = "someday"
+                case .day(let d): place = .project(p, heading: heading); extra["when"] = .string(d.description)
                 default: break
                 }
             }
@@ -306,6 +309,7 @@ public final class ListSession {
         group("Duplicate") {
             for t in todos {
                 let copy = UUID.v7()
+                let kind = section(of: t.id), below = next(after: t.id)
                 var f: Fields = ["when": t.whenValue]
                 if !t.notes.isEmpty { f["notes"] = .string(t.notes) }
                 if !t.tags.isEmpty { f["tags"] = .array(t.tags.map { .string($0) }) }
@@ -320,8 +324,8 @@ public final class ListSession {
                 if let r = t.repeatRule { f["repeat"] = r }
                 if let k = t.todayKey { f["todayKey"] = .string(k) }
                 guard let id = library.addTodo(t.title, at: library.placement(of: t), after: t.id, fields: f, undo: undo) else { continue }
-                if list.ordersByDay, let kind = section(of: t.id) {
-                    reorder([id], after: t.id, before: next(after: t.id), in: kind)
+                if list.ordersByDay, let kind {
+                    reorder([id], after: t.id, before: below, in: kind)
                 }
                 made.append(id)
             }
@@ -331,14 +335,17 @@ public final class ListSession {
 
     // MARK: Changing to-dos
 
-    /// ⌘K: completes (or cancels) to-dos, or reopens them when every one is already done.
+    /// ⌘K completes to-dos, or reopens them when every one is already done. ⌥⌘K cancels them, completed ones too, or
+    /// reopens them when every one is already canceled.
     public func complete(_ ids: [UUID], canceled: Bool = false) {
         let todos = ids.compactMap(library.snapshot.todo)
         guard !todos.isEmpty else { return }
-        let reopen = todos.allSatisfy(\.isDone)
-        group(canceled ? "Cancel" : reopen ? "Reopen" : "Complete") {
+        let reopen = todos.allSatisfy { canceled ? $0.state == .canceled : $0.isDone }
+        group(reopen ? "Reopen" : canceled ? "Cancel" : "Complete") {
             for t in todos {
                 if reopen { library.reopen(t.id, undo: undo) }
+                // Still done when it was, and a repeating one has made its next copy.
+                else if canceled, t.state == .completed { library.set(t.ref, ["state": "canceled"], undo: undo) }
                 else if !t.isDone { library.complete(t.id, canceled: canceled, undo: undo) }
             }
         }
