@@ -120,7 +120,7 @@ final class QuickEntryController {
         self.panel = panel
         panel.contentView = NSHostingView(rootView: QuickEntryView(library: library, draft: draft, note: note) { [weak panel] in panel?.close() })
         panel.place()
-        if asking { panel.orderFrontRegardless() } else { panel.makeKeyAndOrderFront(nil) }
+        if asking { panel.showBesideQuestion() } else { panel.makeKeyAndOrderFront(nil) }
     }
 }
 
@@ -165,6 +165,38 @@ final class QuickEntryPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
+
+    /// What closes the panel while macOS asks its question: it isn't key then, so it can't lose the keyboard.
+    private var outside: Any?
+    private var activation: (any NSObjectProtocol)?
+
+    /// Shows it without the keyboard, until a click elsewhere (the answer, perhaps) or a change of app.
+    func showBesideQuestion() {
+        orderFrontRegardless()
+        stopWatching()
+        outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.closeUnlessKey() }
+        activation = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
+                                                                       queue: .main) { [weak self] note in
+            // Not macOS's question itself coming forward.
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.activationPolicy == .regular else { return }
+            MainActor.assumeIsolated { self?.closeUnlessKey() }
+        }
+    }
+
+    private func closeUnlessKey() { if !isKeyWindow { close() } }
+
+    private func stopWatching() {
+        if let outside { NSEvent.removeMonitor(outside) }
+        if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
+        outside = nil
+        activation = nil
+    }
+
+    override func close() {
+        stopWatching()
+        super.close()
+    }
 
     /// Centred, in the upper third of the screen with the pointer, like Spotlight.
     func place() {
@@ -218,8 +250,10 @@ final class QuickEntryDraft {
     func textChanged() {
         if let filled, text.hasPrefix(filled.title) {
             literal = filled.title
-        } else if text.count <= 1 {
-            literal = nil
+        } else if let title = filled?.title, let literal {
+            // Little of it is left at either end: retyped or pasted over, rather than corrected.
+            let kept = text.commonPrefix(with: title).count + String(text.reversed()).commonPrefix(with: String(title.reversed())).count
+            if text.count <= 1 || kept * 4 < literal.count { self.literal = nil }
         }
     }
 
@@ -324,9 +358,10 @@ struct QuickEntryView: View {
                                                                     today: library.today, calendar: library.calendar), tint: .red)
                 }
                 Spacer()
-                Text(destination(p))
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                // ⌘↩ saves from the notes too.
+                Button(action: save) { Text(destination(p)).font(.caption).foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(.leading, 30)
             .frame(minHeight: 22)
