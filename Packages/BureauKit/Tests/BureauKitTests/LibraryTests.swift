@@ -190,7 +190,7 @@ extension LibraryTests {
     }
 }
 
-private final class Told: @unchecked Sendable { var isTold = false }
+final class Told: @unchecked Sendable { var isTold = false }
 
 /// The time zone in Settings: this device's until one is chosen here or arrives.
 @MainActor @Test func theHomeTimeZoneShowsAsItChanges() throws {

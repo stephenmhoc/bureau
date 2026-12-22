@@ -2,6 +2,7 @@ import BureauClient
 import BureauCore
 import BureauEngine
 import Foundation
+import Observation
 import Testing
 @testable import BureauKit
 
@@ -100,9 +101,9 @@ struct LocalRevisions: RevisionSource {
         await mac.engine.syncNow()
         let policy = AgentPolicy(name: "scout", permissions: [.readNotes, .editMyNotes], scope: .all)
         for i in 1...7 {
-            let op = Op(actor: .agent(agent: "scout", session: "s\(i / 4)"), record: ref, kind: .noteEdit(baseRevision: Int64(i - 1), body: "\(i)\n"),
+            let op = Op(actor: .agent(agent: "scout", session: "s\(i % 2)"), record: ref, kind: .noteEdit(baseRevision: Int64(i - 1), body: "\(i)\n"),
                         clock: HLC(millis: HybridClock.systemMillis(), counter: 0, node: "agent"))
-            #expect(try server.push([op], as: .agent(policy, session: "s\(i / 4)"))[op.id]?.seq != nil)
+            #expect(try server.push([op], as: .agent(policy, session: "s\(i % 2)"))[op.id]?.seq != nil)
         }
         await mac.engine.syncNow()
         library.reload()
@@ -117,6 +118,58 @@ struct LocalRevisions: RevisionSource {
         await scrolling
         #expect(done == !offline)
         let waiting = try mac.store.pending().count
+        let order = try mac.store.pending().compactMap { if case .review(let id, .undo) = $0.kind { id } else { nil } }
+        #expect(order == order.sorted(by: >), "newest first, across sessions")
         #expect(waiting == (offline ? 0 : 7) && model.items.count { $0.review == .undone } == waiting)
+    }
+
+    /// Holds an older page back until told, so the newest can be read again meanwhile.
+    private actor HeldPages: RevisionSource {
+        let real: LocalRevisions
+        private var held: CheckedContinuation<Void, Never>?
+        private var holds = true
+        var isHolding: Bool { held != nil }
+        init(real: LocalRevisions) { self.real = real }
+        func release() { held?.resume(); held = nil }
+        func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse {
+            let page = try await real.revisions(request)
+            if request.before != nil, holds { holds = false; await withCheckedContinuation { held = $0 } }
+            return page
+        }
+        func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try await real.revision(request) }
+    }
+
+    @Test func anEditArrivingWhileOlderOnesLoadLeavesNoGap() async throws {
+        let server = try ServerStore(), mac = try SyncDevice("mac", server: server), library = Library(store: mac.store)
+        let note = try #require(library.addNote("Plan", body: "0\n")), ref = RecordRef(.note, note)
+        await mac.engine.syncNow()
+        let policy = AgentPolicy(name: "scout", permissions: [.readNotes, .editMyNotes], scope: .all)
+        func edit(_ i: Int) throws {
+            let op = Op(actor: .agent(agent: "scout", session: "s"), record: ref, kind: .noteEdit(baseRevision: Int64(i - 1), body: "\(i)\n"),
+                        clock: HLC(millis: HybridClock.systemMillis(), counter: 0, node: "agent"))
+            #expect(try server.push([op], as: .agent(policy, session: "s"))[op.id]?.seq != nil)
+        }
+        for i in 1...6 { try edit(i) }
+        await mac.engine.syncNow()
+        library.reload()
+        let source = HeldPages(real: LocalRevisions(server: server, principal: .device(name: "mac", scope: .all)))
+        let model = NoteHistoryModel(note: note, library: library, pageSize: 2, source: source)
+        await model.load()
+        async let older: Void = model.loadMore()
+        while await !source.isHolding { await Task.yield() }
+        try edit(7)
+        await model.load()
+        await source.release()
+        await older
+        while model.hasMore { await model.loadMore() }
+        #expect(model.items.map(\.id) == [7, 6, 5, 4, 3, 2, 1, 0])
+
+        // Deciding tells whoever shows the count, though the note itself is as it was.
+        await mac.engine.syncNow()
+        library.reload()
+        let told = Told(), shown = try #require(library.snapshot.note(note))
+        withObservationTracking { _ = library.toReview(shown) } onChange: { told.isTold = true }
+        model.keep(7)
+        #expect(told.isTold && library.toReview(shown).edits == 6)
     }
 }

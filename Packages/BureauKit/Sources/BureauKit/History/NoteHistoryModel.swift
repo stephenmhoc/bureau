@@ -67,6 +67,8 @@ public final class NoteHistoryModel {
             guard mine == generation else { return }
             revisions = page.revisions
             next = page.next
+            // An older page asked for while this was on its way continues the list from before it, and would leave a gap.
+            generation += 1
             phase = .loaded
         } catch {
             guard mine == generation, !Self.isCancellation(error) else { return }
@@ -172,16 +174,21 @@ public final class NoteHistoryModel {
     /// Undoes every change of an agent to this note that I haven't kept or undone, those on pages not read yet too.
     /// Returns false, having undone nothing, when the older ones can't be read.
     public func undoRemaining(ofAgent agent: String) async -> Bool {
-        // As the server counts them, before decisions still on their way there.
-        let wanted = library.snapshot.note(note)?.unreviewed ?? 0
-        while hasMore, items.count(where: { $0.revision.kind == .edit && $0.revision.review == .unreviewed }) < wanted {
+        // As the server counts them, before decisions still on their way there. More here than that means the note hasn't caught up
+        // with the server, so it can't say how many there are.
+        while hasMore, items.count(where: { $0.revision.kind == .edit && $0.revision.review == .unreviewed }) != library.snapshot.note(note)?.unreviewed {
             guard !Task.isCancelled else { return false }
             // The list may be reading them already.
             if isLoadingMore { try? await Task.sleep(for: .milliseconds(50)); continue }
             await loadMore()
-            if phase != .loaded { return false }
+            if phase != .loaded || revisions.isEmpty { return false }
         }
-        for session in unreviewedSessions where session.agentName == agent { undoRemaining(of: session) }
+        // Newest first, whichever session made each: one undone before a later one on the same lines would conflict with it.
+        let ids = items.filter { $0.revision.kind == .edit && $0.review == .unreviewed && $0.revision.actor.agentName == agent }.map(\.id)
+        library.saveNotes()
+        // The library says so if this fails.
+        _ = library.run { for id in ids { try library.store.perform(.review(revision: id, decision: .undo), on: ref) } }
+        rebuild()
         return true
     }
 
