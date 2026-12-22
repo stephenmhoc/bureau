@@ -20,6 +20,8 @@ enum SampleLaunchOptions {
             else if name.hasPrefix("project:"), let p = s.projects.first(where: { $0.title == name.dropFirst(8) }) { model.go(to: .project(p.id)) }
             else if name.hasPrefix("area:"), let a = s.areas.first(where: { $0.title == name.dropFirst(5) }) { model.go(to: .area(a.id)) }
         }
+        // `-BureauSampleNote Offsite`: that note open, over the list or beside its column.
+        if let title = d.string(forKey: "BureauSampleNote"), let n = s.notes(in: .notes).first(where: { $0.title.hasPrefix(title) }) { model.openNoteOverList(n.id) }
         let rows = model.content.allTodos
         if d.integer(forKey: "BureauSampleOpen") > 0, d.integer(forKey: "BureauSampleOpen") <= rows.count {
             model.open(rows[d.integer(forKey: "BureauSampleOpen") - 1].id)

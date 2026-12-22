@@ -165,10 +165,12 @@ final class NoteTextView: NSTextView {
         y += titleHeight + (belowHeight > 0 ? 8 : 0)
         below?.frame = NSRect(x: side, y: y, width: width, height: max(1, belowHeight))
         y += belowHeight + editor.styler.size * 0.7
+        let widthChanged = textContainer?.size.width != width
         guard laidOutWidth != bounds.width || top != y || textContainer?.size.width != width else { return }
         laidOutWidth = bounds.width
         top = y
         textContainer?.size.width = width
+        if widthChanged { editor.pageWidthChanged() }
         textContainerInset = NSSize(width: side, height: (top + Self.bottomMargin) / 2)
         // All of it, or marks like a spelling underline can stay where the text used to be.
         marks.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))

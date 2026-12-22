@@ -46,7 +46,7 @@ enum NoteTables {
     /// Only pipes, dashes, colons and spaces, with a dash.
     private static func isDivider(_ s: NSString, _ line: NSRange) -> Bool {
         let text = s.substring(with: line)
-        return text.contains("-") && text.allSatisfy { "|-: \t\r\n".contains($0) }
+        return text.contains("-") && text.allSatisfy { "|-:".contains($0) || $0.isWhitespace }
     }
 
     private static func set(_ storage: NSTextStorage, _ s: NSString, _ rows: [NSRange], active: NSRange?, size: CGFloat) {
@@ -84,13 +84,13 @@ enum NoteTables {
         }
         let gap = size * 1.6, page = NoteTextView.measure(size)
         // Too wide for a line, it's left as it was written: columns that wrap can't line up.
-        let shown = storage.layoutManagers.first?.textContainers.first?.size.width ?? page, natural = columns.reduce(0, +) + gap * CGFloat(columns.count - 1)
+        let room = storage.layoutManagers.first?.textContainers.first?.size.width ?? 0, shown = room > 0 ? room : page, natural = columns.reduce(0, +) + gap * CGFloat(columns.count - 1)
         guard natural <= shown, !columns.isEmpty else { return }
         // Room to spare goes between the columns, as far as is still easy to read across.
         let extra = columns.count > 1 ? min(size * 3, (shown - natural) / CGFloat(columns.count)) : 0
         let quiet = NSColor(Palette.checkBorder), ink = NSColor(Palette.ink), muted = NSColor(Palette.muted)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = size * 0.5
+        paragraph.lineSpacing = size * 0.62
         paragraph.lineBreakMode = .byClipping
         var n = 0
         for (index, row) in rows.enumerated() {

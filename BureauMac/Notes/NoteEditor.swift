@@ -302,6 +302,19 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         page.layOutPage()
     }
 
+    /// A table's columns fit the page.
+    func pageWidthChanged() {
+        guard let storage = page.textStorage, text.contains("|") else { return }
+        let was = isApplying
+        isApplying = true
+        defer { isApplying = was }
+        storage.beginEditing()
+        styler.style(storage, active: active)
+        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, size: styler.size)
+        if isNight { NightStyle.apply(to: storage, size: styler.size) }
+        storage.endEditing()
+    }
+
     /// View › Zoom In and Out.
     func zoomChanged() {
         guard styler.size != NoteZoom.size else { return }
