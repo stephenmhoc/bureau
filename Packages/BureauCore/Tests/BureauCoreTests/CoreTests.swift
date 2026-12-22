@@ -49,6 +49,21 @@ import Testing
         #expect(first.count < 100)
     }
 
+    @Test func repeatedAppendsStayShort() throws {
+        var last = try SortKey.between(nil, nil)
+        for _ in 0..<10_000 {
+            let next = try SortKey.between(last, nil)
+            #expect(next > last && SortKey.isValid(next))
+            last = next
+        }
+        #expect(last.count <= 5)
+        // After any key there already is, long ones from before included.
+        for key in ["V", "Vz", "z", "zz", "yz", "zy", "zyz", "001", "V1V", String(repeating: "z", count: 600) + "V"] {
+            let next = try SortKey.between(key, nil)
+            #expect(next > key && SortKey.isValid(next) && next.count <= key.count + 2)
+        }
+    }
+
     @Test func rejectsBadInput() {
         #expect(throws: SortKey.Failure.notOrdered) { try SortKey.between("b", "a") }
         #expect(throws: SortKey.Failure.invalidKey("a0")) { try SortKey.between("a0", nil) }
