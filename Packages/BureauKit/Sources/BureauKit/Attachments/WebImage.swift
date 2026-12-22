@@ -1,3 +1,4 @@
+#if canImport(Darwin)
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -36,3 +37,4 @@ public extension AttachmentStore {
         do { return try await Task.detached(priority: .userInitiated) { try WebImage.make(data) }.value } catch { throw Failure.damaged }
     }
 }
+#endif

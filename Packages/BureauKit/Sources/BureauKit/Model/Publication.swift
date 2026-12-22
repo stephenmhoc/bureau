@@ -1,5 +1,4 @@
 import BureauCore
-import CryptoKit
 import Foundation
 
 /// A note's post on one site, from its `published` field. Every device sees it; only one that has the site's key can
@@ -82,7 +81,8 @@ public struct Publication: Hashable, Sendable, Identifiable {
     public func isBehind(_ note: Note) -> Bool { status != .gone && digest != nil && digest != Self.digest(title: note.title, body: note.body) }
 
     public static func digest(title: String, body: String) -> String {
-        SHA256.hash(data: Data((title + "\u{0}" + body).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        // The first half of its SHA-256, in hex.
+        String(Blob.id(of: Data((title + "\u{0}" + body).utf8)).prefix(32))
     }
 
     // MARK: The list
