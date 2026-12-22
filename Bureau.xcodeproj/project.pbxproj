@@ -1676,7 +1676,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				BUREAU_BUNDLE_ID = com.merimerimeri.bureau.mac.dev;
 				BUREAU_SPARKLE_FEED_URL = "https://github.com/stephenmhoc/bureau/releases/latest/download/appcast.xml";
-				BUREAU_SPARKLE_PUBLIC_KEY = "";
+				BUREAU_SPARKLE_PUBLIC_KEY = "h9P0PE9PBQHSW5DGrdgiJVHx62sM/wXAiEdL/fE2dUM=";
 				CODE_SIGN_ENTITLEMENTS = BureauMac/BureauMac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1770,7 +1770,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				BUREAU_BUNDLE_ID = com.merimerimeri.bureau.mac.dev;
 				BUREAU_SPARKLE_FEED_URL = "https://github.com/stephenmhoc/bureau/releases/latest/download/appcast.xml";
-				BUREAU_SPARKLE_PUBLIC_KEY = "";
+				BUREAU_SPARKLE_PUBLIC_KEY = "h9P0PE9PBQHSW5DGrdgiJVHx62sM/wXAiEdL/fE2dUM=";
 				CODE_SIGN_ENTITLEMENTS = BureauMac/BureauMac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
