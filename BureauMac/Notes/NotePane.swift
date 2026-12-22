@@ -1,0 +1,198 @@
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// The open note, filling the space it's given, with the question about a change made in two places when there is one.
+struct NotePane: View {
+    let editor: NoteEditor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        NotePage(editor: editor)
+            .id(ObjectIdentifier(editor))
+            .ignoresSafeArea(.container, edges: .top)
+            .toolbarColorScheme(editor.isNight ? .dark : nil, for: .windowToolbar)
+            .background { (editor.isNight ? NightStyle.background : Palette.pane).ignoresSafeArea() }
+            .overlay(alignment: .bottom) {
+                if editor.session.conflict != nil { ConflictBanner(editor: editor).transition(.opacity.combined(with: .offset(y: 8))) }
+            }
+            .animation(Motion.popover(reduce: reduceMotion), value: editor.session.conflict != nil)
+    }
+}
+
+/// Puts the editor's own scroll view in the window. The editor keeps it when this goes, with its place and selection.
+private struct NotePage: NSViewRepresentable {
+    let editor: NoteEditor
+
+    final class Host: NSView {
+        func hold(_ scroll: NSScrollView) {
+            guard scroll.superview !== self else { return }
+            scroll.removeFromSuperview()
+            scroll.frame = bounds
+            scroll.autoresizingMask = [.width, .height]
+            addSubview(scroll)
+        }
+    }
+
+    func makeNSView(context: Context) -> Host {
+        let host = Host()
+        host.hold(editor.scroll)
+        return host
+    }
+
+    func updateNSView(_ host: Host, context: Context) { host.hold(editor.scroll) }
+
+    static func dismantleNSView(_ host: Host, coordinator: ()) { host.subviews.forEach { $0.removeFromSuperview() } }
+}
+
+/// Shown when the same lines were changed here and somewhere else: the other version is on the page, and mine is kept
+/// until one is chosen.
+private struct ConflictBanner: View {
+    let editor: NoteEditor
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.triangle.branch").foregroundStyle(Palette.muted)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("This note was also changed somewhere else").fontWeight(.semibold)
+                Text("You’re looking at the other version. Yours is still here.").foregroundStyle(Palette.muted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            Button("Keep Mine") { editor.keepMine() }
+            Button("Keep This One") { editor.session.keepTheirs() }.buttonStyle(.borderedProminent)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.card)
+                .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.rim, lineWidth: 0.5))
+        }
+        .frame(maxWidth: 560)
+        .padding(16)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("This note was also changed somewhere else")
+    }
+}
+
+/// Above the title: the list the note is in, which goes there, who wrote it, and when.
+struct NoteContextLine: View {
+    let editor: NoteEditor
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        @Bindable var editor = editor
+        // A note deleted a moment ago has nothing to say.
+        let note = library.snapshot.note(editor.id)
+        HStack(spacing: 8) {
+            if let place = note.flatMap({ library.snapshot.place(of: $0) }) {
+                Button { editor.onOpenList(place.list) } label: {
+                    Label(place.path, systemImage: place.symbol).labelStyle(.tightIcon(place.tint))
+                }
+                .buttonStyle(.plain)
+                .help("Show \(place.path)")
+            }
+            if let agent = note?.agentName { AgentBadge(name: agent) }
+            if let note {
+                Text(editor.isNight ? NoteDates.entry(note.createdAt) : NoteDates.edited(note.editedAt, today: library.today, calendar: library.calendar))
+                    .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
+            }
+            if note?.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon).help("Pinned") }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
+        .lineLimit(1)
+        .frame(height: 18)
+        .popover(isPresented: $editor.isMoving, arrowEdge: .bottom) {
+            NotePlacePicker(ids: [editor.id], library: library, undo: editor.undoManager()) { editor.isMoving = false }
+        }
+    }
+}
+
+/// Below the title: the to-dos linked to the note. Clicking one shows it in its list.
+struct NoteLinkedTodos: View {
+    let editor: NoteEditor
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        @Bindable var editor = editor
+        let todos = library.snapshot.linkedTodos(of: editor.session.ref).filter { $0.state != .dismissed }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(todos) { t in
+                HStack(spacing: 8) {
+                    TodoCheckbox(state: t.state, size: 14) { library.toggleDone(t.id, undo: editor.undoManager()) }
+                    Button { editor.onOpenTodo(t.id) } label: {
+                        Text(t.title.isEmpty ? "New To-Do" : t.title)
+                            .foregroundStyle(t.isDone ? Palette.muted : Palette.ink)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show in List")
+                }
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .frame(height: 24)
+                .contextMenu {
+                    Button("Show in List") { editor.onOpenTodo(t.id) }
+                    Button("Remove Link") { library.unlink(editor.session.ref, t.ref, undo: editor.undoManager()) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .popover(isPresented: $editor.isLinking, arrowEdge: .bottom) {
+            LinkPicker(from: editor.session.ref, to: .todo, library: library, undo: editor.undoManager()) { editor.isLinking = false }
+        }
+    }
+}
+
+/// Where a note is, for its context line and its rows.
+struct NotePlaceName {
+    var list: ListID
+    /// "Personal › Blog"
+    var path: String
+    /// "Blog"
+    var name: String
+    var symbol: String
+    var tint: Color
+}
+
+extension LibrarySnapshot {
+    func place(of note: Note) -> NotePlaceName? {
+        if let p = project(note.project) {
+            let name = p.title.isEmpty ? "New Project" : p.title
+            return NotePlaceName(list: .project(p.id), path: (area(p.area).map { $0.title + " › " } ?? "") + name, name: name, symbol: "circle", tint: Palette.blue)
+        }
+        if let a = area(note.area) {
+            let name = a.title.isEmpty ? "New Area" : a.title
+            return NotePlaceName(list: .area(a.id), path: name, name: name, symbol: areaSymbol(a.title), tint: Palette.metaIcon)
+        }
+        return nil
+    }
+}
+
+enum NoteDates {
+    /// In a row: the time today, then "Yesterday", a weekday within the week, or the date.
+    static func row(_ date: Date, today: Day, calendar: Calendar) -> String {
+        let day = Day(date, calendar: calendar), ago = day.days(until: today, calendar: calendar)
+        switch ago {
+        case ...0: return DayText.time(date)
+        case 1: return "Yesterday"
+        case 2...6: return DayText.upcomingWeekday(day, today: today, calendar: calendar)
+        default: return DayText.deadline(day, today: today, calendar: calendar)
+        }
+    }
+
+    static func edited(_ date: Date, today: Day, calendar: Calendar) -> String {
+        guard date > Date(timeIntervalSince1970: 0) else { return "" }
+        let day = Day(date, calendar: calendar), words = row(date, today: today, calendar: calendar)
+        return day >= today ? "Edited at \(words)" : "Edited \(words == "Yesterday" ? "yesterday" : words)"
+    }
+
+    /// A journal entry's: "Sunday, December 21 at 2:11 AM".
+    static func entry(_ date: Date) -> String {
+        "\(date.formatted(.dateTime.weekday(.wide).month(.wide).day())) at \(DayText.time(date))"
+    }
+}

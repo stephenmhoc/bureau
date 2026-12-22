@@ -1,0 +1,603 @@
+import AppKit
+import BureauKit
+import SwiftUI
+
+/// The page a note is written on: its context line, title and linked to-dos, then the text, all scrolling together.
+///
+/// It's an `NSTextView`, so spelling, substitutions, Find, dictation and input methods are the Mac's own. `NoteEditor`
+/// keeps it in step with the note; this handles the page's layout, the keys, and clicks on boxes and links.
+final class NoteTextView: NSTextView {
+    weak var editor: NoteEditor?
+    let marks = NoteLayoutManager()
+    let title: NoteTitleView
+    /// What's above and below the title, from SwiftUI: where the note is, and its linked to-dos.
+    private var above: NSView?, below: NSView?
+    private var aboveHeight: CGFloat = 0, belowHeight: CGFloat = 0
+    private var top: CGFloat = 0
+    private var laidOutWidth: CGFloat = -1
+    private var wantsFocus = false
+    /// Off while the saved choices are put back, so putting them back doesn't save them again.
+    private var remembersSettings = false
+    private var ticking: CADisplayLink?
+
+    /// About 70 characters, the longest line that's still comfortable to read.
+    static func measure(_ size: CGFloat) -> CGFloat { (size * 36).rounded() }
+    private static let margin: CGFloat = 32
+    private static let topMargin: CGFloat = 14
+    private static let bottomMargin: CGFloat = 80
+
+    init(title: NoteTitleView) {
+        self.title = title
+        let storage = NSTextStorage()
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(marks)
+        marks.addTextContainer(container)
+        // A long note only lays out what's on screen.
+        marks.allowsNonContiguousLayout = true
+        super.init(frame: .zero, textContainer: container)
+        autoresizingMask = .width
+        isVerticallyResizable = true
+        isHorizontallyResizable = false
+        minSize = .zero
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        drawsBackground = false
+        // `NoteHistory` has Undo.
+        allowsUndo = false
+        isRichText = false
+        importsGraphics = false
+        // Markdown sets the type; the font panel can only add attributes nothing keeps.
+        usesFontPanel = false
+        usesFindBar = true
+        isIncrementalSearchingEnabled = true
+        isContinuousSpellCheckingEnabled = true
+        Self.restore(into: self)
+        remembersSettings = true
+        selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor]
+        setAccessibilityIdentifier("note")
+        setAccessibilityLabel("Note")
+        addSubview(title)
+    }
+
+    override init(frame: NSRect, textContainer: NSTextContainer?) {
+        title = NoteTitleView()
+        super.init(frame: frame, textContainer: textContainer)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Settings from Edit › Spelling and Substitutions, kept for every note
+
+    private static let settings: [(key: String, get: (NSTextView) -> Bool, set: (NSTextView, Bool) -> Void)] = [
+        ("note.checkSpelling", { $0.isContinuousSpellCheckingEnabled }, { $0.isContinuousSpellCheckingEnabled = $1 }),
+        ("note.checkGrammar", { $0.isGrammarCheckingEnabled }, { $0.isGrammarCheckingEnabled = $1 }),
+        ("note.correctSpelling", { $0.isAutomaticSpellingCorrectionEnabled }, { $0.isAutomaticSpellingCorrectionEnabled = $1 }),
+        ("note.smartQuotes", { $0.isAutomaticQuoteSubstitutionEnabled }, { $0.isAutomaticQuoteSubstitutionEnabled = $1 }),
+        ("note.smartDashes", { $0.isAutomaticDashSubstitutionEnabled }, { $0.isAutomaticDashSubstitutionEnabled = $1 }),
+        ("note.textReplacement", { $0.isAutomaticTextReplacementEnabled }, { $0.isAutomaticTextReplacementEnabled = $1 }),
+        ("note.smartCopyPaste", { $0.smartInsertDeleteEnabled }, { $0.smartInsertDeleteEnabled = $1 }),
+    ]
+
+    private static func restore(into view: NSTextView) {
+        for setting in settings { if let saved = UserDefaults.standard.object(forKey: setting.key) as? Bool { setting.set(view, saved) } }
+    }
+
+    private func remember() {
+        guard remembersSettings else { return }
+        for setting in Self.settings { UserDefaults.standard.set(setting.get(self), forKey: setting.key) }
+    }
+
+    override var isContinuousSpellCheckingEnabled: Bool { didSet { remember() } }
+    override var isGrammarCheckingEnabled: Bool { didSet { remember() } }
+    override var isAutomaticSpellingCorrectionEnabled: Bool { didSet { remember() } }
+    override var isAutomaticQuoteSubstitutionEnabled: Bool { didSet { remember() } }
+    override var isAutomaticDashSubstitutionEnabled: Bool { didSet { remember() } }
+    override var isAutomaticTextReplacementEnabled: Bool { didSet { remember() } }
+    override var smartInsertDeleteEnabled: Bool { didSet { remember() } }
+
+    // MARK: The page
+
+    /// The title and what's around it sit inside the text view, where accessibility wouldn't look.
+    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + [above, title, below].compactMap { $0 } }
+
+    func setSurroundings(above: some View, below: some View) {
+        self.above = host(above) { [weak self] height in
+            guard let self, abs(height - aboveHeight) > 0.5 else { return }
+            aboveHeight = height
+            layOutPage()
+        }
+        self.below = host(below) { [weak self] height in
+            guard let self, abs(height - belowHeight) > 0.5 else { return }
+            belowHeight = height
+            layOutPage()
+        }
+        layOutPage()
+    }
+
+    private func host(_ view: some View, height: @escaping (CGFloat) -> Void) -> NSView {
+        let measured = NSHostingView(rootView: view
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height($0) })
+        measured.sizingOptions = []
+        measured.safeAreaRegions = []
+        addSubview(measured)
+        return measured
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        if size.width != laidOutWidth { layOutPage() }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: nil)
+        guard let clip = superview as? NSClipView else { return }
+        clip.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(fillClip), name: NSView.frameDidChangeNotification, object: clip)
+        fillClip()
+    }
+
+    /// The page reaches the bottom of the window, so a click below a short note's text lands in it.
+    @objc private func fillClip() {
+        guard let clip = superview as? NSClipView else { return }
+        let height = max(0, clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom)
+        guard minSize.height != height else { return }
+        minSize = NSSize(width: 0, height: height)
+        sizeToFit()
+    }
+
+    /// The inset is the same above and below, so the origin moves the text down below the header.
+    override var textContainerOrigin: NSPoint { NSPoint(x: textContainerInset.width, y: top) }
+
+    func layOutPage() {
+        guard let editor, bounds.width > 0 else { return }
+        // Centred whenever there's room, with a margin that never goes below the minimum.
+        let measure = Self.measure(editor.styler.size)
+        let side = max(Self.margin, ((bounds.width - measure) / 2).rounded()), width = min(measure, bounds.width - side * 2)
+        guard width > 0 else { return }
+        var y = Self.topMargin
+        above?.frame = NSRect(x: side, y: y, width: width, height: max(1, aboveHeight))
+        y += aboveHeight > 0 ? aboveHeight + 6 : 0
+        let titleHeight = title.height(width: width)
+        title.frame = NSRect(x: side, y: y, width: width, height: titleHeight)
+        y += titleHeight + (belowHeight > 0 ? 8 : 0)
+        below?.frame = NSRect(x: side, y: y, width: width, height: max(1, belowHeight))
+        y += belowHeight + editor.styler.size * 0.7
+        guard laidOutWidth != bounds.width || top != y || textContainer?.size.width != width else { return }
+        laidOutWidth = bounds.width
+        top = y
+        textContainer?.size.width = width
+        textContainerInset = NSSize(width: side, height: (top + Self.bottomMargin) / 2)
+        // All of it, or marks like a spelling underline can stay where the text used to be.
+        marks.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let editor, isEditable, textStorage?.length == 0, !hasMarkedText() else { return }
+        ("Start writing" as NSString).draw(at: textContainerOrigin, withAttributes: [.font: editor.styler.body, .foregroundColor: NSColor.tertiaryLabelColor])
+    }
+
+    // MARK: Focus
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { editor?.focusChanged(true) }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        // Whatever is being composed is kept as typed.
+        commitComposing()
+        let resigned = super.resignFirstResponder()
+        if resigned { editor?.focusChanged(false) }
+        return resigned
+    }
+
+    /// Keeps what an input method is composing as it stands, such as before saving on quitting.
+    func commitComposing() {
+        guard hasMarkedText() else { return }
+        unmarkText()
+        inputContext?.discardMarkedText()
+        didChangeText()
+    }
+
+    func focusWhenReady() {
+        if let window { window.makeFirstResponder(self) } else { wantsFocus = true }
+    }
+
+    @objc private func windowWillClose() { editor?.flush() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        if let window { NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: window) }
+        guard let window, wantsFocus else { return }
+        wantsFocus = false
+        // After the view it's in has finished appearing.
+        DispatchQueue.main.async { [weak self] in if let self, self.window === window { window.makeFirstResponder(self) } }
+    }
+
+    // MARK: Keys
+
+    private var isPlainCaret: Bool { isEditable && !hasMarkedText() && selectedRange().length == 0 }
+
+    override func insertNewline(_ sender: Any?) {
+        guard isEditable, !hasMarkedText(), let editor, let edit = MarkdownEditing.newline(editor.text, selectedRange()) else { return super.insertNewline(sender) }
+        editor.apply(edit, name: NoteHistory.typing)
+        scrollRangeToVisible(selectedRange())
+    }
+
+    /// ⇧Return and ⌥Return make a line without carrying a list on. AppKit's own line separator isn't Markdown.
+    override func insertLineBreak(_ sender: Any?) { super.insertNewline(sender) }
+    override func insertNewlineIgnoringFieldEditor(_ sender: Any?) { super.insertNewline(sender) }
+
+    override func insertTab(_ sender: Any?) {
+        if isEditable, !hasMarkedText(), let editor, let edit = MarkdownEditing.indent(editor.text, selectedRange(), by: 1) {
+            editor.apply(edit, name: "Indent")
+        } else {
+            super.insertTab(sender)
+        }
+    }
+
+    /// ⇧Tab moves a list item out, and elsewhere goes up to the title.
+    override func insertBacktab(_ sender: Any?) {
+        guard isEditable, !hasMarkedText(), let editor else { return super.insertBacktab(sender) }
+        if let edit = MarkdownEditing.indent(editor.text, selectedRange(), by: -1) { editor.apply(edit, name: "Outdent") }
+        else if !editor.isInList { title.focusAtEnd() }
+    }
+
+    /// ⌫ just after a list's mark, which looks like the start of the line, takes the mark away rather than its space.
+    override func deleteBackward(_ sender: Any?) {
+        if isPlainCaret, let editor, let edit = editor.removingMark(at: selectedRange().location) {
+            editor.apply(edit, name: "Remove List")
+        } else {
+            super.deleteBackward(sender)
+        }
+    }
+
+    override func moveUp(_ sender: Any?) {
+        if isEditable, selectedRange().length == 0, isOnFirstLine { title.focusAtEnd() } else { super.moveUp(sender) }
+    }
+
+    private var isOnFirstLine: Bool {
+        let length = textStorage?.length ?? 0, at = selectedRange().location
+        guard length > 0, at > 0 else { return true }
+        var line = marks.lineFragmentRect(forGlyphAt: marks.glyphIndexForCharacter(at: min(at, length - 1)), effectiveRange: nil)
+        if at == length, marks.extraLineFragmentTextContainer != nil { line = marks.extraLineFragmentRect }
+        return line.minY <= marks.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil).minY + 0.5
+    }
+
+    /// Esc closes the find bar, then leaves the text. While composing, the input method has it first.
+    override func cancelOperation(_ sender: Any?) {
+        if hasMarkedText() { return }
+        if let scroll = enclosingScrollView, scroll.isFindBarVisible {
+            find(.hideFindInterface)
+            return
+        }
+        editor?.onEscape()
+    }
+
+    func find(_ action: NSTextFinder.Action) {
+        let item = NSMenuItem()
+        item.tag = action.rawValue
+        performTextFinderAction(item)
+    }
+
+    // MARK: Undo
+
+    /// Typing first, then the window's own steps, such as a note deleted or moved.
+    @objc func undo(_ sender: Any?) {
+        guard let editor else { return }
+        if editor.history.canUndo { editor.undo() } else { window?.undoManager?.undo() }
+    }
+
+    @objc func redo(_ sender: Any?) {
+        guard let editor else { return }
+        if editor.history.canRedo { editor.redo() } else { window?.undoManager?.redo() }
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        let history = editor?.history, menuItem = item as? NSMenuItem
+        switch item.action {
+        case #selector(undo(_:)):
+            if let step = history?.undos.last { menuItem?.title = "Undo \(step.name)"; return !hasMarkedText() }
+            menuItem?.title = window?.undoManager?.undoMenuItemTitle ?? "Undo"
+            return window?.undoManager?.canUndo ?? false
+        case #selector(redo(_:)):
+            if let step = history?.redos.last { menuItem?.title = "Redo \(step.name)"; return !hasMarkedText() }
+            menuItem?.title = window?.undoManager?.redoMenuItemTitle ?? "Redo"
+            return window?.undoManager?.canRedo ?? false
+        default:
+            return super.validateUserInterfaceItem(item)
+        }
+    }
+
+    // MARK: Substitutions
+
+    /// Smart quotes and dashes follow the Mac's settings, but not where they'd break Markdown: hyphens that start a line
+    /// or run on (a rule, a table), and anything inside code.
+    override func handleTextCheckingResults(_ results: [NSTextCheckingResult], forRange range: NSRange, types checkingTypes: NSTextCheckingTypes,
+                                            options: [NSSpellChecker.OptionKey: Any] = [:], orthography: NSOrthography, wordCount: Int) {
+        super.handleTextCheckingResults(results.filter { !keepsLiteral($0) }, forRange: range, types: checkingTypes, options: options,
+                                        orthography: orthography, wordCount: wordCount)
+    }
+
+    private func keepsLiteral(_ result: NSTextCheckingResult) -> Bool {
+        guard result.resultType == .dash || result.resultType == .quote || result.resultType == .replacement else { return false }
+        let s = string as NSString, found = result.range
+        guard found.location != NSNotFound, NSMaxRange(found) <= s.length else { return false }
+        let line = s.lineRange(for: NSRange(location: found.location, length: 0))
+        let before = s.substring(with: NSRange(location: line.location, length: found.location - line.location))
+        if !before.count(where: { $0 == "`" }).isMultiple(of: 2) || MarkdownEditing.isInCode(string, at: found.location) { return true }
+        guard result.resultType == .dash else { return false }
+        if before.allSatisfy({ $0 == " " || $0 == "-" }) || before.hasSuffix("-") || before.contains("|") { return true }
+        return NSMaxRange(found) < s.length && s.character(at: NSMaxRange(found)) == 45
+    }
+
+    // MARK: Boxes and links
+
+    private func character(at point: NSPoint) -> Int? {
+        guard let textContainer, let length = textStorage?.length, length > 0 else { return nil }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = marks.glyphIndex(for: p, in: textContainer)
+        guard marks.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).insetBy(dx: -3, dy: -2).contains(p) else { return nil }
+        let i = marks.characterIndexForGlyph(at: glyph)
+        return i < length ? i : nil
+    }
+
+    /// The checkbox at a point, by where its mark starts, and its rectangle in the view.
+    private func box(at point: NSPoint) -> (character: Int, rect: NSRect)? {
+        guard let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let line = (string as NSString).lineRange(for: NSRange(location: marks.characterIndexForGlyph(at: marks.glyphIndex(for: p, in: textContainer)), length: 0))
+        var found: (Int, NSRect)?
+        storage.enumerateAttribute(.noteMark, in: line) { value, range, stop in
+            guard case .check? = value as? NoteMark, let rect = marks.checkbox(at: range.location) else { return }
+            if rect.insetBy(dx: -4, dy: -4).contains(p) { found = (range.location, rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)) }
+            stop.pointee = true
+        }
+        return found
+    }
+
+    func link(at point: NSPoint) -> URL? {
+        guard let i = character(at: point), let raw = textStorage?.attribute(.noteLink, at: i, effectiveRange: nil) as? String else { return nil }
+        return NoteLinks.url(raw)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 1, let box = box(at: point) {
+            if isEditable { editor?.tick(at: box.character) }
+            return
+        }
+        // A link opens with ⌘, or with a plain click while the note is only being read.
+        if event.clickCount == 1, let url = link(at: point), event.modifierFlags.contains(.command) || !isEditable || window?.firstResponder !== self {
+            NoteLinks.open(url)
+            return
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        if box(at: point) != nil { NSCursor.arrow.set() }
+        else if link(at: point) != nil, event.modifierFlags.contains(.command) || !isEditable || window?.firstResponder !== self { NSCursor.pointingHand.set() }
+    }
+
+    /// Plays a box's tick, drawn by the layout manager, for as long as it takes.
+    func animateTick(at character: Int) {
+        guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        marks.ticks[character] = CACurrentMediaTime()
+        guard ticking == nil else { return }
+        let link = displayLink(target: self, selector: #selector(drawTicks))
+        link.add(to: .main, forMode: .common)
+        ticking = link
+    }
+
+    @objc private func drawTicks() {
+        let now = CACurrentMediaTime()
+        for (character, began) in marks.ticks {
+            if let rect = marks.checkbox(at: character) { setNeedsDisplay(rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y).insetBy(dx: -8, dy: -8)) }
+            if now - began > 0.25 { marks.ticks[character] = nil }
+        }
+        if marks.ticks.isEmpty {
+            ticking?.invalidate()
+            ticking = nil
+        }
+    }
+
+    // MARK: Pasting and the context menu
+
+    /// A web address pasted over some words links them to it.
+    override func paste(_ sender: Any?) {
+        let selected = selectedRange()
+        if isEditable, !hasMarkedText(), selected.length > 0, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           NoteLinks.isAddress(pasted), !(string as NSString).substring(with: selected).contains(where: \.isNewline),
+           !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
+            editor.apply(MarkdownEditing.link(editor.text, selected, to: pasted), name: "Add Link")
+        } else {
+            pasteAsPlainText(sender)
+        }
+    }
+
+    /// Only what plain Markdown can use: no fonts, writing direction or layout orientation.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let menu = super.menu(for: event) else { return nil }
+        let unwanted: Set<String> = [
+            "orderFrontFontPanel:", "addFontTrait:", "underline:", "changeLayoutOrientation:",
+            "makeBaseWritingDirectionNatural:", "makeBaseWritingDirectionLeftToRight:", "makeBaseWritingDirectionRightToLeft:",
+            "makeTextWritingDirectionNatural:", "makeTextWritingDirectionLeftToRight:", "makeTextWritingDirectionRightToLeft:",
+        ]
+        func isUnwanted(_ item: NSMenuItem) -> Bool {
+            if let action = item.action, unwanted.contains(NSStringFromSelector(action)) { return true }
+            return item.submenu?.items.contains(where: isUnwanted) == true
+        }
+        for item in menu.items where isUnwanted(item) { menu.removeItem(item) }
+        var mine: [NSMenuItem] = []
+        func add(_ title: String, _ action: Selector, _ object: Any? = nil) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = object
+            mine.append(item)
+        }
+        if let url = link(at: convert(event.locationInWindow, from: nil)) {
+            add("Open Link", #selector(openLink(_:)), url)
+            add("Copy Link", #selector(copyLink(_:)), url)
+        }
+        if selectedRange().length > 0 { add("New To-Do from Selection", #selector(makeTodo)) }
+        if isEditable { add("Add Link…", #selector(addLink)) }
+        if !mine.isEmpty {
+            for (i, item) in (mine + [.separator()]).enumerated() { menu.insertItem(item, at: i) }
+        }
+        // No separators left doubled up, or at either end.
+        var lastWasSeparator = true
+        for item in menu.items {
+            if item.isSeparatorItem, lastWasSeparator { menu.removeItem(item) } else { lastWasSeparator = item.isSeparatorItem }
+        }
+        if menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.items.count - 1) }
+        return menu
+    }
+
+    @objc private func openLink(_ item: NSMenuItem) { (item.representedObject as? URL).map(NoteLinks.open) }
+    @objc private func copyLink(_ item: NSMenuItem) {
+        guard let url = item.representedObject as? URL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
+    @objc private func makeTodo() { editor?.newTodoFromSelection() }
+    @objc private func addLink() { editor?.perform(.link) }
+}
+
+/// Links in notes, which agents write too: only the kinds that open a page or a new message, never a file or another
+/// app's own scheme.
+enum NoteLinks {
+    static func url(_ raw: String) -> URL? {
+        let hasScheme = raw.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*:"#, options: .regularExpression) != nil
+        guard let url = URL(string: hasScheme ? raw : "https://" + raw), let scheme = url.scheme?.lowercased() else { return nil }
+        switch scheme {
+        case "http", "https": return url.host()?.isEmpty == false ? url : nil
+        case "mailto": return url
+        default: return nil
+        }
+    }
+
+    /// Whether some pasted text is one web address.
+    static func isAddress(_ s: String) -> Bool {
+        guard s.hasPrefix("http://") || s.hasPrefix("https://"), !s.contains(where: \.isWhitespace) else { return false }
+        return url(s) != nil
+    }
+
+    static func open(_ url: URL) { NSWorkspace.shared.open(url) }
+}
+
+/// The title at the top of the page. Return, Tab and ↓ go on to the text.
+final class NoteTitleView: NSTextView, NSTextViewDelegate {
+    weak var editor: NoteEditor?
+    private let undo = UndoManager()
+    private var font_ = NSFont.systemFont(ofSize: 28)
+
+    init() {
+        let storage = NSTextStorage(), layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        super.init(frame: .zero, textContainer: container)
+        delegate = self
+        drawsBackground = false
+        isRichText = false
+        importsGraphics = false
+        usesFontPanel = false
+        allowsUndo = true
+        isVerticallyResizable = false
+        isContinuousSpellCheckingEnabled = true
+        textContainerInset = .zero
+        setAccessibilityIdentifier("noteTitle")
+        setAccessibilityLabel("Title")
+    }
+
+    override init(frame: NSRect, textContainer: NSTextContainer?) { super.init(frame: frame, textContainer: textContainer) }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// The title's type: the note's serif, larger; italic at night.
+    func setFont(size: CGFloat, italic: Bool, color: NSColor) {
+        var d = NSFont.systemFont(ofSize: size, weight: italic ? .regular : .semibold).fontDescriptor
+        d = d.withDesign(.serif) ?? d
+        if italic { d = d.withSymbolicTraits(d.symbolicTraits.union(.italic)) }
+        font_ = NSFont(descriptor: d, size: size) ?? .systemFont(ofSize: size, weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font_, .foregroundColor: color]
+        typingAttributes = attributes
+        textStorage?.setAttributes(attributes, range: NSRange(location: 0, length: textStorage?.length ?? 0))
+    }
+
+    func height(width: CGFloat) -> CGFloat {
+        guard let layoutManager, let textContainer else { return 0 }
+        textContainer.size.width = width
+        layoutManager.ensureLayout(for: textContainer)
+        return max(layoutManager.usedRect(for: textContainer).height, layoutManager.defaultLineHeight(for: font_)).rounded(.up)
+    }
+
+    /// Shows a title from elsewhere. Its own undo is of text that's gone.
+    func show(_ title: String) {
+        guard string != title, !hasMarkedText() else { return }
+        let at = min(selectedRange().location, title.utf16.count)
+        string = title
+        setSelectedRange(NSRange(location: at, length: 0))
+        undo.removeAllActions()
+        needsDisplay = true
+    }
+
+    func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
+    func textDidChange(_ notification: Notification) {
+        needsDisplay = true
+        if !hasMarkedText() { editor?.titleChanged(string) }
+    }
+
+    /// One line: pasted line breaks become spaces.
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString new: String?) -> Bool {
+        guard let new, new.contains(where: \.isNewline) else { return true }
+        insertText(new.split(whereSeparator: \.isNewline).joined(separator: " "), replacementRange: range)
+        return false
+    }
+
+    func focusAtEnd() {
+        guard let window, window.makeFirstResponder(self) else { return }
+        setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
+    }
+
+    override func resignFirstResponder() -> Bool {
+        commitComposing()
+        return super.resignFirstResponder()
+    }
+
+    func commitComposing() {
+        guard hasMarkedText() else { return }
+        unmarkText()
+        inputContext?.discardMarkedText()
+        didChangeText()
+    }
+
+    override func insertNewline(_ sender: Any?) { editor?.focusText(atStart: true) }
+    override func insertTab(_ sender: Any?) { editor?.focusText(atStart: true) }
+    override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(sender) }
+    override func moveDown(_ sender: Any?) {
+        let before = selectedRange()
+        super.moveDown(sender)
+        // On its last line ↓ only goes to the end, or nowhere.
+        if selectedRange() == before || selectedRange().location == (string as NSString).length { editor?.focusText(atStart: true) }
+    }
+
+    override func cancelOperation(_ sender: Any?) { if !hasMarkedText() { editor?.onEscape() } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty, !hasMarkedText() else { return }
+        ((isEditable ? "Title" : "Untitled") as NSString).draw(at: .zero, withAttributes: [.font: font_, .foregroundColor: NSColor.tertiaryLabelColor])
+    }
+}

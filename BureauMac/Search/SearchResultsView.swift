@@ -10,6 +10,7 @@ struct SearchResultsView: View {
 
     var body: some View {
         let groups = SearchGroup.make(library.search(model.searchText), library: library)
+        let notes = library.searchNotes(model.searchText).filter { $0.kind != .nightlyNote }
         GeometryReader { geo in
             let inset = TodoListView.leading - 8
             let trail = TodoListView.trailing(width: geo.size.width)
@@ -23,7 +24,7 @@ struct SearchResultsView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                 .plainRow()
 
-                if groups.isEmpty {
+                if groups.isEmpty, notes.isEmpty {
                     EmptySearch()
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
@@ -42,6 +43,19 @@ struct SearchResultsView: View {
                             .listRowSeparator(.hidden)
                     }
                 }
+                if !notes.isEmpty {
+                    Label("Notes", systemImage: "note.text")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.top, 14).padding(.bottom, 2)
+                        .listRowInsets(EdgeInsets(top: 0, leading: inset + 8, bottom: 0, trailing: trail))
+                        .plainRow()
+                    ForEach(notes) { n in
+                        NoteResultRow(note: n, selected: model.selection.contains(n.id))
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                            .listRowSeparator(.hidden)
+                    }
+                }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -50,12 +64,42 @@ struct SearchResultsView: View {
             .onDeleteCommand { model.delete() }
             .onExitCommand { model.searchText = "" }
             .contextMenu(forSelectionType: UUID.self) { ids in
-                if ids.count == 1, let id = ids.first { Button("Show in List") { model.reveal(id) } }
+                if ids.count == 1, let id = ids.first { Button("Show in List") { show(id) } }
             } primaryAction: { ids in
-                if let id = ids.first { model.reveal(id) }
+                if let id = ids.first { show(id) }
             }
         }
         .modifier(RowPopoverHost(model: model))
+    }
+
+    private func show(_ id: UUID) { if library.snapshot.note(id) != nil { model.revealNote(id) } else { model.reveal(id) } }
+}
+
+private struct NoteResultRow: View {
+    let note: Note
+    let selected: Bool
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: note.kind == .journal ? "moon" : "note.text").font(.system(size: 13)).foregroundStyle(note.kind == .journal ? Palette.journal : Palette.note)
+                .frame(width: 18, height: 20)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(note.displayTitle).font(.system(size: 14)).foregroundStyle(Palette.ink).frame(minHeight: 20)
+                HStack(spacing: 10) {
+                    if let place = library.snapshot.place(of: note) { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon) }
+                    Text(note.preview)
+                }
+                .font(.system(size: 11)).foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .modifier(RowHighlight(selected: selected))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -63,7 +107,7 @@ private struct EmptySearch: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "magnifyingglass").font(.system(size: 40, weight: .light)).foregroundStyle(.quaternary)
-            Text("No to-dos match.").font(.callout).foregroundStyle(.tertiary)
+            Text("Nothing matches.").font(.callout).foregroundStyle(.tertiary)
         }
     }
 }

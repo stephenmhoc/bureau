@@ -299,6 +299,10 @@ targets:
             UTTypeDescription: Bureau Checklist Item
             UTTypeConformsTo:
               - public.data
+          - UTTypeIdentifier: com.merimerimeri.bureau.note-ids
+            UTTypeDescription: Bureau Notes
+            UTTypeConformsTo:
+              - public.data
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:

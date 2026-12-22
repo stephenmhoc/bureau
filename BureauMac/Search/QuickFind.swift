@@ -4,7 +4,7 @@ import BureauKit
 import SwiftUI
 
 /// Things' Quick Find (Type Travel): start typing anywhere in the window that isn't a text field, or press ⌘F, and a
-/// small floating panel finds lists, areas, projects and to-dos by name. Return goes there; the last row searches
+/// small floating panel finds lists, areas, projects, to-dos and notes by name. Return goes there; the last row searches
 /// everything instead.
 @MainActor
 @Observable
@@ -52,7 +52,7 @@ extension FocusedValues {
 
 /// One thing Quick Find can go to.
 struct QuickFindResult: Identifiable, Equatable {
-    enum Target: Equatable { case list(ListID), todo(UUID), search(String) }
+    enum Target: Equatable { case list(ListID), todo(UUID), note(UUID), search(String) }
     var target: Target
     var title: String
     var symbol: String
@@ -64,11 +64,12 @@ struct QuickFindResult: Identifiable, Equatable {
         switch target {
         case .list(let l): "list-\(l)"
         case .todo(let t): "todo-\(t)"
+        case .note(let n): "note-\(n)"
         case .search: "search"
         }
     }
 
-    /// Lists first (built-in, then areas and projects), then to-dos, then "Search for…". Names starting with the
+    /// Lists first (built-in, then areas and projects), then to-dos, notes, then "Search for…". Names starting with the
     /// text come before names that only contain it.
     static func make(_ text: String, library: Library) -> [QuickFindResult] {
         let q = text.trimmingCharacters(in: .whitespaces)
@@ -82,7 +83,7 @@ struct QuickFindResult: Identifiable, Equatable {
             return nil
         }
         var lists: [(Int, QuickFindResult)] = []
-        for id in ListID.builtIn + ListID.goToOnly {
+        for id in ListID.builtIn + ListID.noteLists(in: s) + ListID.goToOnly {
             let name = id.title(in: s)
             if let r = rank(name) { lists.append((r, QuickFindResult(target: .list(id), title: name, symbol: id.symbol, tint: id.tint))) }
         }
@@ -103,6 +104,10 @@ struct QuickFindResult: Identifiable, Equatable {
             let where_: String? = s.project(s.projectID(of: t))?.title ?? s.area(t.area)?.title
             out.append(QuickFindResult(target: .todo(t.id), title: t.title, symbol: t.isDone ? "checkmark.square" : "square",
                                        tint: Palette.metaIcon, context: where_))
+        }
+        for n in library.searchNotes(q, limit: 30).filter({ $0.kind != .nightlyNote }).prefix(6) {
+            out.append(QuickFindResult(target: .note(n.id), title: n.displayTitle, symbol: n.kind == .journal ? "moon" : "note.text",
+                                       tint: n.kind == .journal ? Palette.journal : Palette.note, context: s.place(of: n)?.name))
         }
         out.append(QuickFindResult(target: .search(q), title: "Search for “\(q)”", symbol: "magnifyingglass", tint: Palette.muted))
         return out
@@ -211,6 +216,7 @@ struct QuickFindPanel: View {
         switch r.target {
         case .list(let id): model.go(to: id)
         case .todo(let id): model.reveal(id)
+        case .note(let id): model.revealNote(id)
         case .search(let q):
             model.searchText = q
             model.searchPresented = true

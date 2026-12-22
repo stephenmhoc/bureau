@@ -291,7 +291,11 @@ final class AppModel {
         #if os(iOS)
         // What's being typed goes with the rest: kept with the copy, or erased with it.
         for screen in screens.allObjects { screen.saveEdits() }
+        #else
+        for window in windows.allObjects { window.saveEdits() }
+        NoteEditor.saveAll()
         #endif
+        library?.saveNotes()
         do { try keychain.delete() } catch {
             Self.log.error("Couldn't remove the saved connection: \(String(describing: error), privacy: .private)")
             return false

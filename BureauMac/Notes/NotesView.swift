@@ -1,0 +1,195 @@
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// All Notes, Handwritten or the Agent Journal: the notes in a column, by when they were last edited, and the chosen
+/// one open beside it.
+struct NotesView: View {
+    let model: WindowModel
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("notes.columnWidth") private var width = 280.0
+    /// The width while the divider is being dragged.
+    @State private var dragged: Double?
+
+    private static let narrowest = 200.0, widest = 460.0, page = 320.0
+    static let minWidth = narrowest + page
+
+    var body: some View {
+        GeometryReader { geo in
+            // The page keeps room to write in, whatever width was saved in a wider window.
+            let shown = min(max(dragged ?? width, Self.narrowest), Self.widest, max(Self.narrowest, geo.size.width - Self.page))
+            HStack(spacing: 0) {
+                NotesColumn(model: model).frame(width: shown)
+                Rectangle().fill(model.list == .journal ? Color.white.opacity(0.09) : Palette.separator).frame(width: 1)
+                    .overlay {
+                        Color.clear.frame(width: 9).contentShape(Rectangle())
+                            .pointerStyle(.columnResize)
+                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("notes"))
+                                .onChanged { dragged = $0.location.x }
+                                .onEnded { _ in
+                                    if let dragged { width = min(max(dragged, Self.narrowest), Self.widest) }
+                                    dragged = nil
+                                })
+                            .accessibilityHidden(true)
+                    }
+                    .zIndex(1)
+                Group {
+                    if let editor = model.noteEditor { NotePane(editor: editor) } else { placeholder }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .popover(isPresented: Bindable(model).isMovingNotes, attachmentAnchor: .point(.top), arrowEdge: .bottom) {
+                    NotePlacePicker(ids: model.noteTargets, library: model.library, undo: model.undo) { model.isMovingNotes = false }
+                }
+            }
+            .coordinateSpace(.named("notes"))
+        }
+        .background { if model.list == .journal { NightStyle.background.ignoresSafeArea() } }
+        .toolbarColorScheme(model.list == .journal ? .dark : nil, for: .windowToolbar)
+        .environment(\.colorScheme, model.list == .journal ? .dark : colorScheme)
+    }
+
+    private var placeholder: some View {
+        let n = model.noteSelection.count
+        return Text(n > 1 ? "\(n) notes selected" : "")
+            .font(.system(size: 15))
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct NotesColumn: View {
+    @Bindable var model: WindowModel
+    @Environment(Library.self) private var library
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appearsActive) private var appearsActive
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let sections = library.snapshot.noteSections(in: model.list, today: library.today, calendar: library.calendar)
+        ScrollViewReader { proxy in
+            List(selection: $model.noteSelection) {
+                HStack(spacing: 8) {
+                    Image(systemName: model.list.titleSymbol).font(.system(size: 16, weight: .medium)).foregroundStyle(model.list == .journal ? Palette.evening : model.list.tint)
+                    Text(model.list.title(in: library.snapshot)).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
+                }
+                .background(TableHighlightOff())
+                .padding(.top, 12).padding(.bottom, 2)
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
+                .plainRow()
+
+                if sections.isEmpty {
+                    EmptyListView(list: model.list).frame(maxWidth: .infinity).padding(.top, 90).plainRow()
+                }
+                ForEach(sections) { section in
+                    Text(section.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.top, 14).padding(.bottom, 3)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
+                        .plainRow()
+                    ForEach(section.notes) { note in
+                        NoteRow(note: note, list: model.list, selected: model.noteSelection.contains(note.id), strong: focused && appearsActive)
+                            .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                            .noteDrag(model.noteSelection.contains(note.id) ? model.orderedNoteSelection : [note.id], model)
+                            .swipeActions(edge: .leading) {
+                                if note.kind != .journal {
+                                    Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { library.setPinned([note.id], !note.pinned, undo: model.undo) }
+                                        .tint(Palette.note)
+                                }
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button("Delete", systemImage: "trash", role: .destructive) { model.deleteNotes([note.id]) }
+                            }
+                    }
+                }
+                Color.clear.frame(height: 20).plainRow()
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .environment(\.defaultMinListRowHeight, 1)
+            .focused($focused)
+            .contextMenu(forSelectionType: UUID.self) { ids in
+                NoteContextMenu(ids: model.orderedNotes.map(\.id).filter(ids.contains), model: model)
+            } primaryAction: { ids in
+                for id in ids { openWindow(id: NoteWindow.sceneID, value: id) }
+            }
+            .onDeleteCommand { model.deleteNotes(model.noteTargets) }
+            .onCopyCommand { model.copyNotes(); return [] }
+            .animation(Motion.rows(reduce: reduceMotion), value: sections.map { [$0.id] + $0.notes.map(\.id.uuidString) })
+            .onChange(of: model.noteSelection) { _, new in
+                if new.count == 1, let id = new.first { proxy.scrollTo(id) }
+            }
+            .onChange(of: model.noteListFocusRequest) { focused = true }
+            .onAppear {
+                if !model.wantsNoteFocus { focused = true }
+                if let id = model.noteSelection.first { proxy.scrollTo(id) }
+            }
+        }
+    }
+}
+
+/// A note in the column: its title, when it was edited and its first words, and where it is.
+private struct NoteRow: View {
+    let note: Note
+    let list: ListID
+    let selected: Bool
+    /// Selected in the list that has the keyboard.
+    let strong: Bool
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let lit = selected && strong, quiet = lit ? Color.white.opacity(0.85) : Palette.muted
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                if note.kind == .journal, note.readAt == nil { Circle().fill(lit ? .white : Palette.blue).frame(width: 7, height: 7).accessibilityLabel("Unread") }
+                Text(note.displayTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(lit ? .white : Palette.ink)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 6) {
+                Text(NoteDates.row(note.kind == .journal ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar))
+                    .foregroundStyle(lit ? .white : Palette.ink).fixedSize()
+                Text(note.preview.isEmpty ? "No more text" : note.preview)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(quiet)
+            let place = library.snapshot.place(of: note)
+            if place != nil || note.agentName != nil || (note.kind == .handwritten && list != .handwritten) {
+                HStack(spacing: 8) {
+                    if let place { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }
+                    if note.kind == .handwritten, list != .handwritten { Label("Handwritten", systemImage: "pencil").labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }
+                    if let agent = note.agentName { if lit { Text(agent).fontWeight(.semibold) } else { AgentBadge(name: agent) } }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(quiet)
+            }
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(selected ? (strong ? Palette.blue : Palette.pill) : .clear))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The toolbar's writing tools: styles, a checklist and a table.
+struct NoteFormatButtons: View {
+    let editor: NoteEditor
+
+    var body: some View {
+        Menu {
+            NoteStyleItems(editor: editor, shortcuts: false)
+        } label: {
+            Label("Style", systemImage: "textformat")
+        }
+        .menuIndicator(.hidden)
+        .help("Style")
+        Button("Checklist", systemImage: "checklist") { editor.perform(.block(.check)) }.help("Checklist (⇧⌘L)")
+        Button("Table", systemImage: "tablecells") { editor.perform(.table) }.help("Insert Table")
+    }
+}

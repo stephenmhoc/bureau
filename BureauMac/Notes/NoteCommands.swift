@@ -1,0 +1,69 @@
+import AppKit
+import BureauKit
+import SwiftUI
+
+/// The menus for notes: Format, View › Zoom, and what the File, Edit and Items menus do to notes. Shortcuts follow Apple
+/// Notes. Those Things uses for to-dos, such as ⌘K and ⇧⌘T, are the note's only while its text has the keyboard.
+struct NoteCommands: Commands {
+    @FocusedValue(\.noteHost) private var focused
+
+    private var host: (any NoteHost)? { focused?.host }
+    /// The note being written in, or nil.
+    private var editor: NoteEditor? { host?.noteEditor.flatMap { $0.isEditable && $0.isFocused ? $0 : nil } }
+
+    var body: some Commands {
+        CommandMenu("Format") {
+            if let editor { NoteStyleItems(editor: editor, shortcuts: true) } else { NoteStyleItems(editor: nil, shortcuts: true).disabled(true) }
+        }
+        CommandGroup(before: .sidebar) {
+            Button("Zoom In") { NoteZoom.step(1) }.keyboardShortcut("+").disabled(host?.noteEditor == nil || !NoteZoom.canStep(1))
+            Button("Zoom Out") { NoteZoom.step(-1) }.keyboardShortcut("-").disabled(host?.noteEditor == nil || !NoteZoom.canStep(-1))
+            Button("Actual Size") { NoteZoom.set(NoteZoom.normal) }.keyboardShortcut("0").disabled(host?.noteEditor == nil)
+            Divider()
+        }
+    }
+}
+
+/// Format's items, for the menu bar and the toolbar's Aa.
+struct NoteStyleItems: View {
+    let editor: NoteEditor?
+    /// The menu bar's have the shortcuts; the same ones twice would confuse the system.
+    let shortcuts: Bool
+
+    var body: some View {
+        block(.title, "t", [.command, .shift])
+        block(.heading, "h", [.command, .shift])
+        block(.subheading, "j", [.command, .shift])
+        block(.body, "b", [.command, .shift])
+        Divider()
+        item("Bold", .bold, "b")
+        item("Italic", .italic, "i")
+        item("Strikethrough", .strikethrough, "x", [.command, .shift])
+        item("Code", .code)
+        item("Add Link", .link, "k")
+        Divider()
+        block(.check, "l", [.command, .shift])
+        block(.bullet, "7", [.command, .shift])
+        block(.number, "9", [.command, .shift])
+        block(.quote, "'")
+        Divider()
+        item("Table", .table)
+        Divider()
+        item("Indent", .indent, "]").disabled(editor.map { !$0.isInList } ?? true)
+        item("Outdent", .outdent, "[").disabled(editor.map { !$0.isInList } ?? true)
+    }
+
+    private func block(_ b: MarkdownEditing.Block, _ key: KeyEquivalent, _ modifiers: EventModifiers = .command) -> some View {
+        Toggle(NoteEditor.name(b), isOn: Binding(get: { editor?.block == b }, set: { _ in editor?.perform(.block(b)) }))
+            .keyboardShortcut(shortcut(key, modifiers))
+    }
+
+    private func item(_ title: String, _ command: NoteEditor.Command, _ key: KeyEquivalent? = nil, _ modifiers: EventModifiers = .command) -> some View {
+        Button(title) { editor?.perform(command) }.keyboardShortcut(key.flatMap { shortcut($0, modifiers) })
+    }
+
+    /// Only while there's a note to use them on, so they never hide a to-do command's.
+    private func shortcut(_ key: KeyEquivalent, _ modifiers: EventModifiers) -> KeyboardShortcut? {
+        shortcuts && editor != nil ? KeyboardShortcut(key, modifiers: modifiers) : nil
+    }
+}

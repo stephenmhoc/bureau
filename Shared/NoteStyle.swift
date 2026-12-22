@@ -144,7 +144,7 @@ final class NoteStyler {
         switch line.kind {
         case .heading(let n):
             font = n == 1 ? "h1" : n == 2 ? "h2" : "h3"
-            storage.addAttributes([.font: fonts[font]!, .paragraphStyle: paragraph(before: 0.6, after: 0.25)], range: l)
+            storage.addAttributes([.font: fonts[font]!, .paragraphStyle: paragraph(before: 0.3, after: 0.2)], range: l)
             hide(mark)
         case .bullet, .check, .number:
             // The mark stays its own width, so the words line up under each other; the text view draws over it.
@@ -152,8 +152,10 @@ final class NoteStyler {
             let sign = NSRange(location: l.location + line.indent, length: line.prefix - line.indent)
             if line.indent > 0 { storage.addAttributes([.font: fonts["none"]!], range: NSRange(location: l.location, length: line.indent)) }
             let width = s.substring(with: sign).size(withAttributes: [.font: body]).width
-            // Kern makes every mark one step wide, whatever it's made of.
-            storage.addAttribute(.kern, value: step - width, range: NSRange(location: NSMaxRange(sign) - 1, length: 1))
+            // Kern makes every mark one step wide, whatever it's made of. A narrow mark's room goes after it. A wide one, such
+            // as `- [x] `, is drawn in over all its characters, since one can't give up more than its own width.
+            let spread = step < width ? sign : NSRange(location: NSMaxRange(sign) - 1, length: 1)
+            storage.addAttribute(.kern, value: (step - width) / CGFloat(spread.length), range: spread)
             storage.addAttribute(.paragraphStyle, value: paragraph(indent: CGFloat(level) * step, hang: step, after: 0.2), range: l)
             if case .number = line.kind { storage.addAttribute(.foregroundColor, value: Self.muted, range: sign) } else {
                 let drawn: NoteMark = if case .check(let done) = line.kind { .check(done: done) } else { .bullet(level: level) }
@@ -172,6 +174,10 @@ final class NoteStyler {
             return
         case .table:
             storage.addAttributes([.font: fonts["code"]!, .paragraphStyle: paragraph(after: 0)], range: l)
+            return
+        case .body where text.allSatisfy(\.isWhitespace):
+            // A blank line is space enough between paragraphs without theirs too.
+            storage.addAttribute(.paragraphStyle, value: paragraph(after: 0), range: l)
             return
         case .body, .fence:
             break

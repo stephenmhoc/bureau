@@ -62,6 +62,9 @@ public struct Note: Hashable, Sendable, Identifiable {
         title.allSatisfy(\.isWhitespace) && body.allSatisfy(\.isWhitespace)
     }
 
+    /// One line's words without its Markdown, or nil when there are none.
+    public static func plainText(_ line: String) -> String? { plainLines(line, limit: 1).first }
+
     /// The first lines that say something, with Markdown's marks taken out.
     static func plainLines(_ body: String, limit: Int) -> [String] {
         var out: [String] = []

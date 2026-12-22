@@ -97,6 +97,9 @@ struct TodoCard: View {
                     .padding(.top, 2)
             }
 
+            LinkedNotes(todo: todo, model: model)
+                .padding(.leading, 25)
+
             CardFooter(todo: todo, model: model)
                 .padding(.leading, 25)
                 .padding(.top, 4)
@@ -128,6 +131,40 @@ final class CaretPlacer {
                 // cursor moves as soon as that's done.
                 Task { @MainActor in tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0)) }
             }
+        }
+    }
+}
+
+/// The notes linked to a to-do, as chips that open them.
+private struct LinkedNotes: View {
+    let todo: Todo
+    let model: WindowModel
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let notes = library.snapshot.linkedNotes(of: todo.ref)
+        if !notes.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(notes) { n in
+                        HStack(spacing: 4) {
+                            Button { model.openNoteOverList(n.id) } label: {
+                                Label { Text(n.displayTitle).foregroundStyle(Palette.ink) } icon: { Image(systemName: "note.text") }.labelStyle(.tightIcon(Palette.note))
+                            }
+                            .help("Open Note")
+                            Button { library.unlink(todo.ref, n.ref, undo: model.undo) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                                .help("Remove Link")
+                                .accessibilityLabel("Remove Link")
+                        }
+                        .padding(.leading, 8).padding(.trailing, 5).padding(.vertical, 3)
+                        .background(Capsule().fill(.quinary))
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+            .buttonStyle(.borderless)
+            .font(.system(size: 11.5, weight: .medium))
+            .lineLimit(1)
         }
     }
 }
@@ -178,6 +215,7 @@ private struct CardFooter: View {
             Button { model.addChecklistItem() } label: { Image(systemName: "checklist") }
                 .help("Checklist (⇧⌘C)")
                 .accessibilityLabel("Add Checklist")
+            iconButton("note.text", help: "Link to Note", kind: .linkNote)
             iconButton("flag", help: "Deadline (⇧⌘D)", kind: .deadline, hidden: todo.deadline != nil)
             iconButton("repeat", help: "Repeat (⇧⌘R)", kind: .repeatRule, hidden: todo.isRepeating)
             iconButton("calendar", help: "When (⌘S)", kind: .when, hidden: todo.when != nil || todo.isSomeday)

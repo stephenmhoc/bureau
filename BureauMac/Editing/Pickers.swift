@@ -14,6 +14,10 @@ struct EditorPopoverContent: View {
         case .move: MovePicker(model: model)
         case .tags: TagPicker(model: model)
         case .repeatRule: RepeatPicker(model: model)
+        case .linkNote:
+            if let id = model.targets.first {
+                LinkPicker(from: RecordRef(.todo, id), to: .note, library: model.library, undo: model.undo) { [model] in model.popover = nil }
+            }
         }
     }
 }

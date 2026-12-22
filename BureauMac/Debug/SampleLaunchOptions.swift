@@ -14,7 +14,8 @@ enum SampleLaunchOptions {
         let s = model.library.snapshot
         if let name = d.string(forKey: "BureauSampleList") {
             let lists: [String: ListID] = ["inbox": .inbox, "today": .today, "upcoming": .upcoming, "anytime": .anytime,
-                                           "someday": .someday, "logbook": .logbook, "trash": .trash]
+                                           "someday": .someday, "logbook": .logbook, "trash": .trash,
+                                           "notes": .notes, "journal": .journal]
             if let id = lists[name] { model.go(to: id) }
             else if name.hasPrefix("project:"), let p = s.projects.first(where: { $0.title == name.dropFirst(8) }) { model.go(to: .project(p.id)) }
             else if name.hasPrefix("area:"), let a = s.areas.first(where: { $0.title == name.dropFirst(5) }) { model.go(to: .area(a.id)) }

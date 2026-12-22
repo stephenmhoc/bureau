@@ -65,6 +65,15 @@ extension WindowModel {
             return true
         case 36 where mods.isEmpty && !isEditing && tableHasFocus,   // Return, or the keypad's Enter
              76 where mods.isEmpty && !isEditing && tableHasFocus:
+            if list.isNotes, !isSearching {
+                guard noteSelection.count == 1, let noteEditor else { return false }
+                noteEditor.focusText()
+                return true
+            }
+            if isSearching, selection.count == 1, let id = selection.first, library.snapshot.note(id) != nil {
+                revealNote(id)
+                return true
+            }
             guard orderedSelection.count == 1, let id = orderedSelection.first else { return false }
             if isSearching { reveal(id) } else { open(id) }
             return true
