@@ -118,7 +118,7 @@ struct PublishForm: View {
             }
             if draft.canSendLink {
                 PublishDivider()
-                row("Micro.blog") {
+                row("Micro.blog gets") {
                     Picker("Micro.blog gets", selection: $draft.sendsLink) {
                         Text("Link and first paragraph").tag(true)
                         Text("Whole post").tag(false)
