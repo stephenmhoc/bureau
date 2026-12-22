@@ -14,6 +14,7 @@ struct TodoRow: View {
         HStack(alignment: .top, spacing: 10) {
             TodoCheckbox(state: todo.state) { toggle() }
                 .padding(.top, 1)
+                .accessibilityHidden(true)   // the row says it and does it
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     if showsTodayStar {
@@ -40,7 +41,8 @@ struct TodoRow: View {
         .contentShape(Rectangle())
         .background(ViewProbe { [model, id = todo.id] in model.rowViews[id] = WeakView($0) })
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(todo.isDone ? .isSelected : [])
+        .accessibilityValue(todo.state == .completed ? "Completed" : todo.state == .canceled ? "Canceled" : "")
+        .accessibilityAction(named: todo.isDone ? "Mark as Open" : "Complete") { toggle() }
     }
 
     /// Things greys a title as its box is checked, but the Logbook lists completed titles in full ink;

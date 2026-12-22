@@ -147,6 +147,9 @@ struct QuickFindPanel: View {
                                 row(r, highlighted: i == highlighted)
                                     .id(r.id)
                                     .onTapGesture { go(r) }
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(i == highlighted ? [.isButton, .isSelected] : .isButton)
+                                    .accessibilityAction { go(r) }
                             }
                         }
                         .padding(6)
