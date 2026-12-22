@@ -11,7 +11,7 @@ things fit together.
 |---|---|
 | `Packages/BureauCore` | Model types, operations and validation, the `Reducer`, clocks, sort keys, the line-level merge, the sync protocol and the sealed envelope. No I/O; builds on Linux. |
 | `Packages/BureauEngine` | Applies operations to SQLite through GRDB. The server and the apps run this same engine. |
-| `Packages/BureauKit` | What the apps and CLI share above the engine: the observable `Library` and Things-style lists, the parsers (When, repeat, Quick Entry), `SyncEngine`, and the Keychain connection with its `bureau://connect` setup link. Apple platforms only, so not in `test-linux.sh`. |
+| `Packages/BureauKit` | What the apps and CLI share above the engine: the observable `Library` and Things-style lists, the parsers (When, repeat, Quick Entry), `SyncEngine`, and the Keychain connection with its `bureau://connect` setup link. It also builds on Linux, for the CLI. |
 | `Packages/GhostKit` | The Ghost and Micropub clients and Markdown to HTML, copied from Quill (commit `7addfaa`). `BureauPublish`, in BureauKit, is built on it: the sites, the publish outbox and the checks. See "Publishing" in `docs/ARCHITECTURE.md`. |
 | `Packages/BureauClient` | The sealed-request client, and `BureauWire`, the routes and headers shared with the server. |
 | `Server/` | `bureau-server` on Hummingbird, one Docker image on `docker-server` (`Server/Dockerfile`). |
@@ -38,7 +38,8 @@ scripts/test-ui.sh                        # iPhone and iPad gesture journeys, bo
 scripts/test-mac.sh                       # Mac app tests, ad-hoc signed on the .dev identity
 scripts/testenv.sh up|status|logs|down|destroy   # the test bureau-server on docker-server
 scripts/test-journeys.sh                  # M1's end-to-end journeys against it: brings it up, runs them, takes it down
-(cd CLI && swift build && swift test)     # the `bureau` CLI (Mac only for now); .build/debug/bureau --help
+(cd CLI && swift build && swift test)     # the `bureau` CLI; .build/debug/bureau --help
+scripts/build-cli-linux.sh                # static Linux binaries of it, for cloud agents; docs/RELEASING.md
 scripts/deploy.sh up|status|logs|new-token <device> [--print] [--replace]|key-config   # production server + tunnel; new-token prints and copies a setup link, a secret (no restart)
 scripts/deploy.sh up --tag v1.2.3|rollback|backup-now|setup-code   # deploy GHCR images; undo the last up; back up now; docs/BACKUPS.md
 scripts/restore-drill.sh --env-file <f>  # monthly: restore the newest backup into a throwaway server and check it
