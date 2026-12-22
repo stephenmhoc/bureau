@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct BureauMacApp: App {
+    @Environment(\.openWindow) private var openWindow
     @State private var model: AppModel
     @State private var quickEntry: QuickEntryController
 
@@ -40,10 +41,18 @@ struct BureauMacApp: App {
             .environment(model)
             .environment(quickEntry)
         }
+        .onChange(of: model.reminders.revealing) { _, id in
+            guard id != nil else { return }
+            // A reminder was clicked with no window open. A click that launched Bureau may still get the one SwiftUI opens.
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                if model.reminders.revealing != nil, model.reminders.openWindows == 0 { openWindow(id: MainWindow.sceneID) }
+            }
+        }
         .defaultSize(width: 1100, height: 740)
         .windowToolbarStyle(.unified)
         .commands {
-            BureauCommands()
+            BureauCommands(app: model)
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…", action: Updates.check)
                     .disabled(!Updates.canCheck)

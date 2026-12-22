@@ -356,4 +356,161 @@ struct EditingTests {
         #expect(throws: ConnectionKeychain.Failure.self) { try app.disconnect(eraseLocalData: false) }
         #expect(app.library != nil, "still connected")
     }
+
+    // MARK: Filters
+
+    /// Today: a, b (errand), c, d (errand), filtered to errands.
+    private func filtered() throws -> (UUID, UUID) {
+        for (t, tag) in [("a", ""), ("b", "errand"), ("c", ""), ("d", "errand")] {
+            library.addTodo(t, at: .today(evening: false), fields: tag.isEmpty ? [:] : ["tags": .array([.string(tag)])])
+        }
+        model.go(to: .today)
+        model.tagFilter = "errand"
+        let shown = model.content.allTodos
+        #expect(shown.map(\.title) == ["b", "d"])
+        return (shown[0].id, shown[1].id)
+    }
+
+    @Test func movingInAFilteredListPassesTheHiddenRows() throws {
+        let (b, d) = try filtered()
+        model.selection = [d]
+        model.moveSelection(up: true)
+        #expect(model.content.allTodos.map(\.id) == [d, b])
+        #expect(model.wholeContent.allTodos.map(\.title) == ["a", "d", "b", "c"])
+        model.moveSelection(up: true)
+        #expect(model.wholeContent.allTodos.map(\.title) == ["a", "d", "b", "c"], "already first of those shown")
+        endEvent()
+        undo.undo()
+        #expect(model.content.allTodos.map(\.id) == [b, d], "one step")
+    }
+
+    @Test func deletingPrintingAndNewToDosGoByTheFilteredList() throws {
+        let (b, d) = try filtered()
+        #expect(!PrintList.attributedText(for: model).string.contains("☐  a"))
+        model.selection = [b]
+        model.delete()
+        #expect(model.selection == [d])
+        model.newTodo()
+        model.draftTitleChanged("new")
+        let id = try #require(model.commitDraft())
+        #expect(library.snapshot.todo(id)?.tags == ["errand"])
+        #expect(model.content.allTodos.map(\.id) == [d, id] || model.content.allTodos.map(\.id) == [id, d])
+        model.go(to: .inbox)
+        #expect(model.tagFilter == nil)
+    }
+
+    @Test func theOpenCardStaysWhenTheFilterWouldHideIt() throws {
+        let (b, _) = try filtered()
+        model.open(b)
+        model.applyTags(["errand"], adding: false)
+        #expect(model.content.allTodos.map(\.title) == ["b", "d"])
+        #expect(model.expanded == b)
+        model.collapse()
+        #expect(model.content.allTodos.map(\.title) == ["d"])
+    }
+
+    // MARK: Reminders and When
+
+    @Test func choosingAnotherDayKeepsTheRemindersTime() throws {
+        let cal = library.calendar, tomorrow = library.today.adding(days: 1, calendar: cal)
+        func at(_ hour: Int, _ day: Day) -> Date { cal.date(bySettingHour: hour, minute: 0, second: 0, of: day.date(calendar: cal))! }
+        let id = try #require(library.addTodo("a", at: .today(evening: false)))
+        library.remind(id, at: at(15, library.today))
+        model.go(to: .today)
+        model.selection = [id]
+        model.choose(ParsedWhen(tomorrow))
+        #expect(library.snapshot.todo(id)?.when == tomorrow)
+        #expect(library.snapshot.todo(id)?.reminder == at(15, tomorrow))
+        model.go(to: .upcoming)
+        model.selection = [id]
+        model.choose(ParsedWhen(tomorrow, reminder: TimeOfDay(hour: 9)))
+        #expect(library.snapshot.todo(id)?.reminder == at(9, tomorrow))
+        model.choose(.someday)
+        #expect(library.snapshot.todo(id)?.reminder == nil)
+    }
+
+    @Test func clearingWhenClearsTheReminderOfAToDoThatLeavesTheList() throws {
+        let id = try #require(library.addTodo("a", at: .today(evening: false)))
+        library.remind(id, at: Date().addingTimeInterval(60))
+        model.go(to: .today)
+        model.selection = [id]
+        model.clearWhen()
+        #expect(library.snapshot.todo(id)?.when == nil && library.snapshot.todo(id)?.reminder == nil)
+    }
+
+    // MARK: Cards
+
+    @Test func addChecklistOnARowOpensItWithANewItem() throws {
+        let id = try #require(library.addTodo("a", at: .inbox))
+        model.go(to: .inbox)
+        model.selection = [id]
+        model.addChecklistItem()
+        #expect(model.expanded == id)
+        #expect(model.cardText?.shown.checklist.map(\.id) == [try #require(model.focusingItem)])
+    }
+
+    @Test func aChecklistItemCanBeDraggedToEitherEnd() {
+        let items = ["a", "b", "c"].map { ChecklistItem(title: $0) }
+        func moved(_ from: Int, _ to: Int) -> [String]? { ChecklistEditor.moving(items[from].id, onto: items[to].id, in: items)?.map(\.title) }
+        #expect(moved(0, 2) == ["b", "c", "a"])
+        #expect(moved(0, 1) == ["b", "a", "c"])
+        #expect(moved(2, 0) == ["c", "a", "b"])
+        #expect(moved(1, 1) == nil)
+    }
+
+    @Test func aTitleOfSeveralLinesShowsAsOneAndIsNotRewritten() throws {
+        let (id, text) = try opened("milk\neggs")
+        #expect(text.shown.title == "milk eggs")
+        model.collapse()
+        #expect(library.snapshot.todo(id)?.title == "milk\neggs")
+    }
+
+    @Test func aWindowLeavesAListDeletedElsewhere() throws {
+        let p = try #require(library.addProject("P", area: nil))
+        model.go(to: .project(p))
+        library.deleteList(RecordRef(.project, p))
+        model.leaveIfListIsGone()
+        #expect(model.list == .today)
+    }
+
+    // MARK: Search, Quick Entry, windows
+
+    @Test func printingASearchPrintsItsResults() throws {
+        let p = try #require(library.addProject("Garden", area: nil))
+        library.addTodo("water roses", at: .project(p))
+        library.addTodo("other", at: .today(evening: false))
+        model.searchText = "roses"
+        let text = PrintList.attributedText(for: model).string
+        #expect(text.contains("Garden\n☐  water roses\n") && !text.contains("other"))
+        model.go(to: .allProjects)
+        #expect(PrintList.attributedText(for: model).string.contains("Garden"))
+    }
+
+    @Test func typingOverAFilledInTitleMakesItMine() throws {
+        let draft = QuickEntryDraft()
+        draft.fill(try #require(CapturedItem(title: "Quarterly report", links: [])))
+        draft.text = "Quarterly reports"
+        draft.textChanged()
+        #expect(draft.literal != nil)
+        draft.text = "call Bob tomorrow"
+        draft.textChanged()
+        #expect(draft.literal == nil)
+        #expect(draft.parsed(in: library).title == "call Bob")
+    }
+
+    @Test func aMenuCommandWithNoWindowWaitsForOne() throws {
+        let app = AppModel(library: library)
+        var opened = 0
+        app.run({ $0.newTodo() }) { opened += 1 }
+        #expect(opened == 1)
+        let command = try #require(app.takePendingCommand())
+        command(model)
+        #expect(model.draft != nil && app.takePendingCommand() == nil)
+    }
+
+    @Test func specialKeysHaveNames() {
+        #expect(HotKey.Combo.keyName(96) == "F5")
+        #expect(HotKey.Combo.keyName(123) == "←")
+        #expect(HotKey.Combo.keyName(49) == "Space")
+    }
 }

@@ -77,34 +77,45 @@ struct WhenPicker: View {
 
     private var library: Library { model.library }
 
-    /// A row's choice; nil is Clear.
-    private func rows(_ options: [ParsedWhen]) -> [ParsedWhen?] {
-        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return options }
-        return [ParsedWhen(library.today), ParsedWhen(library.today, evening: true), .someday] + (hasWhen ? [nil] : [])
+    private enum Choice: Hashable { case when(ParsedWhen), clearReminder, clear }
+
+    private func rows(_ options: [ParsedWhen]) -> [Choice] {
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return options.map { .when($0) } }
+        let presets = [ParsedWhen(library.today), ParsedWhen(library.today, evening: true), .someday]
+        return presets.map { .when($0) } + (reminder != nil ? [.clearReminder] : []) + (hasWhen ? [.clear] : [])
     }
+
+    /// The first target's reminder.
+    private var reminder: Date? { model.targets.lazy.compactMap(library.snapshot.todo).compactMap(\.reminder).first }
 
     var body: some View {
         let suggestions = WhenParser.suggestions(query, today: library.today, calendar: library.calendar)
         let parsed = WhenParser.parse(query, today: library.today, calendar: library.calendar)
         let options = parsed.map { p in [p] + suggestions.filter { $0 != p } } ?? suggestions
         let choices = rows(options)
+        let picked = highlighted.flatMap { choices.indices.contains($0) ? choices[$0] : nil }
         VStack(alignment: .leading, spacing: 6) {
             TextField("When", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .modifier(PickerKeys(highlighted: $highlighted, count: choices.count))
-                .onSubmit { if let i = highlighted, choices.indices.contains(i) { take(choices[i]) } }
+                .onSubmit { if let picked { take(picked) } }
                 // The first match, once something is typed.
                 .onChange(of: query) { _, q in highlighted = q.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0 }
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                PickerRow(title: "Today", symbol: "star.fill", tint: .yellow, highlighted: highlighted == 0) { take(choices[0]) }
-                PickerRow(title: "This Evening", symbol: "moon.fill", tint: .indigo, highlighted: highlighted == 1) { take(choices[1]) }
+                PickerRow(title: "Today", symbol: "star.fill", tint: .yellow, highlighted: picked == choices[0]) { take(choices[0]) }
+                PickerRow(title: "This Evening", symbol: "moon.fill", tint: .indigo, highlighted: picked == choices[1]) { take(choices[1]) }
                 MonthGrid(selected: model.targets.first.flatMap(library.snapshot.todo)?.when, today: library.today,
-                          calendar: library.calendar, from: library.today) { choose(ParsedWhen($0)) }
-                PickerRow(title: "Someday", symbol: "archivebox.fill", tint: .brown, highlighted: highlighted == 2) { take(choices[2]) }
+                          calendar: library.calendar, from: library.today) { take(.when(ParsedWhen($0))) }
+                PickerRow(title: "Someday", symbol: "archivebox.fill", tint: .brown, highlighted: picked == choices[2]) { take(choices[2]) }
+                if hasWhen || reminder != nil { Divider() }
+                if let reminder {
+                    PickerRow(title: "Clear Reminder", symbol: "clock", detail: DayText.time(reminder), highlighted: picked == .clearReminder) {
+                        take(.clearReminder)
+                    }
+                }
                 if hasWhen {
-                    Divider()
-                    PickerRow(title: "Clear", symbol: "xmark.circle", highlighted: highlighted == 3) { take(nil) }
+                    PickerRow(title: "Clear", symbol: "xmark.circle", highlighted: picked == .clear) { take(.clear) }
                 }
             } else if options.isEmpty {
                 Text("No date matches “\(query)”")
@@ -114,7 +125,7 @@ struct WhenPicker: View {
                 ForEach(Array(options.enumerated()), id: \.offset) { i, option in
                     PickerRow(title: DayText.when(option, today: library.today, calendar: library.calendar),
                               symbol: symbol(option), tint: tint(option), detail: detail(option), highlighted: i == highlighted) {
-                        choose(option)
+                        take(.when(option))
                     }
                 }
             }
@@ -124,8 +135,13 @@ struct WhenPicker: View {
         .onAppear { focused = true }
     }
 
-    private func take(_ choice: ParsedWhen?) {
-        if let choice { choose(choice) } else { clear() }
+    private func take(_ choice: Choice) {
+        switch choice {
+        case .when(let p): model.choose(p)
+        case .clearReminder: model.clearReminders()
+        case .clear: model.clearWhen()
+        }
+        model.popover = nil
     }
 
     private var hasWhen: Bool {
@@ -150,38 +166,6 @@ struct WhenPicker: View {
     private func detail(_ p: ParsedWhen) -> String? {
         guard case .day(let d) = p.when else { return nil }
         return d.date(calendar: library.calendar).formatted(.dateTime.day().month(.abbreviated))
-    }
-
-    private func choose(_ p: ParsedWhen) {
-        let ids = model.targets
-        model.undo?.beginUndoGrouping()
-        switch p.when {
-        case .someday: model.setWhen(.someday)
-        case .day(let d): model.setWhen(.day(d, evening: p.evening))
-        }
-        for id in ids {
-            guard let t = library.snapshot.todo(id) else { continue }
-            var reminder: Value = nil
-            if let time = p.reminder, case .day(let d) = p.when,
-               let at = library.calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: d.date(calendar: library.calendar)) {
-                reminder = .string(ISO8601DateFormatter().string(from: at))
-            }
-            if reminder != nil || t.reminder != nil { library.set(t.ref, ["reminder": reminder], undo: model.undo) }
-        }
-        model.undo?.endUndoGrouping()
-        model.undo?.setActionName("Change When")
-        model.popover = nil
-    }
-
-    private func clear() {
-        model.undo?.beginUndoGrouping()
-        model.setWhen(nil)
-        for t in model.targets.compactMap(library.snapshot.todo) where t.reminder != nil {
-            library.set(t.ref, ["reminder": nil], undo: model.undo)
-        }
-        model.undo?.endUndoGrouping()
-        model.undo?.setActionName("Change When")
-        model.popover = nil
     }
 }
 
@@ -284,6 +268,7 @@ struct MovePicker: View {
                 .modifier(PickerKeys(highlighted: $highlighted, count: list.count))
                 .onSubmit { if let i = highlighted, list.indices.contains(i) { move(list[i].placement) } }
                 .onChange(of: query) { _, q in highlighted = q.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0 }
+            if list.isEmpty { Text("No list matches “\(query)”").foregroundStyle(.secondary).padding(8) }
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {

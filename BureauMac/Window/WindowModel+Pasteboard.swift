@@ -67,7 +67,7 @@ extension WindowModel {
             .map(Self.strippingListMarker)
             .filter { !$0.isEmpty }
         guard !lines.isEmpty, let place = pastePlacement else { return }
-        let made = Self.animated { session.add(lines, at: place.placement, after: place.after, section: place.section) }
+        let made = Self.animated { addTodos(lines, at: place.placement, after: place.after, section: place.section) }
         expanded = nil
         selection = Set(made)
     }

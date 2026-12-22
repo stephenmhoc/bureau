@@ -9,11 +9,8 @@ struct TodoListView: View {
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var listFocused: Bool
-    /// Today's tag filter: nil shows everything.
-    @State private var tagFilter: String?
-    /// A project's end: its logged to-dos shown, its later ones hidden.
+    /// A project's end: its logged to-dos shown.
     @State private var showLogged = false
-    @State private var hideLater = false
     /// All Projects' groups whose later or logged projects are shown, by area (nil for no area).
     @State private var showLaterProjects: Set<UUID?> = []
     @State private var showLoggedProjects: Set<UUID?> = []
@@ -21,10 +18,8 @@ struct TodoListView: View {
     var body: some View {
         // The Logbook's finished projects and Upcoming's scheduled ones are rows among the days, as in Things.
         let dated = library.addingDatedProjects(to: model.content, of: model.list)
-        // Today and Deadlines filter by tag, as in Things.
-        let tags = model.list == .today || model.list == .deadlines ? TodoListView.tags(in: dated.content) : []
-        let filter = tagFilter.flatMap { tags.contains($0) ? $0 : nil }
-        let content = shown(dated.content, tag: filter)
+        let content = dated.content
+        let tags = model.filterTags
         let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
         GeometryReader { geo in
             // The mockups' column: 44pt in from the pane, checkboxes 8pt further, at most ~620pt wide.
@@ -38,7 +33,7 @@ struct TodoListView: View {
                     .plainRow()
 
                 if !tags.isEmpty {
-                    TagFilterBar(tags: tags, selection: $tagFilter)
+                    TagFilterBar(tags: tags, selection: $model.tagFilter)
                         .padding(.bottom, 8)
                         .listRowInsets(EdgeInsets(top: 0, leading: inset - 2, bottom: 0, trailing: trail))
                         .plainRow()
@@ -140,42 +135,13 @@ struct TodoListView: View {
         .modifier(RowPopoverHost(model: model))
     }
 
-    /// The list as filtered here: Today by tag, a project without its later to-dos when they're hidden. The open card
-    /// stays.
-    private func shown(_ content: ListContent, tag: String?) -> ListContent {
-        var c = content
-        if let tag {
-            c.sections = c.sections.map { s in
-                var s = s
-                s.todos = s.todos.filter { $0.tags.contains(tag) || $0.id == model.expanded }
-                return s
-            }
-            c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty }
-        }
-        if hideLater, case .project = model.list {
-            let today = library.today
-            c.sections.removeAll { s in s.kind == ListSection.projectSomeday && !s.todos.contains { $0.id == model.expanded } }
-            for i in c.sections.indices {
-                c.sections[i].todos.removeAll { $0.isOpen && ($0.when.map { $0 > today } ?? false) && $0.id != model.expanded }
-            }
-        }
-        return c
-    }
-
-    /// The tags on Today's rows, in the order they first appear.
-    static func tags(in content: ListContent) -> [String] {
-        var seen: [String] = []
-        for t in content.allTodos { for tag in t.tags where !seen.contains(tag) { seen.append(tag) } }
-        return seen
-    }
-
     /// The end of a project, as in Things: its logged to-dos when shown, then small grey buttons to show or hide
     /// them and to hide the to-dos for later.
     @ViewBuilder
     private func projectEnd(_ id: UUID, inset: CGFloat, trail: CGFloat) -> some View {
         let logged = showLogged ? library.logged(inProject: id) : []
         let loggedCount = library.loggedCount(inProject: id)
-        let hasLater = !library.later(inProject: id).isEmpty || model.content.sections.contains { $0.kind == ListSection.projectSomeday }
+        let hasLater = !library.later(inProject: id).isEmpty || model.wholeContent.sections.contains { $0.kind == ListSection.projectSomeday }
         if !logged.isEmpty {
             ForEach(logged) { t in
                 TodoRow(todo: t, list: .logbook, model: model)
@@ -191,7 +157,7 @@ struct TodoListView: View {
                     }
                 }
                 if hasLater {
-                    Button(hideLater ? "Show later items" : "Hide later items") { hideLater.toggle() }
+                    Button(model.hideLater ? "Show later items" : "Hide later items") { model.hideLater.toggle() }
                 }
             }
             .buttonStyle(.plain)
@@ -613,7 +579,7 @@ private struct SectionHeaderRow: View {
                     .focused($focused)
                     .onSubmit(commitRename)
                     .onChange(of: focused) { _, f in if !f { commitRename() } }
-                    .onKeyPress(.escape) { editing = false; return .handled }
+                    .onKeyPress(.escape) { editing = false; model.commitHeadingName = nil; return .handled }
             } else {
                 Text(header.title)
                     .font(.system(size: 14, weight: .semibold))
@@ -655,6 +621,7 @@ private struct SectionHeaderRow: View {
 
     private func beginRename() {
         text = header.title
+        model.commitHeadingName = commitRename
         editing = true
         focused = true
     }
@@ -668,6 +635,7 @@ private struct SectionHeaderRow: View {
     private func commitRename() {
         guard editing, let id = headingID else { return }
         editing = false
+        model.commitHeadingName = nil
         let t = text.trimmingCharacters(in: .whitespaces)
         if !t.isEmpty { library.rename(RecordRef(.heading, id), t, undo: undoManager) }
     }

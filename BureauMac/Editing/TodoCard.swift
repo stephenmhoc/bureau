@@ -21,6 +21,8 @@ struct TodoCard: View {
             card
             parentLink
         }
+        // The link under the card too, or a click on it would close the card before reaching it.
+        .background(ViewProbe { [model] in model.cardView = WeakView($0) })
         .onAppear {
             // Focusing a field selects all its text; Things puts the cursor at the end of the title instead.
             caret.placeAtEnd(whenTextFocusesIn: model.window)
@@ -37,12 +39,10 @@ struct TodoCard: View {
             }
         }
         .onChange(of: todo) { text.follow() }
-        .onChange(of: model.cardRequest) { _, request in
-            guard let request, model.expanded == todo.id else { return }
-            switch request.kind {
-            case .checklist: addChecklistItem()
-            case .tags: model.popover = EditorPopover(kind: .tags, anchor: todo.id)
-            }
+        .onChange(of: model.focusingItem, initial: true) { _, id in
+            guard let id, text.shown.checklist.contains(where: { $0.id == id }) else { return }
+            model.focusingItem = nil
+            Task { focus = .checklist(id) }
         }
     }
 
@@ -79,12 +79,12 @@ struct TodoCard: View {
                     .font(.system(size: 15, weight: .medium))
                     .focused($focus, equals: .title)
                     .onSubmit { model.collapse() }
-                    .onChange(of: text.shown.title) { _, t in
-                        // Return, if the field took it as a new line: the title is one line, so close the card.
-                        if t.contains(where: \.isNewline) {
-                            text.shown.title = t.filter { !$0.isNewline }
-                            model.collapse()
-                        }
+                    .onChange(of: text.shown.title) { old, t in
+                        guard t.contains(where: \.isNewline) else { return }
+                        // Return, if the field took it as a new line, closes the card. Pasted lines become one.
+                        let isReturn = t.filter { !$0.isNewline } == old
+                        text.shown.title = isReturn ? old : RecordText.oneLine(t)
+                        if isReturn { model.collapse() }
                     }
             }
             GrowingTextEditor(text: $text.shown.notes, placeholder: "Notes")
@@ -97,8 +97,7 @@ struct TodoCard: View {
                     .padding(.top, 2)
             }
 
-            CardFooter(todo: todo, model: model,
-                       addChecklistItem: addChecklistItem)
+            CardFooter(todo: todo, model: model)
                 .padding(.leading, 25)
                 .padding(.top, 4)
         }
@@ -110,13 +109,6 @@ struct TodoCard: View {
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
         }
-        .background(ViewProbe { [model] in model.cardView = WeakView($0) })
-    }
-
-    private func addChecklistItem() {
-        let item = ChecklistItem(title: "")
-        text.shown.checklist.append(item)
-        Task { focus = .checklist(item.id) }
     }
 }
 
@@ -145,7 +137,6 @@ final class CaretPlacer {
 private struct CardFooter: View {
     let todo: Todo
     let model: WindowModel
-    let addChecklistItem: () -> Void
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
 
@@ -184,8 +175,9 @@ private struct CardFooter: View {
             }
             Spacer(minLength: 8)
             iconButton("tag", help: "Tags (⇧⌘T)", kind: .tags)
-            Button { addChecklistItem() } label: { Image(systemName: "checklist") }
+            Button { model.addChecklistItem() } label: { Image(systemName: "checklist") }
                 .help("Checklist (⇧⌘C)")
+                .accessibilityLabel("Add Checklist")
             iconButton("flag", help: "Deadline (⇧⌘D)", kind: .deadline, hidden: todo.deadline != nil)
             iconButton("repeat", help: "Repeat (⇧⌘R)", kind: .repeatRule, hidden: todo.isRepeating)
             iconButton("calendar", help: "When (⌘S)", kind: .when, hidden: todo.when != nil || todo.isSomeday)
@@ -207,6 +199,7 @@ private struct CardFooter: View {
         if !hidden {
             Button { model.popover = EditorPopover(kind: kind, anchor: todo.id) } label: { Image(systemName: symbol) }
                 .help(help)
+                .accessibilityLabel(help.prefix { $0 != "(" }.trimmingCharacters(in: .whitespaces))
                 .popover(isPresented: binding(kind), arrowEdge: .bottom) { EditorPopoverContent(kind: kind, model: model) }
         }
     }
@@ -276,16 +269,22 @@ struct ChecklistEditor: View {
                     Text(item.title).padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
                 }
                 .dropDestination(for: ChecklistDrag.self) { drags, _ in
-                    guard let moving = drags.first?.id, moving != item.id,
-                          let from = items.firstIndex(where: { $0.id == moving }) else { return false }
-                    let m = items.remove(at: from)
-                    let to = items.firstIndex(where: { $0.id == item.id }) ?? items.count
-                    items.insert(m, at: to)
+                    guard let moving = drags.first?.id, let moved = Self.moving(moving, onto: item.id, in: items) else { return false }
+                    items = moved
                     commit()
                     return true
                 }
             }
         }
+    }
+
+    /// The items with one dropped on another, whose place it takes: below it coming from above, so it can go last.
+    static func moving(_ id: UUID, onto target: UUID, in items: [ChecklistItem]) -> [ChecklistItem]? {
+        guard id != target, let from = items.firstIndex(where: { $0.id == id }),
+              let to = items.firstIndex(where: { $0.id == target }) else { return nil }
+        var items = items
+        items.insert(items.remove(at: from), at: to)
+        return items
     }
 
     private func insert(after id: UUID) {
@@ -321,7 +320,7 @@ struct ChecklistEditor: View {
 nonisolated struct ChecklistDrag: Codable, Transferable {
     var id: UUID
     static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: .bureauTodos)
+        CodableRepresentation(contentType: .bureauChecklistItem)
     }
 }
 
@@ -360,12 +359,12 @@ struct DraftCard: View {
                         .background(Capsule().fill(.quinary))
                 }
                 Spacer()
-                button("tag", .tags)
-                button("checklist", nil)
-                button("flag", .deadline)
-                button("repeat", .repeatRule)
-                button("calendar", .when)
-                button("arrow.right", .move)
+                button("tag", "Tags", .tags)
+                button("checklist", "Checklist", nil)
+                button("flag", "Deadline", .deadline)
+                button("repeat", "Repeat", .repeatRule)
+                button("calendar", "When", .when)
+                button("arrow.right", "Move", .move)
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
@@ -386,11 +385,13 @@ struct DraftCard: View {
     }
 
     /// The draft's buttons save it first, then act on the new to-do's card.
-    private func button(_ symbol: String, _ kind: EditorPopover.Kind?) -> some View {
+    private func button(_ symbol: String, _ label: String, _ kind: EditorPopover.Kind?) -> some View {
         Button {
             guard let id = model.commitDraft(keepOpen: true) else { return }
-            if let kind { model.popover = EditorPopover(kind: kind, anchor: id) } else { model.cardRequest = .init(kind: .checklist) }
+            if let kind { model.popover = EditorPopover(kind: kind, anchor: id) } else { model.addChecklistItem() }
         } label: { Image(systemName: symbol) }
+        .help(label)
+        .accessibilityLabel(label)
         .disabled(!(model.draft?.hasText ?? false))
     }
 

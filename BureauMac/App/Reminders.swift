@@ -24,8 +24,6 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     private(set) var permission: Permission = .unknown
     /// A to-do whose reminder was clicked, for a main window to reveal and open. The window that does clears it.
     var revealing: UUID?
-    /// Opens a main window, for a click when none is open. Set by the main windows.
-    @ObservationIgnored var openMainWindow: (() -> Void)?
     /// Main windows open now.
     @ObservationIgnored var openWindows = 0
 
@@ -95,6 +93,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         debounce?.cancel()
         refill?.cancel()
         center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
         scheduled = [:]
     }
 
@@ -243,7 +242,6 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
             guard library.snapshot.todo(id) != nil else { return }
             NSApp.activate()
             revealing = id
-            if openWindows == 0 { openMainWindow?() }
         default: break
         }
     }

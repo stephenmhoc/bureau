@@ -91,7 +91,8 @@ final class WindowModel {
         set {
             guard newValue != openCard else { return }
             let shown = session.content
-            let newValue = isSearching ? nil : newValue.flatMap { id in shown.allTodos.contains { $0.id == id } ? id : nil }
+            let visible = content.allTodos
+            let newValue = isSearching ? nil : newValue.flatMap { id in visible.contains { $0.id == id } ? id : nil }
             closeCardText()
             cardSpot = newValue.flatMap { CardSpot(of: $0, in: shown) }
             cardText = newValue.flatMap(openTodo).map { RecordText($0, library: library) { [weak self] in self?.undo } }
@@ -140,22 +141,18 @@ final class WindowModel {
     var history: HistoryTarget?
     /// Bumped to ask the list to take keyboard focus back from a card.
     var listFocusRequest = 0
-    /// Bumped to focus the open card's tag field (⇧⌘T) or add a checklist item (⇧⌘C).
-    var cardRequest: CardRequest?
+    /// A checklist item for the open card to put the cursor in, which the card then clears.
+    var focusingItem: UUID?
+    /// Saves the heading being renamed, while one is.
+    @ObservationIgnored var commitHeadingName: (() -> Void)?
 
-    struct CardRequest: Equatable {
-        enum Kind { case tags, checklist }
-        var kind: Kind
-        var serial = UUID()
-    }
-
-    /// ⇧⌘T / ⇧⌘C: with a card open, focus its tags or add a checklist item; otherwise open the first target.
-    func request(_ kind: CardRequest.Kind) {
-        if expanded == nil, let first = targets.first {
-            if kind == .tags { show(.tags); return }
-            open(first)
-        }
-        cardRequest = CardRequest(kind: kind)
+    /// ⇧⌘C: a new checklist item in the open card, or in the first target's, opened for it.
+    func addChecklistItem() {
+        if expanded == nil, let first = targets.first { open(first) }
+        guard let cardText else { return }
+        let item = ChecklistItem(title: "")
+        cardText.shown.checklist.append(item)
+        focusingItem = item.id
     }
 
     init(library: Library) {
@@ -183,6 +180,7 @@ final class WindowModel {
     func flushEdits() {
         cardText?.finish()
         headerText?.finish()
+        commitHeadingName?()
     }
 
     /// Saves everything being typed in this window, a new to-do too: for quitting, closing it or leaving the list.
@@ -223,8 +221,44 @@ final class WindowModel {
 
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    /// The list as shown, with the open card where it was opened.
+    /// The tag Today or Deadlines is filtered by; nil shows everything.
+    var tagFilter: String?
+    /// A project without its to-dos for later.
+    var hideLater = false
+
+    /// Today and Deadlines filter by tag, as in Things: the tags on their rows, in the order they first appear.
+    var filterTags: [String] { Self.filterTags(of: wholeContent, in: list) }
+
+    private static func filterTags(of content: ListContent, in list: ListID) -> [String] {
+        guard list == .today || list == .deadlines else { return [] }
+        var seen: [String] = []
+        for t in content.allTodos { for tag in t.tags where !seen.contains(tag) { seen.append(tag) } }
+        return seen
+    }
+
+    /// The tag filtering the list now. One no row has any more filters nothing.
+    var activeTag: String? { tagFilter.flatMap { filterTags.contains($0) ? $0 : nil } }
+
+    /// The list as shown: filtered by tag, or without a project's later to-dos when they're hidden. The open card stays.
+    /// Everything that goes by what's on screen (the selection, the next row, printing) reads this.
     var content: ListContent {
+        var c = wholeContent
+        if let tag = tagFilter, Self.filterTags(of: c, in: list).contains(tag) {
+            for i in c.sections.indices { c.sections[i].todos.removeAll { !$0.tags.contains(tag) && $0.id != openCard } }
+            c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty }
+        }
+        if hideLater, case .project = list {
+            let today = library.today
+            c.sections.removeAll { s in s.kind == ListSection.projectSomeday && !s.todos.contains { $0.id == openCard } }
+            for i in c.sections.indices {
+                c.sections[i].todos.removeAll { $0.isOpen && ($0.when.map { $0 > today } ?? false) && $0.id != openCard }
+            }
+        }
+        return c
+    }
+
+    /// The whole list, whatever is filtered, with the open card where it was opened.
+    var wholeContent: ListContent {
         guard let openCard, let cardSpot, let todo = openTodo(openCard) else { return session.content }
         return cardSpot.placing(todo, in: session.content)
     }
@@ -263,13 +297,22 @@ final class WindowModel {
         selection = []
         expanded = nil
         popover = nil
+        tagFilter = nil
+        hideLater = false
         headerText = makeHeaderText()
+    }
+
+    /// Goes to Today once the project or area shown is deleted, in another window or on another device.
+    func leaveIfListIsGone() {
+        if !list.exists(in: library.snapshot) { go(to: .today) }
     }
 
     /// Shows a to-do in its own list, open, as search's Return does.
     func reveal(_ id: UUID) {
         guard let home = session.home(of: id) else { return }
         go(to: home)
+        tagFilter = nil
+        hideLater = false
         openCard(id)
     }
 
@@ -309,13 +352,14 @@ final class WindowModel {
         expanded = id
     }
 
-    func collapse() {
+    /// - Parameter refocusingList: gives the list the keyboard, unless a click is about to put it somewhere else.
+    func collapse(refocusingList: Bool = true) {
         if draft != nil { commitDraft() }
         let was = expanded
         expanded = nil
         popover = nil
         if let was, visibleTodos.contains(where: { $0.id == was }) { selection = [was] }
-        listFocusRequest += 1
+        if refocusingList { listFocusRequest += 1 }
     }
 
     // MARK: New to-dos
@@ -370,11 +414,22 @@ final class WindowModel {
     /// Makes a to-do per title where the draft was, in order, as one undo step.
     @discardableResult
     func add(_ titles: [String], like d: TodoDraft, notes: String = "", keepOpen: Bool = false) -> [UUID] {
-        let ids = session.add(titles, at: d.placement, after: d.after, section: d.section, notes: notes)
+        let ids = addTodos(titles, at: d.placement, after: d.after, section: d.section, notes: notes)
         if keepOpen, let first = ids.first {
             expanded = first
         } else {
             selection = Set(ids)
+        }
+        return ids
+    }
+
+    /// New to-dos in a list filtered by tag get the tag, or they'd vanish at once.
+    func addTodos(_ titles: [String], at placement: TodoPlacement, after: UUID?, section: ListSection.Kind, notes: String = "") -> [UUID] {
+        guard let tag = activeTag else { return session.add(titles, at: placement, after: after, section: section, notes: notes) }
+        var ids: [UUID] = []
+        groupUndo(titles.count == 1 ? "New To-Do" : "New To-Dos") {
+            ids = session.add(titles, at: placement, after: after, section: section, notes: notes)
+            for id in ids { library.setTags(id, [tag], undo: undo) }
         }
         return ids
     }
@@ -475,8 +530,21 @@ final class WindowModel {
 
     /// ⌘↑ / ⌘↓: moves the selection one place within its section.
     func moveSelection(up: Bool) {
-        guard canReorder else { return }
-        Self.animated { session.move(orderedSelection, up: up) }
+        let ids = orderedSelection
+        guard canReorder, let first = ids.first,
+              let rows = content.sections.first(where: { $0.todos.contains { $0.id == first } })?.todos.map(\.id) else { return }
+        // Past the rows a filter hides too, until it moves among those shown.
+        let others = rows.filter { !ids.contains($0) }
+        let slot = rows.prefix { $0 != first }.count
+        let past = up ? (slot > 0 ? others[slot - 1] : nil) : (slot < others.count ? others[slot] : nil)
+        guard let past else { return }
+        Self.animated { groupUndo("Reorder") {
+            for _ in 0..<wholeContent.count {
+                session.move(ids, up: up)
+                let now = wholeContent.allTodos.map(\.id)
+                guard let me = now.firstIndex(of: first), let it = now.firstIndex(of: past), (me < it) != up else { break }
+            }
+        } }
     }
 
     var canReorder: Bool { !isSearching && session.canReorder }

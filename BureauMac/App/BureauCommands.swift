@@ -2,7 +2,9 @@ import BureauKit
 import SwiftUI
 
 /// The menus, in Things' shortcuts. Each item acts on the key window and is disabled when it doesn't apply.
+/// Making to-dos and going to lists work without a main window in front, by bringing one forward or opening one.
 struct BureauCommands: Commands {
+    let app: AppModel
     @FocusedValue(\.windowModel) private var model
     @FocusedValue(\.quickFind) private var quickFind
     @Environment(\.openWindow) private var openWindow
@@ -12,9 +14,9 @@ struct BureauCommands: Commands {
         ToolbarCommands()
 
         CommandGroup(replacing: .newItem) {
-            Button("New To-Do") { model?.newTodo() }
+            Button("New To-Do") { run { $0.newTodo() } }
                 .keyboardShortcut("n")
-                .disabled(!(model?.canCreateTodo ?? false))
+                .disabled(!(model?.canCreateTodo ?? canOpen))
             Button("New Repeating To-Do") { model?.newRepeatingTodo() }
                 .disabled(!(model?.canCreateTodo ?? false))
             Button("New Heading") { model?.newHeading() }
@@ -23,11 +25,11 @@ struct BureauCommands: Commands {
             Button("New Heading with Selection") { model?.newHeadingWithSelection() }
                 .keyboardShortcut("n", modifiers: [.command, .option, .shift])
                 .disabled(!(model?.canAddHeadingWithSelection ?? false))
-            Button("New Project") { model?.newProject() }
+            Button("New Project") { run { $0.newProject() } }
                 .keyboardShortcut("n", modifiers: [.command, .option])
-                .disabled(model == nil)
-            Button("New Area") { model?.newArea() }
-                .disabled(model == nil)
+                .disabled(!canOpen)
+            Button("New Area") { run { $0.newArea() } }
+                .disabled(!canOpen)
             Divider()
             Button("New Bureau Window") { openWindow(id: MainWindow.sceneID) }
                 .keyboardShortcut("n", modifiers: [.command, .control])
@@ -43,9 +45,9 @@ struct BureauCommands: Commands {
 
         // In the app menu after Settings, as Things has them: one asks first, the other doesn't.
         CommandGroup(after: .appSettings) {
-            Button("Empty Trash…") { model?.askToEmptyTrash() }
+            Button("Empty Trash…") { run { $0.askToEmptyTrash() } }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
-                .disabled(!(model?.canEmptyTrash ?? false))
+                .disabled((app.library?.trashCount ?? 0) == 0)
             Button("Empty Trash") { model?.emptyTrashWithoutAsking() }
                 .keyboardShortcut(.delete, modifiers: [.command, .option, .shift])
                 .disabled(!(model?.canEmptyTrash ?? false))
@@ -74,9 +76,9 @@ struct BureauCommands: Commands {
             Button("Quick Find") { quickFind?.show() }
                 .keyboardShortcut("f")
                 .disabled(quickFind == nil)
-            Button("Search") { model?.searchPresented = true }
+            Button("Search") { run { $0.searchPresented = true } }
                 .keyboardShortcut("f", modifiers: [.command, .option])
-                .disabled(model == nil)
+                .disabled(!canOpen)
         }
 
         CommandMenu("Items") {
@@ -86,7 +88,7 @@ struct BureauCommands: Commands {
             Button("Move…") { model?.show(.move) }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
                 .disabled(!canAct)
-            Button("Tags…") { model?.request(.tags) }
+            Button("Tags…") { model?.show(.tags) }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(!canAct)
             Button("Deadline…") { model?.show(.deadline) }
@@ -95,7 +97,7 @@ struct BureauCommands: Commands {
             Button("Repeat…") { model?.show(.repeatRule) }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!canAct)
-            Button("Add Checklist") { model?.request(.checklist) }
+            Button("Add Checklist") { model?.addChecklistItem() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(!canAct || (model?.targets.count ?? 0) != 1)
             Divider()
@@ -159,7 +161,7 @@ struct BureauCommands: Commands {
         CommandGroup(before: .sidebar) {
             Menu("Go To") {
                 ForEach(Array(ListID.builtIn.enumerated()), id: \.offset) { i, id in
-                    let button = Button(id.title(in: LibrarySnapshot())) { model?.go(to: id) }.disabled(model == nil)
+                    let button = Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen)
                     if i < 6 {
                         button.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                     } else {
@@ -169,7 +171,7 @@ struct BureauCommands: Commands {
                 Divider()
                 // Lists Things has only here, not in the sidebar; no shortcuts, as in Things.
                 ForEach(ListID.goToOnly, id: \.self) { id in
-                    Button(id.title(in: LibrarySnapshot())) { model?.go(to: id) }.disabled(model == nil)
+                    Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen)
                 }
             }
             Divider()
@@ -179,6 +181,13 @@ struct BureauCommands: Commands {
             Button("Keyboard Shortcuts") { openWindow(id: ShortcutsWindow.id) }
                 .keyboardShortcut("/", modifiers: [.command, .shift])
         }
+    }
+
+    /// Whether there's a window, or a library to open one on.
+    private var canOpen: Bool { model != nil || app.library != nil }
+
+    private func run(_ command: @escaping (WindowModel) -> Void) {
+        if let model { command(model) } else { app.run(command) { openWindow(id: MainWindow.sceneID) } }
     }
 
     private var canAct: Bool { (model?.hasTargets ?? false) && model?.list != .trash }

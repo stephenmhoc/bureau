@@ -89,7 +89,7 @@ private struct MainWindowContent: View {
     @Bindable var model: WindowModel
     @Environment(Library.self) private var library
     @Environment(AppModel.self) private var app
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.appearsActive) private var appearsActive
     @Environment(\.undoManager) private var undoManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
@@ -134,19 +134,12 @@ private struct MainWindowContent: View {
         .onAppear {
             app.reminders.openWindows += 1
             app.windows.add(model)
-            app.reminders.openMainWindow = { [openWindow] in openWindow(id: MainWindow.sceneID) }
         }
         .onDisappear {
             app.reminders.openWindows -= 1
             model.saveEdits()
         }
-        .onChange(of: app.reminders.revealing, initial: true) { _, id in
-            // A reminder was clicked: the first main window to see it shows that to-do, open, and comes forward.
-            guard id != nil, let id = app.reminders.takeReveal() else { return }
-            quickFind.dismiss()
-            model.reveal(id)
-            model.window?.makeKeyAndOrderFront(nil)
-        }
+        .modifier(OutsideRequests(model: model, quickFind: quickFind))
         .onAppear { model.undo = undoManager }
         .onChange(of: undoManager) { _, new in model.undo = new }
         .sheet(item: $model.pasted) { pasted in
@@ -167,11 +160,11 @@ private struct MainWindowContent: View {
         } message: {
             Text("You can't undo this action.")
         }
-        .alert("Something went wrong", isPresented: Binding(get: { (model.lastError ?? library.lastError) != nil },
+        .alert("Something went wrong", isPresented: Binding(get: { (model.lastError ?? sharedError) != nil },
                                                            set: { if !$0 { model.lastError = nil; library.lastError = nil } })) {
             Button("OK") { model.lastError = nil; library.lastError = nil }
         } message: {
-            Text(model.lastError ?? library.lastError ?? "")
+            Text(model.lastError ?? sharedError ?? "")
         }
         #if DEBUG
         .onAppear {
@@ -183,6 +176,9 @@ private struct MainWindowContent: View {
         }
         #endif
     }
+
+    /// An error from a change no window's session made, for the window in use alone.
+    private var sharedError: String? { appearsActive ? library.lastError : nil }
 
     /// Things' wording for emptying the Trash, and Finder's for deleting some of it.
     private var purgeTitle: String {
@@ -221,6 +217,29 @@ private struct MainWindowContent: View {
         ToolbarItem(placement: .primaryAction) {
             ToolbarSearchField(text: $model.searchText, focused: $searchFocused)
         }
+    }
+}
+
+/// What reaches a window from elsewhere: a clicked reminder, a menu command given with no window open, and its list
+/// being deleted.
+private struct OutsideRequests: ViewModifier {
+    let model: WindowModel
+    let quickFind: QuickFind
+    @Environment(Library.self) private var library
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: app.reminders.revealing, initial: true) { _, id in
+                // A reminder was clicked: the front window shows that to-do, open.
+                guard id != nil, app.frontWindow.map({ $0 === model }) ?? true, let id = app.reminders.takeReveal() else { return }
+                quickFind.dismiss()
+                model.reveal(id)
+                model.window?.deminiaturize(nil)
+                model.window?.makeKeyAndOrderFront(nil)
+            }
+            .onChange(of: model.list.exists(in: library.snapshot)) { model.leaveIfListIsGone() }
+            .onChange(of: app.pendingCommand != nil, initial: true) { if let command = app.takePendingCommand() { command(model) } }
     }
 }
 

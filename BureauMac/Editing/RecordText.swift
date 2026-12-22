@@ -24,7 +24,7 @@ final class RecordText {
 
         /// As it's saved: a one-line title, and no blank checklist items.
         fileprivate var clean: Content {
-            Content(title: title.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces), notes: notes,
+            Content(title: RecordText.oneLine(title).trimmingCharacters(in: .whitespaces), notes: notes,
                     checklist: checklist.filter { !RecordText.isBlank($0) })
         }
     }
@@ -57,14 +57,16 @@ final class RecordText {
         self.init(todo.ref, Content(todo), library: library, undo: undo)
     }
 
+    static func oneLine(_ title: String) -> String { title.split(whereSeparator: \.isNewline).joined(separator: " ") }
+
     private static func isBlank(_ item: ChecklistItem) -> Bool { item.title.trimmingCharacters(in: .whitespaces).isEmpty }
 
     /// Nil once the record is gone.
     static func content(of ref: RecordRef, in s: LibrarySnapshot) -> Content? {
         switch ref.type {
         case .todo: s.todo(ref.id).map { Content($0) }
-        case .project: s.project(ref.id).map { Content(title: $0.title, notes: $0.notes) }
-        case .area: s.area(ref.id).map { Content(title: $0.title) }
+        case .project: s.project(ref.id).map { Content(title: oneLine($0.title), notes: $0.notes) }
+        case .area: s.area(ref.id).map { Content(title: oneLine($0.title)) }
         default: nil
         }
     }
@@ -172,5 +174,5 @@ final class RecordText {
 }
 
 private extension RecordText.Content {
-    init(_ todo: Todo) { self.init(title: todo.title, notes: todo.notes, checklist: todo.checklist) }
+    init(_ todo: Todo) { self.init(title: RecordText.oneLine(todo.title), notes: todo.notes, checklist: todo.checklist) }
 }

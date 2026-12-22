@@ -29,13 +29,25 @@ struct WindowEvents: ViewModifier {
 }
 
 extension WindowModel {
+    /// What has the keyboard. Text fields in a window share one editor, so it's the field that counts.
+    private var keyboardOwner: AnyObject? {
+        (window?.firstResponder as? NSTextView)?.delegate ?? window?.firstResponder
+    }
+
     /// Returns true when the event was used up.
     func handle(_ event: NSEvent) -> Bool {
         guard let window, event.window === window, window.attachedSheet == nil else { return false }
         if event.type == .leftMouseDown {
             if isEditing, let card = cardView?.view, card.window === window {
                 let frame = card.convert(card.bounds, to: nil)
-                if !frame.contains(event.locationInWindow) { collapse() }
+                if !frame.contains(event.locationInWindow) {
+                    let before = keyboardOwner
+                    collapse(refocusingList: false)
+                    // The list has the keyboard again, unless the click gave it to something else, such as the search field.
+                    Task {
+                        if keyboardOwner === before || window.firstResponder === window { listFocusRequest += 1 }
+                    }
+                }
             }
             return false
         }

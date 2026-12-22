@@ -74,11 +74,55 @@ extension WindowModel {
         guard let d = defaultPlacement else { return }
         if draft != nil { commitDraft() }
         var id: UUID?
-        groupUndo("New To-Do") { id = library.addTodo("", at: d.placement, undo: undo) }
+        let tag = activeTag
+        groupUndo("New To-Do") { id = library.addTodo("", at: d.placement, fields: tag.map { ["tags": .array([.string($0)])] } ?? [:], undo: undo) }
         guard let id else { return }
         open(id)
         blankTodo = id
         popover = EditorPopover(kind: .repeatRule, anchor: id)
+    }
+
+    /// The When picker's choice. A reminder keeps its time and moves to the new day, unless another time was typed; a
+    /// to-do without a day has none.
+    func choose(_ p: ParsedWhen) {
+        let ids = commandTargets()
+        let calendar = library.calendar
+        let times = Dictionary(uniqueKeysWithValues: ids.map { id in
+            (id, p.reminder ?? library.snapshot.todo(id)?.reminder.map {
+                let c = calendar.dateComponents([.hour, .minute], from: $0)
+                return TimeOfDay(hour: c.hour!, minute: c.minute!)
+            })
+        })
+        Self.animated { groupUndo("Change When") {
+            switch p.when {
+            case .someday: setWhen(.someday)
+            case .day(let d): setWhen(.day(d, evening: p.evening))
+            }
+            for id in ids {
+                var reminder: Value = nil
+                if let day = p.when.day, let time = times[id] ?? nil,
+                   let at = calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: day.date(calendar: calendar)) {
+                    reminder = .string(ISO8601DateFormatter().string(from: at))
+                }
+                library.set(RecordRef(.todo, id), ["reminder": reminder], undo: undo)
+            }
+        } }
+    }
+
+    /// The When picker's Clear: no date, and no reminder.
+    func clearWhen() {
+        let ids = commandTargets()
+        Self.animated { groupUndo("Change When") {
+            setWhen(nil)
+            for id in ids { library.set(RecordRef(.todo, id), ["reminder": nil], undo: undo) }
+        } }
+    }
+
+    func clearReminders() {
+        let ids = commandTargets()
+        groupUndo("Clear Reminder") {
+            for id in ids { library.set(RecordRef(.todo, id), ["reminder": nil], undo: undo) }
+        }
     }
 
     /// File › New Heading with Selection: a heading in this project with the selected to-dos under it.

@@ -53,6 +53,34 @@ final class AppModel {
     @ObservationIgnored private let keychain: any ConnectionKeeping
     /// The open windows' models, to save what's being typed in them on quitting.
     @ObservationIgnored let windows = NSHashTable<WindowModel>.weakObjects()
+
+    /// The frontmost main window's, even while Settings has the keyboard, or else one in the Dock. Nil when none is open.
+    var frontWindow: WindowModel? {
+        let open = windows.allObjects.filter { $0.window?.isVisible ?? false }
+        return NSApp.orderedWindows.lazy.compactMap { w in open.first { $0.window === w } }.first
+            ?? windows.allObjects.first { $0.window?.isMiniaturized ?? false }
+    }
+
+    /// A menu command given with no window open, for the window being opened for it.
+    private(set) var pendingCommand: ((WindowModel) -> Void)?
+
+    /// Runs a menu command in the front window, or in a new one from `openWindow`.
+    func run(_ command: @escaping (WindowModel) -> Void, openWindow: () -> Void) {
+        if let front = frontWindow {
+            front.window?.deminiaturize(nil)
+            front.window?.makeKeyAndOrderFront(nil)
+            command(front)
+        } else if library != nil {
+            pendingCommand = command
+            openWindow()
+        }
+    }
+
+    func takePendingCommand() -> ((WindowModel) -> Void)? {
+        defer { pendingCommand = nil }
+        return pendingCommand
+    }
+
     /// Delivers the connected library's reminders.
     let reminders = Reminders()
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "app")
