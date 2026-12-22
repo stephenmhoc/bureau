@@ -27,6 +27,7 @@ func usage() -> Never {
                BureauServer admin revoke <device>
                BureauServer admin new-agent-key <agent> --permissions <p,p,…> [--everything] [--area <uuid>]…
                    [--project <uuid>]… [--journal] [--unfiled] [--expires-days N]
+                   another key for an existing agent needs the same permissions and lists
                    permissions: \(Permission.allCases.map(\.rawValue).joined(separator: ", "))
                BureauServer admin revoke-agent <agent>
 
@@ -103,6 +104,16 @@ func admin(_ args: [String]) throws {
     func options(_ name: String) -> [String] {
         rest.indices.filter { rest[$0] == name && $0 + 1 < rest.count }.map { rest[$0 + 1] }
     }
+    /// Refuses options this command doesn't have: a misspelled `--expires-days` would make a key that never lapses.
+    func only(flags: Set<String> = [], values: Set<String> = []) {
+        var i = rest.first?.hasPrefix("-") == false ? 1 : 0
+        while i < rest.count {
+            guard flags.contains(rest[i]) || (values.contains(rest[i]) && i + 1 < rest.count && !rest[i + 1].hasPrefix("--")) else {
+                fail("unknown or incomplete option \(rest[i])")
+            }
+            i += values.contains(rest[i]) ? 2 : 1
+        }
+    }
     func positional() -> String {
         guard let first = rest.first, !first.hasPrefix("-") else { usage() }
         return first
@@ -110,6 +121,7 @@ func admin(_ args: [String]) throws {
 
     switch command {
     case "issue-setup-code":
+        only(values: ["--url"])
         let code = try auth.issueOwnerCode()
         let until = code.expiresAt.formatted(date: .omitted, time: .shortened)
         print("setup code: \(SetupCode.display(code.code))  (single use, until \(until))")
@@ -123,6 +135,7 @@ func admin(_ args: [String]) throws {
             print("fingerprint: \(config.fingerprint)")
         }
     case "new-token":
+        only()
         // stdout is the token and nothing else, so scripts can capture it.
         print(try auth.newDeviceToken(name: positional()))
     case "devices":
@@ -131,9 +144,11 @@ func admin(_ args: [String]) throws {
             print("\(d.name)\t\(d.owner ? "owner" : "scoped")\tlast seen \(seen)")
         }
     case "revoke":
+        only()
         try auth.revoke(deviceNamed: positional())
         print("revoked")
     case "new-agent-key":
+        only(flags: ["--everything", "--journal", "--unfiled"], values: ["--permissions", "--area", "--project", "--expires-days"])
         let name = positional()
         guard let list = option("--permissions") else { usage() }
         var permissions: [Permission] = []
@@ -150,9 +165,13 @@ func admin(_ args: [String]) throws {
             guard let n = Double(days), n > 0 else { fail("--expires-days must be a positive number") }
             return Date().addingTimeInterval(n * 86400)
         }
-        let key = try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope, expiresAt: expires))
-        print(key.key)
+        do {
+            print(try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope, expiresAt: expires)).key)
+        } catch AuthError.agentDiffers {
+            fail("\(name) already exists with other permissions or lists; ask for the same ones, or run revoke-agent first")
+        }
     case "revoke-agent":
+        only()
         try auth.revoke(agent: positional())
         print("revoked")
     default:

@@ -3,6 +3,8 @@
 #
 #   backup.sh            every BACKUP_INTERVAL_SECONDS (default 3600), take a backup; the sidecar's default command
 #   backup.sh once       take one backup now (scripts/deploy.sh backup-now)
+#   backup.sh health     how long ago the last backup was uploaded; fails when that's too long (the healthcheck, and
+#                        scripts/deploy.sh status)
 #   backup.sh restore    for the restore drill: read KEY=VALUE settings, a line `---AGE-IDENTITY---` and an age
 #                        identity on stdin, download the newest backup, decrypt it and unpack it into /restore
 #
@@ -29,6 +31,8 @@ DB=${BUREAU_DB:-/data/bureau.sqlite}
 INTERVAL=${BACKUP_INTERVAL_SECONDS:-3600}
 RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-30}
 LOCK=/tmp/bureau-backup.lock
+# When the last upload succeeded, in seconds. A fresh container has none until its first backup, right after it starts.
+LAST=/tmp/bureau-backup.last-success
 
 log() { printf '%s backup: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
@@ -59,7 +63,8 @@ configure_rclone() {
 
 # Backup names sorted oldest first: bureau-YYYYMMDDTHHMMSSZ.tar.age.
 list_backups() {
-  rclone lsf --files-only --include 'bureau-*.tar.age' "$REMOTE" | grep -E '^bureau-[0-9]{8}T[0-9]{6}Z\.tar\.age$' | sort
+  # An empty bucket is no error, though grep says so.
+  rclone lsf --files-only --include 'bureau-*.tar.age' "$REMOTE" | { grep -E '^bureau-[0-9]{8}T[0-9]{6}Z\.tar\.age$' || true; } | sort
 }
 
 # 20261220T130000Z -> 20261220130000, for numeric comparison.
@@ -68,10 +73,14 @@ stamp_digits() { printf '%s' "$1" | sed -E 's/^bureau-([0-9]{8})T([0-9]{6})Z\.ta
 size_of() { wc -c < "$1" | tr -d ' '; }
 
 backup_once() {
-  mkdir "$LOCK" 2>/dev/null || { log "another backup is running; skipped"; return 1; }
+  # Held by this process, so it's released however it ends, even killed.
+  exec 9>"$LOCK"
+  flock -n 9 || { log "another backup is running; skipped"; return 1; }
+  # What a killed run left behind, plaintext included.
+  rm -rf /tmp/bureau-backup.??????
   work=$(mktemp -d /tmp/bureau-backup.XXXXXX)
   # Plaintext never outlives the run, whatever happens.
-  trap 'rm -rf "$work"; rmdir "$LOCK" 2>/dev/null || true' EXIT INT TERM
+  trap 'rm -rf "$work"' EXIT INT TERM
   chmod 700 "$work"
   started=$(date -u +%s)
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -99,9 +108,20 @@ backup_once() {
   total=$(sqlite3 "$work/bureau.sqlite" 'SELECT count(*) FROM record')
   rm -f "$work/bureau.sqlite" "$work/manifest.json"
   rclone copyto --retries 3 "$work/$name" "$REMOTE$name"
+  date -u +%s > "$LAST"
   log "uploaded $name: $(size_of "$work/$name") bytes encrypted, $total records, $(( $(date -u +%s) - started ))s"
 
   prune
+}
+
+# Says how old the last backup is. Fails when two runs in a row have been missed.
+health() {
+  # shellcheck disable=SC2086
+  if [ -n "$(missing_settings BACKUP_AGE_RECIPIENT $S3_SETTINGS)" ]; then echo "backups aren't configured"; return 0; fi
+  last=$(cat "$LAST" 2>/dev/null) || { echo "no backup since this container started"; return 1; }
+  age=$(( $(date -u +%s) - last ))
+  echo "last backup $((age / 60)) min ago"
+  [ "$age" -le $((2 * INTERVAL + 900)) ]
 }
 
 # Deletes backups whose name is older than the retention period, but never the newest one.
@@ -144,6 +164,11 @@ restore() {
   [ -n "$latest" ] || { log "no backups in the bucket"; return 1; }
   rclone cat "$REMOTE$latest" | age -d -i "$id" | tar -C "$out" -xf - bureau.sqlite manifest.json
   rm -f "$id"
+  # Anyone who can write to the bucket can encrypt to our public key, so what's inside isn't trusted: a link here would
+  # point the drill at the host's own files.
+  for f in bureau.sqlite manifest.json; do
+    if [ -L "$out/$f" ] || [ ! -f "$out/$f" ]; then rm -rf "${out:?}/$f"; log "$f in $latest isn't a plain file"; return 1; fi
+  done
   check=$(sqlite3 -readonly "$out/bureau.sqlite" 'PRAGMA integrity_check' | head -1)
   [ "$check" = ok ] || { log "the restored database failed its integrity check"; return 1; }
   log "restored $latest ($(size_of "$out/bureau.sqlite") bytes)"
@@ -172,5 +197,6 @@ case "${1:-loop}" in
       sleep "$INTERVAL"
     done ;;
   restore) restore ;;
-  *) sed -n '2,8p' "$0" >&2; exit 2 ;;
+  health) health ;;
+  *) sed -n '2,10p' "$0" >&2; exit 2 ;;
 esac

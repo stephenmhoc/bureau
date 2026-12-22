@@ -3,8 +3,12 @@
 #
 #   scripts/deploy.sh up [--tag v1.2.3]   build bureau-server:prod and bureau-backup:prod from this checkout on the
 #                                 host (or, with --tag or BUREAU_IMAGE_TAG, pull that tag of both from GHCR instead),
-#                                 make secrets if missing, start server + tunnel + backup
-#   scripts/deploy.sh status      containers and the public health check
+#                                 make secrets if missing, start server + tunnel + backup. Takes a backup first when
+#                                 backups are set up (--skip-backup doesn't), keeps the images it replaces for
+#                                 `rollback`, and fails if the server doesn't answer afterwards
+#   scripts/deploy.sh rollback    go back to the images and compose file before the last `up` (again: forward). The
+#                                 database stays as it is
+#   scripts/deploy.sh status      containers, the last backup's age and the public health check
 #   scripts/deploy.sh logs        recent logs from all containers
 #   scripts/deploy.sh backup-now  take one encrypted backup now (needs /opt/bureau/secrets/backup.env; docs/BACKUPS.md)
 #   scripts/deploy.sh new-token <device> [--print]   add a device token and copy the device's setup link to the
@@ -20,6 +24,7 @@ HOST=${BUREAU_HOST:-docker-server}
 DIR=/opt/bureau
 IMAGE=bureau-server:prod
 BACKUP_IMAGE=bureau-backup:prod
+ROLLBACK=rollback   # the tag of both images before the last deploy
 REGISTRY=ghcr.io/stephenmhoc
 URL=${BUREAU_URL:-https://bureau.merimerimeri.com}
 TUNNEL_ID=${BUREAU_TUNNEL_ID:-8396498d-b7ab-4656-b9db-9019b4c7afc0}
@@ -74,17 +79,72 @@ v = str(v).strip().strip("\"")
 assert len(v) > 40, "no tunnel token"
 print("TUNNEL_TOKEN=" + v)' | ssh "$HOST" "umask 077; cat > '$DIR/secrets/tunnel.env'"
   fi
-  ssh "$HOST" "cd '$DIR' && chown -R 10001:10001 data secrets && chmod 600 secrets/*"
+  # The server's own files are its user's; the tunnel's and the backups' settings are root's, read only by compose.
+  ssh "$HOST" "cd '$DIR' && chown -R 10001:10001 data && chown 0:0 secrets secrets/* && chmod 711 secrets && chmod 600 secrets/* &&
+    chown 10001:10001 secrets/server.key secrets/devices.json"
+}
+
+# A backup of the database as it is, before anything touches it. Nothing to do on a host without backups.
+backup_first() {
+  local configured
+  configured=$(ssh "$HOST" "docker inspect -f '{{json .Config.Env}}' bureau-backup 2>/dev/null | grep -q BACKUP_S3_BUCKET= && echo yes || echo no")
+  if [[ $configured != yes ]]; then echo "backups aren't set up, so none is taken first (docs/BACKUPS.md)"; return; fi
+  echo "taking a backup first"
+  ssh "$HOST" "docker exec bureau-backup backup.sh once" || {
+    echo "the backup failed, so nothing was deployed; see: $0 logs. To deploy anyway: $0 up --skip-backup" >&2; exit 1; }
+}
+
+public_health() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$URL/healthz" || true; }
+
+# Waits for the server to answer through the tunnel, for a minute or so.
+wait_healthy() {
+  for _ in {1..30}; do
+    [[ $(public_health) == 200 ]] && return
+    sleep 2
+  done
+  return 1
+}
+
+# Tags what's running as the version to roll back to, unless this deploy changes nothing or what's running is broken:
+# then the version kept before is the better one.
+keep_previous() {
+  [[ $(public_health) == 200 ]] || { echo "the running server isn't answering, so it isn't kept for rollback"; return; }
+  ssh "$HOST" "set -e; cd '$DIR'
+    s=\$(docker inspect -f '{{.Image}}' bureau-server 2>/dev/null) && b=\$(docker inspect -f '{{.Image}}' bureau-backup 2>/dev/null) || exit 0
+    [ \"\$s\" = \"\$(docker image inspect -f '{{.Id}}' $IMAGE)\" ] && [ \"\$b\" = \"\$(docker image inspect -f '{{.Id}}' $BACKUP_IMAGE)\" ] &&
+      cmp -s docker-compose.yml docker-compose.yml.new && exit 0
+    docker tag \"\$s\" bureau-server:$ROLLBACK; docker tag \"\$b\" bureau-backup:$ROLLBACK
+    cp docker-compose.yml docker-compose.yml.rollback"
+}
+
+# Swaps the running version and the one kept, so doing it twice changes nothing.
+rollback() {
+  ssh "$HOST" "set -e; cd '$DIR'
+    for i in bureau-server bureau-backup; do
+      docker image inspect \$i:$ROLLBACK >/dev/null 2>&1 || { echo \"no \$i:$ROLLBACK here: nothing to go back to\" >&2; exit 1; }
+    done
+    [ -f docker-compose.yml.rollback ]
+    for i in bureau-server bureau-backup; do
+      now=\$(docker image inspect -f '{{.Id}}' \$i:prod); before=\$(docker image inspect -f '{{.Id}}' \$i:$ROLLBACK)
+      docker tag \"\$before\" \$i:prod; docker tag \"\$now\" \$i:$ROLLBACK
+    done
+    mv docker-compose.yml docker-compose.yml.new; mv docker-compose.yml.rollback docker-compose.yml; mv docker-compose.yml.new docker-compose.yml.rollback
+    docker compose up -d --force-recreate --quiet-pull"
+}
+
+status() {
+  ssh "$HOST" "cd '$DIR' && docker compose ps -a --format '{{.Name}} {{.Status}}'
+    echo \"backups: \$(docker exec bureau-backup backup.sh health 2>/dev/null || true)\""
+  echo "public /healthz: $(public_health)"
 }
 
 deploy() {
-  scp -q deploy/docker-compose.yml "$HOST:$DIR/docker-compose.yml"
   # Made by us, not by Docker as root, so `release-mac.sh publish` can copy into it. Readable by the server's user.
-  ssh "$HOST" "cd '$DIR' && mkdir -p releases/mac && chmod 755 releases releases/mac && docker compose up -d --force-recreate --quiet-pull"
+  ssh "$HOST" "cd '$DIR' && mv docker-compose.yml.new docker-compose.yml && mkdir -p releases/mac && chmod 755 releases releases/mac && docker compose up -d --force-recreate --quiet-pull"
 }
 
 key_config() {
-  ssh "$HOST" "docker run --rm --user 10001:10001 -e BUREAU_KEY_FILE=/secrets/server.key -v '$DIR/secrets':/secrets:ro $IMAGE key-config"
+  ssh "$HOST" "docker run --rm --user 10001:10001 -e BUREAU_KEY_FILE=/secrets/server.key -v '$DIR/secrets/server.key':/secrets/server.key:ro $IMAGE key-config"
 }
 
 # The token and the setup link (which contains it) go to the clipboard only, never to the terminal, a file or a log,
@@ -123,24 +183,33 @@ new_token() {
 
 case "${1:-}" in
   up)
-    shift; tag=${BUREAU_IMAGE_TAG:-}
+    shift; tag=${BUREAU_IMAGE_TAG:-} backup=1
     while (( $# )); do
       case $1 in
         --tag) tag=${2:?--tag needs a tag}; shift 2 ;;
         --tag=*) tag=${1#--tag=}; shift ;;
+        --skip-backup) backup=0; shift ;;
         *) echo "unknown option $1" >&2; exit 1 ;;
       esac
     done
+    if (( backup )); then backup_first; fi
     if [[ -n $tag ]]; then pull_tag "$tag"; else build; fi
-    secrets; deploy; sleep 3; "$0" status ;;
+    secrets
+    scp -q deploy/docker-compose.yml "$HOST:$DIR/docker-compose.yml.new"
+    keep_previous; deploy
+    if wait_healthy; then status; else
+      status
+      echo "the server isn't answering. $0 logs says why; $0 rollback goes back to the version before" >&2; exit 1
+    fi ;;
+  rollback)
+    rollback
+    if wait_healthy; then status; else status; echo "the server isn't answering; see: $0 logs" >&2; exit 1; fi ;;
   backup-now)
     ssh "$HOST" "cd '$DIR' && docker compose exec -T backup backup.sh once" ;;
-  status)
-    ssh "$HOST" "cd '$DIR' && docker compose ps -a --format '{{.Name}} {{.Status}}'"
-    printf 'public /healthz: '; curl -s -m 10 -o /dev/null -w '%{http_code}\n' "$URL/healthz" || true ;;
+  status) status ;;
   logs) ssh "$HOST" "cd '$DIR' && docker compose logs --tail 50" ;;
   new-token) shift; new_token "$@" ;;
   setup-code) ssh "$HOST" "docker exec bureau-server BureauServer admin issue-setup-code" ;;
   key-config) key_config ;;
-  *) sed -n '2,16p' "$0"; exit 1 ;;
+  *) sed -n '2,21p' "$0"; exit 1 ;;
 esac

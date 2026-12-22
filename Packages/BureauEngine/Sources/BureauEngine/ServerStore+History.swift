@@ -25,8 +25,8 @@ extension ServerStore {
         let limit = max(1, min(request.limit, 200))
         return try db.read { db in
             let scope = principal.scope
-            let lookup = { (ref: RecordRef) in try? self.load(ref, db)?.fields }
-            guard let record = try load(ref, db), principal.mayRead(record),
+            let lookup = { (ref: RecordRef) in self.current(ref, db)?.fields }
+            guard let record = try load(ref, db), principal.mayRead(record, lookup: { self.current($0, db) }),
                   Placing.placements(of: ref, fields: record.fields, lookup: lookup).allSatisfy(scope.contains)
             else { throw OpError.outOfScope }
             // Nothing is left to say where a purged record was filed, so only a caller who sees everything gets its log.
@@ -76,7 +76,7 @@ extension ServerStore {
     private func historyFloor(_ ref: RecordRef, scope: Scope, _ db: Database, depth: Int = 0) throws -> HistoryFloor {
         // Where a purged project or heading was filed is gone too, so all of a record's time in it counts as private.
         guard depth < 4, let record = try load(ref, db), !record.purged else { return .never }
-        let lookup = { (ref: RecordRef) in try? self.load(ref, db)?.fields }
+        let lookup = { (ref: RecordRef) in self.current(ref, db)?.fields }
         var floor = HistoryFloor()
         var fields: Fields = [:], wasOut = false
         /// The projects and headings it has been in: since which op, and until which if it has left.

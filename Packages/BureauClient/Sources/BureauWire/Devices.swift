@@ -212,7 +212,7 @@ public struct RevokeDeviceRequest: Codable, Sendable, Equatable {
 
 public struct CreateAgentKeyRequest: Codable, Sendable, Equatable {
     public var name: String
-    /// Ignored when the agent exists: use its current permissions and scope.
+    /// When the agent exists, these and the scope must be the ones it has, or the server answers 409.
     public var permissions: [Permission]
     public var scope: Scope
     public var expiresAt: Date?

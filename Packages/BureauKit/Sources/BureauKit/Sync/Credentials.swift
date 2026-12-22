@@ -7,7 +7,12 @@ import LocalAuthentication
 import Security
 
 /// Everything a device needs to talk to its server. Kept whole in one Keychain item, never in a file or a log.
-public struct Connection: Codable, Sendable, Equatable {
+public struct Connection: Codable, Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// Without the token, in case it's ever printed or logged.
+    public var description: String { "Connection(\(deviceName) at \(serverURL.host() ?? "?"))" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["deviceName": deviceName]) }
+
     public var serverURL: URL
     /// The server's key config (RFC 9458 §3), pinned at setup. Never fetched from the server afterwards.
     public var keyConfig: Data
@@ -46,6 +51,7 @@ public struct Connection: Codable, Sendable, Equatable {
         case missing(String)
         /// Plain `http` is allowed only for a server on this machine.
         case insecureServer
+        case badServerAddress
         case badKeyConfig
         case badToken
         case badDeviceName
@@ -56,6 +62,7 @@ public struct Connection: Codable, Sendable, Equatable {
             case .notASetupLink: "This isn't a Bureau setup link."
             case .missing(let part): "The setup link is missing its \(part)."
             case .insecureServer: "The server address must use https."
+            case .badServerAddress: "The setup link's server address isn't valid."
             case .badKeyConfig: "The setup link's server key isn't valid."
             case .badToken: "The setup link's device token isn't valid."
             case .badDeviceName: "The setup link's device name isn't valid."
@@ -115,6 +122,8 @@ public enum SetupLink: Sendable, Equatable {
 
         guard let url = URL(string: urlText), let scheme = url.scheme?.lowercased(), let host = url.host(), !host.isEmpty
         else { throw E.insecureServer }
+        // A bare address: anything more would be sent to the server or kept, and none of it means anything here.
+        guard url.user() == nil, url.password() == nil, url.query() == nil, url.fragment() == nil else { throw E.badServerAddress }
         let local = ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased())
         guard scheme == "https" || (scheme == "http" && local) else { throw E.insecureServer }
         guard let key = Data(base64URLEncoded: keyText), (try? Envelope.KeyConfig(encoded: key)) != nil else { throw E.badKeyConfig }
@@ -136,7 +145,12 @@ public enum SetupLink: Sendable, Equatable {
 
 /// A setup code for this server, from an owner device's "Add a Device" or the server's recovery command. Single use;
 /// it lapses after 10 minutes (30 for recovery).
-public struct Invitation: Sendable, Equatable {
+public struct Invitation: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// Without the setup code, in case it's ever printed or logged.
+    public var description: String { "Invitation(\(serverURL.host() ?? "?"))" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+
     public var serverURL: URL
     public var keyConfig: Data
     /// Normalized: 12 characters, no dashes.

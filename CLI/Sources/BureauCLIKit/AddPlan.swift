@@ -30,7 +30,7 @@ public struct AddPlan: Equatable, Sendable {
 
 public enum AddPlanner {
     /// Reads the text as Quick Entry does on the Mac (`#Project`, `@tag`, `!deadline`, a trailing date), then lets the
-    /// flags override: `--list` the project or area (or `inbox`), `--when` the date (`anytime` clears it),
+    /// flags override: `--list` the project or area (or `inbox`), `--when` the date (`anytime` or `none` clears it),
     /// `--deadline` the deadline (`none` clears it). `--tag`s are added to the parsed ones.
     /// - Throws: `CLIError` for a flag that can't be read, or a `--list` that matches nothing or several lists.
     public static func plan(_ r: AddRequest, snapshot s: LibrarySnapshot, tags: [String], today: Day, calendar: Calendar) throws -> AddPlan {
@@ -91,6 +91,8 @@ public enum AddPlanner {
         if let n = r.notes, !n.isEmpty { fields["notes"] = .string(n) }
         if !allTags.isEmpty { fields["tags"] = .array(allTags.map { .string($0) }) }
         if let deadline { fields["deadline"] = .string(deadline.description) }
+        // With no list, no date would mean the Inbox.
+        if r.list == nil, placement == .inbox, r.when?.lowercased().trimmingCharacters(in: .whitespaces) == "anytime" { fields["when"] = "anytime" }
         if let w = when {
             switch w.when {
             case .someday: fields["when"] = "someday"

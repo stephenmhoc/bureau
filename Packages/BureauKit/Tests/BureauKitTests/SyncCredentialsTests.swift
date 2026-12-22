@@ -73,6 +73,9 @@ import Testing
             (link(u: "http://localhost.evil.com"), .insecureServer),
             (link(u: "ftp://bureau.example.com"), .insecureServer),
             (link(u: "bureau.example.com"), .insecureServer),
+            (link(u: "https://me:secret@bureau.example.com"), .badServerAddress),
+            (link(u: "https://bureau.example.com/#x"), .badServerAddress),
+            (link(u: "https://bureau.example.com/?a=b"), .badServerAddress),
             (link(k: "not-a-key-config"), .badKeyConfig),
             (link(k: base64URL(Data(repeating: 7, count: 41))), .badKeyConfig),
             (link(t: "bur_agentkey"), .badToken),
@@ -84,6 +87,63 @@ import Testing
         ]
         for (text, expected) in cases {
             #expect(throws: expected, "\(text)") { try Connection.parse(setupLink: text) }
+        }
+    }
+}
+
+/// Answers every sealed request with one inner response, as the server would.
+final class SealedStub: URLProtocol {
+    static let key = Curve25519.KeyAgreement.PrivateKey()
+    static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.protocolClasses = [SealedStub.self]
+        return URLSession(configuration: c)
+    }()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        // A URLProtocol usually gets the body as a stream.
+        var body = request.httpBody ?? Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        if let stream = request.httpBodyStream {
+            stream.open()
+            while case let n = stream.read(&buffer, maxLength: buffer.count), n > 0 { body.append(contentsOf: buffer[..<n]) }
+        }
+        let inner = BinaryHTTP.Response(status: 429, headers: request.url!.host() == "busy.example.com" ? [("retry-after", "7")] : [],
+                                        body: Data(#"{"error":"too many devices are waiting"}"#.utf8))
+        do {
+            let sealed = try Envelope.open(body, keys: [1: Self.key]).sealResponse(BinaryHTTP.encode(inner))
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                                                  headerFields: ["Content-Type": Wire.Outer.responseType])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: sealed)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+}
+
+@Suite struct Registering {
+    @Test func tooManyWaitingIsntJustBusy() async throws {
+        func register(_ host: String) async throws {
+            let invitation = Invitation(serverURL: URL(string: "https://\(host)")!, keyConfig: Envelope.KeyConfig(keyID: 1, publicKey: SealedStub.key.publicKey).encoded,
+                                        code: "ABCDEFGH2345")
+            _ = try await DeviceRegistration.register(invitation, name: "mac", platform: .mac, session: SealedStub.session)
+        }
+        await #expect(throws: DeviceRegistration.Failure.tooManyPending) { try await register("full.example.com") }
+        await #expect(throws: SealedClient.Failure.rateLimited(retryAfter: 7)) { try await register("busy.example.com") }
+    }
+
+    /// Printing any of these, or an error or a struct holding one, gives nothing away.
+    @Test func secretsArentPrinted() {
+        let url = URL(string: "https://bureau.example.com")!
+        let connection = Connection(serverURL: url, keyConfig: Data(), token: "bud_SECRET", deviceName: "mac")
+        let invitation = Invitation(serverURL: url, keyConfig: Data(), code: "SECRETSECRET")
+        let pending = DeviceRegistration.Pending(invitation: invitation, registration: UUID(), secret: "SECRET", verification: "123456",
+                                                 name: "mac", expiresAt: Date(), approved: false)
+        for value: Any in [connection, invitation, pending, SetupLink.connection(connection), [invitation], Optional(pending) as Any] {
+            var dumped = ""
+            dump(value, to: &dumped)
+            #expect(!"\(value) \(String(reflecting: value)) \(dumped)".contains("SECRET"))
         }
     }
 }

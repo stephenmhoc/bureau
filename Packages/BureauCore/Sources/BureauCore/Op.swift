@@ -80,7 +80,7 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
         switch self {
         case .invalid(let why): "invalid: \(why)"
         case .forbidden(let why): "forbidden: \(why)"
-        case .outOfScope: "out of scope"
+        case .outOfScope: "not found"   // the same words too
         case .agentPaused: "agent paused"
         case .limitReached(let what): "limit reached: \(what)"
         case .notFound: "not found"

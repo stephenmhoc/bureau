@@ -18,10 +18,13 @@ public struct CLIError: Error, Equatable, CustomStringConvertible {
 
     public var code: Code
     public var message: String
+    /// The command already printed its JSON, which says what went wrong: a second document would make stdout invalid.
+    public var printedJSON: Bool
 
-    public init(_ code: Code, _ message: String) {
+    public init(_ code: Code, _ message: String, printedJSON: Bool = false) {
         self.code = code
         self.message = message
+        self.printedJSON = printedJSON
     }
 
     public static func failure(_ m: String) -> CLIError { CLIError(.failure, m) }

@@ -167,7 +167,52 @@ public final class Session {
     }
 
     public var unsent: Int { (try? store.unconfirmedCount()) ?? 0 }
-    public var refused: Int { (try? store.rejected().count) ?? 0 }
+    public var refused: Int { (try? store.rejectedChanges().count) ?? 0 }
+
+    /// Refuses, unless told to `force` it, to give up a replica holding changes that are nowhere else. Tries to send
+    /// them first.
+    public static func checkNothingUnsent(_ connection: Connection, environment: CLIEnvironment, force: Bool) async throws {
+        guard !force, FileManager.default.fileExists(atPath: environment.replicaURL(connection).path) else { return }
+        let session = try Session(connection, environment: environment)
+        _ = await session.sync()
+        // The server refused to take the kept ones, so this is their only copy too.
+        let count = session.unsent + ((try? session.store.rejectedChanges().count(where: \.kept)) ?? 0)
+        if count > 0 {
+            throw CLIError.failure("\(count) change\(count == 1 ? " on this device hasn't" : "s on this device haven't") reached \(connection.serverURL.host() ?? "the server") yet. Try again online, or use --force to lose \(count == 1 ? "it" : "them").")
+        }
+    }
+
+    /// Opens `connection`, syncs, and saves it in place of `previous`. The previous replica goes only once the new
+    /// connection is saved, so a server that refuses this device costs nothing.
+    public static func connect(_ connection: Connection, replacing previous: Connection?, environment: CLIEnvironment, force: Bool,
+                               save: (Connection) throws -> Void) async throws -> (session: Session, outcome: SyncOutcome) {
+        var connection = connection
+        let sameFile = previous.map { environment.replicaURL($0) == environment.replicaURL(connection) } ?? false
+        if let previous {
+            if sameFile {
+                guard previous.serverURL == connection.serverURL else {
+                    throw CLIError.failure("This device is connected to another server at the same host. Run `bureau disconnect` first.")
+                }
+                // Same replica: keep its node id so this device's clock carries on.
+                connection.nodeID = previous.nodeID
+            } else {
+                try await checkNothingUnsent(previous, environment: environment, force: force)
+            }
+        }
+        let session = try Session(connection, environment: environment)
+        let outcome = await session.sync()
+        switch outcome {
+        case .unauthorized, .updateRequired:
+            if !sameFile { deleteData(for: connection, environment: environment) }
+            throw CLIError(.notConnected, "\(outcome.warning!) Nothing was saved.")
+        default: break
+        }
+        do { try save(connection) } catch {
+            throw CLIError.failure("Couldn't save the connection in the Keychain (\(error)).")
+        }
+        if let previous, !sameFile { deleteData(for: previous, environment: environment) }
+        return (session, outcome)
+    }
 
     /// Deletes this connection's replica and its state, after closing it.
     public static func deleteData(for connection: Connection, environment: CLIEnvironment) {

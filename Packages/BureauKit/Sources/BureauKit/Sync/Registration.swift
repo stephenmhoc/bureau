@@ -27,7 +27,12 @@ public enum DeviceRegistration {
     }
 
     /// A registration waiting for approval. Holds the secret that claims the token: keep it only in memory.
-    public struct Pending: Sendable, Equatable {
+    public struct Pending: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+        /// Without the secret, in case it's ever printed or logged.
+        public var description: String { "Pending(\(name))" }
+        public var debugDescription: String { description }
+        public var customMirror: Mirror { Mirror(self, children: ["name": name]) }
+
         public var invitation: Invitation
         public var registration: UUID
         public var secret: String
@@ -48,7 +53,8 @@ public enum DeviceRegistration {
                            name: name, expiresAt: r.expiresAt, approved: r.approved)
         } catch SealedClient.Failure.server(let status, _) where status == 403 {
             throw Failure.badCode
-        } catch SealedClient.Failure.server(let status, _) where status == 429 {
+        } catch SealedClient.Failure.rateLimited(retryAfter: nil) {
+            // Its rate limits say when to try again; this refusal can't.
             throw Failure.tooManyPending
         }
     }

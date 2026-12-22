@@ -38,7 +38,7 @@ scripts/testenv.sh up|status|logs|down|destroy   # the test bureau-server on doc
 scripts/test-journeys.sh                  # M1's end-to-end journeys against it: brings it up, runs them, takes it down
 (cd CLI && swift build && swift test)     # the `bureau` CLI (Mac only for now); .build/debug/bureau --help
 scripts/deploy.sh up|status|logs|new-token <device> [--print]|key-config   # production server + tunnel; new-token copies a setup link (no restart)
-scripts/deploy.sh up --tag v1.2.3|backup-now|setup-code   # deploy GHCR images; take a backup now; docs/BACKUPS.md
+scripts/deploy.sh up --tag v1.2.3|rollback|backup-now|setup-code   # deploy GHCR images; undo the last up; back up now; docs/BACKUPS.md
 scripts/restore-drill.sh --env-file <f>  # monthly: restore the newest backup into a throwaway server and check it
 scripts/release-mac.sh check|<version>|publish <version>   # Developer ID DMG + Sparkle feed, CLI inside; docs/RELEASING.md
 ```

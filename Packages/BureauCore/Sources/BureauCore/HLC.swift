@@ -84,13 +84,16 @@ public struct HybridClock: Sendable {
 
     /// Clocks the server accepts: not more than this far ahead of its own time.
     public static let maxSkewMillis: UInt64 = 5 * 60 * 1000
+    /// The furthest ahead of this device's time a clock from the server can be: it may be up to the skew ahead of the
+    /// server's time, which is itself within the skew of this device's (the server refuses requests otherwise).
+    public static let maxRemoteLeadMillis: UInt64 = 2 * maxSkewMillis
 
     /// Moves this clock past a clock seen from elsewhere, so later local events sort after it.
     public mutating func observe(_ remote: HLC) {
         let wall = wallClock()
-        // A clock absurdly far ahead would drag this device's clock with it for good. The server refuses those,
-        // so one here can only come from a bug: ignore it.
-        guard remote.millis <= max(wall, last.millis) &+ 24 * 60 * 60 * 1000 else { return }
+        // A clock further ahead would drag this device's clock with it, and the server would refuse every change made
+        // here until time caught up. One can only come from a time the server's own clock was wrong: ignore it.
+        guard remote.millis <= wall &+ Self.maxRemoteLeadMillis else { return }
         let top = max(wall, last.millis, remote.millis)
         if top == last.millis && top == remote.millis {
             last = Self.next(millis: top, after: max(last.counter, remote.counter), node: node)

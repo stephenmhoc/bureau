@@ -147,6 +147,8 @@ public actor SyncEngine {
         do {
             try await syncPass()
             failures = 0
+            // The server is back, so the loop needn't sleep out its backoff.
+            backingOff?.cancel()
         } catch {
             handle(error)
         }
@@ -154,7 +156,7 @@ public actor SyncEngine {
 
     // MARK: Refused changes
 
-    /// Changes the server refused, oldest first: which record, what kind of change and why, never their content.
+    /// Changes the server refused, oldest first: which record, what kind of change and why, with their text to show.
     /// `currentStatus.rejectedCount` says when to read this again.
     public nonisolated func rejectedChanges() throws -> [RejectedChange] {
         try store.rejectedChanges()
@@ -231,7 +233,8 @@ public actor SyncEngine {
         let task = Task { try await sleep(delay) }
         backingOff = task
         _ = await task.result
-        backingOff = nil
+        // Stopped and started meanwhile, the loop may be in another backoff by now.
+        if backingOff == task { backingOff = nil }
     }
 
     /// `minimum · 2^(attempt − 1)`, jittered by ±25 %, kept within `minimum...maximum`.
@@ -277,14 +280,28 @@ public actor SyncEngine {
 
     /// Sends the outbox in batches until nothing in it is unacknowledged. A server that answers only some of a batch
     /// gets the rest again at once; one that answers none of it is a failure, so this can't spin.
+    ///
+    /// A batch too big for the server goes again in halves, and a single change that's still too big is refused, so
+    /// it can't hold up the rest. Changes refused for a clock that was ahead go again once with the time as it is now.
     private func pushAll() async throws {
+        var batch = configuration.pushBatch, restamped = false
         while true {
-            let ops = try store.pending(limit: configuration.pushBatch)
+            let ops = try store.pending(limit: batch)
             if ops.isEmpty { return }
-            let response = try await transport.push(PushRequest(ops: ops))
-            try store.acknowledge(response.results)
+            let response: PushResponse
+            do {
+                response = try await transport.push(PushRequest(ops: ops))
+            } catch SealedClient.Failure.transport(status: 413) {
+                if ops.count > 1 { batch = ops.count / 2; continue }
+                response = PushResponse(results: [ops[0].id: .rejected(code: "too_large", reason: "too large")])
+            }
+            let clockAhead = try store.acknowledge(response.results)
             refreshCounts()
             publish()
+            if clockAhead {
+                guard !restamped else { throw SyncFailure.clockAhead }
+                restamped = true
+            }
             guard ops.contains(where: { response.results[$0.id] != nil }) else { throw SyncFailure.unanswered }
         }
     }
@@ -293,8 +310,8 @@ public actor SyncEngine {
     private func pullAll() async throws {
         var restarted = false
         while true {
-            let cursor = try store.cursor()
-            let page = try await transport.pull(PullRequest(since: cursor, limit: configuration.pullPage))
+            let request = try store.nextPull(limit: configuration.pullPage), cursor = request.since
+            let page = try await transport.pull(request)
             if page.resyncRequired {
                 guard cursor > 0, !restarted else { throw SyncFailure.resyncLoop }
                 log.notice("full resync required")
@@ -314,6 +331,8 @@ public actor SyncEngine {
         case unanswered
         /// The server asked for a resync of a pull that already started from zero.
         case resyncLoop
+        /// The server refused changes for this device's clock, twice.
+        case clockAhead
     }
 
     /// Updates the status for a failure. Returns whether to retry.
@@ -348,6 +367,8 @@ public actor SyncEngine {
             return (.offline, "The server asked Bureau to slow down; it will try again shortly.")
         case SealedClient.Failure.server(let status, _) where status == 426:
             return (.updateRequired, "The server needs a newer version of Bureau.")
+        case SealedClient.Failure.server(status: 400, error: "clock skew"), SyncFailure.clockAhead:
+            return (.offline, "This device's clock doesn't match the server's. Check its date and time.")
         case SealedClient.Failure.server(let status, _):
             return (.offline, "The server answered with an error (\(status)).")
         case SealedClient.Failure.transport(let status):
@@ -392,7 +413,7 @@ public actor SyncEngine {
 
     private func refreshCounts() {
         if let n = try? store.unconfirmedCount() { status.unconfirmed = n }
-        if let n = try? store.rejected().count { status.rejectedCount = n }
+        if let n = try? store.rejectedChanges().count { status.rejectedCount = n }
     }
 
     private func publish() { broadcaster.publish(status) }

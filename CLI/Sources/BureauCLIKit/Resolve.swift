@@ -3,7 +3,8 @@ import Foundation
 
 /// Short ids: the last 8 hex digits of a UUID. Ids are UUIDv7, whose leading digits are a millisecond timestamp
 /// shared by everything made within about a minute, so the random tail is what tells them apart. The whole UUID, or
-/// any tail of 4 or more of its hex digits (dashes ignored), is accepted anywhere an id is.
+/// any tail of 4 or more of its hex digits (dashes ignored), is accepted anywhere an id is. A tail shorter than 8 that
+/// could be a word or a number, such as `feed` or `2027`, needs a `#` in front.
 public enum ShortID {
     public static let length = 8
 
@@ -14,10 +15,12 @@ public enum ShortID {
 
     /// The hex digits of `text` if it can be an id or a short id, else nil.
     public static func hex(_ text: String) -> String? {
-        let t = text.lowercased()
+        let marked = text.hasPrefix("#")
+        let t = text.lowercased().dropFirst(marked ? 1 : 0)
         guard t.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { return nil }
         let hex = t.filter(\.isHexDigit)
         guard hex.count >= 4, hex.count <= 32 else { return nil }
+        if !marked, hex.count < length, hex.allSatisfy(\.isLetter) || hex.allSatisfy(\.isNumber) { return nil }
         return hex
     }
 

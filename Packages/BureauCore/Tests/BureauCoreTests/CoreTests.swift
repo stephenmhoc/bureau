@@ -194,6 +194,11 @@ import Testing
         var c = HybridClock(node: "mac", wallClock: { 1_000 })
         c.observe(HLC(millis: 1_000 + 365 * 86_400_000, counter: 0, node: "evil"))
         #expect(c.now().millis == 1_000)
+        // Nor past what the server could have accepted, or it would refuse this device's own changes.
+        c.observe(HLC(millis: 1_000 + 3_600_000, counter: 0, node: "evil"))
+        #expect(c.now().millis == 1_000)
+        c.observe(HLC(millis: 1_000 + HybridClock.maxSkewMillis, counter: 0, node: "phone"))
+        #expect(c.now().millis == 1_000 + HybridClock.maxSkewMillis)
     }
 
     @Test func createOnAnExistingIdIsRefused() throws {

@@ -225,7 +225,7 @@ build_app() {
   rm -rf "$archive" "$export"
   xcodebuild archive -project Bureau.xcodeproj -scheme BureauMac -configuration Release \
     -destination 'generic/platform=macOS' -archivePath "$archive" -clonedSourcePackagesDirPath "$PACKAGES" \
-    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM=$TEAM \
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM=$TEAM \
     PROVISIONING_PROFILE_SPECIFIER="${PROFILE_NAME[0]}" BUREAU_BUNDLE_ID=$APP_ID \
     MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" > "$OUT/archive.log" 2>&1 || {
       grep -E " error:" "$OUT/archive.log" | sort -u >&2; die "archive failed; see build/release/archive.log"; }
@@ -348,7 +348,9 @@ publish() {
   grep -q "Bureau-$version.dmg" "$APPCAST" || die "deploy/mac/appcast.xml has no entry for $version"
   # The DMG first, so the feed never points at a file that isn't there.
   ssh "$host" "mkdir -p /opt/bureau/releases/mac"
-  rsync -t "$dmg" "$DIST/Bureau.dmg" "$host:/opt/bureau/releases/mac/"
+  rsync -t "$dmg" "$host:/opt/bureau/releases/mac/"
+  # The same file, not whatever was built last: this may be an older version.
+  rsync -t "$dmg" "$host:/opt/bureau/releases/mac/Bureau.dmg"
   rsync -t "$APPCAST" "$host:/opt/bureau/releases/mac/appcast.xml"
   echo "Published $version: $FEED_URL"
 }

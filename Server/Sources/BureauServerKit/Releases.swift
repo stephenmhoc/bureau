@@ -62,8 +62,8 @@ extension Releases {
 
         enum Lookup { case found(name: String, path: String, size: Int), refused(Response) }
 
-        @Sendable func lookup(_ request: Request, _ context: BureauRequestContext) -> Lookup {
-            let ip = proxies.clientAddress(peer: context.remoteAddress?.ipAddress, forwarded: request.headers[cfConnectingIP])
+        @Sendable func lookup(_ request: Request, _ context: BureauRequestContext) async -> Lookup {
+            let ip = await proxies.clientAddress(peer: context.remoteAddress?.ipAddress, forwarded: request.headers[cfConnectingIP])
             if case .limited(let retryAfter) = limiter.take("mac/\(ip)") {
                 return .refused(Response(status: .tooManyRequests, headers: [.retryAfter: String(retryAfter)]))
             }
@@ -74,7 +74,7 @@ extension Releases {
         }
 
         router.get(path) { request, context -> Response in
-            switch lookup(request, context) {
+            switch await lookup(request, context) {
             case .refused(let response): return response
             case .found(let name, let path, let size):
                 let body = try await fileIO.loadFile(path: path, context: context)
@@ -82,7 +82,7 @@ extension Releases {
             }
         }
         router.head(path) { request, context -> Response in
-            switch lookup(request, context) {
+            switch await lookup(request, context) {
             case .refused(let response): return response
             case .found(let name, _, let size): return Response(status: .ok, headers: headers(for: name, size: size))
             }

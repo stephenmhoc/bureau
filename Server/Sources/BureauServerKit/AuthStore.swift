@@ -83,7 +83,20 @@ public final class AuthStore: Sendable {
                 );
                 """)
         }
+        m.registerMigration("auth-v2") { db in
+            // Requests that would do something again if they were replayed after a restart; see `isFirstUse`.
+            try db.execute(sql: "CREATE TABLE seen_request (id TEXT PRIMARY KEY, at REAL NOT NULL) WITHOUT ROWID")
+        }
         return m
+    }
+
+    /// Notes a request id, and says whether it's new. `ReplayGuard` forgets when the server restarts; this doesn't.
+    func isFirstUse(ofRequest id: String, keep: TimeInterval, now: Date = Date()) throws -> Bool {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM seen_request WHERE at < ?", arguments: [now.timeIntervalSince1970 - keep])
+            try db.execute(sql: "INSERT OR IGNORE INTO seen_request (id, at) VALUES (?, ?)", arguments: [id, now.timeIntervalSince1970])
+            return db.changesCount > 0
+        }
     }
 
     // MARK: Authenticating
@@ -99,7 +112,8 @@ public final class AuthStore: Sendable {
         public var isOwner: Bool
     }
 
-    /// Finds the device or agent key for a bearer token. Agents act under `session`, or `default`.
+    /// Finds the device or agent key for a bearer token. Agents act under `session`, or `default`. nil means the token
+    /// is wrong; throwing, that the database couldn't be read. Failing to note when it was last seen is neither.
     public func caller(forToken token: String, session: String? = nil, now: Date = Date()) throws -> Caller? {
         guard !token.isEmpty, token.utf8.count <= 512 else { return nil }
         let hash = Self.hash(token)
@@ -110,7 +124,7 @@ public final class AuthStore: Sendable {
             let id: String = row["id"]
             let scope = try Self.decode(Scope.self, row["scope"])
             if (row["last_seen"] as Double?).map({ t - $0 > Self.touchInterval }) ?? true {
-                try db.write { try $0.execute(sql: "UPDATE device SET last_seen = ? WHERE id = ?", arguments: [t, id]) }
+                try? db.write { try $0.execute(sql: "UPDATE device SET last_seen = ? WHERE id = ?", arguments: [t, id]) }
             }
             return Caller(principal: .device(name: row["name"], scope: scope), deviceID: UUID(uuidString: id),
                           rateKey: "device/\(id)", isOwner: scope.everything)
@@ -121,7 +135,7 @@ public final class AuthStore: Sendable {
             """, arguments: [hash, t]) }) {
             let keyID: String = row["id"]
             if (row["last_used"] as Double?).map({ t - $0 > Self.touchInterval }) ?? true {
-                try db.write { try $0.execute(sql: "UPDATE agent_key SET last_used = ? WHERE id = ?", arguments: [t, keyID]) }
+                try? db.write { try $0.execute(sql: "UPDATE agent_key SET last_used = ? WHERE id = ?", arguments: [t, keyID]) }
             }
             let name: String = row["name"]
             let permissions = Set(try Self.decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)))
@@ -306,6 +320,8 @@ public final class AuthStore: Sendable {
             if let id = try String.fetchOne(db, sql: "SELECT id FROM device WHERE name = ? AND revoked_at IS NULL", arguments: [name]) {
                 try db.execute(sql: "UPDATE device SET token_hash = ?, scope = ? WHERE id = ?",
                                arguments: [Self.hash(token), try Self.encode(scope), id])
+                // Whoever registered as this device and hasn't claimed it yet mustn't get the new token's access.
+                try db.execute(sql: "UPDATE registration SET expires_at = 0 WHERE device_id = ?", arguments: [id])
             } else {
                 let id = try Self.insertDevice(name: name, platform: platform?.rawValue, scope: scope, now: now.timeIntervalSince1970, db)
                 try db.execute(sql: "UPDATE device SET token_hash = ? WHERE id = ?", arguments: [Self.hash(token), id])
@@ -337,16 +353,20 @@ public final class AuthStore: Sendable {
         }
     }
 
-    /// Makes an agent, or adds a key to one that exists (keeping its permissions and scope). A revoked agent of the
-    /// same name starts again with what's given.
+    /// Makes an agent, or adds a key to one that exists, which must have the same permissions and scope: a key asked
+    /// for with less access must not get more. A revoked agent of the same name starts again with what's given.
     public func createAgentKey(_ request: CreateAgentKeyRequest, now: Date = Date()) throws -> AgentKeyResponse {
         guard DeviceName.isValid(request.name) else { throw AuthError.invalid("agent names are lowercase letters, digits and dashes") }
         if let expires = request.expiresAt, expires <= now { throw AuthError.invalid("that expiry has passed") }
         let key = Self.randomToken(prefix: "bur_")
         let t = now.timeIntervalSince1970
         try db.write { db in
-            let live = try Bool.fetchOne(db, sql: "SELECT revoked_at IS NULL FROM agent WHERE name = ?", arguments: [request.name])
-            if live != true {
+            if let agent = try Row.fetchOne(db, sql: "SELECT scope, permissions FROM agent WHERE name = ? AND revoked_at IS NULL",
+                                            arguments: [request.name]) {
+                guard try Self.decode(Scope.self, agent["scope"]) == request.scope,
+                      Set(try Self.decode([String].self, agent["permissions"])) == Set(request.permissions.map(\.rawValue))
+                else { throw AuthError.agentDiffers }
+            } else {
                 try db.execute(sql: "DELETE FROM agent WHERE name = ?", arguments: [request.name])
                 try db.execute(sql: "INSERT INTO agent (name, scope, permissions, paused, created_at) VALUES (?, ?, ?, 0, ?)",
                                arguments: [request.name, try Self.encode(request.scope),
@@ -451,6 +471,8 @@ public enum AuthError: Error, Equatable {
     case badCode
     case tooManyPending
     case nameTaken
+    /// An agent of that name exists with another scope or other permissions.
+    case agentDiffers
     case notFound
     case forbidden(String)
     case invalid(String)
@@ -459,7 +481,7 @@ public enum AuthError: Error, Equatable {
         switch self {
         case .badCode, .forbidden: 403
         case .tooManyPending: 429
-        case .nameTaken: 409
+        case .nameTaken, .agentDiffers: 409
         case .notFound: 404
         case .invalid: 400
         }
@@ -470,6 +492,7 @@ public enum AuthError: Error, Equatable {
         case .badCode: "that setup code isn't valid; make a new one"
         case .tooManyPending: "too many devices are waiting for approval"
         case .nameTaken: "a device already has that name"
+        case .agentDiffers: "that agent already exists with other permissions or lists; ask for the same ones, or revoke it first"
         case .notFound: "not found"
         case .forbidden(let m), .invalid(let m): m
         }

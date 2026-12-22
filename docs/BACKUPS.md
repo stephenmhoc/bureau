@@ -22,6 +22,16 @@ Plaintext exists only in the container's tmpfs during a run. Logs carry times, s
 never contents or keys. Without `secrets/backup.env` the sidecar logs that backups aren't configured and
 idles.
 
+The container is healthy while the last upload is at most two intervals and 15 minutes old.
+`scripts/deploy.sh status` prints that age. A restarted container starts counting from its first backup,
+which it takes at once.
+
+`scripts/deploy.sh up` takes a backup before it changes anything, and stops if that fails
+(`--skip-backup` goes on without). It keeps the images and compose file it replaces, unless the running
+server wasn't answering, and exits with an error if the new one doesn't answer within about a minute.
+`scripts/deploy.sh rollback` goes back to them; a second time goes forward again. The database isn't
+rolled back: to undo that, restore the backup.
+
 ## One-time setup (by hand)
 
 Done on 2026-12-21, with the `cf` CLI (the token is `bureau-backups-sidecar`, limited to this bucket). To redo it, run
@@ -54,6 +64,28 @@ lifecycle rules → Add rule**, prefix `bureau/`, delete objects 35 days after u
 Keep the lifecycle longer than `BACKUP_RETENTION_DAYS`, so the sidecar, which never deletes the newest
 backup, stays in charge; the rule only catches what the sidecar misses (for example if it stops).
 
+### 2b. A bucket lock, so nobody on docker-server can delete the backups
+
+Not done yet. The sidecar's token can delete, so whoever took over docker-server could take the backups with
+it. A lock stops every deletion and overwrite for 29 days, whatever the token:
+
+```sh
+cf r2 buckets locks replace bureau-backups --rules '[
+  {"id": "keep-backups", "enabled": true, "prefix": "bureau/", "condition": {"type": "Age", "maxAgeSeconds": 2505600}}
+]'
+cf r2 buckets locks get bureau-backups
+```
+
+- `replace` replaces every lock rule the bucket has. In the dashboard: the bucket → **Settings → Bucket lock rules**.
+- It covers the backups already there, counting from when each was uploaded.
+- **29 days, not 30.** The sidecar deletes a backup 30 days after the time in its name, which is a little before
+  its upload. A 30-day lock would refuse those deletions (409, `ObjectLockedByBucketPolicy`) until the next run.
+  Raise `BACKUP_RETENTION_DAYS` before raising the lock.
+- **The lifecycle rule** still works: a lock wins over it, and 35 days is past the lock's 29.
+- The sidecar's Object Read & Write token can't change a bucket's locks. That takes an Admin Read & Write token,
+  so never keep one on docker-server.
+- To empty or delete the bucket, remove the rule first (`replace` with `--rules '[]'`).
+
 ### 3. An API token for that bucket only
 
 Dashboard: **R2 Object Storage → Manage API tokens → Create API token**:
@@ -83,11 +115,11 @@ Put the whole file's contents (the `AGE-SECRET-KEY-1...` line) into 1Password, i
 
 ### 5. The sidecar's settings on docker-server
 
-Write `/opt/bureau/secrets/backup.env` (mode 600, owner 10001) without the values passing through a
+Write `/opt/bureau/secrets/backup.env` (mode 600, owned by root; only Compose reads it) without the values passing through a
 file on the Mac, for example:
 
 ```sh
-ssh docker-server 'umask 077; cat > /opt/bureau/secrets/backup.env && chown 10001:10001 /opt/bureau/secrets/backup.env' <<'ENV'
+ssh docker-server 'umask 077; cat > /opt/bureau/secrets/backup.env && chown 0:0 /opt/bureau/secrets/backup.env' <<'ENV'
 BACKUP_AGE_RECIPIENT=age1...the public key...
 BACKUP_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
 BACKUP_S3_BUCKET=bureau-backups
@@ -108,6 +140,22 @@ scripts/deploy.sh up            # builds bureau-backup:prod as well and starts t
 scripts/deploy.sh backup-now    # one backup now; prints "uploaded bureau-....tar.age: N bytes ..."
 scripts/deploy.sh logs          # the sidecar logs each hourly run
 ```
+
+### An existing /opt/bureau: taking the secrets away from the server's user
+
+Before 2026-12-22 the server's container could read everything in `/opt/bureau/secrets`, the tunnel's token and the
+backup settings included. The next `scripts/deploy.sh up` fixes it: it mounts only `server.key` and
+`devices.json`, and changes the owners. By hand, the same is:
+
+```sh
+cd /opt/bureau
+chown 0:0 secrets secrets/* && chmod 711 secrets && chmod 600 secrets/*
+chown 10001:10001 secrets/server.key secrets/devices.json
+docker compose up -d --force-recreate       # with the new docker-compose.yml
+docker exec bureau-server ls /secrets       # devices.json and server.key, nothing else
+```
+
+Nobody has checked whether either was ever read. To be sure, make a new R2 token and refresh the tunnel's token.
 
 ## The monthly restore drill
 
@@ -139,7 +187,7 @@ has stopped uploading (check `scripts/deploy.sh logs`).
 ## Images from GHCR
 
 `.github/workflows/server-image.yml` builds `ghcr.io/stephenmhoc/bureau-server` and
-`ghcr.io/stephenmhoc/bureau-backup` for linux/amd64 on each `v*` tag (and on demand), tagged with the
+`ghcr.io/stephenmhoc/bureau-backup` for linux/amd64 on each `v*` tag except the Mac's `v*-mac` (and on demand), tagged with the
 version, the short commit and `latest`. To deploy a release instead of building on the host:
 
 ```sh

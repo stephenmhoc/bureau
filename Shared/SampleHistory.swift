@@ -56,7 +56,7 @@ extension SampleData {
     /// Marks everything in the sample library as already sent, so only changes made since show as not synced.
     static func markSynced(_ library: Library) {
         guard let ops = try? library.store.pending(limit: .max) else { return }
-        try? library.store.acknowledge(Dictionary(uniqueKeysWithValues: ops.map { ($0.id, OpResult.applied(seq: .max)) }))
+        _ = try? library.store.acknowledge(Dictionary(uniqueKeysWithValues: ops.map { ($0.id, OpResult.applied(seq: .max)) }))
     }
 }
 #endif

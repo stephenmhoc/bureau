@@ -11,6 +11,8 @@ public struct InnerRouter: Sendable {
     let notifier: SeqNotifier
     let limiters: Limiters
     let replay: ReplayGuard
+    /// For the routes without a token, apart, so filling it can't shut out devices that have one.
+    let openReplay: ReplayGuard
     let waitTimeout: Duration
     let logger: Logger
 
@@ -21,6 +23,7 @@ public struct InnerRouter: Sendable {
         self.notifier = notifier
         self.limiters = limiters
         self.replay = replay
+        openReplay = ReplayGuard(window: replay.window, limit: 10_000)
         self.waitTimeout = waitTimeout
         self.logger = logger
     }
@@ -42,6 +45,7 @@ public struct InnerRouter: Sendable {
     }
 
     func route(_ request: BinaryHTTP.Request, ip: String) async -> BinaryHTTP.Response {
+        guard request.method == "POST" else { return Self.error(405, "method not allowed") }
         let auth = self.auth
         let open = Wire.Route.unauthenticated.contains(request.path)
         var caller: AuthStore.Caller?
@@ -53,12 +57,21 @@ public struct InnerRouter: Sendable {
         } else {
             // Auth first, so nobody without a token can fill the replay cache.
             let session = request.header(Wire.Header.session)
-            if let session, session.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) == nil {
+            if let session, session.range(of: "\\A[A-Za-z0-9_-]{1,64}\\z", options: .regularExpression) == nil {
                 return Self.error(400, "bad session id")
             }
-            guard let header = request.header(Wire.Header.authorization), header.hasPrefix("Bearer "),
-                  let found = try? await blocking({ try auth.caller(forToken: String(header.dropFirst("Bearer ".count)), session: session) })
-            else {
+            guard let header = request.header(Wire.Header.authorization), header.hasPrefix("Bearer ") else {
+                failed(ip)
+                return Self.error(401, "unauthorized")
+            }
+            let answer: AuthStore.Caller?
+            do {
+                answer = try await blocking { try auth.caller(forToken: String(header.dropFirst("Bearer ".count)), session: session) }
+            } catch {
+                // The database failed, which says nothing about the token. A 401 would sign the device out.
+                return unavailable(request, error)
+            }
+            guard let found = answer else {
                 failed(ip)
                 return Self.error(401, "unauthorized")
             }
@@ -69,17 +82,22 @@ public struct InnerRouter: Sendable {
         guard let timeText = request.header(Wire.Header.time), let ms = Int64(timeText),
               let requestID = request.header(Wire.Header.requestID), UUID(uuidString: requestID) != nil
         else { return Self.error(400, "missing replay headers") }
-        switch await replay.check(id: requestID, time: Date(timeIntervalSince1970: Double(ms) / 1000)) {
+        switch await (open ? openReplay : replay).check(id: requestID, time: Date(timeIntervalSince1970: Double(ms) / 1000)) {
         case .ok: break
         case .stale: return Self.error(400, "clock skew")
         case .replayed: return Self.error(409, "replayed")
+        case .full: return Self.tooMany(60)
         }
         if let v = request.header(Wire.Header.protocolVersion), let n = Int(v), n < ProtocolVersion.minimumSupported {
             return Self.error(426, "update Bureau")
         }
 
-        guard request.method == "POST" else { return Self.error(405, "method not allowed") }
         do {
+            // Sync requests change nothing the second time, and their replies are sealed to whoever sent them first.
+            if ![Wire.Route.push, Wire.Route.pull, Wire.Route.wait, Wire.Route.history].contains(request.path) {
+                let keep = 2 * replay.window
+                guard try await blocking({ try auth.isFirstUse(ofRequest: requestID, keep: keep) }) else { return Self.error(409, "replayed") }
+            }
             if open {
                 return try await routeOpen(request, ip: ip)
             }
@@ -125,11 +143,18 @@ public struct InnerRouter: Sendable {
             if error == .badCode || (error == .notFound && request.path == Wire.Route.claim) { failed(ip) }
             return Self.error(error.status, error.message)
         } catch is DecodingError {
+            // No device of mine sends these without a token.
+            if open { failed(ip) }
             return Self.error(400, "bad request body")
         } catch {
-            logger.error("sealed request failed", metadata: ["route": "\(request.path)", "error": "\(type(of: error))"])
-            return Self.error(500, "internal error")
+            return unavailable(request, error)
         }
+    }
+
+    /// Something failed here, such as the database: clients keep what they have and try again later.
+    private func unavailable(_ request: BinaryHTTP.Request, _ error: Error) -> BinaryHTTP.Response {
+        logger.error("sealed request failed", metadata: ["route": "\(request.path)", "error": "\(type(of: error))"])
+        return Self.error(503, "internal error")
     }
 
     /// Registering and claiming: the two routes a device without a token can reach.

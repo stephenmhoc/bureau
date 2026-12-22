@@ -300,7 +300,7 @@ struct QuickEntryView: View {
 
     private func destination(_ p: QuickEntry) -> String {
         if p.container != nil || p.when != nil { return "↩ to save" }
-        return "↩ to save to \(saveTo.title)"
+        return "↩ to save to \(library.unfiledHomeTitle ?? saveTo.title)"
     }
 
     private func save() {
