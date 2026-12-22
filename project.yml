@@ -309,6 +309,10 @@ targets:
         # Sparkle's feed and the public half of the update key (the private half is in the login
         # Keychain, account "bureau"; see docs/RELEASING.md). Public values, safe to commit. Builds
         # other than the release bundle id never start the updater, so these are unused there.
+        # Set by release-mac.sh. Given to this target alone: on xcodebuild's command line the profile would also go to the
+        # packages' resource bundles, which refuse one.
+        BUREAU_MAC_PROFILE_NAME: ""
+        PROVISIONING_PROFILE_SPECIFIER: $(BUREAU_MAC_PROFILE_NAME)
         BUREAU_SPARKLE_FEED_URL: https://github.com/stephenmhoc/bureau/releases/latest/download/appcast.xml
         BUREAU_SPARKLE_PUBLIC_KEY: "h9P0PE9PBQHSW5DGrdgiJVHx62sM/wXAiEdL/fE2dUM="
         PRODUCT_BUNDLE_IDENTIFIER: $(BUREAU_BUNDLE_ID)

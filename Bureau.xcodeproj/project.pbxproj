@@ -1675,6 +1675,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				BUREAU_BUNDLE_ID = com.merimerimeri.bureau.mac.dev;
+				BUREAU_MAC_PROFILE_NAME = "";
 				BUREAU_SPARKLE_FEED_URL = "https://github.com/stephenmhoc/bureau/releases/latest/download/appcast.xml";
 				BUREAU_SPARKLE_PUBLIC_KEY = "h9P0PE9PBQHSW5DGrdgiJVHx62sM/wXAiEdL/fE2dUM=";
 				CODE_SIGN_ENTITLEMENTS = BureauMac/BureauMac.entitlements;
@@ -1689,6 +1690,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(BUREAU_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = BureauMac;
 				PRODUCT_NAME = Bureau;
+				PROVISIONING_PROFILE_SPECIFIER = "$(BUREAU_MAC_PROFILE_NAME)";
 				SDKROOT = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -1769,6 +1771,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				BUREAU_BUNDLE_ID = com.merimerimeri.bureau.mac.dev;
+				BUREAU_MAC_PROFILE_NAME = "";
 				BUREAU_SPARKLE_FEED_URL = "https://github.com/stephenmhoc/bureau/releases/latest/download/appcast.xml";
 				BUREAU_SPARKLE_PUBLIC_KEY = "h9P0PE9PBQHSW5DGrdgiJVHx62sM/wXAiEdL/fE2dUM=";
 				CODE_SIGN_ENTITLEMENTS = BureauMac/BureauMac.entitlements;
@@ -1783,6 +1786,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(BUREAU_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = BureauMac;
 				PRODUCT_NAME = Bureau;
+				PROVISIONING_PROFILE_SPECIFIER = "$(BUREAU_MAC_PROFILE_NAME)";
 				SDKROOT = macosx;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;

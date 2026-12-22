@@ -174,7 +174,7 @@ notarize() {
 }
 
 install_profile() {
-  # Where xcodebuild looks for profiles named by PROVISIONING_PROFILE_SPECIFIER (Xcode 16 and later).
+  # Where xcodebuild looks for profiles named by PROVISIONING_PROFILE_SPECIFIER in project.yml (Xcode 16 and later).
   local dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
   mkdir -p "$dir"
   cp "$1" "$dir/$2.provisionprofile"
@@ -232,7 +232,7 @@ build_app() {
   xcodebuild archive -project Bureau.xcodeproj -scheme BureauMac -configuration Release \
     -destination 'generic/platform=macOS' -archivePath "$archive" -clonedSourcePackagesDirPath "$PACKAGES" \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM=$TEAM \
-    PROVISIONING_PROFILE_SPECIFIER="${PROFILE_NAME[0]}" BUREAU_BUNDLE_ID=$APP_ID \
+    BUREAU_MAC_PROFILE_NAME="${PROFILE_NAME[0]}" BUREAU_BUNDLE_ID=$APP_ID \
     MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" > "$OUT/archive.log" 2>&1 || {
       grep -E " error:" "$OUT/archive.log" | sort -u >&2; die "archive failed; see build/release/archive.log"; }
   built=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$archive/Products/Applications/Bureau.app/Contents/Info.plist")
