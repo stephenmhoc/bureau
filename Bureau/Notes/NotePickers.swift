@@ -5,17 +5,30 @@ import SwiftUI
 /// Shows the picker a note asked for.
 struct NotePresenter: ViewModifier {
     @Bindable var model: ScreenModel
+    @Environment(AppModel.self) private var app
+    /// The note whose History opens once the publish sheet is out of the way.
+    @State private var review: UUID?
 
     func body(content: Content) -> some View {
-        content.sheet(item: $model.noteRequest) { request in
+        content.sheet(item: $model.noteRequest, onDismiss: showHistory) { request in
             Group {
                 switch request.kind {
                 case .move: NoteMovePicker(notes: request.notes, model: model)
                 case .link: NoteLinkPicker(note: request.notes[0], model: model)
+                case .publish: PublishSheet(note: request.notes[0], library: model.library) { review = request.notes[0]; model.noteRequest = nil }
                 }
             }
             .environment(model.library)
         }
+    }
+
+    private func showHistory() {
+        guard let id = review else { return }
+        review = nil
+        // Published from its row in the list.
+        if model.noteID != id { model.reveal(note: id) }
+        guard model.noteID == id else { return }
+        model.note?.showHistory(model.library, app.revisionSource)
     }
 }
 

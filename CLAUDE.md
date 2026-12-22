@@ -12,6 +12,7 @@ things fit together.
 | `Packages/BureauCore` | Model types, operations and validation, the `Reducer`, clocks, sort keys, the line-level merge, the sync protocol and the sealed envelope. No I/O; builds on Linux. |
 | `Packages/BureauEngine` | Applies operations to SQLite through GRDB. The server and the apps run this same engine. |
 | `Packages/BureauKit` | What the apps and CLI share above the engine: the observable `Library` and Things-style lists, the parsers (When, repeat, Quick Entry), `SyncEngine`, and the Keychain connection with its `bureau://connect` setup link. Apple platforms only, so not in `test-linux.sh`. |
+| `Packages/GhostKit` | The Ghost and Micropub clients and Markdown to HTML, copied from Quill (commit `7addfaa`). `BureauPublish`, in BureauKit, is built on it: the sites, the publish outbox and the checks. See "Publishing" in `docs/ARCHITECTURE.md`. |
 | `Packages/BureauClient` | The sealed-request client, and `BureauWire`, the routes and headers shared with the server. |
 | `Server/` | `bureau-server` on Hummingbird, one Docker image on `docker-server` (`Server/Dockerfile`). |
 | `CLI/` | `bureau` and `bureau mcp` (M1, M3). |
@@ -29,7 +30,7 @@ things fit together.
 
 ```sh
 xcodegen generate                         # after changing project.yml or adding files; the .xcodeproj is committed
-(cd Packages/BureauCore && swift test)    # a package on the Mac; likewise BureauEngine, BureauKit, and Server
+(cd Packages/BureauCore && swift test)    # a package on the Mac; likewise BureauEngine, BureauKit, GhostKit, and Server
 scripts/test-linux.sh                     # every package's swift test on Linux (swift:6.2, on docker-server)
 scripts/test-linux.sh Packages/BureauCore -- --filter Merge   # one package, some tests
 scripts/test-app.sh                       # iPhone app tests in the simulator (SIM="iPhone 18 Pro")
@@ -76,6 +77,8 @@ to `http://localhost:2380`. Test credentials go to `.dev/testenv.env` (gitignore
 - **Every change is an operation** that goes through the shared `Reducer` in `BureauCore` and is
   applied by `BureauEngine`, whether it comes from the apps, the CLI, MCP or a server job. Never
   write records directly, or the server and the devices drift.
+- **Publishing never posts twice.** The attempt is on disk before a request that makes a post, and every send first looks for
+  what an earlier one left. Blog keys stay in the device's Keychain; tests and sample data never reach a real blog.
 - **Every request is sealed** (`POST /x`); Cloudflare must see nothing but ciphertext.
 - **Never log note or to-do content**, titles, search queries, tokens or keys, on the server, in
   the apps or in Sentry.

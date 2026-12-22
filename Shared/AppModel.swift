@@ -1,6 +1,7 @@
 import BureauCore
 import BureauEngine
 import BureauKit
+import BureauPublish
 import Foundation
 import Observation
 import os
@@ -51,7 +52,7 @@ final class AppModel {
     /// The replica the current library and engine use. Reconnecting to the same server as the same device keeps it.
     @ObservationIgnored private var store: ReplicaStore?
     /// The images and files in notes: this connection's, next to its library. Views show and add them through it.
-    private(set) var attachments: AttachmentStore?
+    private(set) var attachments: AttachmentStore? { didSet { publishing.images = attachments } }
     /// Stops the engines being replaced, then starts the new one, so two never sync one replica at once.
     @ObservationIgnored private var engineHandoff: Task<Void, Never>?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
@@ -101,6 +102,8 @@ final class AppModel {
     #endif
     /// Delivers the connected library's reminders.
     let reminders = Reminders()
+    /// This device's blogs, and the posts on their way to them.
+    let publishing: Publishing
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "app")
 
     var library: Library? { if case .ready(let l) = state { l } else { nil } }
@@ -114,10 +117,17 @@ final class AppModel {
 
     init(library: Library? = nil, keychain: any ConnectionKeeping = AppModel.savedConnection) {
         self.keychain = keychain
+        // A library that isn't real never reaches a real blog, or the Keychain.
+        publishing = library == nil ? Publishing() : .unconnected()
         if let library {
             state = .ready(library)
             // Images added to it last as long as the app does.
             attachments = try? AttachmentStore(library: library, folder: FileManager.default.temporaryDirectory.appending(path: "BureauFiles-" + UUID().uuidString), transport: nil)
+            publishing.images = attachments
+            publishing.attach(library, outbox: nil)
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "BureauSampleData") { SamplePublishing.fill(publishing, library, attachments) }
+            #endif
             // The sample library is in memory and not real: it only notifies with `-BureauSampleNotify YES`.
             if UserDefaults.standard.bool(forKey: "BureauSampleNotify") { reminders.attach(library) }
             return
@@ -308,11 +318,13 @@ final class AppModel {
         NoteEditor.saveAll()
         #endif
         library?.saveNotes()
+        // Asked of the Keychain when the copy never opened, so it can still be erased.
+        let saved = connection ?? (try? keychain.load())
         do { try keychain.delete() } catch {
             Self.log.error("Couldn't remove the saved connection: \(String(describing: error), privacy: .private)")
             return false
         }
-        let old = engine, previous = engineHandoff, replica = eraseLocalData ? connection.map(Self.replicaURL) : nil, files = attachments
+        let old = engine, previous = engineHandoff, replica = eraseLocalData ? saved.map(Self.replicaURL) : nil, files = attachments
         attachments = nil
         engineHandoff = Task {
             await previous?.value
@@ -334,6 +346,8 @@ final class AppModel {
         connection = nil
         state = .notConnected
         reminders.detach()
+        publishing.detach(erase: eraseLocalData)
+        if eraseLocalData, let saved { publishing.erase(Self.outboxURL(saved)) }
         return true
     }
 
@@ -361,6 +375,8 @@ final class AppModel {
     func sync(within limit: Duration) async -> Bool {
         guard let engine else { return true }
         let last = engine.currentStatus.lastSynced, visit = visits
+        // Alongside, on background time of its own.
+        publishing.flush()
         let timeout = Task {
             try await Task.sleep(for: limit)
             // Back on screen since, the sync that's running is no longer this one's to stop.
@@ -383,6 +399,8 @@ final class AppModel {
         visits += 1
         if case .failed = state { reopen(); return }
         library?.reload()
+        publishing.reconcile()
+        publishing.flush()
         guard let engine, syncStatus.phase != .unauthorized, syncStatus.phase != .updateRequired else { return }
         let previous = engineHandoff
         engineHandoff = Task {
@@ -418,6 +436,7 @@ final class AppModel {
             state = .ready(library)
             attach(engine, to: library)
             reminders.attach(library)
+            publishing.attach(library, outbox: Self.outboxURL(connection))
         } catch {
             Self.log.error("Couldn't open the replica: \(String(describing: error), privacy: .private)")
             state = .failed("Bureau couldn't open its database: \(error.localizedDescription)")
@@ -445,6 +464,7 @@ final class AppModel {
                 self?.syncStatus = status
                 if status.phase == .idle, status.lastSynced != nil {
                     self?.library?.reload()
+                    self?.publishing.reconcile()
                     // The server takes an image once it has the record of it.
                     self?.attachments?.kick()
                 }
@@ -479,6 +499,13 @@ final class AppModel {
     func retryRejected(_ id: UUID) async throws {
         guard let engine else { return }
         try await engine.retryRejected(id)
+    }
+
+    /// The posts waiting to be published, beside the replica on the Mac. On the iPhone it stays in the app's own folder: its
+    /// extensions don't publish, and iOS suspends the app without minding a lock there.
+    static func outboxURL(_ c: Connection) -> URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return support.appending(path: "Bureau/Outbox/\(replicaURL(c).lastPathComponent)")
     }
 
     /// One database per server and device name, in the app's container.

@@ -22,6 +22,9 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink("Devices") { DevicesView() }.disabled(app.connection == nil)
+                    NavigationLink("Publishing") {
+                        Form { PublishingSettings() }.navigationTitle("Publishing").navigationBarTitleDisplayMode(.inline)
+                    }
                 }
                 Section {
                     Picker("Move to Logbook", selection: $logMode) {
@@ -126,9 +129,12 @@ private struct SyncSettings: View {
                     Button("Disconnect…", role: .destructive) { confirmsDisconnect = true }
                         .confirmationDialog("Disconnect \(thisDevice) from the server?", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
                             Button("Disconnect and Erase the Copy Here", role: .destructive) { disconnect(erase: true) }
+                            if app.publishing.keepsBlogs {
+                                Button("Disconnect, Erase, and Remove Blogs", role: .destructive) { if removeBlogs() { disconnect(erase: true) } }
+                            }
                             Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
                         } message: {
-                            Text(app.syncStatus.erasingLoses)
+                            Text(app.syncStatus.erasingLoses + app.publishing.erasingKeeps)
                         }
                 }
             } else {
@@ -139,6 +145,10 @@ private struct SyncSettings: View {
         .alert("Bureau Couldn’t Disconnect", isPresented: $disconnectFailed) {} message: {
             Text("Its token couldn’t be deleted from the Keychain, so \(thisDevice) is still connected. Try again.")
         }
+    }
+
+    private func removeBlogs() -> Bool {
+        do { try app.publishing.removeAllSites(); return true } catch { disconnectFailed = true; return false }
     }
 
     private func disconnect(erase: Bool) { disconnectFailed = !app.disconnect(eraseLocalData: erase) }

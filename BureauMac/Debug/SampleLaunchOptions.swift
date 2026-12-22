@@ -29,6 +29,13 @@ enum SampleLaunchOptions {
         }
         // `-BureauSampleNote Offsite`: that note open, over the list or beside its column.
         if let title = d.string(forKey: "BureauSampleNote"), let n = s.notes(in: .notes).first(where: { $0.title.hasPrefix(title) }) { model.openNoteOverList(n.id) }
+        // `-BureauSamplePublish YES`: with its publish sheet. The blogs are `SamplePublishing`'s.
+        if d.bool(forKey: "BureauSamplePublish") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1200))
+                model.noteEditor?.publish()
+            }
+        }
         // `-BureauSampleNoteHistory YES`: History open beside it.
         model.showsNoteHistory = d.bool(forKey: "BureauSampleNoteHistory")
         // `-BureauSampleImages YES`: a picture and a file at the top of it, and `-BureauSampleCursor 40` puts the cursor there.

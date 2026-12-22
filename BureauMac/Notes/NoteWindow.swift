@@ -27,6 +27,10 @@ struct NoteWindow: View {
                             ToolbarSpacer(.fixed)
                         }
                         ToolbarItemGroup(placement: .primaryAction) { if let model { NoteHistoryButton(host: model) } }
+                        if editor.isEditable {
+                            ToolbarSpacer(.fixed)
+                            ToolbarItem(placement: .primaryAction) { PublishButton(editor: editor) }
+                        }
                     }
             } else {
                 ContentUnavailableView("This Note Is Gone", systemImage: "note.text", description: Text("It was deleted."))

@@ -12,6 +12,7 @@ struct NoteScreen: View {
     @Environment(Library.self) private var library
     @Environment(AppModel.self) private var app
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var barHeight: CGFloat = 62
 
@@ -55,7 +56,7 @@ struct NoteScreen: View {
         return GeometryReader { geo in
             let safe = geo.safeAreaInsets
             Page(editor: editor, files: app.attachments, covered: UIEdgeInsets(top: safe.top + barHeight, left: 0, bottom: safe.bottom, right: 0),
-                 header: NoteHeader(id: editor.id, model: model, isNight: isNight, history: editor.history, review: Self.review(editor, library, app)).environment(library))
+                 header: NoteHeader(id: editor.id, model: model, isNight: isNight, history: editor.history, review: Self.review(editor, library, app)).environment(library).environment(app))
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
                     // Text fades out under the buttons.
@@ -98,6 +99,8 @@ struct NoteScreen: View {
             HStack(spacing: 10) {
                 if let back { BackButton(title: back) { model.closeNote() } }
                 Spacer(minLength: 0)
+                // Where there's room. On an iPhone it's in the menu.
+                if let note, !isNight, sizeClass == .regular { PublishPill { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) } }
                 if let note {
                     Menu {
                         Section {
@@ -197,6 +200,7 @@ private struct NoteHeader: View {
     let history: NoteHistoryModel?
     let review: () -> Void
     @Environment(Library.self) private var library
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         if let note = library.snapshot.note(id) {
@@ -212,6 +216,7 @@ private struct NoteHeader: View {
                         .buttonStyle(.plain)
                     }
                     if note.pinned { Image(systemName: "pin.fill").imageScale(.small).foregroundStyle(Palette.note).accessibilityLabel("Pinned") }
+                    PublishStatusLine(note: note, publishing: app.publishing, size: 14) { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
                 }
                 .type(14).foregroundStyle(Palette.muted).lineLimit(1)
                 let todos = library.snapshot.linkedTodos(of: note.ref)

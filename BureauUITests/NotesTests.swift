@@ -139,6 +139,21 @@ final class NotesTests: XCTestCase {
         XCTAssertFalse(badge.exists, "the badge still asks for a review")
     }
 
+    /// The publish sheet's warning about an agent's edit leads to it, also from a note's row in the list.
+    func testReviewingBeforePublishing() throws {
+        row("Page speed").press(forDuration: 1.2)
+        // The menu's own: on an iPad the open note has a Publish button too.
+        XCTAssert(button("Link to To-Do…").waitForExistence(timeout: 3))
+        let menu = button("Link to To-Do…").frame
+        let publish = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Publish")).allElementsBoundByIndex.first { menu.insetBy(dx: 0, dy: -150).contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
+        try XCTUnwrap(publish).tap()
+        let show = button("Show History")
+        XCTAssert(show.waitForExistence(timeout: 5))
+        show.tap()
+        XCTAssert(button("Keep").waitForExistence(timeout: 6), "History didn't open")
+        XCTAssertFalse(show.exists, "the publish sheet is still there")
+    }
+
     /// An image opens over the page, and goes back into it.
     func testOpeningAnImage() {
         app.terminate()

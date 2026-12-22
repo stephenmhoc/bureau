@@ -1,5 +1,6 @@
 import BureauCore
 import BureauKit
+import BureauPublish
 import SwiftUI
 
 /// The open note, filling the space it's given, with the question about a change made in two places when there is one.
@@ -50,6 +51,7 @@ struct NotePane: View {
         } message: {
             Text(editor.problem ?? "")
         }
+        .modifier(PublishPresenter(editor: editor, publishing: app.publishing))
         .animation(Motion.popover(reduce: reduceMotion), value: editor.session.conflict != nil)
         .animation(Motion.popover(reduce: reduceMotion), value: showsHistory)
         // Asked for only when there's something to show: most notes have nothing to review.
@@ -182,6 +184,7 @@ struct NoteContextLine: View {
                 Text(editor.isNight ? NoteDates.entry(note.createdAt) : NoteDates.edited(note.editedAt, today: library.today, calendar: library.calendar))
                     .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
             }
+            if let note, let publishing = editor.publishing { PublishStatusLine(note: note, publishing: publishing, size: 11.5) { editor.publish() } }
             if note?.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon).help("Pinned") }
         }
     }

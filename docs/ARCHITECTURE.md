@@ -39,7 +39,7 @@ Revision 2. It includes the fixes from the first architecture review, by Fable a
 |---|---|
 | `Packages/BureauCore` | Model types, operations and their validation, hybrid logical clocks, fractional sort keys, the line-level three-way merge, the sync protocol types and the sealed-envelope crypto. It has no I/O and builds on Linux. |
 | `Packages/BureauEngine` | Applies operations to SQLite through GRDB: permissions, scopes, conflict rules, the revision store, FTS5. **The server and the apps run the same engine**, so rebasing on a device and applying on the server can't drift. Linux uses GRDB 7.10's Linux support, which is community-maintained; see [Risks](#risks). |
-| `Packages/GhostKit` | Moved out of Quill into its own package in M6. Ghost and Micropub publishing. |
+| `Packages/GhostKit` | Clients for Ghost's Admin API and Micropub, and Markdown to HTML. Copied from Quill in M6; see [Publishing](#publishing). |
 | `Server/` | `bureau-server` on Hummingbird 2. One binary in a Docker image on `docker-server`. |
 | `CLI/` | `bureau`, built with swift-argument-parser, for macOS and Linux. It's also the **MCP server agents run locally**: `bureau mcp` speaks MCP over stdio and sealed requests to the server. |
 | `Bureau/` and `BureauMac/` | The iPhone and Mac app targets. As in Quill, the Mac is a native target with its own windows, editor and menus. |
@@ -107,7 +107,7 @@ Every record has:
 | `Project` | area, title, notes, status, `when`, `deadline`, sort key, `discarded` |
 | `Heading` | project, title, sort key, `discarded` |
 | `Todo` | title, notes (Markdown), `state`, `when`, `deadline`, `evening`, `reminder`, area, project or heading, sort key, Today's own sort key, `needs_you`, `assignee`, `repeat`, `checklist` (items with id, title and done), `tags`, `completed_at`, `completed_by`, `source`, `discarded` |
-| `Note` | title, `body`, area or project, `pinned`, `kind`, `read_at` (journal), `source` |
+| `Note` | title, `body`, area or project, `pinned`, `kind`, `read_at` (journal), `source`, `published` (where it's been posted; see [Publishing](#publishing)) |
 | `Revision` | note, author, session, base revision, the full body (compressed), `review` |
 | `Attachment` | owner, blob id, encryption key, mime type, size, dimensions, `page_lines` (optional line boxes) |
 | `Link` | from and to, for example a to-do to a note, or a page to the to-dos it produced |
@@ -541,9 +541,66 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 
 ## Publishing
 
-- **The publish sheet uses GhostKit**, for Ghost and Micro.blog. Credentials stay in each device's Keychain, as in Quill.
-- **Pinned to a revision.** Publishing locks the note's current revision when I tap Publish. The checks (agent edits reviewed, tables convert cleanly) run against that revision, and the outbox sends exactly that body.
-- **Agents can't publish in v1.**
+Any note can go to a Ghost site or a Micro.blog account, from the Mac, iPhone or iPad. The device talks to the blog
+itself; Bureau's server has no part in it. The code is `BureauPublish`, a product of its own in BureauKit so the CLI and the
+extensions don't carry it, on top of `Packages/GhostKit`. GhostKit was copied from Quill at commit `7addfaa`. Quill keeps
+its own copy, so a fix to one is made in the other by hand.
+
+- **Sites and their keys** are in each device's Keychain, in one item that isn't synced. They're never logged, never in an
+  operation and never sent to Bureau's server, so each device I publish from is set up on its own, in Settings › Publishing.
+- **Pinned text and images.** Tapping Publish copies the note's title, body and images into a job in the device's outbox, on
+  disk before the sheet closes, and only that copy is ever sent. The sheet's checks read the same copy. An edit that arrives meanwhile
+  makes the note show Update Post. This replaces pinning to a revision, which would need the server.
+- **The outbox** is an SQLite file of its own, `Outbox/` beside the Mac's replica and in the app's own folder on the iPhone,
+  since the App Group's replica is closed in the background. Jobs go one at a time and wait 15 seconds, then longer up to
+  15 minutes, when a site can't be reached. A refused key, a post changed or deleted on the site, and other refusals stop
+  the job until I choose Retry, Replace It, Publish It Again or Cancel.
+- **`Note.published`** says where a note is: a JSON list with one entry per site. Each has `site` (`ghost:https://…` or
+  `microblog:https://…`), the site's id for the `post`, `status` (`published`, `draft`, `scheduled` or `gone`), `at` and `changed`
+  times, and optionally `name`, `url`, `version`, `digest` (of the text last sent, for Update Post), `slug`, `excerpt`, `tags`,
+  `link`, `images` (where each of the note's images is on the site) and `mark` (below). `Schema` checks it, and an entry's unknown keys are kept. Only my devices can write it, as an ordinary `set`.
+  It's one field, so two devices writing it at once would lose an entry: each device keeps its own receipts and puts
+  back what's missing after a sync. **Servers from before this refuse the field, so deploy the server before the apps.**
+- **Images** are fetched as the sheet opens, so one that isn't on the device and can't be had is said before anything is
+  posted. They're turned into JPEG or PNG when a browser can't show them (an iPhone's HEIC), checked again for where they were
+  taken, uploaded to the site, and their addresses put in the text. Where each one went is kept on the device and in
+  `published`, so a retry or an update, from any device, doesn't upload it again. If an upload's own answer is lost, the site
+  may keep a copy no post shows, since neither service says what it has. Other files, and links that open Bureau, stop a note
+  from being published: no `bureau://` address ever goes out.
+- **Who can see it** is each post's own. One that's there stays public, a draft or scheduled unless I change it in the sheet,
+  and the job says nothing about it to the site; the row says what will happen. The same goes for tags. A new post is public
+  with no tags, and the note's own are only offered.
+- **The checks** cover tables, links, images, files and HTML, and how many of an agent's edits are still to review
+  (`Note.unreviewed` and `conflicts`), which warns but doesn't stop. HTML goes out as it is, so it's always pointed out, and
+  a script, a frame, an `onclick` or a `javascript:` link stops the note until I allow it for that exact text.
+- **A post that can't be found** is only said to be gone when the site's list of posts agrees, so a site that's moved and
+  answers "not found" to everything changes nothing. On Micro.blog an edit can change a post's address: Bureau knows
+  it by its date or text, and never makes a new post beside it.
+- **A note deleted** with a post waiting stops the job until I choose Send Anyway.
+- **Disconnecting and erasing** erases the outbox, opened or not. The blogs' keys stay in the Keychain unless I remove them too.
+- **Agents can't publish in v1**, and can't write `published`.
+
+### Never posting twice
+
+A reply can be lost after the site has made the post, and the app can quit at any moment. Before a request that changes
+anything there, the attempt is written to the outbox; if it can't be, nothing is sent. A request whose answer never came is
+left 30 seconds to finish, even through a relaunch, Retry or the network coming back. Then:
+
+- **Ghost.** Each post has an HTML comment in its footer code, `<!-- bureau:<mark>:<job id> -->`, which readers don't see on the
+  page but is in its source. Both ids are random, so they say nothing about the note; the mark is kept in the note's
+  `published` entry. Before making a post, always, Bureau lists the posts made since the note was and reads their footers.
+  Its own job there means the post arrived. The note's mark with another job means another device published it, and it asks
+  before updating that one. Updates carry the comment too, so a lost reply to one isn't mistaken for somebody else's edit.
+  Anything else in the footer is kept. If a site drops the footer, Bureau sees that in the answer, says so in the sheet, and
+  knows its posts by title and exact date instead.
+- **Micro.blog** has nowhere to hide a mark. Before making a post, Bureau looks through the last 100 for one with the same
+  text and title, or, for an earlier attempt, with the exact second it chose as the date and the same first words. Updates compare the text there first.
+- **Cancelling** a job that may have got through sends nothing more, but looks on the site and records what's there, once it
+  can be reached. Told not to look, it's remembered, so publishing the note again updates that post.
+- **What's left.** A mark is only shared by a sync, so a second device that publishes the same note before syncing can't be
+  sure of the first one's post. On Ghost it asks about any post with the same title that no other note accounts for; if the
+  title was changed or is empty, there are two posts. On Micro.blog the same holds unless the text is the same. And two devices can make
+  the post within the same second or two, before either is on the site.
 
 ## Nightly
 

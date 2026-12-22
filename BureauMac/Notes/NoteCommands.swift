@@ -24,6 +24,7 @@ struct NoteCommands: Commands {
         CommandGroup(after: .importExport) {
             Button("Insert Image…") { host?.noteEditor?.choose(images: true) }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
             Button("Insert File…") { host?.noteEditor?.choose(images: false) }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
+            Button("Publish…") { host?.noteEditor?.publish() }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
         }
         CommandGroup(before: .sidebar) {
             Button("Zoom In") { NoteZoom.step(1) }.keyboardShortcut("+").disabled(!showsNote || !NoteZoom.canStep(1))

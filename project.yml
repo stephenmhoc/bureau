@@ -58,6 +58,8 @@ targets:
       - package: BureauCore
       - package: BureauEngine
       - package: BureauKit
+      - package: BureauKit
+        product: BureauPublish
       - target: BureauWidgets
       - target: BureauShare
       - target: BureauNotify
@@ -246,6 +248,8 @@ targets:
       - package: BureauCore
       - package: BureauEngine
       - package: BureauKit
+      - package: BureauKit
+        product: BureauPublish
       - package: Sparkle
     entitlements:
       path: BureauMac/BureauMac.entitlements

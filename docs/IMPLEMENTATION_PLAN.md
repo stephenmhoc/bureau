@@ -201,8 +201,8 @@ The first slice that goes from the server all the way to the Mac.
 ## M6: Publishing (about 1 week)
 
 **Deliverables**
-- **GhostKit moved out of Quill into its own repo.** Update Quill's `project.yml`, `scripts/test-ghostkit.sh` and its release workflow's access to the repo.
-- **The publish sheet** on the Mac and the iPhone, for Ghost and Micro.blog, pinned to a revision.
+- **GhostKit copied from Quill** into `Packages/GhostKit`, rather than moved to a repo of its own.
+- **The publish sheet** on the Mac and the iPhone, for Ghost and Micro.blog, pinned to the text as it was when I tapped Publish.
 - **Checks before publishing:** agent edits reviewed, and tables convert cleanly.
 - **The publish outbox.**
 

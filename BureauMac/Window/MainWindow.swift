@@ -225,6 +225,10 @@ private struct MainWindowContent: View {
             }
             ToolbarItemGroup(placement: .primaryAction) { NoteHistoryButton(host: model) }
             ToolbarSpacer(.fixed)
+            if editor.isEditable {
+                ToolbarItem(placement: .primaryAction) { PublishButton(editor: editor) }
+                ToolbarSpacer(.fixed)
+            }
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("New To-Do", systemImage: "plus") { model.newTodo() }

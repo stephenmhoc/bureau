@@ -9,6 +9,7 @@ struct SettingsView: View {
             Tab("General", systemImage: "gearshape") { GeneralSettings() }
             Tab("Sync", systemImage: "arrow.triangle.2.circlepath") { SyncSettings() }
             Tab("Devices", systemImage: "laptopcomputer.and.iphone") { DevicesSettings() }
+            Tab("Publishing", systemImage: "paperplane") { Form { PublishingSettings() }.formStyle(.grouped) }
         }
         .scenePadding()
         .frame(width: 520)
@@ -140,9 +141,12 @@ private struct SyncSettings: View {
         }
         .confirmationDialog("Disconnect this Mac from the server?", isPresented: $confirmDisconnect) {
             Button("Disconnect and Erase This Mac's Copy", role: .destructive) { disconnect(erase: true) }
+            if model.publishing.keepsBlogs {
+                Button("Disconnect, Erase, and Remove Blogs", role: .destructive) { if removeBlogs() { disconnect(erase: true) } }
+            }
             Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
         } message: {
-            Text(model.syncStatus.erasingLoses)
+            Text(model.syncStatus.erasingLoses + model.publishing.erasingKeeps)
         }
     }
 
@@ -161,6 +165,10 @@ private struct SyncSettings: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(link.isEmpty)
         }
+    }
+
+    private func removeBlogs() -> Bool {
+        do { try model.publishing.removeAllSites(); return true } catch { disconnectFailed = true; return false }
     }
 
     private func disconnect(erase: Bool) {
