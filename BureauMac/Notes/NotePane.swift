@@ -171,7 +171,7 @@ struct NoteContextLine: View {
             } else if let agent = note?.agentName {
                 AgentBadge(name: agent)
             }
-            if let words = note.flatMap(Self.toReview) {
+            if let words = note.flatMap({ Self.toReview($0, short: short) }) {
                 Button(words) { editor.onShowHistory() }
                     .buttonStyle(.plain)
                     .fontWeight(.semibold)
@@ -189,7 +189,9 @@ struct NoteContextLine: View {
     /// The agent whose change is waiting for me, when it was the last to change the note.
     static func editedBy(_ note: Note) -> String? { note.unreviewed > 0 ? note.updatedBy.agentName : nil }
 
-    static func toReview(_ note: Note) -> String? {
+    /// - Parameter short: one count for both kinds, for a page with no room to name them.
+    static func toReview(_ note: Note, short: Bool = false) -> String? {
+        if short, note.unreviewed > 0, note.conflicts > 0 { return "\(note.unreviewed + note.conflicts) to review" }
         var parts: [String] = []
         if note.unreviewed > 0 { parts.append("\(note.unreviewed) edit\(note.unreviewed == 1 ? "" : "s") to review") }
         if note.conflicts > 0 { parts.append("changed in two places") }

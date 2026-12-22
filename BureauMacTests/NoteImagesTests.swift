@@ -25,6 +25,14 @@ struct NoteImagesTests {
 
     private func settle(_ ms: Int = 60) async throws { try await Task.sleep(for: .milliseconds(ms)) }
 
+    /// An edit to review and a conflict at once: named when there's room, counted together when there isn't.
+    @Test func whatsToReviewFitsANarrowPage() async throws {
+        SampleData.fill(library)
+        let note = try #require(library.snapshot.notes(in: .notes).first { $0.unreviewed > 0 && $0.conflicts > 0 })
+        #expect(NoteContextLine.toReview(note) == "1 edit to review, changed in two places")
+        #expect(NoteContextLine.toReview(note, short: true) == "2 to review")
+    }
+
     private func until(_ done: () -> Bool) async throws { for _ in 0..<100 where !done() { try await settle(30) } }
 
     private func editor(_ body: String, _ model: WindowModel, title: String = "Trip") throws -> NoteEditor {
