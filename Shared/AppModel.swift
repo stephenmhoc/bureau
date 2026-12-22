@@ -55,6 +55,7 @@ final class AppModel {
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private let keychain: any ConnectionKeeping
+    #if os(macOS)
     /// The open windows' models, to save what's being typed in them on quitting.
     @ObservationIgnored let windows = NSHashTable<WindowModel>.weakObjects()
 
@@ -66,7 +67,7 @@ final class AppModel {
     }
 
     /// A menu command given with no window open, for the window being opened for it.
-    private(set) var pendingCommand: ((WindowModel) -> Void)?
+    @ObservationIgnored private(set) var pendingCommand: ((WindowModel) -> Void)?
 
     /// Runs a menu command in the front window, or in a new one from `openWindow`.
     func run(_ command: @escaping (WindowModel) -> Void, openWindow: () -> Void) {
@@ -84,6 +85,7 @@ final class AppModel {
         defer { pendingCommand = nil }
         return pendingCommand
     }
+    #endif
 
     /// Delivers the connected library's reminders.
     let reminders = Reminders()
