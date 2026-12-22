@@ -143,7 +143,23 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
     /// Its daily limits, and today's use of them. nil from a server that doesn't count yet.
     public var limits: AgentLimits?
     public var today: AgentUsage?
+    /// Whether the server limits notes too. One from before it did sends no number for them, which `limits` reads as the usual one.
+    public private(set) var limitsNotes = true
     public var id: String { name }
+
+    private enum CodingKeys: String, CodingKey { case name, scope, permissions, paused, createdAt, lastUsed, keys, expiresAt, limits, today }
+    private enum LimitKeys: String, CodingKey { case notes }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(name: try c.decode(String.self, forKey: .name), scope: try c.decode(Scope.self, forKey: .scope),
+                  permissions: try c.decode([Permission].self, forKey: .permissions), paused: try c.decode(Bool.self, forKey: .paused),
+                  createdAt: try c.decode(Date.self, forKey: .createdAt), lastUsed: try c.decodeIfPresent(Date.self, forKey: .lastUsed),
+                  keys: try c.decode(Int.self, forKey: .keys), expiresAt: try c.decodeIfPresent(Date.self, forKey: .expiresAt),
+                  limits: try c.decodeIfPresent(AgentLimits.self, forKey: .limits), today: try c.decodeIfPresent(AgentUsage.self, forKey: .today))
+        limitsNotes = try limits != nil && c.nestedContainer(keyedBy: LimitKeys.self, forKey: .limits).contains(.notes)
+    }
+
     public init(name: String, scope: Scope, permissions: [Permission], paused: Bool, createdAt: Date, lastUsed: Date?, keys: Int,
                 expiresAt: Date?, limits: AgentLimits? = nil, today: AgentUsage? = nil) {
         self.name = name

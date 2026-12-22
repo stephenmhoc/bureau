@@ -23,8 +23,10 @@ struct AgentLimitsSheet: View {
                 Section {
                     row("Suggestions", $limits.suggestions, .suggestions)
                     row("Needs you", $limits.needsYou, .needsYou)
+                    if agent.limitsNotes { row("Notes", $limits.notes, .notes) }
                 } footer: {
-                    Text("How many to-dos \(agent.name) may suggest, and how many it may say need you, in a day. With 0 it can’t at all.")
+                    Text("How many to-dos \(agent.name) may suggest, and how many it may say need you, in a day. "
+                         + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + "With 0 it can’t at all.")
                 }
                 if let error { Text(error).foregroundStyle(Palette.due) }
             }
@@ -41,7 +43,7 @@ struct AgentLimitsSheet: View {
             }
         }
         #if os(macOS)
-        .frame(width: 440, height: 270)
+        .frame(width: 440, height: agent.limitsNotes ? 335 : 270)
         #else
         .presentationDetents([.medium, .large])
         #endif
@@ -63,7 +65,11 @@ struct AgentLimitsSheet: View {
     /// "7 today, 2 refused"
     static func used(_ agent: AgentInfo, _ kind: AgentLimits.Kind) -> String? {
         guard let today = agent.today else { return nil }
-        let refused = kind == .suggestions ? today.blockedSuggestions : today.blockedNeedsYou
+        let refused = switch kind {
+        case .suggestions: today.blockedSuggestions
+        case .needsYou: today.blockedNeedsYou
+        case .notes: today.blockedNotes
+        }
         return "\(today[kind]) today" + (refused > 0 ? ", \(refused) refused" : "")
     }
 
