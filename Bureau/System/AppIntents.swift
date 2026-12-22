@@ -44,7 +44,7 @@ struct TodoEntity: IndexedEntity {
         a.displayName = title
         a.contentDescription = [list, notes.isEmpty ? nil : String(notes.prefix(300))].compactMap(\.self).joined(separator: "\n")
         a.keywords = tags
-        a.dueDate = deadline
+        // No due date: Spotlight would show a day as midnight.
         return a
     }
 }
