@@ -22,6 +22,8 @@ public final class PublishDraft: Identifiable {
     public private(set) var body: String
     private var textChecks: [PublishCheck] = []
     private var html = PublishChecks.HTML("")
+    /// What Micro.blog could make of the whole text, or of the first paragraph when only that goes.
+    private var raw = (whole: PublishText.Raw(""), start: PublishText.Raw(""))
     private var digest = ""
     /// The note's images, copied as soon as the sheet opens, so a picture that can't be had is known before anything is sent.
     private enum Picture { case loading, ready(WebImage), failed(String) }
@@ -82,6 +84,7 @@ public final class PublishDraft: Identifiable {
         let images = publishing.images
         textChecks = PublishChecks.run(title: title, body: body) { images?.kind(of: $0) ?? .missing }
         html = PublishChecks.HTML(body)
+        raw = (PublishText.Raw(PublishText.withoutOwnImages(body)), PublishText.Raw(PublishText.withoutOwnImages(PublishText.firstParagraph(body))))
         digest = Publication.digest(title: "", body: body)
         loadPictures()
     }
@@ -134,9 +137,10 @@ public final class PublishDraft: Identifiable {
             case nil: publishing.images?.kind(of: $0) == .image ? .loading : nil
             }
         }
-        let note = current
+        let note = current, blog = makeJobs(date: .now).first(where: \.isSentAsMarkdown).map { $0.form == .whole ? raw.whole : raw.start }
+        let leads = blog?.leadsToBureau == true && !textChecks.contains { $0.result == .blocked }
         return PublishChecks.review(unreviewed: note?.unreviewed ?? 0, conflicts: note?.conflicts ?? 0)
-            + html.checks(isAllowed: allowsActiveHTML, agent: agent) + textChecks + PublishChecks.images(states)
+            + html.checks(isAllowed: allowsActiveHTML, agent: agent, raw: blog) + textChecks + (leads ? [PublishChecks.rawBureau] : []) + PublishChecks.images(states)
     }
 
     /// The agent whose changes are in the text, if one's are still to review or it wrote last.

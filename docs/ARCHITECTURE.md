@@ -572,8 +572,9 @@ its own copy, so a fix to one is made in the other by hand.
   It's one field, so two devices writing it at once would lose an entry: each device keeps its own receipts and puts
   back what's missing after a sync. **Servers from before this refuse the field, so deploy the server before the apps.**
 - **Images** are fetched as the sheet opens, so one that isn't on the device and can't be had is said before anything is
-  posted. They're turned into JPEG or PNG when a browser can't show them (an iPhone's HEIC), checked again for where they were
-  taken, uploaded to the site, and their addresses put in the text. Where each one went is kept on the device and in
+  posted. They're turned into JPEG or PNG when a browser can't show them (an iPhone's HEIC). `ImageCleaning`
+  takes everything but the picture out of the copy that's sent (place, camera, serial numbers, owner, times, comments, embedded
+  thumbnail), keeping the way up and the colour profile, without compressing it again. They're uploaded to the site, and their addresses put in the text. Where each one went is kept on the device and in
   `published`, so a retry or an update, from any device, doesn't upload it again. If an upload's own answer is lost, the site
   may keep a copy no post shows, since neither service says what it has. Other files, and links that open Bureau, stop a note
   from being published: no `bureau://` address ever goes out.
@@ -582,7 +583,9 @@ its own copy, so a fix to one is made in the other by hand.
   with no tags, and the note's own are only offered.
 - **The checks** cover tables, links, images, files and HTML, and how many of an agent's edits are still to review
   (`Note.unreviewed` and `conflicts`), which warns but doesn't stop. HTML goes out as it is, so it's always pointed out, and
-  a script, a frame, an `onclick` or a `javascript:` link stops the note until I allow it for that exact text.
+  a script, a frame, an `svg`, an `onclick` or a `javascript:` link stops the note until I allow it for that exact text.
+  Ghost gets HTML made here, so the check reads that. Micro.blog gets the Markdown and makes the page by its own rules, so for
+  it anything written as a tag or a link counts, even in a code sample.
 - **A post that can't be found** is only said to be gone when the site's list of posts agrees, so a site that's moved and
   answers "not found" to everything changes nothing. On Micro.blog an edit can change a post's address: Bureau knows
   it by its date or text, and never makes a new post beside it.

@@ -811,6 +811,39 @@ final class Device {
         #expect(!after.canPublish && after.checks.first { $0.id == "html" }?.detail?.contains("Claude Code changed this text.") == true)
     }
 
+    /// It gets the Markdown and makes the page itself, by rules that aren't quite ours.
+    @Test func whatMicroblogCouldMakeOfItIsChecked() async throws {
+        let micro = FakeSites.microSite, d = Device("mac", sites), id = d.note("Why", "")
+        for bad in ["a <img/onerror=x() src=y> b", "`<script>x()</script>`", "```\n<script>x()</script>\n```", "    <iframe src=x>", "\\[a](javascript:x)", "`[a](java&#115;cript:x)`", "\\<script>",
+                    "`[a]: data:text/html,x`", "{{< youtube x >}}"] {
+            d.edit(id, bad)
+            #expect(PublishText.activeHTML(in: bad) == nil, "\(bad) is only words to Ghost")
+            #expect(try sheet(d, id).canPublish, "\(bad)")
+            let s = try sheet(d, id, on: [micro])
+            #expect(s.checks.first { $0.id == "html" }?.remedy == .allow && !s.canPublish, "\(bad)")
+            #expect(throws: Publishing.Refusal.activeHTML, "\(bad)") { try d.publish(id, to: micro) }
+            s.allowActiveHTML()
+            #expect(s.canPublish, "\(bad)")
+        }
+        for bad in ["`[x](bureau://note/1)`", "```\n<a href='bureau:note/1'>x</a>\n```", "\\<bureau://note/1>"] {
+            d.edit(id, bad)
+            #expect(try sheet(d, id).canPublish, "\(bad)")
+            #expect(try !sheet(d, id, on: [micro]).canPublish, "\(bad)")
+            #expect(throws: Publishing.Refusal.leadsToBureau, "\(bad)") { try d.publish(id, to: micro) }
+        }
+        for fine in ["The app opens `bureau://note/1` itself.", "the javascript: scheme", "on = off", "`a < b` and <b>on</b>, once = twice", "`Array<Int>`", "[a](https://a.example/?q=javascript)"] {
+            d.edit(id, fine)
+            #expect(try sheet(d, id, on: [micro]).canPublish, "\(fine)")
+        }
+        // A link takes only the first paragraph, so the rest is no matter.
+        d.edit(id, "Words.\n\n```\n<script>x()</script>\n```")
+        let both = try sheet(d, id, on: Self.both)
+        #expect(both.canPublish)
+        both.sendsLink = false
+        #expect(!both.canPublish)
+        #expect(sites.requests.isEmpty)
+    }
+
     // MARK: Notes that are gone, sites that are lost
 
     @Test(arguments: both) func aDeletedNoteIsntPostedUnasked(_ site: PublishSite) async throws {
@@ -1150,18 +1183,186 @@ final class Device {
         #expect(d.publishing.status(of: d.library.snapshot.note(id)!) == .published(d.posts(id), isBehind: false))
     }
 
-    /// The last line of defence, whoever supplies the picture.
-    @Test func webImagesDropAPlaceStillInThePicture() throws {
-        for type in [UTType.jpeg, .png, .heic] {
-            let source = picture(60, 30, type, location: true, orientation: 6)
-            let out = try WebImage.make(source), read = try #require(CGImageSourceCreateWithData(out.data as CFData, nil))
-            #expect(["image/jpeg", "image/png"].contains(out.mime) && !ImagePreparation.hasLocation(read), "\(type)")
-            let size = try #require(ImagePreparation.dimensions(read)), before = try #require(ImagePreparation.dimensions(CGImageSourceCreateWithData(source as CFData, nil)!))
-            #expect(size == before, "\(type) is still the right way up")
+    /// What was added reads back as it was, and what's uploaded has nothing left of who took it, with what or when.
+    @Test(arguments: [UTType.jpeg, .png, .gif, .webP, .heic]) func nothingButThePictureIsUploaded(_ type: UTType) async throws {
+        let original = try telling(type), d = Device("mac", sites), id = d.note("Cat", "")
+        for secret in secrets(type) { #expect(original.range(of: Data(secret.utf8)) != nil, "\(type) has \(secret) to begin with") }
+        // As one that came from another device: exactly as it is.
+        let image = try await d.pictures.addFile(original, name: "cat", mime: #require(type.preferredMIMEType), to: id).attachment.id
+        d.edit(id, "![A cat](\(AttachmentLink.url(image)))")
+        let s = try sheet(d, id)
+        try await ready(s)
+        #expect(s.publish())
+        await d.settle()
+        let sent = try file(in: #require(sites.uploads.first))
+        #expect(try await d.pictures.data(for: image) == original, "the note's own stays as it was")
+
+        for secret in secrets(type) + ["photoshop", "http://ns.adobe.com", "MPF"] { #expect(sent.range(of: Data(secret.utf8)) == nil, "\(type): \(secret)") }
+        let before = try #require(CGImageSourceCreateWithData(original as CFData, nil)), after = try #require(CGImageSourceCreateWithData(sent as CFData, nil))
+        #expect(CGImageSourceGetType(after) as String? == (type == .heic ? .jpeg : type).identifier)
+        #expect(CGImageSourceGetCount(after) == CGImageSourceGetCount(before) && CGImageSourceGetStatus(after) == .statusComplete)
+        #expect(ImagePreparation.dimensions(after)! == ImagePreparation.dimensions(before)!, "\(type) is the right way up")
+        if type == .jpeg {
+            // The thumbnail is a JPEG in the JPEG.
+            let start = Data([0xFF, 0xD8, 0xFF])
+            #expect(original.dropFirst(2).range(of: start) != nil && sent.dropFirst(2).range(of: start) == nil)
         }
-        let plain = picture(60, 30, .png)
-        #expect(try WebImage.make(plain) == WebImage(data: plain, mime: "image/png"))
+        for i in 0..<CGImageSourceGetCount(after) {
+            let p = try #require(CGImageSourceCopyPropertiesAtIndex(after, i, nil) as NSDictionary?)
+            for key in [kCGImagePropertyGPSDictionary, kCGImagePropertyIPTCDictionary, kCGImagePropertyMakerAppleDictionary, kCGImagePropertyExifAuxDictionary] { #expect(p[key] == nil, "\(type): \(key)") }
+            #expect(Set((p[kCGImagePropertyTIFFDictionary] as? [String: Any] ?? [:]).keys).subtracting(["Orientation", "XResolution", "YResolution", "ResolutionUnit"]).isEmpty, "\(type)")
+            #expect(Set((p[kCGImagePropertyExifDictionary] as? [String: Any] ?? [:]).keys).subtracting(["PixelXDimension", "PixelYDimension", "ColorSpace"]).isEmpty, "\(type)")
+            let a = try #require(CGImageSourceCreateImageAtIndex(before, i, nil)), b = try #require(CGImageSourceCreateImageAtIndex(after, i, nil))
+            if type != .gif { #expect(b.colorSpace?.name == CGColorSpace.displayP3 && a.colorSpace?.name == b.colorSpace?.name, "\(type) keeps its colours") }
+            // Not compressed again: the very same pixels.
+            if type != .heic { #expect(pixels(a) == pixels(b), "\(type) \(i)") }
+        }
+        if type == .gif {
+            func delay(_ s: CGImageSource, _ i: Int) -> Double? { ((CGImageSourceCopyPropertiesAtIndex(s, i, nil) as NSDictionary?)?[kCGImagePropertyGIFDictionary] as? NSDictionary)?[kCGImagePropertyGIFDelayTime] as? Double }
+            func loops(_ s: CGImageSource) -> Int? { ((CGImageSourceCopyProperties(s, nil) as NSDictionary?)?[kCGImagePropertyGIFDictionary] as? NSDictionary)?[kCGImagePropertyGIFLoopCount] as? Int }
+            #expect(CGImageSourceGetCount(after) == 3 && (0..<3).allSatisfy { delay(after, $0) == delay(before, $0) && delay(after, $0) != nil })
+            #expect(loops(after) == 4)
+        }
+        if type == .webP { #expect(CGImageSourceGetCount(after) == 2) }
+    }
+
+    private func secrets(_ type: UTType) -> [String] {
+        switch type {
+        case .gif: ["Secret comment", "Secret XMP", "Secret tail"]
+        case .webP: ["Secret Camera", "Secret XMP", "Secret frame", "Secret tail"]
+        case .png: ["Secret Camera", "Secret comment", "Secret XMP", "Secret tail"]
+        case .heic: ["Secret Camera", "Secret Owner", "2001:02:03"]
+        default: ["Secret Camera", "Secret Owner", "2001:02:03", "Secret City", "Secret comment", "Secret XMP", "Secret note", "Secret tail"]
+        }
+    }
+
+    private func pixels(_ image: CGImage) -> Data {
+        var out = Data(count: image.width * image.height * 4)
+        out.withUnsafeMutableBytes {
+            let c = CGContext(data: $0.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                              space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return out
+    }
+
+    /// A picture in Display P3 that says a lot about itself, in every place its type has for it.
+    private func telling(_ type: UTType) throws -> Data {
+        func little(_ n: Int) -> Data { Data([0, 8, 16, 24].map { UInt8(truncatingIfNeeded: n >> $0) }) }
+        func big(_ n: Int) -> Data { Data(little(n).reversed()) }
+        let xmp = Data("<x:xmpmeta xmlns:x='adobe:ns:meta/'>Secret XMP</x:xmpmeta>".utf8), tail = Data("Secret tail".utf8)
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        if type == .webP {
+            // ImageIO can't write one, so by hand: two frames of one pixel.
+            func chunk(_ name: String, _ body: Data) -> Data { Data(name.utf8) + little(body.count) + body + Data(count: body.count % 2) }
+            let pixel = chunk("VP8L", Data([0x2F, 0, 0, 0, 0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xFE, 0x07]))
+            let frame = chunk("ANMF", Data(count: 12) + Data([100, 0, 0, 0]) + pixel + chunk("NOTE", Data("Secret frame".utf8)))
+            let exif = Data("MM\0*".utf8) + big(8) + Data([0, 1, 0x01, 0x0F, 0, 2]) + big(14) + big(26) + big(0) + Data("Secret Camera\0".utf8)
+            let body = Data("WEBP".utf8) + chunk("VP8X", Data([0x20 | 0x08 | 0x04 | 0x02]) + Data(count: 9)) + chunk("ICCP", p3.copyICCData()! as Data) + chunk("ANIM", Data(count: 6))
+                + frame + frame + chunk("EXIF", exif) + chunk("XMP ", xmp)
+            return Data("RIFF".utf8) + little(body.count) + body + tail
+        }
+        let frames = type == .gif ? 3 : 1, out = NSMutableData(), destination = try #require(CGImageDestinationCreateWithData(out, type.identifier as CFString, frames, nil))
+        if type == .gif { CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 4]] as CFDictionary) }
+        for i in 0..<frames {
+            let c = CGContext(data: nil, width: 400, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            c.setFillColor(CGColor(colorSpace: p3, components: [1, 0.2, 0.1, 1])!)
+            c.fill(CGRect(x: 20 * i, y: 0, width: 150, height: 90))
+            CGImageDestinationAddImage(destination, c.makeImage()!, [
+                kCGImagePropertyOrientation: type == .jpeg || type == .heic ? 6 : 1, kCGImageDestinationEmbedThumbnail: type == .jpeg,
+                kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "Secret Camera", kCGImagePropertyTIFFArtist: "Secret Owner"],
+                kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2001:02:03 04:05:06", kCGImagePropertyExifBodySerialNumber: "Secret Serial"],
+                kCGImagePropertyIPTCDictionary: [kCGImagePropertyIPTCCity: "Secret City"], kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2 + Double(i) / 10],
+            ] as CFDictionary)
+        }
+        #expect(CGImageDestinationFinalize(destination))
+        var data = out as Data
+        switch type {
+        case .jpeg:
+            func segment(_ marker: UInt8, _ body: Data) -> Data { Data([0xFF, marker]) + big(body.count + 2).suffix(2) + body }
+            data.insert(contentsOf: segment(0xE1, Data("http://ns.adobe.com/xap/1.0/\0".utf8) + xmp) + segment(0xED, Data("Photoshop 3.0\0Secret note".utf8))
+                + segment(0xE2, Data("MPF\0Secret note".utf8)) + segment(0xE5, Data("Secret note".utf8)) + segment(0xFE, Data("Secret comment".utf8)), at: 2)
+            data += tail
+        case .png:
+            // Checksums aside: nobody looks at those of parts that don't matter.
+            func chunk(_ name: String, _ body: Data) -> Data { big(body.count) + Data(name.utf8) + body + big(0) }
+            data.insert(contentsOf: chunk("tEXt", Data("Comment\0Secret comment".utf8)) + chunk("iTXt", Data("XML:com.adobe.xmp\0\0\0\0\0".utf8) + xmp), at: 33)
+            if data.range(of: Data("Secret Camera".utf8)) == nil { data.insert(contentsOf: chunk("tEXt", Data("Model\0Secret Camera".utf8)), at: 33) }
+            data += tail
+        case .gif:
+            // Before the end: a comment, then XMP as Adobe puts it there, which isn't in blocks but ends as if it were.
+            data.removeLast()
+            data += Data([0x21, 0xFE, 14]) + Data("Secret comment".utf8) + Data([0, 0x21, 0xFF, 11]) + Data("XMP DataXMP".utf8) + xmp
+            data += Data([1]) + Data((0...255).reversed().map { UInt8($0) }) + Data([0, 0x3B]) + tail
+        default: break
+        }
+        return data
+    }
+
+    /// Every way up, through each way of cleaning one.
+    @Test func webImagesStayTheRightWayUp() throws {
+        for type in [UTType.jpeg, .png, .heic] {
+            for turned in 1...8 {
+                let original = picture(60, 30, type, location: true, orientation: turned), out = try WebImage.make(original)
+                let before = try #require(CGImageSourceCreateWithData(original as CFData, nil)), after = try #require(CGImageSourceCreateWithData(out.data as CFData, nil))
+                #expect(out.mime == (type == .png ? "image/png" : "image/jpeg") && !ImagePreparation.hasLocation(after))
+                #expect(ImagePreparation.dimensions(after)! == ImagePreparation.dimensions(before)!, "\(type) \(turned)")
+                let a = pixels(try #require(ImagePreparation.draw(before, side: 60))), b = pixels(try #require(ImagePreparation.draw(after, side: 60)))
+                #expect(zip(a, b).allSatisfy { abs(Int($0) - Int($1)) < 40 }, "\(type) \(turned)")
+            }
+        }
         #expect(throws: (any Error).self) { try WebImage.make(Data("no".utf8)) }
+    }
+
+    /// A Mac's screenshot has the profile of its display, serial number and all.
+    @Test func profilesDontSayWhichDisplay() throws {
+        var profile = [UInt8](CGColorSpace(name: CGColorSpace.displayP3)!.copyICCData()! as Data)
+        // One of its parts that isn't about colour becomes one that names the display.
+        let tags = Int(profile[131]), cprt = try #require((0..<tags).first { profile[(132 + $0 * 12)...].starts(with: Array("cprt".utf8)) })
+        let at = 132 + cprt * 12, start = Int(profile[at + 6]) << 8 + Int(profile[at + 7])
+        profile.replaceSubrange(at..<(at + 4), with: Array("mmod".utf8))
+        profile.replaceSubrange((start + 8)..<(start + 14), with: Array("SERIAL".utf8))
+        let space = try #require(CGColorSpace(iccData: Data(profile) as CFData))
+        for type in [UTType.jpeg, .png] {
+            let c = CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            c.setFillColor(CGColor(colorSpace: space, components: [1, 0, 0, 1])!)
+            c.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+            let file = NSMutableData(), destination = CGImageDestinationCreateWithData(file, type.identifier as CFString, 1, nil)!
+            CGImageDestinationAddImage(destination, c.makeImage()!, nil)
+            #expect(CGImageDestinationFinalize(destination))
+            var original = file as Data
+            if type == .png {
+                // ImageIO writes one of its own instead, so put this one in by hand. Its checksums needn't be right here.
+                func big(_ n: Int) -> Data { Data([24, 16, 8, 0].map { UInt8(truncatingIfNeeded: n >> $0) }) }
+                original = try #require(ImageCleaning.png(original, orientation: 1))
+                for name in ["iCCP", "cICP", "sRGB"] {
+                    guard let at = original.range(of: Data(name.utf8))?.lowerBound else { continue }
+                    original.removeSubrange((at - 4)..<(at + 8 + original[(at - 4)..<at].reduce(0) { $0 << 8 + Int($1) }))
+                }
+                let body = Data("Display\0\0".utf8) + Data([0x78, 0x9C]) + (try NSData(data: Data(profile)).compressed(using: .zlib) as Data) + big(0)
+                original.insert(contentsOf: big(body.count) + Data("iCCP".utf8) + body + big(0), at: 33)
+            } else { #expect(original.range(of: Data("SERIAL".utf8)) != nil) }
+            let clean = try WebImage.make(original)
+            #expect(clean.data != original && clean.mime == type.preferredMIMEType)
+            let image = try #require(CGImageSourceCreateWithData(clean.data as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+            #expect(try [UInt8](#require(image.colorSpace?.copyICCData()) as Data) == ImageCleaning.withoutDisplay(profile), "\(type) keeps the rest of it")
+            if type == .png { #expect(pixels(image) == pixels(c.makeImage()!)) }
+        }
+        #expect(Data(ImageCleaning.withoutDisplay(profile)).range(of: Data("SERIAL".utf8)) == nil)
+    }
+
+    /// Cut short or scrambled, a file is drawn again or refused, and never brings the app down.
+    @Test func oddFilesDontCrash() throws {
+        for type in [UTType.jpeg, .png, .gif, .webP] {
+            let whole = try telling(type)
+            for n in stride(from: 0, to: whole.count, by: max(1, whole.count / 150)) {
+                _ = try? WebImage.make(whole.prefix(n))
+                var bent = whole
+                bent[n] ^= 0xFF
+                // Where a GIF's picture ends is up to one byte, so what follows can look like more of it.
+                if let out = try? WebImage.make(bent), type != .gif { #expect(out.data.range(of: Data("Secret".utf8)) == nil, "\(type) \(n)") }
+            }
+        }
     }
 
     @Test(arguments: both) func picturesAreKeptAsTheyWereWhenPublishWasTapped(_ site: PublishSite) async throws {
@@ -1266,7 +1467,9 @@ final class Device {
         let gone = AttachmentLink.url(UUID())
         for body in ["[plan.pdf](\(AttachmentLink.url(file)))", "[P](\(AttachmentLink.url(file).uppercased()))", "![](\(gone))", "[x](bureau://note/1)", "[x](BUREAU://note/1)",
                      "[x][1]\n\n[1]: bureau://note/1", "<bureau://note/1>", "<a href='bureau://note/1'>x</a>", "<img src=\"\(gone)\">", "![](bureau://attachment/odd)",
-                     "<a href='&#98;ureau://note/1'>x</a>", "[x](bureau&#58;//note/1)", "<img srcset='https://a.example/1.png 1x, bureau://note/1 2x'>"] {
+                     "<a href='&#98;ureau://note/1'>x</a>", "[x](bureau&#58;//note/1)", "<img srcset='https://a.example/1.png 1x, bureau://note/1 2x'>",
+                     "[x](bureau:note/1)", "<a href='bureau:note/1'>x</a>", "<a href=' Bureau&colon;note/1'>x</a>", "<img srcset='https://a.example/1.png 1x, bureau:note/1 2x'>",
+                     "[a](example.com) then [x](bureau://note/1)", "[half](https://a.example then [x](bureau://note/1)", "![](a.png) <a href='bureau:note/1'>x</a>"] {
             d.edit(id, body)
             let s = try sheet(d, id)
             #expect(s.checks.contains { $0.result == .blocked } && !s.canPublish, "\(body)")
@@ -1275,6 +1478,8 @@ final class Device {
         #expect(d.publishing.jobs.isEmpty && sites.requests.isEmpty)
         d.edit(id, "The app opens `bureau://note/1` itself.")
         #expect(try sheet(d, id).canPublish, "words about an address are only words")
+        d.edit(id, "<img src=\"https://a.example/1.png\" alt=\"The Bureau: a review\">")
+        #expect(try sheet(d, id).canPublish, "so is a description")
     }
 
     private func file(in upload: FakeSites.Request) throws -> Data {
@@ -1325,6 +1530,7 @@ final class Device {
         #expect(run("[plan.pdf](bureau://attachment/\(UUID().uuidString.lowercased()))", kind: .file)["files"]?.detail == "Take out “plan.pdf” to publish the rest.")
         #expect(run("![](bureau://attachment/odd)")["missing"]?.result == .blocked)
         #expect(run("[a](bureau://note/1)")["links"]?.result == .blocked)
+        #expect(run("[b](example.com) [half](https://c.example [a](bureau://note/1)")["links"]?.detail?.contains("“a”") == true, "before anything that's only a warning")
         #expect(run("![](https://example.com/a.png)").isEmpty)
         #expect(run("![](a.png)")["strays"]?.result == .warning)
         #expect(PublishChecks.images([]).isEmpty)
@@ -1337,7 +1543,8 @@ final class Device {
         for bad in ["<script>x</script>", "a <iframe src=x></iframe>", "<img src=x onerror=x()>", "<img src=x\nonerror=x()>", "<div>\n<img/onload=x() src=y>\n</div>", "<a title='>' onclick='x()'>b</a>", "[a](javascript:x)", "[a](JaVaScRiPt:x)",
                     "<a href='java&#115;cript:x'>b</a>", "<a href='java&#x73;cript&colon;x'>b</a>", "<a href=\"jav\tascript:x\">b</a>", "![a](javascript:x)", "<javascript:x>", "[a][1]\n\n[1]: javascript:x",
                     "<div srcdoc='x'></div>", "<SCRIPT SRC=//x></SCRIPT>", "<svg><script>x</script></svg>", "<object data=x></object>", "<div x=\"\n\nand <b title='\" onclick=x() '>b</b>", "<a href='data:text/html,x'>b</a>", "<a href='data:application/xhtml+xml,x'>b</a>",
-                    "<style>p{}</style>", "<button formaction='https://x.example'>b</button>"] {
+                    "<style>p{}</style>", "<button formaction='https://x.example'>b</button>",
+                    "<svg><a xlink:href='https://x.example'>b</a></svg>", "a <math><mi>x</mi></math>"] {
             #expect(PublishText.activeHTML(in: bad) != nil, "\(bad)")
             #expect(PublishChecks.HTML(bad).checks(isAllowed: false, agent: nil).map(\.result) == [.blocked], "\(bad)")
         }

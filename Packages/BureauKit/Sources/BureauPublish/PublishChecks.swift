@@ -61,16 +61,25 @@ public enum PublishChecks {
                 .map { $0.count > 40 ? $0.prefix(40) + "…" : String($0) }
         }
 
-        /// - Parameter agent: who changed the text, if an agent did.
-        public func checks(isAllowed: Bool, agent: String?) -> [PublishCheck] {
+        /// - Parameters:
+        ///   - agent: who changed the text, if an agent did.
+        ///   - raw: what Micro.blog could make of it, when it goes there.
+        func checks(isAllowed: Bool, agent: String?, raw: PublishText.Raw? = nil) -> [PublishCheck] {
             let who = agent.map { " \($0) changed this text." } ?? ""
             if let active {
                 if isAllowed { return [PublishCheck(id: "html", title: "Code in it can run", detail: "You allowed “\(active)” in this text." + who, result: .warning)] }
                 return [PublishCheck(id: "html", title: "Code in it can run", detail: "“\(active)” can do things on your site, or to people who read it." + who, result: .blocked, remedy: .allow)]
             }
+            if let active = raw?.active {
+                if isAllowed { return [PublishCheck(id: "html", title: "Code in it may run on Micro.blog", detail: "You allowed “\(active)” in this text." + who, result: .warning)] }
+                return [PublishCheck(id: "html", title: "Code in it may run on Micro.blog", detail: "Micro.blog makes the page itself, so “\(active)” may not stay words there, even in a code sample." + who, result: .blocked, remedy: .allow)]
+            }
             return first.map { [PublishCheck(id: "html", title: "There’s HTML in it", detail: "“\($0)” goes out as it is, not as words." + who, result: .warning)] } ?? []
         }
     }
+
+    /// Something Micro.blog could make a link into Bureau of.
+    static let rawBureau = PublishCheck(id: "bureau", title: "Something in it may open your Bureau", detail: "Micro.blog makes the page itself, so even a code sample with a link to Bureau can become one there. Take it out to publish the rest.", result: .blocked)
 
     /// - Parameter states: the note's images that the chosen sites need.
     public static func images(_ states: [ImageState]) -> [PublishCheck] {
@@ -138,15 +147,15 @@ public enum PublishChecks {
     private static func links(_ outline: MarkdownOutline) -> [PublishCheck] {
         guard !outline.links.isEmpty || !outline.brokenLinks.isEmpty else { return [] }
         func fails(_ why: String) -> [PublishCheck] { [PublishCheck(id: "links", title: "A link needs a look", detail: why, result: .warning)] }
+        // First what stops it, or a smaller thing before it would be all that's said. An attachment has a line of its own.
+        if let link = outline.links.first(where: { URLComponents(string: $0.url)?.scheme?.lowercased() == "bureau" && PublishText.attachments(in: $0.url).isEmpty }) {
+            return [PublishCheck(id: "links", title: "A link opens your Bureau", detail: "Nobody else can follow “\(link.text.isEmpty ? link.url : link.text)”. Take the link out to publish the rest.", result: .blocked)]
+        }
         if let text = outline.brokenLinks.first { return fails("“\(text)” isn’t a finished link, so its brackets would show.") }
         for link in outline.links {
             let name = link.text.isEmpty ? link.url : link.text, scheme = URLComponents(string: link.url)?.scheme?.lowercased()
             if link.url.trimmingCharacters(in: .whitespaces).isEmpty { return fails("“\(name)” doesn’t go anywhere.") }
-            if scheme == "bureau" {
-                // An attachment has a line of its own.
-                if !PublishText.attachments(in: link.url).isEmpty { continue }
-                return [PublishCheck(id: "links", title: "A link opens your Bureau", detail: "Nobody else can follow “\(name)”. Take the link out to publish the rest.", result: .blocked)]
-            }
+            if scheme == "bureau" { continue }
             // Within the page or the site.
             if link.url.hasPrefix("#") || link.url.hasPrefix("/") { continue }
             guard let scheme else { return fails("“\(name)” goes to “\(link.url)”, which isn’t a whole address. Should it start with https://?") }
@@ -177,8 +186,7 @@ public enum PublishChecks {
             out.append(PublishCheck(id: "strays", title: "An image won’t show", detail: "It isn’t in this note or on the web.", result: .warning))
         }
         // Written as HTML, say, where the outline doesn't look.
-        let rest = PublishText.replacingImages(Dictionary(uniqueKeysWithValues: own.map { ($0, URL(string: "https://example.com")!) }), in: body)
-        if out.isEmpty, !outline.links.contains(where: { scheme($0.url) == "bureau" }), PublishText.leadsToBureau(rest) {
+        if !out.contains(where: { $0.result == .blocked }), !outline.links.contains(where: { scheme($0.url) == "bureau" }), PublishText.leadsToBureau(PublishText.withoutOwnImages(body)) {
             out.append(PublishCheck(id: "bureau", title: "Something in it opens your Bureau", detail: "Nobody else can go there. Take it out to publish the rest.", result: .blocked))
         }
         return out
