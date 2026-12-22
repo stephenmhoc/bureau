@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Bureau</title>
+    <link>https://github.com/stephenmhoc/bureau/releases/latest/download/appcast.xml</link>
+    <description>Updates for Bureau for Mac.</description>
+    <language>en</language>
+    <item>
+      <title>Version 0.1.0</title>
+      <pubDate>Tue, 22 Dec 2026 18:19:19 GMT</pubDate>
+      <sparkle:version>124</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;p&gt;Bug fixes and improvements.&lt;/p&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.1.0-mac/Bureau-0.1.0.dmg" length="12572495" type="application/octet-stream" sparkle:edSignature="jqAdljwOXbUq+K1C56D9AK291glxod/Oelv3VqZkSuUEkN8aK21wmckUrmeyDZBHfVTkxpnWYiqbiEP53W+ICA==" />
+    </item>
+  </channel>
+</rss>
