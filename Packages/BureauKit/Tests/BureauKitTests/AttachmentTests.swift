@@ -1,0 +1,173 @@
+import BureauClient
+import BureauCore
+import BureauEngine
+import CoreGraphics
+import Foundation
+import ImageIO
+import Synchronization
+import Testing
+import UniformTypeIdentifiers
+@testable import BureauKit
+
+/// The server's side of attachments, in this process.
+final class LocalBlobs: AttachmentTransport {
+    struct State { var blobs: [UUID: Data] = [:]; var failure: (any Error)?; var uploads = 0 }
+    let state = Mutex(State())
+    func fail(_ error: (any Error)?) { state.withLock { $0.failure = error } }
+
+    func upload(_ ciphertext: Data, for attachment: UUID) async throws {
+        try state.withLock { s in
+            if let f = s.failure { throw f }
+            s.uploads += 1
+            s.blobs[attachment] = ciphertext
+        }
+    }
+    func download(attachment: UUID) async throws -> Data {
+        try state.withLock { s in
+            if let f = s.failure { throw f }
+            guard let data = s.blobs[attachment] else { throw SealedClient.Failure.server(status: 404, error: BlobTicketRequest.notUploaded) }
+            return data
+        }
+    }
+}
+
+/// A picture `width` across; photos carry where they were taken.
+func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false, orientation: Int = 1) -> Data {
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height / 2))
+    let out = NSMutableData(), destination = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil)!
+    var properties: [CFString: Any] = [kCGImagePropertyOrientation: orientation]
+    if location {
+        properties[kCGImagePropertyGPSDictionary] = [kCGImagePropertyGPSLatitude: 12.5, kCGImagePropertyGPSLatitudeRef: "N",
+                                                     kCGImagePropertyGPSLongitude: 45.5, kCGImagePropertyGPSLongitudeRef: "E"]
+        properties[kCGImagePropertyIPTCDictionary] = [kCGImagePropertyIPTCCity: "Somewhere"]
+    }
+    CGImageDestinationAddImage(destination, context.makeImage()!, properties as CFDictionary)
+    CGImageDestinationFinalize(destination)
+    return out as Data
+}
+
+@Suite @MainActor struct Attachments {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "attachments-\(UUID().uuidString)")
+    let server = LocalBlobs()
+    let library: Library
+    let note: UUID
+
+    init() throws {
+        library = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+        note = try #require(library.addNote("Trip"))
+    }
+
+    func open(_ configure: (inout AttachmentStore.Configuration) -> Void = { _ in }) throws -> AttachmentStore {
+        var c = AttachmentStore.Configuration()
+        c.firstRetry = .milliseconds(5)
+        c.lastRetry = .milliseconds(20)
+        configure(&c)
+        return try AttachmentStore(library: library, folder: folder, transport: server, configuration: c)
+    }
+
+    @Test(arguments: [UTType.jpeg, .heic, .png, .tiff])
+    func photosLoseTheirLocation(type: UTType) throws {
+        let photo = picture(400, 300, type, location: true, orientation: type == .png ? 1 : 6)
+        #expect(ImagePreparation.hasLocation(try #require(CGImageSourceCreateWithData(photo as CFData, nil))))
+        let p = try ImagePreparation.prepare(photo)
+        let source = try #require(CGImageSourceCreateWithData(p.data as CFData, nil))
+        #expect(!ImagePreparation.hasLocation(source))
+        #expect(p.data.range(of: Data("Somewhere".utf8)) == nil)
+        #expect(p.mime == (type == .tiff ? "image/jpeg" : type.preferredMIMEType))
+        #expect(type == .png ? (p.width, p.height) == (400, 300) : (p.width, p.height) == (300, 400), "as it's shown")
+        #expect(try #require(ImagePreparation.dimensions(source)) == (p.width, p.height))
+    }
+
+    @Test func onlyHugeImagesAreMadeSmaller() throws {
+        let plain = picture(800, 600, .png)
+        #expect(try ImagePreparation.prepare(plain).data == plain)
+        let huge = try ImagePreparation.prepare(picture(6000, 3000, .jpeg))
+        #expect(huge.width == 4096 && huge.height == 2048 && huge.mime == "image/jpeg")
+        #expect(throws: ImagePreparation.Failure.notAnImage) { try ImagePreparation.prepare(Data("hello".utf8)) }
+    }
+
+    @Test func addedOfflineItIsSentLaterEvenAfterARestart() async throws {
+        server.fail(URLError(.notConnectedToInternet))
+        let image = picture(300, 200, .png)
+        var id = UUID()
+        do {
+            let store = try open()
+            let added = try await store.addImage(image, to: note, alt: "A [map]")
+            id = added.attachment.id
+            #expect(added.markdown == "![A map](bureau://attachment/\(id.uuidString.lowercased()))")
+            #expect(added.attachment.width == 300 && added.attachment.size == image.count)
+            #expect(try await store.data(for: id) == image, "shown at once")
+            #expect(store.isSending)
+            await store.stop()
+            #expect(store.state(of: id) == .waiting)
+        }
+        let store = try open()
+        #expect(store.state(of: id) == .waiting)
+        store.start()
+        try await Task.sleep(for: .milliseconds(30))
+        server.fail(nil)
+        try await syncEventually("the upload") { store.state(of: id) == .stored }
+        // Only ciphertext left the device, or is on its disk.
+        let sent = try #require(server.state.withLock { $0.blobs[id] })
+        #expect(sent.range(of: image.prefix(64)) == nil && sent.count == image.count + Blob.overhead)
+        let again = try open()
+        #expect(again.state(of: id) == .stored && !again.isSending)
+        let small = try #require(try await again.thumbnail(for: id, maxPixels: 60))
+        #expect(small.width == 60 && small.height == 40)
+    }
+
+    @Test func failuresSayWhyAndCanBeRetried() async throws {
+        server.fail(SealedClient.Failure.server(status: 507, error: BlobTicketRequest.storageFull))
+        let store = try open()
+        let id = try await store.addImage(picture(30, 20, .png), to: note).attachment.id
+        try await syncEventually("the refusal") { store.state(of: id) == .failed("The server is out of room for images.") }
+        server.fail(nil)
+        store.retry(id)
+        try await syncEventually("the upload") { store.state(of: id) == .stored }
+        // An older server has no such route; one that hasn't had the record yet will.
+        server.fail(SealedClient.Failure.server(status: 404, error: "not found"))
+        let old = try await store.addImage(picture(30, 21, .png), to: note).attachment.id
+        try await syncEventually("the refusal") { if case .failed = store.state(of: old) { true } else { false } }
+        server.fail(SealedClient.Failure.server(status: 404, error: HistoryRequest.noRecord))
+        let early = try await store.addImage(picture(30, 22, .png), to: note).attachment.id
+        try await Task.sleep(for: .milliseconds(40))
+        #expect([.waiting, .uploading].contains(store.state(of: early)))
+        await store.stop()
+        await #expect(throws: AttachmentStore.Failure.missing) { try await store.addImage(picture(30, 20, .png), to: UUID()) }
+    }
+
+    @Test func downloadsAreCheckedKeptAndClearedOut() async throws {
+        let store = try open()
+        var ids: [UUID] = []
+        for i in 0..<3 {
+            let id = try await store.addFile(Data(repeating: UInt8(i), count: 10_000), name: "f\(i)", mime: "application/pdf", to: note).attachment.id
+            ids.append(id)
+            try await syncEventually("upload \(i)") { store.state(of: id) == .stored }
+        }
+        let other = try AttachmentStore(library: library, folder: folder.appending(path: "other"), transport: server,
+                                        configuration: { var c = AttachmentStore.Configuration(); c.maxCacheBytes = 25_000; return c }())
+        for (i, id) in ids.enumerated() { #expect(try await other.data(for: id) == Data(repeating: UInt8(i), count: 10_000)) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "other/blobs").path).count == 2)
+        // Nobody can pass off other bytes, not even the server.
+        server.state.withLock { $0.blobs[ids[0]] = $0.blobs[ids[1]] }
+        let strict = try AttachmentStore(library: library, folder: folder.appending(path: "strict"), transport: server)
+        await #expect(throws: AttachmentStore.Failure.damaged) { try await strict.data(for: ids[0]) }
+        server.fail(URLError(.notConnectedToInternet))
+        await #expect(throws: AttachmentStore.Failure.offline) { try await strict.data(for: ids[1]) }
+    }
+
+    @Test func aPastedImageBecomesTheNotesOwn() async throws {
+        let store = try open()
+        let first = try await store.addImage(picture(30, 20, .png), to: note)
+        try await syncEventually("the upload") { store.state(of: first.attachment.id) == .stored }
+        let second = try #require(library.addNote("Copy"))
+        let text = store.adopt("See \(first.markdown)", into: second)
+        let id = try #require(AttachmentLink.ids(in: text).first)
+        #expect(id != first.attachment.id && store.attachment(id)?.owner == RecordRef(.note, second))
+        #expect(try await store.data(for: id) == store.data(for: first.attachment.id))
+        #expect(store.adopt(text, into: second) == text)
+    }
+}

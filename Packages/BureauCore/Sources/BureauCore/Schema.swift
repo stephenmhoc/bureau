@@ -54,8 +54,11 @@ public enum Schema {
     public static let discarded = "discarded"
     /// The pseudo-clock a purge leaves: once a record has it, its fields are gone and no op writes to it again.
     public static let purged = "_purged"
-    /// The types that go to the Trash, and so can be purged from it.
-    public static let purgeable: Set<RecordType> = [.area, .project, .heading, .todo, .note]
+    /// The types that go to the Trash, and so can be purged from it. An attachment goes with what it belongs to.
+    public static let purgeable: Set<RecordType> = [.area, .project, .heading, .todo, .note, .attachment]
+
+    /// Set when an attachment is made, and never again.
+    static let fixedAttachmentFields: Set<String> = ["owner", "blob", "key", "mime", "size"]
 
     public static let fields: [RecordType: [FieldSpec]] = [
         .area: [
