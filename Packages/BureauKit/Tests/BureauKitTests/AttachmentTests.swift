@@ -167,6 +167,8 @@ func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false
         try await Task.sleep(for: .milliseconds(50))
         let file = folder.appending(path: "blobs/\(made.blob)")
         #expect(FileManager.default.fileExists(atPath: file.path))
+        // Not while a retry has it read already, which would then be sent.
+        await store.stop()
         try FileManager.default.removeItem(at: file)
         server.fail(nil)
         store.kick()
