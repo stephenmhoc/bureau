@@ -341,6 +341,7 @@ final class AppModel {
         syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
         if let replica { Self.erase(replica) }
         #if os(iOS)
+        NoteFile.tidy()
         if eraseLocalData { DraftBackup.entries = [:] }
         #endif
         connection = nil

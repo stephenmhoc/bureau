@@ -364,6 +364,7 @@ targets:
     platform: iOS
     sources:
       - BureauTests
+      - Packages/BureauKit/Tests/BureauKitTests/NoteSpeedTests.swift
     dependencies:
       - target: Bureau
     settings:
@@ -378,6 +379,7 @@ targets:
     platform: macOS
     sources:
       - BureauMacTests
+      - Packages/BureauKit/Tests/BureauKitTests/NoteSpeedTests.swift
     dependencies:
       - target: BureauMac
     settings:

@@ -114,8 +114,6 @@ extension NoteEditor {
                         try await files.addFile(loaded.data, name: loaded.name, mime: loaded.type.preferredMIMEType ?? "application/octet-stream", to: id).markdown
                     }
                     insert(markdown, at: spot)
-                    // Each its own step of undo: UIKit can't always take back several edits made at one moment.
-                    try? await Task.sleep(for: .milliseconds(20))
                 } catch { (failures, last) = (failures + 1, error) }
                 finishedAdding()
             }
@@ -147,14 +145,14 @@ extension NoteEditor {
 
     private func insert(_ markdown: String, at spot: NoteSpot) {
         // A word being composed is finished first, or this would land in the middle of it.
-        if view.markedTextRange != nil { view.unmarkText() }
+        finishComposing()
         var edit = Self.insertion(of: markdown, into: view.text, at: spot.location)
         let next = edit.selection!.location, selection = view.selectedRange
         // Gone on typing somewhere else, my cursor stays there. After an image it waits on the line under it.
         if selection.length > 0 || !(spot.location...spot.location + (spot.isAfterImage ? 1 : 0)).contains(selection.location) {
             edit.selection = Self.moved(selection, by: edit)
         }
-        apply(edit)
+        apply(edit, name: "Add Image")
         // The next goes right under this one, before whatever was there.
         (spot.location, spot.isAfterImage) = (next - 1, true)
     }

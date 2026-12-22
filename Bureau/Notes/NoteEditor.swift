@@ -25,8 +25,13 @@ final class NoteEditor: NSObject {
     @ObservationIgnored var openLink: (String) -> Void = { _ in }
 
     @ObservationIgnored private var styler: NoteStyler
-    /// The text view's text and the session's as they last were the same.
+    /// The text view's text as it was last handed to the session: behind only while a word is being composed.
     @ObservationIgnored private var synced = ""
+    /// What Undo takes back: only what was done here.
+    @ObservationIgnored private(set) var steps = NoteHistory()
+    /// The selection before what's being typed.
+    @ObservationIgnored private var settled = NSRange()
+    @ObservationIgnored private var lastTyped = Date.distantPast
     /// Where the text changed since it was last styled.
     @ObservationIgnored private var edited: NSRange?
     /// The lines showing their Markdown.
@@ -73,6 +78,8 @@ final class NoteEditor: NSObject {
         view.delegate = self
         view.title.delegate = self
         view.textStorage.delegate = self
+        view.undo.editor = self
+        session.beforeSaving(self) { [weak self] in self?.finishComposing() }
         view.onTab = { [weak self] in self?.tab($0) }
         view.onWrap = { [weak self] in self?.format(.wrap($0)) }
         view.onPasteLink = { [weak self] in self?.pasteLink($0) ?? false }
@@ -80,6 +87,7 @@ final class NoteEditor: NSObject {
         view.onDeleteMark = { [weak self] in self?.deleteMark($0) ?? false }
         // After the event that did it: the text view may be halfway through putting the word in.
         view.onComposed = { [weak self] in Task { self?.composed() } }
+        view.title.onComposed = { [weak self] in Task { self?.titleTyped() } }
         view.onTick = { [weak self] in self?.toggleCheck(at: $0) }
         view.onOpen = { [weak self] in self?.follow($0) }
         view.onWidth = { [weak self] in self?.setTables(); self?.setPictures() }
@@ -130,21 +138,20 @@ final class NoteEditor: NSObject {
             titleChanged()
         }
         guard view.markedTextRange == nil else { return }
+        // Typed since, in this same moment, such as a word that was just composed: that goes in first, merged.
+        guard view.text.utf16.elementsEqual(synced.utf16) else { return typed() }
         let new = session.text
         defer { synced = new }
         // Not `!=`, to which two ways to write an accent are the same.
         guard !view.text.utf16.elementsEqual(new.utf16) else { return }
         let edits = TextEdit.edits(from: view.text, to: new), selection = view.selectedRange, anchor = anchor()
         func moved(_ p: Int) -> Int { edits.reduce(p) { Self.moved($0, by: $1) } }
-        let undo = view.undoManager
-        undo?.beginUndoGrouping()
-        isApplying = true
-        for e in edits { if let r = view.textRange(e.range) { view.replace(r, withText: e.text) } }
-        isApplying = false
-        undo?.endUndoGrouping()
+        for change in put(edits) { steps.rebase(over: change) }
+        view.undo.changed()
         let start = moved(selection.location), end = moved(NSMaxRange(selection))
         view.selectedRange = NSRange(location: start, length: max(0, end - start))
         lastCaret = start
+        settled = view.selectedRange
         active = active.map { NSRange(location: moved($0.location), length: 0) }
         styleEdited()
         if let anchor { restore(anchor, at: moved(anchor.location)) }
@@ -182,14 +189,33 @@ final class NoteEditor: NSObject {
         view.contentOffset.y = min(max(y, -view.contentInset.top), end)
     }
 
-    /// The text changed, by typing or by an edit here.
-    private func typed() {
-        let new: String = view.text
-        view.placeholder.isHidden = !new.isEmpty
-        session.edit(text: new, from: synced)
-        synced = new
+    /// Puts replacements in the text, in the order given, and returns what each changed.
+    private func put(_ edits: [TextEdit]) -> [NoteHistory.Change] {
+        isApplying = true
+        defer { isApplying = false }
+        return edits.compactMap { e in
+            guard NSMaxRange(e.range) <= view.textStorage.length, let r = view.textRange(e.range) else { return nil }
+            let old = view.textStorage.mutableString.substring(with: e.range)
+            view.replace(r, withText: e.text)
+            return NoteHistory.Change(location: e.range.location, removed: old, inserted: e.text)
+        }
+    }
+
+    /// The text changed, by typing or by an edit here. Half a word being composed isn't handed over: it would be saved and sent.
+    private func typed(_ name: String = NoteHistory.typing) {
+        view.placeholder.isHidden = !view.text.isEmpty
         guard view.markedTextRange == nil else { return }
         styleEdited()
+        let new: String = view.text, base = synced
+        // Composing that was given up changes nothing, and what arrived meanwhile can go in.
+        guard let change = NoteHistory.Change(from: base, to: new) else { return pull() }
+        if name != NoteHistory.typing || Date().timeIntervalSince(lastTyped) > 4 { steps.close() }
+        lastTyped = Date()
+        steps.record([change], name: name, before: settled, after: view.selectedRange)
+        if name != NoteHistory.typing { steps.close() }
+        (synced, settled) = (new, view.selectedRange)
+        view.undo.changed()
+        session.edit(text: new, from: base)
         if session.text != new { pull() }
     }
 
@@ -198,6 +224,65 @@ final class NoteEditor: NSObject {
         guard view.markedTextRange == nil, !isApplying, edited != nil || view.text != session.text else { return }
         typed()
         activate()
+    }
+
+    private func titleTyped() { if view.title.markedTextRange == nil { session.edit(title: view.title.text) } }
+
+    /// Ends a word being composed as it stands, so what's saved has all that was typed: the app may not come back.
+    func finishComposing() {
+        if view.title.markedTextRange != nil {
+            view.title.unmarkText()
+            titleTyped()
+        }
+        guard view.markedTextRange != nil else { return }
+        view.unmarkText()
+        typed()
+    }
+
+    // MARK: Undo
+
+    func undo() {
+        finishComposing()
+        if !isReadOnly, let step = steps.takeUndo() { replay(step.changes.reversed().map(\.reversed), selecting: step.before) }
+    }
+
+    func redo() {
+        finishComposing()
+        if !isReadOnly, let step = steps.takeRedo() { replay(step.changes, selecting: step.after) }
+    }
+
+    private func replay(_ changes: [NoteHistory.Change], selecting selection: NSRange) {
+        _ = put(changes.map { TextEdit($0.removedRange, $0.inserted) })
+        let length = view.textStorage.length
+        view.selectedRange = NSMaxRange(selection) <= length ? selection : NSRange(location: length, length: 0)
+        view.placeholder.isHidden = length > 0
+        styleEdited()
+        let base = synced
+        synced = view.text
+        (settled, lastCaret) = (view.selectedRange, view.selectedRange.location)
+        session.edit(text: synced, from: base)
+        if session.text != synced { pull() }
+        if view.isFirstResponder { page.revealCaret() }
+    }
+
+    /// Puts another text in place of this one, as one step to undo.
+    private func replace(with text: String, name: String) {
+        let edits = TextEdit.edits(from: view.text, to: text), before = view.selectedRange
+        guard !edits.isEmpty else { return }
+        steps.record(put(edits), name: name, before: before, after: view.selectedRange)
+        steps.close()
+        styleEdited()
+        view.placeholder.isHidden = !text.isEmpty
+        (synced, settled) = (view.text, view.selectedRange)
+        view.undo.changed()
+    }
+
+    /// Puts back what I'd typed over the version that's showing.
+    func keepMine() {
+        finishComposing()
+        session.keepMine()
+        replace(with: session.text, name: "Keep Mine")
+        pull()
     }
 
     func showHistory(_ library: Library, _ source: (any RevisionSource)?) {
@@ -212,8 +297,9 @@ final class NoteEditor: NSObject {
     /// An earlier or set-aside version in place of the text: an edit like any other, so Undo takes it back.
     func use(_ text: String) {
         guard !isReadOnly else { return }
-        if view.markedTextRange != nil { view.unmarkText() }
+        finishComposing()
         session.edit(text: text)
+        replace(with: text, name: "Use This Version")
         session.save()
         pull()
     }
@@ -221,6 +307,7 @@ final class NoteEditor: NSObject {
     /// Saves, and takes a blank note away. The page stays as it is while it leaves the screen.
     func close() {
         guard !isClosed else { return }
+        finishComposing()
         isClosed = true
         stopEditing()
         if adding == 0 { session.close() }
@@ -392,7 +479,7 @@ final class NoteEditor: NSObject {
         case .link: MarkdownEditing.link(text, selection)
         case .table: Self.table(text, selection)
         }
-        if let edit { apply(edit) }
+        if let edit { apply(edit, name: "Format") }
     }
 
     /// Two columns and a row to fill in, on lines of their own, with the first heading selected.
@@ -501,14 +588,14 @@ final class NoteEditor: NSObject {
         guard let l = line(of: id, near: location) else { return }
         var edit = TextEdit(l.range, AttachmentLink.markdown(id, alt: words))
         edit.selection = Self.moved(view.selectedRange, by: edit)
-        apply(edit)
+        apply(edit, name: "Describe Image")
     }
 
     private func remove(_ id: UUID, near location: Int) {
         guard let l = line(of: id, near: location) else { return }
         // Its line goes too, but for the last, which has no end to take.
         let whole = view.textStorage.mutableString.lineRange(for: l.range), was = view.selectedRange
-        apply(TextEdit(whole, "", selection: NSRange(location: Self.moved(was.location, by: TextEdit(whole, "")), length: 0)))
+        apply(TextEdit(whole, "", selection: NSRange(location: Self.moved(was.location, by: TextEdit(whole, "")), length: 0)), name: "Delete Image")
     }
 
     private func menu(for v: NotePictureView) -> UIMenu? {
@@ -565,15 +652,21 @@ final class NoteEditor: NSObject {
     }
 
     /// Makes an edit as if it had been typed: one step of undo.
-    func apply(_ e: TextEdit) {
-        guard let r = view.textRange(e.range) else { return }
-        isApplying = true
-        view.replace(r, withText: e.text)
-        isApplying = false
-        if let s = e.selection { view.selectedRange = s }
+    func apply(_ e: TextEdit, name: String = NoteHistory.typing) {
+        // What was typed until now is a step before this one.
+        if view.markedTextRange == nil, !view.text.utf16.elementsEqual(synced.utf16) { typed() }
+        guard !put([e]).isEmpty else { return }
+        if let s = e.selection { selectApplied(s) }
         lastCaret = view.selectedRange.location
-        typed()
+        typed(name)
         if view.isFirstResponder { page.revealCaret() }
+    }
+
+    /// Moves the cursor as part of an edit, not as a step away from it.
+    private func selectApplied(_ r: NSRange) {
+        isApplying = true
+        view.selectedRange = r
+        isApplying = false
     }
 
     /// Ticks or unticks the item on a line, leaving the cursor and the keyboard as they are.
@@ -583,7 +676,7 @@ final class NoteEditor: NSObject {
         view.ticked = location
         var edit = e
         edit.selection = view.selectedRange
-        apply(edit)
+        apply(edit, name: "Check Item")
     }
 
     /// Where links in notes may go. Agents write notes too, so nothing else is opened.
@@ -593,9 +686,9 @@ final class NoteEditor: NSObject {
     static func url(_ link: String) -> URL? {
         func allowed(_ s: String) -> URL? { URL(string: s).flatMap { schemes.contains($0.scheme?.lowercased() ?? "") ? $0 : nil } }
         guard let url = allowed(link) ?? (link.contains("://") ? nil : allowed("https://" + link)) else { return nil }
-        // No note has a reason to point Bureau at another server.
-        if url.scheme?.lowercased() == "bureau" { guard case .route = AppLink(url) else { return nil } }
-        return url
+        guard url.scheme?.lowercased() == "bureau" else { return url }
+        // Only to show something. No note has a reason to point Bureau at another server, or to fill in a to-do for me.
+        return switch AppLink(url) { case .route(.list), .route(.record): url; default: nil }
     }
 }
 
@@ -638,12 +731,17 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
     func textViewDidChange(_ textView: UITextView) {
         if textView === view.title {
             titleChanged()
-            session.edit(title: textView.text)
+            titleTyped()
         } else if !isApplying { typed() }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
         guard textView === view, !isApplying, view.markedTextRange == nil else { return }
+        // Moved without typing, so what's typed next is a step of its own. While typing this comes before `typed`.
+        if edited == nil, settled != view.selectedRange {
+            settled = view.selectedRange
+            steps.close()
+        }
         // A word was being composed when something arrived.
         if edited == nil, view.text != session.text { pull() }
         keepCaretOffMarks()

@@ -312,8 +312,12 @@ struct LinkDraftTests {
 
     @Test func finishingOrChangingItSavesIt() {
         let model = ScreenModel(library: library, list: .inbox)
-        model.follow(.add(title: "Kept", notes: "", list: nil))
+        // A tap outside it, or on another row, isn't agreeing to it.
+        model.follow(.add(title: "Not mine", notes: "", list: nil))
         model.close()
+        #expect(model.draft == nil && library.snapshot.todos.isEmpty)
+        model.follow(.add(title: "Kept", notes: "", list: nil))
+        model.close(confirmed: true)
         model.follow(.add(title: "Changed", notes: "", list: nil))
         model.updateDraft { $0.title = "Changed by me" }
         model.follow(.list(.today))

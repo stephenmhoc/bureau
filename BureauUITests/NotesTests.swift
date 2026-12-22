@@ -108,6 +108,12 @@ final class NotesTests: XCTestCase {
         app.typeKey("\t", modifierFlags: .shift)
         pause()
         XCTAssertEqual(text, "- one\n- two **bold**")
+        app.typeKey("z", modifierFlags: .command)
+        pause()
+        XCTAssertEqual(text, "- one\n  - two **bold**", "⌘Z didn't undo")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        pause()
+        XCTAssertEqual(text, "- one\n- two **bold**", "⇧⌘Z didn't redo")
     }
 
     func testTheArrowKeysGoThroughTheList() throws {
