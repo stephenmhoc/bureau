@@ -45,12 +45,22 @@ final class CardEditor: CardEditing {
         if now.title != was.title, Self.line(title) == Self.line(was.title) { title = now.title }
         if now.notes != was.notes, notes == was.notes { notes = now.notes }
         if now.checklist != was.checklist { checklist = Self.merge(mine: checklist, was: was.checklist, now: now.checklist) }
+        if case .item(let id) = focus, !checklist.contains(where: { $0.id == id }) { focus = nil }
     }
 
     /// Item by item, so an agent checking one off doesn't undo the one I'm adding, or the other way round. My order
     /// stands if I changed anything.
     static func merge(mine: [ChecklistItem], was: [ChecklistItem], now: [ChecklistItem]) -> [ChecklistItem] {
         if mine == was { return now }
+        // An empty row waiting to be typed in isn't a change either: it goes back below the item it was under.
+        if mine.filter({ !$0.isBlank }) == was {
+            var out = now
+            for (i, m) in mine.enumerated() where m.isBlank {
+                let above = mine[..<i].last { a in out.contains { $0.id == a.id } }
+                out.insert(m, at: above.flatMap { a in out.firstIndex { $0.id == a.id } }.map { $0 + 1 } ?? 0)
+            }
+            return out
+        }
         let old = Dictionary(was.map { ($0.id, $0) }) { a, _ in a }, new = Dictionary(now.map { ($0.id, $0) }) { a, _ in a }
         var out = mine.compactMap { m -> ChecklistItem? in
             guard let o = old[m.id] else { return m }

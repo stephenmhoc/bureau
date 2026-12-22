@@ -192,7 +192,7 @@ private struct ReminderTimePicker: View {
         .padding(16)
         .frame(width: inPopover ? 344 : nil)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxHeight: inPopover ? nil : .infinity, alignment: .top)
         .background { KeyCatcher(isActive: true, onKey: key).accessibilityHidden(true) }
         .presentationDetents([.height(max(height, 340)), .large])
         .presentationDragIndicator(.visible)
@@ -228,6 +228,9 @@ struct DeadlinePicker: View {
     @State private var query = ""
     @State private var month: Day
     @State private var cursor: Day?
+    /// The arrow keys are on Clear.
+    @State private var onClear = false
+    @State private var option = 0
 
     init(request: EditorRequest, model: ScreenModel, inPopover: Bool) {
         (self.request, self.model, self.inPopover) = (request, model, inPopover)
@@ -238,21 +241,30 @@ struct DeadlinePicker: View {
         let library = model.library, today = library.today, cal = library.calendar
         let values = model.values(of: request)
         let current = Set(values.map(\.deadline)).count == 1 ? values.first?.deadline : nil
-        let parsed = WhenParser.parse(query, today: today, calendar: cal)?.when.day
-        PickerFrame(title: "Deadline", prompt: "Type a date", symbol: "flag.fill", query: $query, inPopover: inPopover, usesSideKeys: true,
-                    onKey: { key($0, parsed, current) }) {
+        let options = options, canClear = values.contains { $0.deadline != nil }
+        PickerFrame(title: "Deadline", prompt: "Type a date", symbol: "flag.fill", query: $query, inPopover: inPopover,
+                    highlighted: onClear ? "clear" : nil, usesSideKeys: true, onKey: { key($0, options, current, canClear) }) {
             if query.isBlank {
                 MonthGrid(month: $month, selected: current, cursor: cursor, today: today, calendar: cal, choose: choose)
-                if values.contains(where: { $0.deadline != nil }) {
-                    PickerRow(title: "Clear", symbol: "xmark") { choose(nil) }
-                }
-            } else if let parsed {
-                PickerRow(title: DayText.when(parsed, today: today, calendar: cal), symbol: "flag.fill", tint: Palette.due,
-                          detail: parsed.date(calendar: cal).formatted(.dateTime.day().month(.abbreviated)), isHighlighted: true) { choose(parsed) }
-            } else {
+                if canClear { PickerRow(title: "Clear", symbol: "xmark", isHighlighted: onClear) { choose(nil) }.id("clear") }
+            } else if options.isEmpty {
                 PickerNote(text: "No date matches “\(query)”")
+            } else {
+                ForEach(Array(options.enumerated()), id: \.element) { i, day in
+                    PickerRow(title: DayText.when(day, today: today, calendar: cal), symbol: "flag.fill", tint: Palette.due,
+                              detail: day.date(calendar: cal).formatted(.dateTime.day().month(.abbreviated)), isHighlighted: i == option) { choose(day) }
+                }
             }
         }
+        .onChange(of: query) { option = 0 }
+    }
+
+    /// The days the text could mean, most likely first.
+    private var options: [Day] {
+        guard !query.isBlank else { return [] }
+        let today = model.library.today, cal = model.library.calendar
+        let all = [WhenParser.parse(query, today: today, calendar: cal)].compactMap { $0 } + WhenParser.suggestions(query, today: today, calendar: cal)
+        return all.compactMap(\.when.day).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     private func choose(_ day: Day?) {
@@ -260,15 +272,22 @@ struct DeadlinePicker: View {
         dismiss()
     }
 
-    private func key(_ key: EditKey, _ parsed: Day?, _ current: Day?) {
+    /// Down from the month's last week goes on to Clear, when there's something to clear.
+    private func key(_ key: EditKey, _ options: [Day], _ current: Day?, _ canClear: Bool) {
         if !query.isBlank {
-            if key == .enter, let parsed { choose(parsed) }
+            if key == .enter { if options.indices.contains(option) { choose(options[option]) } }
+            else { option = Int?(option).moved(key, of: options.count) ?? 0 }
             return
         }
-        if key == .enter { if let cursor { choose(cursor) }; return }
+        if key == .enter {
+            if onClear { choose(nil) } else if let cursor { choose(cursor) }
+            return
+        }
+        if onClear { if key == .up { onClear = false }; return }
         guard let now = cursor else { cursor = current ?? model.library.today; return }
         let by = switch key { case .up: -7; case .down: 7; case .left: -1; default: 1 }
-        cursor = now.adding(days: by, calendar: model.library.calendar)
+        let next = now.adding(days: by, calendar: model.library.calendar)
+        if key == .down, canClear, next.month != now.month { onClear = true } else { cursor = next }
     }
 }
 

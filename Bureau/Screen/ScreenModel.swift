@@ -106,6 +106,7 @@ final class ScreenModel {
     func open(_ id: UUID, typing: Bool = false) {
         guard let todo = library.snapshot.todo(id), todo.state != .suggested, openTodo != id else { return }
         commitDraft()
+        guard draft == nil else { return }
         stopSelecting()
         withAnimation(cardAnimation) {
             guard closeCard() else { return }
@@ -177,6 +178,7 @@ final class ScreenModel {
 
     private func start(_ placement: TodoPlacement, _ section: ListSection.Kind, _ spot: TodoDraft.Spot = .end) {
         commitDraft()
+        guard draft == nil else { return }
         stopSelecting()
         let when: ParsedWhen? = switch placement {
         case .today(let evening): ParsedWhen(library.today, evening: evening)
@@ -196,7 +198,7 @@ final class ScreenModel {
         if let draft { change(draft) }
     }
 
-    /// Saves the new to-do if it has anything in it. Returns its id.
+    /// Saves the new to-do if it has anything in it. Returns its id. If it couldn't be saved, `draft` is still there.
     @discardableResult
     func commitDraft() -> UUID? {
         guard let d = draft else { return nil }
@@ -216,6 +218,7 @@ final class ScreenModel {
     func select(_ id: UUID) {
         if !isSelecting {
             commitDraft()
+            guard draft == nil else { return }
             withAnimation(cardAnimation) {
                 guard closeCard() else { return }
                 isSelecting = true

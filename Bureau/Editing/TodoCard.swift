@@ -93,7 +93,8 @@ private struct CardChips: View {
             FlowLayout(spacing: 8, lineSpacing: 8) { chips }.padding(.leading, CardMetrics.indent)
         } else {
             ScrollViewReader { scroller in
-                ScrollView(.horizontal) { HStack(spacing: 8) { chips } }
+                // Tall enough for the chips' 44pt to count, without taking more room.
+                ScrollView(.horizontal) { HStack(spacing: 8) { chips }.padding(.vertical, 6) }
                     // A chip near the edge that takes a longer value comes fully into view, once it has its new width.
                     .onChange(of: model.editor) { was, now in
                         guard now == nil, let was, was.todos == [todo.id] else { return }
@@ -105,6 +106,7 @@ private struct CardChips: View {
                 .contentMargins(.leading, CardMetrics.indent + CardMetrics.inset, for: .scrollContent)
                 .contentMargins(.trailing, CardMetrics.inset, for: .scrollContent)
                 .padding(.horizontal, -CardMetrics.inset)
+                .padding(.vertical, -6)
         }
     }
 

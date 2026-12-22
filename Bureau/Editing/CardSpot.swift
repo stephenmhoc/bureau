@@ -20,7 +20,12 @@ struct CardSpot {
     /// `content` with the to-do at this spot, below the nearest to-do that was above it and is still there.
     func placing(_ todo: Todo, in content: ListContent) -> ListContent {
         var c = content
-        for i in c.sections.indices { c.sections[i].todos.removeAll { $0.id == todo.id } }
+        for i in c.sections.indices.reversed() where c.sections[i].todos.contains(where: { $0.id == todo.id }) {
+            c.sections[i].todos.removeAll { $0.id == todo.id }
+            // A group that's only there for this to-do waits until the card closes. A project's headings always show.
+            if case .heading = c.sections[i].kind { continue }
+            if c.sections[i].todos.isEmpty, c.sections[i].kind != section.kind { c.sections.remove(at: i) }
+        }
         if !c.sections.contains(where: { $0.kind == section.kind }) {
             var empty = section
             empty.todos = []

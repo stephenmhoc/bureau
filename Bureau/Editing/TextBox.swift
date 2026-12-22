@@ -161,6 +161,8 @@ final class CardTextView: UITextView {
     init() {
         super.init(frame: .zero, textContainer: nil)
         isScrollEnabled = false
+        // A highlight at the start of a line reaches a little past the text.
+        clipsToBounds = false
         backgroundColor = .clear
         textContainerInset = .zero
         textContainer.lineFragmentPadding = 0
@@ -281,8 +283,9 @@ final class CardTextView: UITextView {
         for range in highlights.compactMap(nsRange) {
             textStorage.addAttribute(.foregroundColor, value: UIColor(Palette.textButton), range: range)
             // Room for the highlight's rounded ends.
-            if range.location > 0 { textStorage.addAttribute(.kern, value: 5, range: NSRange(location: range.location - 1, length: 1)) }
-            textStorage.addAttribute(.kern, value: 5, range: NSRange(location: range.upperBound - 1, length: 1))
+            for last in [range.location - 1, range.upperBound - 1] where last >= 0 {
+                textStorage.addAttribute(.kern, value: 5, range: textStorage.mutableString.rangeOfComposedCharacterSequence(at: last))
+            }
         }
         textStorage.endEditing()
         invalidateIntrinsicContentSize()

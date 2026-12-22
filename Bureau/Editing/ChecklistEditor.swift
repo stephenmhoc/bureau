@@ -7,6 +7,8 @@ struct ChecklistEditor: View {
     let card: any CardEditing
     var accessory: UIView?
     @State private var drag: ItemDrag?
+    /// Goes back to false even when the system takes the drag away, which has no other notice.
+    @GestureState private var isDragging = false
     @State private var heights: [UUID: CGFloat] = [:]
     /// The text's first line, which the circle and handle sit level with.
     @ScaledMetric(relativeTo: .callout) private var line: CGFloat = 22
@@ -58,6 +60,7 @@ struct ChecklistEditor: View {
                     .transition(EditMotion.arrival)
             }
         }
+        .onChange(of: isDragging) { _, on in if !on, drag?.isLifted == true { drop() } }
         .sensoryFeedback(.selection, trigger: drag?.to)
         .sensoryFeedback(.impact(weight: .light), trigger: card.checklist.count(where: \.done))
     }
@@ -127,6 +130,7 @@ struct ChecklistEditor: View {
     /// The item follows the finger while the others make room, then settles into the gap.
     private func reorder(_ id: UUID) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .updating($isDragging) { _, on, _ in on = true }
             .onChanged { g in
                 if drag?.id != id || drag?.isLifted != true {
                     let order = card.checklist.map(\.id)
@@ -138,18 +142,20 @@ struct ChecklistEditor: View {
                 let to = place(d).to
                 if to != d.to { withAnimation(EditMotion.rows) { drag?.to = to } }
             }
-            .onEnded { _ in
-                guard let d = drag, d.id == id else { return }
-                card.moveItem(id, to: d.to)
-                card.settled()
-                withAnimation(EditMotion.rows) {
-                    drag?.isLifted = false
-                    drag?.offset = place(d).offset
-                } completion: {
-                    // The layout takes the new order as the offsets go, which looks the same.
-                    if drag?.token == d.token { drag = nil }
-                }
-            }
+            .onEnded { _ in if drag?.id == id { drop() } }
+    }
+
+    private func drop() {
+        guard let d = drag, d.isLifted else { return }
+        card.moveItem(d.id, to: d.to)
+        card.settled()
+        withAnimation(EditMotion.rows) {
+            drag?.isLifted = false
+            drag?.offset = place(d).offset
+        } completion: {
+            // The layout takes the new order as the offsets go, which looks the same.
+            if drag?.token == d.token { drag = nil }
+        }
     }
 
     /// Where an item would land: past every row it covers more than half of. And how far that is from where it was.

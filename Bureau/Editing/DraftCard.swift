@@ -121,6 +121,8 @@ private struct NewCard: View {
         Button { model.edit(kind) } label: { ChipLabel(text: value, symbol: symbol, tint: tint) }
             .buttonStyle(ChipStyle())
             .landing(value)
+            .editorSource(kind, model)
+            .onDisappear { model.cardFrames[kind] = nil }
             .transition(EditMotion.arrival)
             .accessibilityLabel(name)
             .accessibilityValue(value)

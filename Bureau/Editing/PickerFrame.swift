@@ -153,6 +153,7 @@ extension Int? {
     /// The next choice up or down, from none at all.
     func moved(_ key: EditKey, of count: Int) -> Int? {
         guard count > 0 else { return nil }
+        guard key == .up || key == .down else { return self }
         guard let self else { return key == .up ? count - 1 : 0 }
         return Swift.min(Swift.max(self + (key == .up ? -1 : 1), 0), count - 1)
     }

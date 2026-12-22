@@ -104,7 +104,9 @@ struct TagPicker: View {
 
     var body: some View {
         let tags = model.values(of: request).map(\.tags)
-        let all = Set(model.library.allTags + tags.flatMap(\.self)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        // "Work" and "work" are one tag.
+        let all = Dictionary((tags.flatMap(\.self) + model.library.allTags).map { ($0.lowercased(), $0) }) { a, _ in a }.values
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         let q = query.trimmingCharacters(in: .whitespaces)
         let found = q.isEmpty ? all : all.filter { $0.localizedStandardContains(q) }
         let isNew = !q.isEmpty && !all.contains { $0.caseInsensitiveCompare(q) == .orderedSame }
@@ -116,7 +118,7 @@ struct TagPicker: View {
             if found.indices.contains(i) { toggle(found[i], tags) } else if isNew { toggle(q, tags) }
         }) {
             ForEach(Array(found.enumerated()), id: \.element) { i, tag in
-                let on = tags.count { $0.contains(tag) }
+                let on = tags.count { has($0, tag) }
                 PickerRow(title: tag, symbol: on == 0 ? "tag" : "tag.fill", tint: on == 0 ? Palette.metaIcon : Palette.blue,
                           detail: on > 0 && on < tags.count ? "\(on) of \(tags.count)" : nil, isOn: on > 0 && on == tags.count,
                           isHighlighted: i == highlight) { toggle(tag, tags) }
@@ -132,8 +134,10 @@ struct TagPicker: View {
         .onDisappear { if changes > 0 { model.finished(with: request.todos) } }
     }
 
+    private func has(_ tags: [String], _ tag: String) -> Bool { tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
+
     private func toggle(_ tag: String, _ tags: [[String]]) {
-        let on = !tags.allSatisfy { $0.contains(tag) }
+        let on = !tags.allSatisfy { has($0, tag) }
         withAnimation(EditMotion.chip) { model.choose(tag: tag, on: on, for: request) }
         changes += 1
         query = ""
