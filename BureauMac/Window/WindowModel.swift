@@ -342,9 +342,9 @@ final class WindowModel {
         Self.animated { session.toggleDone(id) }
     }
 
-    func setWhen(_ choice: WhenChoice?) {
+    func setWhen(_ choice: WhenChoice?, at time: TimeOfDay? = nil) {
         guard hasTargets else { return }
-        Self.animated { session.perform { library.setWhen(targets, choice, undo: undo) } }
+        Self.animated { session.perform { library.setWhen(targets, choice, at: time, undo: undo) } }
     }
 
     /// ⌃] / ⌃[: the start date one day later or earlier.

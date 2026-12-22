@@ -237,8 +237,8 @@ public final class Library {
     /// Sets When. nil clears the date: a to-do with a list, or still in the Inbox, then has no `when` (Anytime, or
     /// the Inbox); one with no list that had been sorted out of the Inbox becomes `anytime`, so clearing its date
     /// doesn't drop it back in. `.anytime` is Start Anytime, which always takes a to-do out of the Inbox.
-    /// A reminder goes with it, to the same time on the new day, and is cleared when there's no day.
-    public func setWhen(_ ids: [UUID], _ when: WhenChoice?, undo: UndoManager? = nil) {
+    /// A reminder goes with it, to `time` or else the same time on the new day, and is cleared when there's no day.
+    public func setWhen(_ ids: [UUID], _ when: WhenChoice?, at time: TimeOfDay? = nil, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Change When") }
         for id in ids {
@@ -255,6 +255,10 @@ public final class Library {
                 f["evening"] = .bool(evening && d == today)
             }
             if case .day(let d, _)? = when { moveReminder(of: t, to: d, &f) } else { moveReminder(of: t, to: nil, &f) }
+            if let time, case .day(let d, _)? = when,
+               let at = calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: d.date(calendar: calendar)) {
+                f["reminder"] = .string(ISO.string(at))
+            }
             // Moving into Today puts it at the end of Today's order.
             if case .day(let d, _)? = when, d <= today, !(t.when.map { $0 <= today } ?? false) {
                 f["todayKey"] = .string(endOfToday(except: id))

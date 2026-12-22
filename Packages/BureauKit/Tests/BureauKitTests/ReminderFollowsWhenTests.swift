@@ -26,6 +26,14 @@ extension LibraryTests {
         #expect(try todo(id).reminder == at(today, 18))
     }
 
+    @Test func aTypedTimeIsWrittenOnce() throws {
+        let id = try #require(library.addTodo("r", at: .today(evening: false), fields: ["reminder": .string(ISO.string(at(today, 18)))]))
+        let tomorrow = today.adding(days: 1, calendar: calendar), before = try library.store.pending().count
+        library.setWhen([id], .day(tomorrow), at: TimeOfDay(hour: 9, minute: 0))
+        #expect(try todo(id).reminder == at(tomorrow, 9))
+        #expect(try library.store.pending().count == before + 1)
+    }
+
     @Test func aReminderGoesWithTheDate() throws {
         let area = try #require(library.addArea("Home"))
         let changes: [(UUID) -> Void] = [{ self.library.setWhen([$0], .someday) }, { self.library.setWhen([$0], .anytime) },

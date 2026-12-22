@@ -129,21 +129,10 @@ struct WhenPicker: View {
     }
 
     private func choose(_ p: ParsedWhen) {
-        let ids = model.targets
-        model.undo?.beginUndoGrouping()
         switch p.when {
         case .someday: model.setWhen(.someday)
-        case .day(let d): model.setWhen(.day(d, evening: p.evening))
+        case .day(let d): model.setWhen(.day(d, evening: p.evening), at: p.reminder)
         }
-        // Without a time typed, `setWhen` has moved any reminder to the new day.
-        if let time = p.reminder, case .day(let d) = p.when,
-           let at = library.calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: d.date(calendar: library.calendar)) {
-            for id in ids {
-                library.set(RecordRef(.todo, id), ["reminder": .string(ISO8601DateFormatter().string(from: at))], undo: model.undo)
-            }
-        }
-        model.undo?.endUndoGrouping()
-        model.undo?.setActionName("Change When")
         model.popover = nil
     }
 
