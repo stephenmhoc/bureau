@@ -63,6 +63,25 @@ struct NotesTests {
         #expect(library.snapshot.note(id)?.body == "one, mine\ntwo\n")
     }
 
+    /// The editor was composing a word, so it still shows the text from before the change arrived.
+    @Test func typingOverAnOlderTextKeepsWhatArrived() throws {
+        let id = try #require(library.addNote("Trip", body: "one\ntwo\nthree\n"))
+        try synced(id)
+        let session = try #require(library.noteSession(id))
+        try arrive(id) { $0.fields["body"] = "one, theirs\ntwo\nthree\n" }
+        session.edit(text: "one\ntwo\nthree, mine\n", from: "one\ntwo\nthree\n")
+        #expect(session.text == "one, theirs\ntwo\nthree, mine\n")
+        #expect(session.conflict == nil)
+        session.edit(text: "one, mine\ntwo\nthree\n", from: "one\ntwo\nthree\n")
+        #expect(session.conflict == "one, mine\ntwo\nthree\n")
+    }
+
+    @Test func theTrashNamesAnUntitledNoteByItsFirstWords() throws {
+        let id = try #require(library.addNote(body: "## Bread\n\nFlour"))
+        library.deleteNotes([id])
+        #expect(library.trashedLists().map(\.title) == ["Bread"])
+    }
+
     @Test func typingIsSentAtAPauseRatherThanAtEveryKey() throws {
         let id = try #require(library.addNote("Trip"))
         try synced(id)

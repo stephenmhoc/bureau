@@ -40,9 +40,18 @@ public final class NoteSession: Identifiable {
     public var ref: RecordRef { RecordRef(.note, id) }
     public var hasUnsavedChanges: Bool { text != seen || title != seenTitle }
 
-    public func edit(text new: String) {
+    /// - Parameter base: the text this was typed over, for an editor that can be behind `text`: one composing a word, as in
+    ///   Japanese, takes in another device's change only when it's done. What was typed is then merged into `text`.
+    public func edit(text new: String, from base: String? = nil) {
         guard new != text else { return }
-        text = new
+        var result = new
+        if let base, base != text {
+            let merged = TextMerge.merge(base: base, current: text, incoming: new)
+            if !merged.isClean { conflict = new }
+            guard merged.text != text else { return }
+            result = merged.text
+        }
+        text = result
         saveSoon()
     }
 

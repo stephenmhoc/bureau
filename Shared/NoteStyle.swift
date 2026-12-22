@@ -10,14 +10,14 @@ typealias PlatformColor = UIColor
 #endif
 
 /// What a text view draws itself, over marks this leaves invisible: a bullet, a checkbox, a quote's bar, a line across.
-enum NoteMark: Hashable {
+nonisolated enum NoteMark: Hashable {
     case bullet(level: Int)
     case check(done: Bool)
     case quote
     case rule
 }
 
-extension NSAttributedString.Key {
+nonisolated extension NSAttributedString.Key {
     /// A `NoteMark`, on the characters it stands in for (the dash, or the brackets).
     static let noteMark = NSAttributedString.Key("bureau.noteMark")
     /// Where a link goes, as a String, on the words that stand for it.
@@ -84,14 +84,11 @@ final class NoteStyler {
     func style(_ storage: NSTextStorage, around range: NSRange? = nil, active: NSRange?) {
         let s = storage.string as NSString, whole = NSRange(location: 0, length: s.length)
         // Opening or closing a code block changes every line after it.
-        var inCode = false, count = 0, codeLines = IndexSet(), at = 0
-        while at < s.length {
-            let l = s.lineRange(for: NSRange(location: at, length: 0))
-            let isFence = MarkdownLine(s.substring(with: l).trimmingCharacters(in: .newlines)).kind == .fence
-            if isFence { count += 1 }
-            if isFence || inCode { codeLines.insert(integersIn: l.location..<NSMaxRange(l)) }
-            if isFence { inCode.toggle() }
-            at = NSMaxRange(l)
+        let marks = Self.fences(in: s), count = marks.count
+        var codeLines = IndexSet()
+        for i in stride(from: 0, to: count, by: 2) {
+            let end = i + 1 < count ? NSMaxRange(marks[i + 1]) : s.length
+            if end > marks[i].location { codeLines.insert(integersIn: marks[i].location..<end) }
         }
         var target = range.map { NSIntersectionRange($0, whole) } ?? whole
         if count != fences { target = whole }
@@ -99,13 +96,29 @@ final class NoteStyler {
         target = s.lineRange(for: target)
         storage.beginEditing()
         defer { storage.endEditing() }
-        at = target.location
+        var at = target.location
         repeat {
             let l = s.lineRange(for: NSRange(location: at, length: 0))
             let isActive = active.map { $0.location <= NSMaxRange(l) && NSMaxRange($0) >= l.location && (NSMaxRange(l) == s.length || $0.location < NSMaxRange(l)) } ?? false
             styleLine(storage, s, l, active: isActive, inCode: codeLines.contains(l.location))
             at = NSMaxRange(l)
         } while at < NSMaxRange(target)
+    }
+
+    /// The lines that open or close a code block. It runs at every key, so it looks for the marks rather than reading every line.
+    private static func fences(in s: NSString) -> [NSRange] {
+        var out: [NSRange] = []
+        for mark in ["```", "~~~"] {
+            var at = 0
+            while at < s.length {
+                let found = s.range(of: mark, options: .literal, range: NSRange(location: at, length: s.length - at))
+                guard found.location != NSNotFound else { break }
+                let l = s.lineRange(for: found)
+                if MarkdownLine(s.substring(with: l).trimmingCharacters(in: .newlines)).kind == .fence { out.append(l) }
+                at = NSMaxRange(l)
+            }
+        }
+        return out.sorted { $0.location < $1.location }
     }
 
     private func styleLine(_ storage: NSTextStorage, _ s: NSString, _ l: NSRange, active: Bool, inCode: Bool) {
@@ -131,8 +144,13 @@ final class NoteStyler {
             let level = line.indent / 2, step = size * 1.5
             let sign = NSRange(location: l.location + line.indent, length: line.prefix - line.indent)
             if line.indent > 0 { storage.addAttributes([.font: fonts["none"]!], range: NSRange(location: l.location, length: line.indent)) }
-            let width = s.substring(with: sign).size(withAttributes: [.font: body]).width
-            // Kern makes every mark one step wide, whatever it's made of.
+            // Kern makes every mark one step wide, whatever it's made of. One that's drawn over is only its last space, which keeps
+            // the line's height: "[x]" and "[ ]" would otherwise come out differently.
+            var width = s.substring(with: sign).size(withAttributes: [.font: body]).width
+            if case .number = line.kind {} else {
+                storage.addAttribute(.font, value: fonts["none"]!, range: NSRange(location: sign.location, length: sign.length - 1))
+                width = " ".size(withAttributes: [.font: body]).width
+            }
             storage.addAttribute(.kern, value: step - width, range: NSRange(location: NSMaxRange(sign) - 1, length: 1))
             storage.addAttribute(.paragraphStyle, value: paragraph(indent: CGFloat(level) * step, hang: step, after: 0.2), range: l)
             if case .number = line.kind { storage.addAttribute(.foregroundColor, value: Self.muted, range: sign) } else {
@@ -154,7 +172,8 @@ final class NoteStyler {
             storage.addAttributes([.font: fonts["code"]!, .paragraphStyle: paragraph(after: 0)], range: l)
             return
         case .body, .fence:
-            break
+            // A blank line is space enough by itself.
+            if text.allSatisfy(\.isWhitespace) { storage.addAttribute(.paragraphStyle, value: NSParagraphStyle.default, range: l) }
         }
         inline(storage, NSRange(location: NSMaxRange(mark), length: max(0, l.length - line.prefix)), heading: font != "body", hide: hide)
     }
