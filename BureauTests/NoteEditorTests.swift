@@ -1,0 +1,187 @@
+import BureauCore
+import BureauEngine
+import BureauKit
+import Foundation
+import Testing
+import UIKit
+@testable import Bureau
+
+/// The note editor on a real text view: what another device sends arrives without disturbing the cursor, a word being composed or
+/// undo, and nothing typed is lost.
+@Suite(.serialized) @MainActor
+struct NoteEditorTests {
+    let library: Library
+    let model: ScreenModel
+    let window: UIWindow
+
+    init() throws {
+        library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+        model = ScreenModel(library: library)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        window = UIWindow(windowScene: scene)
+    }
+
+    /// A note the server has, open and on screen.
+    private func open(_ body: String, title: String = "Trip") throws -> NoteEditor {
+        let id = try #require(library.addNote(title, body: body))
+        try library.store.acknowledge(Dictionary(uniqueKeysWithValues: library.store.pending().map { ($0.id, .applied(seq: 1)) }))
+        try arrive(id, body)
+        model.openNote(id)
+        let editor = try #require(model.note)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        editor.page.frame = controller.view.bounds
+        controller.view.addSubview(editor.page)
+        controller.view.layoutIfNeeded()
+        return editor
+    }
+
+    /// Another device's version of a note's text.
+    private func arrive(_ id: UUID, _ body: String) throws {
+        var s = try #require(try library.store.record(RecordRef(.note, id)))
+        s.fields["body"] = .string(body)
+        s.seq += 1
+        s.updatedBy = .agent(agent: "Claude Code", session: "s")
+        try library.store.apply(PullResponse(records: [s], cursor: s.seq, more: false))
+        library.reload()
+    }
+
+    private func body(_ e: NoteEditor) -> String? { library.snapshot.note(e.id)?.body }
+
+    @Test func aChangeFromElsewhereKeepsTheSelectionAndUndo() async throws {
+        let e = try open("one\ntwo\nthree\n")
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 8, length: 0)
+        e.view.insertText("my ")
+        e.view.selectedRange = NSRange(location: 11, length: 5)
+        try arrive(e.id, "zero\none\ntwo\nthree\n")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.text == "zero\none\ntwo\nmy three\n")
+        #expect((e.view.text as NSString).substring(with: e.view.selectedRange) == "three")
+        #expect(body(e) == e.view.text)
+        // Undo and redo still match the text they were made in.
+        let undo = try #require(e.view.undoManager), after: String = e.view.text
+        while undo.canUndo { undo.undo() }
+        #expect(e.view.text == "one\ntwo\nthree\n")
+        #expect(e.session.text == e.view.text)
+        while undo.canRedo { undo.redo() }
+        #expect(e.view.text == after)
+        #expect(e.session.text == after)
+    }
+
+    @Test func aWordBeingComposedIsLeftAlone() async throws {
+        let e = try open("one\ntwo\nthree\n")
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 13, length: 0)
+        e.view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        #expect(e.view.markedTextRange != nil)
+        try arrive(e.id, "one, theirs\ntwo\nthree\n")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.markedTextRange != nil, "the word ended")
+        #expect(e.view.text == "one\ntwo\nthreeに\n")
+        e.view.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0))
+        e.view.unmarkText()
+        e.view.insertText("!")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.text == "one, theirs\ntwo\nthree日本!\n")
+        #expect(e.session.text == e.view.text)
+        #expect(e.session.conflict == nil)
+    }
+
+    @Test func typingJustAsAChangeArrivesKeepsBoth() async throws {
+        let e = try open("one\ntwo\nthree\n")
+        e.view.selectedRange = NSRange(location: 13, length: 0)
+        try arrive(e.id, "one, theirs\ntwo\nthree\n")
+        // Before the editor has heard of it.
+        e.view.insertText("!")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.text == "one, theirs\ntwo\nthree!\n")
+        e.session.save()
+        #expect(body(e) == e.view.text)
+    }
+
+    @Test(arguments: ["background", "other note", "other list", "close", "command", "delete"])
+    func whatIsTypedIsSavedBefore(_ command: String) throws {
+        let e = try open("one"), id = e.id, other = try #require(library.addNote("Other"))
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        e.view.insertText(" more")
+        #expect(library.snapshot.note(id)?.body == "one")
+        switch command {
+        case "background": model.saveEdits()
+        case "other note": model.openNote(other)
+        case "other list": model.go(to: .today)
+        case "close": model.closeNote()
+        case "command": model.flushEdits()
+        default: model.deleteNote(id)
+        }
+        let saved = try library.store.record(RecordRef(.note, id))
+        #expect(saved?.fields["body"] == "one more")
+        #expect(saved?.deleted == (command == "delete"))
+    }
+
+    @Test func aNewNoteLeftBlankGoesAndOneWithWordsStays() throws {
+        model.newNote()
+        #expect(model.shown == .notes)
+        let blank = try #require(model.noteID)
+        model.newNote()
+        #expect(library.snapshot.note(blank) == nil)
+        let kept = try #require(model.note)
+        kept.session.edit(title: "Kept")
+        model.shown = nil
+        #expect(library.snapshot.notes(in: .notes).map(\.title) == ["Kept"])
+        #expect(library.trashCount == 0)
+    }
+
+    @Test func tickingLeavesTheCursorAndTheKeyboard() throws {
+        let e = try open("- [ ] Milk\n- [ ] Bread\n")
+        e.view.selectedRange = NSRange(location: 8, length: 0)
+        e.toggleCheck(at: 11)
+        #expect(e.view.text == "- [ ] Milk\n- [x] Bread\n")
+        #expect(e.view.selectedRange == NSRange(location: 8, length: 0))
+        #expect(!e.view.isFirstResponder)
+        e.toggleCheck(at: 11)
+        #expect(e.view.text == "- [ ] Milk\n- [ ] Bread\n")
+    }
+
+    @Test func returnAndBackspaceInAList() throws {
+        let e = try open("- [x] Milk")
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 10, length: 0)
+        e.view.insertText("\n")
+        #expect(e.view.text == "- [x] Milk\n- [ ] ")
+        #expect(e.view.selectedRange.location == 17)
+        e.view.deleteBackward()
+        #expect(e.view.text == "- [x] Milk\n")
+        // The cursor never stops inside the mark, where nothing shows.
+        e.view.selectedRange = NSRange(location: 2, length: 0)
+        #expect(e.view.selectedRange.location == 6)
+    }
+
+    @Test func aNoteDeletedElsewhereComesBackIfIKeepTyping() throws {
+        let e = try open("one")
+        library.delete(RecordRef(.note, e.id))
+        #expect(library.snapshot.note(e.id) == nil)
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        e.view.insertText("!")
+        e.session.save()
+        #expect(body(e) == "one!")
+    }
+
+    /// A long note takes a key in about 6 ms here, unoptimised. The limit only catches it becoming slow to type in.
+    @Test func aLongNoteTakesKeysQuickly() throws {
+        let part = "## A heading\n\nSome words with **bold**, *italic*, `code` and [a link](https://example.com) among them, to fill a line or two.\n\n- one\n- two\n- [ ] three\n\n> A quote.\n\n"
+        let text = String(repeating: part, count: 100 * 1024 / part.utf8.count)
+        let clock = ContinuousClock()
+        var e: NoteEditor!
+        let opening = try clock.measure { e = try open(text) }
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: text.utf16.count / 2 / part.utf16.count * part.utf16.count + 20, length: 0)
+        var keys: [Duration] = []
+        for _ in 0..<30 { keys.append(clock.measure { e.view.insertText("a"); e.view.layoutIfNeeded() }) }
+        keys.sort()
+        let save = clock.measure { e.session.save() }
+        print("LONG NOTE opening \(opening), key median \(keys[15]) worst \(keys[29]), save \(save)")
+        #expect(keys[15] < .milliseconds(40))
+    }
+}
