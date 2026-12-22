@@ -180,4 +180,19 @@ struct ParsingWhenTests {
         #expect(String(decoding: json, as: UTF8.self) == "\"07:45\"")
         #expect(try JSONDecoder().decode(TimeOfDay.self, from: json) == TimeOfDay(hour: 7, minute: 45))
     }
+
+    @Test func daysCountRightWhereMidnightIsSkipped() {
+        // Chile's clocks go from midnight to 1:00, so that day starts at 1:00.
+        var santiago = Calendar(identifier: .gregorian)
+        santiago.timeZone = TimeZone(identifier: "America/Santiago")!
+        let sunday = Day(year: 2026, month: 9, day: 6), monday = Day(year: 2026, month: 9, day: 7)
+        #expect(santiago.component(.hour, from: sunday.date(calendar: santiago)) == 1, "the day this is about")
+        #expect(sunday.days(until: monday, calendar: santiago) == 1 && monday.days(until: sunday, calendar: santiago) == -1)
+        #expect(RepeatRule(unit: .day).nextWhen(completedOn: monday, previousWhen: sunday, calendar: santiago) == Day(year: 2026, month: 9, day: 8))
+    }
+
+    @Test func onlyDaysThatExist() {
+        for s in ["2026-02-31", "2026-02-29", "2026-1-001", "2026-13-01", "2026-12-00", "-026-12-01", "2026-12-1"] { #expect(Day(s) == nil, "\(s)") }
+        #expect(Day("2028-02-29") == Day(year: 2028, month: 2, day: 29))
+    }
 }

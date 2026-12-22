@@ -86,6 +86,9 @@ import Testing
         #expect(throws: OpError.invalid("when must be a day, someday or anytime")) {
             try OpValidator.validate(op(.todo, .create(["title": "x", "state": "open", "when": "tomorrow"])))
         }
+        #expect(throws: OpError.invalid("deadline must be a day like 2026-12-21")) {
+            try OpValidator.validate(op(.todo, .set(["deadline": "2026-02-31"])))
+        }
         for when: Value in ["someday", "anytime", "2026-12-23", .null] {
             #expect(throws: Never.self) { try OpValidator.validate(op(.todo, .create(["title": "x", "state": "open", "when": when]))) }
             #expect(throws: Never.self) { try OpValidator.validate(op(.project, .set(["when": when]))) }
