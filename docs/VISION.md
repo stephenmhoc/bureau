@@ -8,7 +8,7 @@ Bureau is a writing desk with drawers for notes, to-dos and letters. It is also 
 
 ## The problem
 
-I take notes in Apple Notes, track to-dos in Things 3 and blog with [Quill](../../quill). Each has its own problems:
+I take notes in Apple Notes, track to-dos in Things 3 and blog with [Quill](https://github.com/stephenmhoc/quill). Each has its own problems:
 
 - They are separate apps.
 - They don't sync to my work MacBooks.

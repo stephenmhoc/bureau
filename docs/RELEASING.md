@@ -35,7 +35,7 @@ One-time setup:
 Then connect each device to the server: the first with `scripts/deploy.sh new-token <name>`, which puts its setup link
 on the clipboard, and the rest from Settings › Devices › Add a Device on a device that's already set up.
 
-Not tried yet: signing with the key. If archiving says the team has no devices, register one first (developer.apple.com →
+Signing and uploading worked the first time on 2026-12-22 (build 121), with the four App IDs and the group made by hand first. If archiving says the team has no devices, register one first (developer.apple.com →
 Devices → +, or plug the iPhone in and open it in Xcode's Devices window). If Xcode doesn't register the app group by itself, add
 `group.com.merimerimeri.bureau` under Identifiers → App Groups and turn it on for `com.merimerimeri.bureau` and its
 `.widgets`, `.share` and `.notify` App IDs.
@@ -49,7 +49,7 @@ One command makes a release once the one-time setup below is done:
 ```sh
 scripts/release-mac.sh check           # the checks alone, in seconds
 scripts/release-mac.sh 0.2.0           # build, sign, notarize, staple, sign the update, write the feed
-scripts/release-mac.sh publish 0.2.0   # copy the DMG and the feed to the server
+scripts/release-mac.sh publish 0.2.0   # put them in a public GitHub release
 ```
 
 Local builds are untouched by all of this: Debug and Release builds from Xcode or `scripts/test-mac.sh` stay
@@ -59,7 +59,7 @@ checks the bundle id, `DEBUG` and that the feed and key are set). Only `release-
 
 ## One-time setup
 
-Do these by hand, in order. Nothing here is committed except the public key in step 4. `scripts/release-mac.sh check`
+Do these by hand, in order. Nothing here is committed except the public key in step 3. `scripts/release-mac.sh check`
 says which are still missing.
 
 ### 1. The Developer ID Application certificate
@@ -75,44 +75,21 @@ security find-identity -v -p codesigning | grep "Developer ID Application"
 Back it up: in Keychain Access, export "Developer ID Application: … (8G4H6268W7)" with its key as a `.p12` into a
 password manager. Apple allows only a few of these per team, and a lost key can't be recovered.
 
-### 2. The notarization credentials
-
-Make an app-specific password at [account.apple.com](https://account.apple.com) → Sign-In and Security →
-App-Specific Passwords, then store it in the Keychain as a notarytool profile. It asks for the password; don't put
-it on the command line.
-
-```sh
-xcrun notarytool store-credentials bureau-notary --apple-id <your Apple ID> --team-id 8G4H6268W7
-```
-
-The script uses the profile `bureau-notary`; set `BUREAU_NOTARY_PROFILE` to use another name. (An App Store
-Connect API key works too: `store-credentials bureau-notary --key AuthKey_….p8 --key-id … --issuer …`.)
-
-### 3. Two App IDs and their Developer ID profiles
+### 2. Two App IDs and their Developer ID profiles
 
 Both the app and the CLI claim `keychain-access-groups`, a restricted entitlement that only a provisioning
-profile can authorize, so each needs an App ID and a Developer ID profile. At
-[developer.apple.com/account](https://developer.apple.com/account) → Certificates, IDs & Profiles:
+profile can authorize, so each needs an App ID and a Developer ID profile. With the certificate in the Keychain and the
+App Store Connect API key set up (above, "iPhone and iPad", step 1):
 
-1. **Identifiers → +, App IDs, App:** `com.merimerimeri.bureau.mac` ("Bureau for Mac"), and
-   `com.merimerimeri.bureau.cli` ("Bureau CLI"). Platform macOS. No extra capabilities are needed; the keychain
-   access group is part of every App ID.
-2. **Profiles → +, Distribution → Developer ID:** one for each App ID, with the certificate from step 1. Name them
-   "Bureau Mac Developer ID" and "Bureau CLI Developer ID".
-3. Download both into the repo's gitignored `.dev/profiles/`:
+```sh
+scripts/release-mac.sh profiles
+```
 
-   ```sh
-   mkdir -p .dev/profiles
-   mv ~/Downloads/Bureau_Mac_Developer_ID.provisionprofile .dev/profiles/Bureau_Mac.provisionprofile
-   mv ~/Downloads/Bureau_CLI_Developer_ID.provisionprofile .dev/profiles/Bureau_CLI.provisionprofile
-   ```
+It registers `com.merimerimeri.bureau.mac` and `com.merimerimeri.bureau.cli` if they aren't yet, and puts a profile for
+each in the gitignored `.dev/profiles/`. It keeps profiles that are already there; delete them first after a new
+certificate, which needs new ones. The same API key notarizes, so there's no app-specific password to make.
 
-   Or point `BUREAU_MAC_PROFILE` and `BUREAU_CLI_PROFILE` at them. The script checks each is a Developer ID profile
-   for the right App ID, allows keychain groups and hasn't expired, and installs the app's where xcodebuild finds it.
-
-Profiles last as long as the certificate. A new certificate means new profiles.
-
-### 4. The Sparkle update key
+### 3. The Sparkle update key
 
 Sparkle checks every update against an EdDSA public key built into the app. Make the key pair once; the private
 half goes into the login Keychain under the account `bureau`:
@@ -136,28 +113,18 @@ delete the file. Losing it means every installed copy refuses all later updates,
 download a new DMG by hand. Never change the key of a shipped app. To move it to another Mac:
 `generate_keys --account bureau -f bureau-sparkle.key`.
 
-### 5. Hosting
+### 4. Hosting
 
-The feed and DMGs are served by the Bureau server at `https://bureau.merimerimeri.com/mac/`: the feed URL is
-`https://bureau.merimerimeri.com/mac/appcast.xml` (`BUREAU_SPARKLE_FEED_URL` in `project.yml`), and
-`release-mac.sh publish` copies the files over SSH to `docker-server:/opt/bureau/releases/mac/`.
+Each version is a public GitHub release, `v<version>-mac`, holding `Bureau-<version>.dmg`, the same file as `Bureau.dmg`,
+and the feed. Two links always mean the newest:
 
-Why not a GitHub release, as Quill does: `stephenmhoc/bureau` is private, and a private repository's release assets
-need a GitHub token to download, which Sparkle doesn't send. A separate public repository would work, but adds a
-second place to look after for one person's app, and these files need no trust in the host: Sparkle checks the
-EdDSA signature and macOS checks the Developer ID signature and the notarization ticket.
+- download: `https://github.com/stephenmhoc/bureau/releases/latest/download/Bureau.dmg`
+- feed: `https://github.com/stephenmhoc/bureau/releases/latest/download/appcast.xml` (`BUREAU_SPARKLE_FEED_URL` in `project.yml`)
 
-How it's served:
+So the repository must stay public, and no other kind of release may be marked "latest". The host needs no trust:
+Sparkle checks the EdDSA signature, and macOS checks the Developer ID signature and the notarization ticket.
 
-- `bureau-server` answers `GET` and `HEAD /mac/<file>` from `BUREAU_RELEASES_DIR` (`Server/Sources/BureauServerKit/Releases.swift`).
-  It serves only `appcast.xml`, `Bureau.dmg` and `Bureau-<version>.dmg`, only regular files (no links), with no
-  listings; anything else is a 404. The feed and `Bureau.dmg` are `no-cache`; versioned DMGs are cached for good.
-  Downloads share the per-address rate limit's rules, in their own bucket.
-- `deploy/docker-compose.yml` mounts `/opt/bureau/releases` read-only at `/releases`, and `scripts/deploy.sh up`
-  creates `releases/mac` first, so the folder belongs to the deploy user rather than to Docker's root.
-- The tunnel already sends every path on `bureau.merimerimeri.com` to the server, so Cloudflare needs no change.
-
-After the first `publish`, check `curl -I https://bureau.merimerimeri.com/mac/appcast.xml`.
+The server can still serve a feed at `/mac/` (`Server/Sources/BureauServerKit/Releases.swift`); nothing uses it.
 
 ## Releasing a version
 
@@ -184,15 +151,16 @@ The build number (`CFBundleVersion`, which Sparkle compares) is the commit count
 build in the feed; set `BUREAU_BUILD_NUMBER` to override it. For the update dialog's notes, write some HTML to a file
 and set `BUREAU_RELEASE_NOTES=<file>`.
 
-Then commit the feed, tag, and publish:
+Then commit the feed, push, and publish:
 
 ```sh
 git add deploy/mac/appcast.xml && git commit -m "Bureau for Mac 0.2.0"
-git tag v0.2.0-mac && git push origin main v0.2.0-mac
+git push origin main
 scripts/release-mac.sh publish 0.2.0
 ```
 
-`publish` copies the DMG before the feed, so the feed never points at a file that isn't there yet.
+`publish` uploads to a draft and shows it only when every file is there, then downloads the feed and the DMG without
+signing in and checks they're the ones built. It makes the tag, too.
 
 Logs are in `build/release/` (`archive.log`, `export.log`, `cli.log`). A rejected notarization prints Apple's log.
 

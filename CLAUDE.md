@@ -43,7 +43,7 @@ scripts/deploy.sh up --tag v1.2.3|rollback|backup-now|setup-code   # deploy GHCR
 scripts/restore-drill.sh --env-file <f>  # monthly: restore the newest backup into a throwaway server and check it
 scripts/test-connect.sh      # a new iPhone and iPad set up in simulators against the test server
 scripts/release-ios.sh check|build|upload   # TestFlight, internal testers only; docs/RELEASING.md
-scripts/release-mac.sh check|<version>|publish <version>   # Developer ID DMG + Sparkle feed, CLI inside; docs/RELEASING.md
+scripts/release-mac.sh check|profiles|<version>|publish <version>   # Developer ID DMG + Sparkle feed, public on GitHub; docs/RELEASING.md
 ```
 
 Run one app test script at a time: each regenerates the project. `test-linux.sh` rsyncs the repo
@@ -85,6 +85,8 @@ to `http://localhost:2380`. Test credentials go to `.dev/testenv.env` (gitignore
   Bureau. Only the release workflow sets `BUREAU_BUNDLE_ID=com.merimerimeri.bureau.mac`.
 - **Distribution:** TestFlight for the iPhone, and a Developer ID notarized DMG with Sparkle for the
   Mac. Never the App Store.
+- **The repository is public** (PolyForm Noncommercial). Nothing personal, no hostnames beyond those already here, and no
+  unfixed weakness of the live server goes in a commit.
 - **iPhone data protection** is `NSFileProtectionCompleteUntilFirstUserAuthentication` (not
   Quill's `Complete`), so sync, widgets and Lock Screen actions work after the first unlock.
 

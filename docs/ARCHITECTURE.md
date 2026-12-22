@@ -561,7 +561,7 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 - **Observability.**
   - Logs contain no note text, titles, search queries or keys.
   - `/healthz` is public but returns only `ok`.
-  - `/mac/` is public and serves only the signed update feed and DMGs from a read-only folder.
+  - `/mac/` is public and can serve a signed update feed and DMGs from a read-only folder. The Mac app now updates from GitHub releases instead (RELEASING.md).
   - Sentry runs only in the apps, under Quill's rules.
 - **Uptime.** A home outage stops sync and Nightly, but devices keep working offline. A small VPS is the fallback if that becomes a problem.
 

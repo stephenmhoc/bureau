@@ -309,7 +309,7 @@ targets:
         # Sparkle's feed and the public half of the update key (the private half is in the login
         # Keychain, account "bureau"; see docs/RELEASING.md). Public values, safe to commit. Builds
         # other than the release bundle id never start the updater, so these are unused there.
-        BUREAU_SPARKLE_FEED_URL: https://bureau.merimerimeri.com/mac/appcast.xml
+        BUREAU_SPARKLE_FEED_URL: https://github.com/stephenmhoc/bureau/releases/latest/download/appcast.xml
         BUREAU_SPARKLE_PUBLIC_KEY: ""
         PRODUCT_BUNDLE_IDENTIFIER: $(BUREAU_BUNDLE_ID)
         PRODUCT_NAME: Bureau

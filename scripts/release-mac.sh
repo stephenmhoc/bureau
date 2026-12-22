@@ -2,22 +2,23 @@
 # Builds a Bureau for Mac release: a Developer ID signed, notarized and stapled DMG with the `bureau` CLI inside,
 # signed for Sparkle, plus the updated feed. Uploads nothing unless asked to with `publish`.
 #
-#   scripts/release-mac.sh check              only the checks: identity, notary profile, Sparkle key, profiles
+#   scripts/release-mac.sh check              only the checks: identity, notarization, Sparkle key, profiles
+#   scripts/release-mac.sh profiles           register the two App IDs and make their Developer ID profiles
 #   scripts/release-mac.sh <version>          build build/release/mac/Bureau-<version>.dmg and update deploy/mac/appcast.xml
-#   scripts/release-mac.sh publish <version>  copy that DMG and the feed to the server (see docs/RELEASING.md, "Hosting")
+#   scripts/release-mac.sh publish <version>  put that DMG and the feed in a public GitHub release (docs/RELEASING.md, "Hosting")
 #
 # One-time setup is in docs/RELEASING.md. Settings, all optional:
-#   BUREAU_NOTARY_PROFILE   notarytool keychain profile (bureau-notary)
+#   .dev/appstore.env       ASC_KEY_ID and ASC_ISSUER_ID, the App Store Connect key release-ios.sh uses; notarizes too
+#   BUREAU_NOTARY_PROFILE   a notarytool keychain profile to notarize with instead of that key
 #   BUREAU_SPARKLE_ACCOUNT  login Keychain account of the Sparkle EdDSA key (bureau)
 #   BUREAU_MAC_PROFILE      Developer ID profile for com.merimerimeri.bureau.mac (.dev/profiles/Bureau_Mac.provisionprofile)
 #   BUREAU_CLI_PROFILE      Developer ID profile for com.merimerimeri.bureau.cli (.dev/profiles/Bureau_CLI.provisionprofile)
 #   BUREAU_BUILD_NUMBER     CFBundleVersion (default: the commit count of HEAD); must beat every build in the feed
 #   BUREAU_RELEASE_NOTES    a file of HTML for the update dialog (default: a generic line)
 #   BUREAU_ALLOW_DIRTY=1    release from a checkout with uncommitted changes
-#   BUREAU_RELEASE_HOST     where `publish` copies to (docker-server), into /opt/bureau/releases/mac
 #
-# Never prints a secret: the signing key, the notary password and the EdDSA private key stay in the Keychain, and
-# every tool here reads them from there.
+# Never prints a secret: the signing key and the EdDSA private key stay in the Keychain and the API key in its file,
+# and every tool here reads them from there.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -26,7 +27,11 @@ readonly TEAM=8G4H6268W7
 readonly APP_ID=com.merimerimeri.bureau.mac
 readonly CLI_ID=com.merimerimeri.bureau.cli
 readonly MIN_MACOS=26.0
-NOTARY_PROFILE=${BUREAU_NOTARY_PROFILE:-bureau-notary}
+readonly REPO=stephenmhoc/bureau
+[[ ! -f .dev/appstore.env ]] || { set -a; . .dev/appstore.env; set +a; }
+export ASC_KEY_PATH=${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID:-}.p8}
+if [[ -n ${BUREAU_NOTARY_PROFILE:-} ]]; then NOTARY=(--keychain-profile "$BUREAU_NOTARY_PROFILE")
+else NOTARY=(--key "$ASC_KEY_PATH" --key-id "${ASC_KEY_ID:-}" --issuer "${ASC_ISSUER_ID:-}"); fi
 SPARKLE_ACCOUNT=${BUREAU_SPARKLE_ACCOUNT:-bureau}
 MAC_PROFILE=${BUREAU_MAC_PROFILE:-$ROOT/.dev/profiles/Bureau_Mac.provisionprofile}
 CLI_PROFILE=${BUREAU_CLI_PROFILE:-$ROOT/.dev/profiles/Bureau_CLI.provisionprofile}
@@ -64,11 +69,10 @@ $(sed 's/^/    /' <<< "$found")"
 }
 
 check_notary() {
-  # Asks Apple, so a stored but revoked app-specific password shows up now, not after a 20 minute build.
-  if ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" --output-format json >/dev/null 2>&1; then
-    problem "The notarytool keychain profile \"$NOTARY_PROFILE\" is missing or doesn't work. Store it with
-    xcrun notarytool store-credentials $NOTARY_PROFILE --apple-id <your Apple ID> --team-id $TEAM
-  or set BUREAU_NOTARY_PROFILE to another profile's name. (docs/RELEASING.md, step 2)"
+  # Asks Apple, so a revoked key shows up now, not after a 20 minute build.
+  if ! xcrun notarytool history "${NOTARY[@]}" --output-format json >/dev/null 2>&1; then
+    problem "Apple didn't accept the notarization credentials. Check ASC_KEY_ID and ASC_ISSUER_ID in .dev/appstore.env, the
+  key at $ASC_KEY_PATH, and that this Mac is online. (docs/RELEASING.md, iPhone and iPad, step 1)"
   fi
 }
 
@@ -87,7 +91,7 @@ check_sparkle() {
   if ! keychain_key=$("$SPARKLE_BIN/generate_keys" --account "$SPARKLE_ACCOUNT" -p 2>/dev/null) || [[ -z $keychain_key ]]; then
     problem "No Sparkle EdDSA key in the login Keychain under the account \"$SPARKLE_ACCOUNT\". Make one with
     $SPARKLE_BIN/generate_keys --account $SPARKLE_ACCOUNT
-  then put the public key it prints in project.yml as BUREAU_SPARKLE_PUBLIC_KEY. (docs/RELEASING.md, step 4)"
+  then put the public key it prints in project.yml as BUREAU_SPARKLE_PUBLIC_KEY. (docs/RELEASING.md, step 3)"
   elif [[ -z $PUBLIC_KEY ]]; then
     problem "BUREAU_SPARKLE_PUBLIC_KEY in project.yml is empty. Set it to the Keychain key's public half:
     $SPARKLE_BIN/generate_keys --account $SPARKLE_ACCOUNT -p"
@@ -121,7 +125,9 @@ PROFILE_NAME=(); PROFILE_UUID=()
 check_profile() {
   local file=$1 bundle=$2 label=$3 result
   if [[ ! -f $file ]]; then
-    problem "No Developer ID provisioning profile for $bundle at $file. Make one at developer.apple.com → Profiles → + → Developer ID, App ID $bundle, and download it there. (docs/RELEASING.md, step 3)"
+    problem "No Developer ID provisioning profile for $bundle at $file. Make both with
+    scripts/release-mac.sh profiles
+  once the Developer ID certificate is in the Keychain. (docs/RELEASING.md, step 2)"
     return
   fi
   if ! result=$(security cms -D -i "$file" 2>/dev/null | python3 -I -c "$PROFILE_PY" "$TEAM.$bundle" 2>&1); then
@@ -149,7 +155,7 @@ check_all() {
     echo >&2
     exit 1
   fi
-  echo "Ready: Developer ID identity, notary profile \"$NOTARY_PROFILE\", Sparkle key \"$SPARKLE_ACCOUNT\", both profiles."
+  echo "Ready: Developer ID identity, notarization, Sparkle key \"$SPARKLE_ACCOUNT\", both profiles."
 }
 
 # MARK: Steps
@@ -157,11 +163,11 @@ check_all() {
 # Notarizes a file and fails with Apple's log if it isn't accepted.
 notarize() {
   local file=$1 result id status
-  result=$(xcrun notarytool submit "$file" --keychain-profile "$NOTARY_PROFILE" --wait --output-format json)
+  result=$(xcrun notarytool submit "$file" "${NOTARY[@]}" --wait --output-format json)
   id=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<< "$result")
   status=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<< "$result")
   if [[ $status != Accepted ]]; then
-    xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
+    xcrun notarytool log "$id" "${NOTARY[@]}" >&2 || true
     die "notarization of $(basename "$file") came back $status (submission $id)"
   fi
   echo "notarized $(basename "$file") ($id)"
@@ -300,9 +306,9 @@ update_appcast() {
   if [[ -n ${BUREAU_RELEASE_NOTES:-} ]]; then notes=$(cat "$BUREAU_RELEASE_NOTES"); else notes="<p>Bug fixes and improvements.</p>"; fi
   mkdir -p "$(dirname "$APPCAST")"
   APPCAST_SIGNATURE=$signature APPCAST_NOTES=$notes python3 -I - "$APPCAST" "$VERSION" "$BUILD" "$MIN_MACOS" \
-    "${FEED_URL%/*}/Bureau-$VERSION.dmg" <<'EOF'
+    "https://github.com/$REPO/releases/download/v$VERSION-mac/Bureau-$VERSION.dmg" "$FEED_URL" <<'EOF'
 import os, re, sys, email.utils, xml.etree.ElementTree as ET
-path, version, build, min_os, url = sys.argv[1:]
+path, version, build, min_os, url, feed = sys.argv[1:]
 SP = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 ET.register_namespace("sparkle", SP)
 m = re.search(r'sparkle:edSignature="([^"]+)"\s+length="(\d+)"', os.environ["APPCAST_SIGNATURE"])
@@ -314,7 +320,7 @@ else:
     rss = ET.Element("rss", {"version": "2.0"})
     channel = ET.SubElement(rss, "channel")
     ET.SubElement(channel, "title").text = "Bureau"
-    ET.SubElement(channel, "link").text = url.rsplit("/", 1)[0] + "/appcast.xml"
+    ET.SubElement(channel, "link").text = feed
     ET.SubElement(channel, "description").text = "Updates for Bureau for Mac."
     ET.SubElement(channel, "language").text = "en"
     tree = ET.ElementTree(rss)
@@ -343,24 +349,54 @@ EOF
 }
 
 publish() {
-  local version=$1 host=${BUREAU_RELEASE_HOST:-docker-server} dmg=$DIST/Bureau-$1.dmg
+  local version=$1 tag=v$1-mac dmg=$DIST/Bureau-$1.dmg base=https://github.com/$REPO/releases feed latest
   [[ -f $dmg ]] || die "no $dmg; run scripts/release-mac.sh $version first"
-  grep -q "Bureau-$version.dmg" "$APPCAST" || die "deploy/mac/appcast.xml has no entry for $version"
-  # The DMG first, so the feed never points at a file that isn't there.
-  ssh "$host" "mkdir -p /opt/bureau/releases/mac"
-  rsync -t "$dmg" "$host:/opt/bureau/releases/mac/"
-  # The same file, not whatever was built last: this may be an older version.
-  rsync -t "$dmg" "$host:/opt/bureau/releases/mac/Bureau.dmg"
-  rsync -t "$APPCAST" "$host:/opt/bureau/releases/mac/appcast.xml"
-  echo "Published $version: $FEED_URL"
+  grep -q "/$tag/Bureau-$version.dmg" "$APPCAST" || die "deploy/mac/appcast.xml has no entry for $version"
+  grep -q "length=\"$(stat -f %z "$dmg")\"" "$APPCAST" || die "$dmg isn't the file deploy/mac/appcast.xml was signed for"
+  xcrun stapler validate -q "$dmg" || die "$dmg isn't notarized"
+  [[ -z $(git status --porcelain -- deploy/mac/appcast.xml) ]] || die "commit deploy/mac/appcast.xml first"
+  [[ $(gh repo view "$REPO" --json visibility --jq .visibility) == PUBLIC ]] ||
+    die "$REPO is private, so nobody could download this and no installed copy could update"
+  git fetch -q origin main
+  git merge-base --is-ancestor HEAD origin/main || die "push main first; the release is tagged from it"
+  latest=$(newest_version)
+  [[ $latest == "$version" ]] || die "the feed's newest version is $latest; publishing $version would send people back to it"
+  ! gh release view "$tag" --repo "$REPO" >/dev/null 2>&1 || die "$tag is already released; make a new version"
+
+  # A draft until every file is up, so the feed never points at one that isn't there. Bureau.dmg is the same file under
+  # a name that doesn't change, for a link to whatever is newest.
+  cp "$dmg" "$DIST/Bureau.dmg"
+  gh release create "$tag" --repo "$REPO" --draft --target "$(git rev-parse HEAD)" --title "Bureau for Mac $version" \
+    --notes "Requires macOS 26 on Apple silicon, and your own Bureau server. Open the DMG and drag Bureau to Applications." \
+    "$dmg" "$DIST/Bureau.dmg" "$APPCAST"
+  gh release edit "$tag" --repo "$REPO" --draft=false --latest
+
+  # As a stranger's Mac sees it: no GitHub sign-in.
+  feed=$(curl -fsSL --retry 5 --retry-all-errors "$FEED_URL") || die "released, but $FEED_URL doesn't answer"
+  [[ $feed == *"/$tag/Bureau-$version.dmg"* ]] || die "released, but $FEED_URL doesn't have $version yet"
+  curl -fsSL --retry 5 --retry-all-errors -o "$OUT/downloaded.dmg" "$base/latest/download/Bureau.dmg"
+  cmp "$OUT/downloaded.dmg" "$dmg" || die "released, but the DMG GitHub serves isn't the one built"
+  rm "$OUT/downloaded.dmg"
+  echo "Published $version: $base/latest/download/Bureau.dmg"
+}
+
+newest_version() {
+  python3 -I - "$APPCAST" <<'EOF'
+import sys, xml.etree.ElementTree as ET
+print(ET.parse(sys.argv[1]).findtext(".//{http://www.andymatuschak.org/xml-namespaces/sparkle}shortVersionString"))
+EOF
 }
 
 # MARK: Main
 
 case ${1:-} in
   check) check_all ;;
+  profiles)
+    check_identity
+    [[ -n $IDENTITY ]] || die "${problems[0]}"
+    python3 -I scripts/mac-profiles.py make "$IDENTITY" "$(dirname "$MAC_PROFILE")" ;;
   publish) [[ -n ${2:-} ]] || die "usage: $0 publish <version>"; publish "$2" ;;
-  ""|-h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *)
     VERSION=$1
     [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version must look like 1.2.3, not \"$VERSION\""
@@ -380,6 +416,6 @@ case ${1:-} in
     step "Done"
     echo "  $DMG"
     echo "  deploy/mac/appcast.xml (build $BUILD)"
-    echo "Commit the feed, then: scripts/release-mac.sh publish $VERSION"
+    echo "Commit and push the feed, then: scripts/release-mac.sh publish $VERSION"
     ;;
 esac
