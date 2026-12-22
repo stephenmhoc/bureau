@@ -1,0 +1,106 @@
+import AppKit
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// A note in a window of its own.
+struct NoteWindow: View {
+    static let sceneID = "note"
+
+    let id: UUID?
+    @Environment(Library.self) private var library
+    @Environment(AppModel.self) private var app
+    @Environment(\.undoManager) private var undoManager
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
+    @State private var model: NoteWindowModel?
+
+    var body: some View {
+        Group {
+            if let editor = model?.noteEditor {
+                NotePane(editor: editor)
+                    .navigationTitle(library.snapshot.note(editor.id)?.displayTitle ?? "Note")
+                    .toolbar {
+                        ToolbarSpacer(.flexible)
+                        if editor.isEditable { ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) } }
+                    }
+            } else {
+                ContentUnavailableView("This Note Is Gone", systemImage: "note.text", description: Text("It was deleted."))
+                    .background(Palette.pane)
+            }
+        }
+        .toolbar(removing: .title)
+        .modifier(NightWindow(isNight: model?.noteEditor?.isNight == true))
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .frame(minWidth: 380, minHeight: 300)
+        .focusedSceneValue(\.noteHost, model.map(NoteHostBox.init))
+        .onAppear(perform: open)
+        .onDisappear { model?.close() }
+        .onChange(of: undoManager) { _, new in model?.undo = new }
+        .onChange(of: model.map { m in m.noteEditor.map { library.snapshot.note($0.id) == nil } ?? false }) { _, gone in
+            guard gone == true, let model, model.leaveIfGone() else { return }
+            dismiss()
+        }
+    }
+
+    private func open() {
+        guard model?.noteEditor == nil, let id, let session = library.noteSession(id) else { return }
+        let m = NoteWindowModel(NoteEditor(session, in: library), in: library)
+        m.undo = undoManager
+        // To-dos and lists are shown in the main window.
+        m.noteEditor?.onOpenTodo = { todo in app.run({ $0.reveal(todo) }) { openWindow(id: MainWindow.sceneID) } }
+        m.noteEditor?.onOpenList = { list in app.run({ $0.go(to: list) }) { openWindow(id: MainWindow.sceneID) } }
+        m.noteEditor?.undoManager = { [weak m] in m?.undo }
+        model = m
+        m.noteEditor?.focus()
+    }
+}
+
+@Observable
+final class NoteWindowModel: NoteHost {
+    let library: Library
+    @ObservationIgnored var undo: UndoManager?
+    private(set) var noteEditor: NoteEditor?
+    var noteTargets: [UUID] { noteEditor.map { [$0.id] } ?? [] }
+
+    init(_ editor: NoteEditor, in library: Library) {
+        self.library = library
+        noteEditor = editor
+        editor.session.opened()
+        library.markRead(editor.id)
+    }
+
+    func close() {
+        guard let editor = noteEditor else { return }
+        editor.flush()
+        editor.session.close()
+        noteEditor = nil
+    }
+
+    /// Closes a note deleted elsewhere, unless what's typed here brings it back.
+    func leaveIfGone() -> Bool {
+        guard let editor = noteEditor else { return true }
+        editor.flush()
+        guard library.snapshot.note(editor.id) == nil else { return false }
+        close()
+        return true
+    }
+
+    func deleteNotes(_ ids: [UUID]) {
+        noteEditor?.flush()
+        library.deleteNotes(ids, undo: undo)
+    }
+
+    func moveNotes() { noteEditor?.isMoving = true }
+}
+
+/// The key window's notes, for the menus.
+struct NoteHostBox: Equatable {
+    let host: any NoteHost
+    init(_ host: any NoteHost) { self.host = host }
+    static func == (a: Self, b: Self) -> Bool { a.host === b.host }
+}
+
+extension FocusedValues {
+    @Entry var noteHost: NoteHostBox?
+}

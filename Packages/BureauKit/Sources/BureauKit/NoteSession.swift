@@ -18,6 +18,12 @@ public final class NoteSession: Identifiable {
     /// `keepMine()` puts it back; `keepTheirs()` lets it go.
     public private(set) var conflict: String?
 
+    /// The version that was showing when `conflict` was set, so what's typed after that survives `keepMine()`.
+    @ObservationIgnored private var conflictShown = ""
+    /// What I last wrote and the text it was based on, until the server's answer has come back: only then is it known
+    /// whether the same lines were changed elsewhere.
+    @ObservationIgnored private var undelivered: (base: String, mine: String)?
+
     @ObservationIgnored private let library: Library
     /// The replica's text and title as this session last saw them: what typing since then is based on.
     @ObservationIgnored private var seen: String
@@ -35,23 +41,24 @@ public final class NoteSession: Identifiable {
         id = note.id
         self.library = library
         (title, seenTitle, text, seen) = (note.title, note.title, note.body, note.body)
+        hadWords = !note.isBlank
     }
 
     public var ref: RecordRef { RecordRef(.note, id) }
     public var hasUnsavedChanges: Bool { text != seen || title != seenTitle }
 
-    /// - Parameter base: the text this was typed over, for an editor that can be behind `text`: one composing a word, as in
-    ///   Japanese, takes in another device's change only when it's done. What was typed is then merged into `text`.
+    /// - Parameter base: the text the editor started from, when it may be behind `text`: a change can arrive while an
+    ///   input method is composing, when the editor can't take it in. `new` is then merged into what's here.
     public func edit(text new: String, from base: String? = nil) {
         guard new != text else { return }
-        var result = new
         if let base, base != text {
             let merged = TextMerge.merge(base: base, current: text, incoming: new)
-            if !merged.isClean { conflict = new }
+            if !merged.isClean { setConflict(new, over: merged.text) }
             guard merged.text != text else { return }
-            result = merged.text
+            text = merged.text
+        } else {
+            text = new
         }
-        text = result
         saveSoon()
     }
 
@@ -80,6 +87,7 @@ public final class NoteSession: Identifiable {
         saving?.cancel()
         saving = nil
         guard !isSaving, hasUnsavedChanges else { return }
+        if !title.allSatisfy(\.isWhitespace) || !text.allSatisfy(\.isWhitespace) { hadWords = true }
         isSaving = true
         defer { isSaving = false }
         if title != seenTitle {
@@ -87,17 +95,17 @@ public final class NoteSession: Identifiable {
             if library.run(sends: false, { try library.store.perform(.set(["title": .string(new)]), on: ref) }) { seenTitle = new }
         }
         if text != seen {
-            let mine = text, base = seen
+            let mine = text, base = seen, first = undelivered?.base ?? seen
             var conflicts = 0
             let done = library.run(sends: false) {
                 let shown = try library.store.record(ref)?.fields[Schema.body]?.string ?? ""
-                if shown != base { conflicts = TextMerge.merge(base: base, current: shown, incoming: mine).conflicts }
+                if shown != base { conflicts = TextMerge.merge(base: first, current: shown, incoming: mine).conflicts }
                 try library.store.editNote(ref, body: mine, seen: base)
             }
             guard done else { return }
             seen = (try? library.store.record(ref))??.fields[Schema.body]?.string ?? mine
             text = seen
-            if conflicts > 0 { conflict = mine }
+            if conflicts > 0 { setConflict(mine, over: seen) } else { undelivered = (first, mine) }
         }
         sendSoon()
     }
@@ -126,23 +134,46 @@ public final class NoteSession: Identifiable {
         guard !isSaving, let note = library.snapshot.note(id) else { return }
         if title == seenTitle, title != note.title { title = note.title }
         seenTitle = note.title
+        defer { if undelivered != nil, (try? library.store.isAwaitingDelivery(ref)) == false { undelivered = nil } }
         guard note.body != seen else { return }
-        if text == seen { (text, seen) = (note.body, note.body) } else { write() }
+        guard text == seen else { return write() }
+        // Written here already, but another change to the same lines got to the server first.
+        if let (base, mine) = undelivered, TextMerge.merge(base: base, current: note.body, incoming: mine).conflicts > 0 { setConflict(mine, over: note.body) }
+        (text, seen) = (note.body, note.body)
+    }
+
+    private func setConflict(_ mine: String, over shown: String) {
+        // The first is the one with everything that was typed; a second while it's open would only have what's left.
+        if conflict == nil { (conflict, conflictShown) = (mine, shown) }
+        undelivered = nil
     }
 
     /// Puts back what I'd typed over the version that's showing.
     public func keepMine() {
         guard let mine = conflict else { return }
         conflict = nil
-        edit(text: mine)
+        // What's been typed, or has arrived, since the question came up stays, unless it's on the very same lines.
+        let merged = TextMerge.merge(base: conflictShown, current: text, incoming: mine)
+        edit(text: merged.isClean ? merged.text : mine)
         save()
     }
 
     public func keepTheirs() { conflict = nil }
 
-    /// Call when a note is left. One left blank is taken away rather than kept, as Apple Notes does.
+    /// How many windows show the note, counted by those that call `opened()`.
+    @ObservationIgnored private var viewers = 0
+    /// Whether there were ever words in it: clearing a note isn't the same as never starting it.
+    @ObservationIgnored private var hadWords = false
+
+    /// Call when a window shows the note, if several can, so leaving it in one doesn't take a blank note from another.
+    public func opened() { viewers += 1 }
+
+    /// Call when a note is left. One never written in is taken away rather than kept, as Apple Notes does. One that was
+    /// emptied stays, since that can be a slip, and this leaves nothing in the Trash.
     public func close() {
+        viewers = max(0, viewers - 1)
         save()
+        guard viewers == 0, !hadWords else { return }
         if let note = library.snapshot.note(id), note.isBlank, note.kind == .note, note.agentName == nil, library.snapshot.linkedTodos(of: ref).isEmpty {
             library.discard(ref)
         }

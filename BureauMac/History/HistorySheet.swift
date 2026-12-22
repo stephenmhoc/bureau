@@ -17,7 +17,7 @@ extension WindowModel {
             return library.trashedLists().first { $0.id == id }?.ref ?? RecordRef(.todo, id)
         }
         if targets.count == 1, let id = targets.first { return RecordRef(.todo, id) }
-        guard targets.isEmpty, draft == nil, !isSearching else { return nil }
+        guard targets.isEmpty, draft == nil, !isSearching, noteEditor == nil else { return nil }
         switch list {
         case .project(let id): return RecordRef(.project, id)
         case .area(let id): return RecordRef(.area, id)

@@ -1,0 +1,202 @@
+import AppKit
+import BureauCore
+import BureauKit
+
+extension ListID {
+    /// Shown as a column of notes with the open one beside it.
+    var isNotes: Bool {
+        switch self {
+        case .notes, .handwritten, .journal: true
+        default: false
+        }
+    }
+}
+
+/// Notes in a window. In All Notes the selected one is open beside the list; from any other list (a project's notes,
+/// Today's pinned ones, a to-do's links) a note opens over the list, and Esc or Back returns to it.
+extension WindowModel: NoteHost {
+    private static let lastNoteKey = "notes.last"
+
+    /// The column's notes, top to bottom.
+    var orderedNotes: [Note] {
+        guard list.isNotes else { return [] }
+        return library.snapshot.noteSections(in: list, today: library.today, calendar: library.calendar).flatMap(\.notes)
+    }
+    var orderedNoteSelection: [UUID] { orderedNotes.map(\.id).filter(noteSelection.contains) }
+
+    /// Notes are what's in front: ⌘N makes one.
+    var showsNotes: Bool { !isSearching && (list.isNotes || noteEditor != nil) }
+
+    var noteTargets: [UUID] {
+        guard !isSearching else { return [] }
+        return list.isNotes ? orderedNoteSelection : noteEditor.map { [$0.id] } ?? []
+    }
+
+    // MARK: Opening and leaving
+
+    /// The selection changed: one note opens, several or none leave the page empty.
+    func followNoteSelection() {
+        guard list.isNotes else { return }
+        showNote(noteSelection.count == 1 ? noteSelection.first : nil)
+        if noteSelection.count == 1, let id = noteEditor?.id {
+            lastNotes[list] = id
+            if list == .notes { UserDefaults.standard.set(id.uuidString, forKey: Self.lastNoteKey) }
+        }
+    }
+
+    /// A notes list was chosen: the note open there last time, or else the first.
+    func openLastNote() {
+        guard list.isNotes else { return }
+        let ids = orderedNotes.map(\.id)
+        let last = lastNotes[list] ?? (list == .notes ? UserDefaults.standard.string(forKey: Self.lastNoteKey).flatMap(UUID.init(uuidString:)) : nil)
+        noteSelection = Set([last.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first].compactMap { $0 })
+    }
+
+    private func showNote(_ id: UUID?) {
+        guard id != noteEditor?.id else { return }
+        closeNote()
+        guard let id, let editor = editor(for: id) else { return }
+        editor.session.opened()
+        noteEditor = editor
+        library.markRead(id)
+    }
+
+    /// Recent notes keep their page, so going back to one finds the same place and Undo.
+    private func editor(for id: UUID) -> NoteEditor? {
+        recentEditors.removeAll { library.snapshot.note($0.id) == nil }
+        if let i = recentEditors.firstIndex(where: { $0.id == id }) {
+            let editor = recentEditors.remove(at: i)
+            recentEditors.append(editor)
+            editor.pull()
+            return editor
+        }
+        guard let session = library.noteSession(id) else { return nil }
+        let editor = NoteEditor(session, in: library)
+        editor.onEscape = { [weak self] in self?.leaveText() }
+        editor.onOpenTodo = { [weak self] in self?.reveal($0) }
+        editor.onOpenList = { [weak self] in self?.go(to: $0) }
+        editor.undoManager = { [weak self] in self?.undo }
+        recentEditors.append(editor)
+        if recentEditors.count > 8 { recentEditors.removeFirst() }
+        return editor
+    }
+
+    /// Saves the open note and puts it away. One left blank goes.
+    func closeNote() {
+        guard let editor = noteEditor else { return }
+        noteEditor = nil
+        editor.flush()
+        editor.session.close()
+    }
+
+    /// Opens a note over the list shown, or selects it when that's a list of notes.
+    func openNoteOverList(_ id: UUID) {
+        guard library.snapshot.note(id) != nil else { return }
+        if list.isNotes, !isSearching { return revealNote(id) }
+        saveEdits()
+        expanded = nil
+        popover = nil
+        selection = []
+        searchText = ""
+        showNote(id)
+    }
+
+    /// Back to the list from a note opened over it.
+    func leaveNote() {
+        guard !list.isNotes, noteEditor != nil else { return }
+        closeNote()
+        listFocusRequest += 1
+    }
+
+    /// Shows a note in All Notes, or in the journal.
+    func revealNote(_ id: UUID) {
+        guard let note = library.snapshot.note(id) else { return }
+        let home: ListID = note.kind == .journal ? .journal : .notes
+        if isSearching || !list.isNotes || !orderedNotes.contains(where: { $0.id == id }) {
+            // Going there opens the last one read, which must be this one: opening a journal entry marks it read.
+            lastNotes[home] = id
+            go(to: home)
+        }
+        noteSelection = [id]
+    }
+
+    /// Esc in the text: to the column, or back to the list the note was opened over.
+    private func leaveText() {
+        if list.isNotes { noteListFocusRequest += 1 } else { leaveNote() }
+    }
+
+    /// The open note was deleted: on another device, in another window, or by undoing. What was typed here and not saved
+    /// yet brings it back, as writing in a deleted note does everywhere; otherwise it closes, with none opened in its place,
+    /// so the next key doesn't go into another note.
+    var openNoteIsGone: Bool { noteEditor.map { library.snapshot.note($0.id) == nil } ?? false }
+
+    func leaveNoteIfGone() {
+        guard openNoteIsGone, let editor = noteEditor else { return }
+        editor.flush()
+        guard openNoteIsGone else { return }
+        if list.isNotes { noteSelection = noteSelection.filter { library.snapshot.note($0) != nil } } else { leaveNote() }
+    }
+
+    // MARK: Commands
+
+    /// A new note, in the area or project shown, with the cursor in its title.
+    func newNote() {
+        saveEdits()
+        let place: NotePlace = switch list {
+        case .area, .project: NotePlace(list)
+        default: NotePlace()
+        }
+        // One just made and still blank is as good as another.
+        if let editor = noteEditor, editor.isEditable, editor.session.title.isEmpty, editor.session.text.isEmpty { return editor.focus() }
+        guard let id = session.perform({ library.addNote(in: place) }) else { return }
+        wantsNoteFocus = true
+        if place == NotePlace() { revealNote(id) } else { openNoteOverList(id) }
+        noteEditor?.focus()
+        Task { wantsNoteFocus = false }
+    }
+
+    func deleteNotes(_ ids: [UUID]) {
+        let ids = ids.filter { library.snapshot.note($0) != nil }
+        guard !ids.isEmpty else { return }
+        if let id = noteEditor?.id, ids.contains(id) { noteEditor?.flush() }
+        let all = orderedNotes.map(\.id), last = all.lastIndex(where: ids.contains)
+        let next = last.flatMap { i in all[(i + 1)...].first { !ids.contains($0) } ?? all[..<i].last { !ids.contains($0) } }
+        Self.animated { session.perform { library.deleteNotes(ids, undo: undo) } }
+        if list.isNotes {
+            // Deleting others leaves the open one alone.
+            if !noteSelection.isDisjoint(with: ids) { noteSelection = noteSelection.subtracting(ids).isEmpty ? Set([next].compactMap { $0 }) : noteSelection.subtracting(ids) }
+        } else if openNoteIsGone {
+            leaveNote()
+        }
+    }
+
+    /// ⇧⌘M on notes: the picker, by the open note or over several.
+    func moveNotes() {
+        guard !pinnable.isEmpty else { return }
+        if noteTargets.count == 1, let noteEditor { noteEditor.isMoving = true } else { isMovingNotes = true }
+    }
+
+    /// ⌘C in the column: the notes' text, for anywhere else.
+    func copyNotes() {
+        noteEditor?.flush()
+        let notes = noteTargets.compactMap { library.snapshot.note($0) }
+        guard !notes.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(notes.map { [$0.title, $0.body].filter { !$0.isEmpty }.joined(separator: "\n\n") }.joined(separator: "\n\n"), forType: .string)
+    }
+
+    /// Notes dropped on a list in the sidebar: an area or project takes them, the Trash deletes them.
+    func dropNotes(_ ids: [UUID], onSidebar target: ListID) -> Bool {
+        let notes = ids.compactMap { library.snapshot.note($0) }
+        guard !notes.isEmpty else { return false }
+        switch target {
+        case .trash: deleteNotes(notes.map(\.id))
+        case .area, .project:
+            let mine = notes.filter { $0.kind != .journal }.map(\.id)
+            guard !mine.isEmpty else { return false }
+            Self.animated { session.perform { library.moveNotes(mine, to: NotePlace(target), undo: undo) } }
+        default: return false
+        }
+        return true
+    }
+}

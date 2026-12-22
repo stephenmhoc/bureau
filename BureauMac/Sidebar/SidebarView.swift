@@ -39,6 +39,7 @@ struct SidebarView: View {
             Section { row(.inbox) }
             Section { ForEach([ListID.today, .upcoming, .anytime, .someday], id: \.self) { id in row(id) } }
             Section { ForEach([ListID.logbook, .trash], id: \.self) { id in row(id) } }
+            Section("Notes") { ForEach(ListID.noteLists(in: s), id: \.self) { id in row(id) } }
             Section {
                 ForEach(outline.rows, id: \.self) { r in outlineRow(r, in: s) }
                     .onMove { from, to in
@@ -112,6 +113,13 @@ struct SidebarView: View {
                         .help("\(due) deadline\(due == 1 ? "" : "s") due")
                 }
                 if n > 0 { count(n) }
+            }
+        case .notes:
+            let n = library.snapshot.notes(in: .notes).count
+            if n > 0 { count(n) }
+        case .journal:
+            if library.snapshot.notes(in: .journal).contains(where: { $0.readAt == nil }) {
+                Circle().fill(Palette.blue).frame(width: 7, height: 7).accessibilityLabel("Unread").help("Unread")
             }
         default:
             EmptyView()
@@ -283,7 +291,7 @@ private struct AreaRow<Icon: View>: View {
     }
 }
 
-/// Lets a sidebar row take dragged to-dos, with the row lit while one hovers.
+/// Lets a sidebar row take dragged to-dos and notes, with the row lit while one hovers.
 private struct SidebarDrop: ViewModifier {
     let model: WindowModel
     let target: ListID
@@ -291,8 +299,11 @@ private struct SidebarDrop: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .dropDestination(for: TodoDrag.self) { items, _ in
-                model.drop(items.flatMap(\.ids), onSidebar: target)
+            .dropDestination(for: ListDrop.self) { items, _ in
+                var todos: [UUID] = [], notes: [UUID] = []
+                for item in items { switch item { case .todos(let ids): todos += ids; case .notes(let ids): notes += ids } }
+                let tookTodos = !todos.isEmpty && model.drop(todos, onSidebar: target), tookNotes = !notes.isEmpty && model.dropNotes(notes, onSidebar: target)
+                return tookTodos || tookNotes
             } isTargeted: { targeted = $0 }
             .overlay {
                 if targeted { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.22)) }

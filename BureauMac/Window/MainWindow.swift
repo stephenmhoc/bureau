@@ -100,13 +100,17 @@ private struct MainWindowContent: View {
             Group {
                 if model.isSearching {
                     SearchResultsView(model: model)
+                } else if model.list.isNotes {
+                    NotesView(model: model)
+                } else if let editor = model.noteEditor {
+                    NotePane(editor: editor)
                 } else {
                     TodoListView(model: model)
                         .id(model.list)
                 }
             }
             .overlay(alignment: .bottom) { SelectionBar(model: model) }
-            .frame(minWidth: 460)
+            .frame(minWidth: model.list.isNotes && !model.isSearching ? NotesView.minWidth : 460)
             .background(Palette.pane.ignoresSafeArea())
             .toolbar { toolbar }
         }
@@ -123,15 +127,20 @@ private struct MainWindowContent: View {
         .onChange(of: model.list) { quickFind.dismiss() }
         .focusedSceneValue(\.windowModel, model)
         .focusedSceneValue(\.quickFind, quickFind)
+        .focusedSceneValue(\.noteHost, NoteHostBox(model))
+        .modifier(NightWindow(isNight: !model.isSearching && (model.list == .journal || model.noteEditor?.isNight == true)))
         .modifier(WindowEvents(model: model, quickFind: quickFind))
         .modifier(HistoryPresenter(model: model))
         .onAppear {
             app.reminders.openWindows += 1
             app.windows.add(model)
+            // Back after going away without closing.
+            if model.noteEditor == nil { model.followNoteSelection() }
         }
         .onDisappear {
             app.reminders.openWindows -= 1
             model.saveEdits()
+            model.closeNote()
         }
         .modifier(OutsideRequests(model: model, quickFind: quickFind))
         .onAppear { model.undo = undoManager }
@@ -201,11 +210,23 @@ private struct MainWindowContent: View {
     /// Tags and Deadline are in the bar that appears with a selection (`SelectionBar`).
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if !model.isSearching, !model.list.isNotes, model.noteEditor != nil {
+            ToolbarItem(placement: .navigation) {
+                Button("Back", systemImage: "chevron.left") { model.leaveNote() }
+                    .help("Back to \(model.list.title(in: library.snapshot)) (Esc)")
+            }
+        }
         ToolbarSpacer(.flexible)
-        ToolbarItem(placement: .primaryAction) {
+        if !model.isSearching, let editor = model.noteEditor, editor.isEditable {
+            ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) }
+            ToolbarSpacer(.fixed)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
             Button("New To-Do", systemImage: "plus") { model.newTodo() }
-                .help("New To-Do (⌘N)")
+                .help(model.showsNotes ? "New To-Do" : "New To-Do (⌘N)")
                 .disabled(!model.canCreateTodo)
+            Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
+                .help(model.showsNotes ? "New Note (⌘N)" : "New Note (⌃⌥⌘N)")
         }
         ToolbarSpacer(.fixed)
         ToolbarItem(placement: .primaryAction) {
@@ -233,6 +254,7 @@ private struct OutsideRequests: ViewModifier {
                 model.window?.makeKeyAndOrderFront(nil)
             }
             .onChange(of: model.list.exists(in: library.snapshot)) { model.leaveIfListIsGone() }
+            .onChange(of: model.openNoteIsGone) { model.leaveNoteIfGone() }
             .onChange(of: app.pendingCommand != nil, initial: true) { if let command = app.takePendingCommand() { command(model) } }
     }
 }

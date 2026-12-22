@@ -15,6 +15,7 @@ struct ListSwitchingTests {
         let area = try #require(library.addArea("Home")), project = try #require(library.addProject("Paint", area: area))
         for title in ["One", "Two", "Three"] { _ = library.addTodo(title, at: .today(evening: false)) }
         _ = library.addTodo("Four", at: .inbox)
+        _ = library.addNote("Colours", body: "- [ ] white\n- blue", in: NotePlace(area: area))
         let app = AppModel(library: library)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -23,7 +24,8 @@ struct ListSwitchingTests {
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(500))
         let model = try #require(app.frontWindow ?? app.windows.allObjects.first)
-        let lists: [ListID] = [.today, .anytime, .inbox, .today, .upcoming, .someday, .today, .logbook, .trash, .area(area), .today, .project(project), .anytime]
+        let lists: [ListID] = [.today, .anytime, .inbox, .today, .upcoming, .someday, .today, .logbook, .trash, .area(area), .today, .project(project), .anytime,
+                               .notes, .today, .handwritten, .notes, .journal, .notes, .area(area)]
         for list in lists {
             model.go(to: list)
             try await Task.sleep(for: .milliseconds(180))

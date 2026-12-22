@@ -73,6 +73,7 @@ extension WindowModel {
     func newRepeatingTodo() {
         guard let d = defaultPlacement else { return }
         if draft != nil { commitDraft() }
+        leaveNote()
         var id: UUID?
         let tag = activeTag
         groupUndo("New To-Do") { id = library.addTodo("", at: d.placement, fields: tag.map { ["tags": .array([.string($0)])] } ?? [:], undo: undo) }

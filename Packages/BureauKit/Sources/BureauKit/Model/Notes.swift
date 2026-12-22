@@ -62,10 +62,13 @@ public struct Note: Hashable, Sendable, Identifiable {
         title.allSatisfy(\.isWhitespace) && body.allSatisfy(\.isWhitespace)
     }
 
+    /// One line's words without its Markdown, or nil when there are none.
+    public static func plainText(_ line: String) -> String? { plainLines(line, limit: 1).first }
+
     /// The first lines that say something, with Markdown's marks taken out.
     static func plainLines(_ body: String, limit: Int) -> [String] {
         var out: [String] = []
-        // The start is enough, and a long note has thousands of lines.
+        // Rows ask for this as they're drawn, and only ever need how a note starts.
         for line in body.prefix(4000).split(whereSeparator: \.isNewline) where out.count < limit {
             var s = String(line.prefix(400))
             for (pattern, with) in [(#"^\s*(#{1,6} |> |[-+*] (\[[ xX]\] )?|\d+[.)] )"#, ""), (#"^\s*(```.*|[-*_]{3,}|\|?[-:| ]{3,})$"#, ""),

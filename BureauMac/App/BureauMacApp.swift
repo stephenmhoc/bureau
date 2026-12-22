@@ -16,8 +16,13 @@ struct BureauMacApp: App {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
             MainActor.assumeIsolated {
                 for window in model.windows.allObjects { window.saveEdits() }
+                NoteEditor.saveAll()
                 quickEntry.saveDrafts()
             }
+        }
+        // Before sleep, so nothing typed waits on a Mac that may not wake for days.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { NoteEditor.saveAll() }
         }
         Updates.start()
         GeneralPreferences.startAfterLaunch(model)
@@ -59,6 +64,7 @@ struct BureauMacApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             BureauCommands(app: model)
+            NoteCommands()
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…", action: Updates.check)
                     .disabled(!Updates.canCheck)
@@ -74,6 +80,17 @@ struct BureauMacApp: App {
                     .disabled(model.connection == nil)
             }
         }
+
+        WindowGroup("Note", id: NoteWindow.sceneID, for: UUID.self) { $note in
+            if case .ready(let library) = model.state {
+                NoteWindow(id: note).environment(library).environment(model)
+            } else {
+                ConnectPlaceholder()
+            }
+        }
+        .defaultSize(width: 640, height: 680)
+        .windowToolbarStyle(.unified)
+        .commandsRemoved()
 
         Window("Keyboard Shortcuts", id: ShortcutsWindow.id) {
             ShortcutsWindow()

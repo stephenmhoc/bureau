@@ -56,6 +56,16 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.merimerimeri.bureau.checklist-item</string>
 		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Bureau Notes</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.merimerimeri.bureau.note-ids</string>
+		</dict>
 	</array>
 </dict>
 </plist>

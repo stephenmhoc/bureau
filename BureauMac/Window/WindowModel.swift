@@ -20,7 +20,7 @@ struct TodoDraft: Equatable {
 
 /// A popover about to-dos, anchored on one row (or its open card), acting on `WindowModel.targets`.
 struct EditorPopover: Hashable {
-    enum Kind: Hashable { case when, deadline, move, tags, repeatRule }
+    enum Kind: Hashable { case when, deadline, move, tags, repeatRule, linkNote }
     var kind: Kind
     var anchor: UUID
 }
@@ -83,6 +83,25 @@ final class WindowModel {
     }
 
     var selection: Set<UUID> = []
+
+    // Notes: see `WindowModel+Notes`.
+
+    /// The notes selected in a notes list's column; one alone is open beside it.
+    var noteSelection: Set<UUID> = [] {
+        didSet { if noteSelection != oldValue { followNoteSelection() } }
+    }
+    /// The open note, beside its column or over another list.
+    var noteEditor: NoteEditor?
+    @ObservationIgnored var recentEditors: [NoteEditor] = []
+    /// The note last open in each notes list.
+    @ObservationIgnored var lastNotes: [ListID: UUID] = [:]
+    /// The Move picker over several notes.
+    var isMovingNotes = false
+    /// Bumped to ask the column for the keyboard.
+    var noteListFocusRequest = 0
+    /// A new note is about to take the keyboard, so the column mustn't.
+    @ObservationIgnored var wantsNoteFocus = false
+
     /// The to-do open as a card, always one the list shows: setting one it doesn't show opens nothing, and one deleted
     /// elsewhere is closed. Closing saves what was typed. Opening and closing animate, inside `withAnimation`, since
     /// the table only animates rows changed inside one.
@@ -122,9 +141,12 @@ final class WindowModel {
     @ObservationIgnored weak var window: NSWindow?
     @ObservationIgnored var cardView: WeakView?
     var searchText = "" {
-        // Results have no cards or new to-dos in them.
+        // Results have no cards or new to-dos in them, nor a note over the list.
         didSet {
             guard isSearching else { return }
+            // So the search finds what was just typed.
+            noteEditor?.flush()
+            leaveNote()
             if draft != nil { commitDraft() }
             if openCard != nil { expanded = nil }
         }
@@ -187,6 +209,7 @@ final class WindowModel {
     /// Saves everything being typed in this window, a new to-do too: for quitting, closing it or leaving the list.
     func saveEdits() {
         flushEdits()
+        noteEditor?.flush()
         if draft != nil { commitDraft() }
     }
 
@@ -277,6 +300,8 @@ final class WindowModel {
 
     /// What a command acts on: the open card, otherwise the selection.
     var targets: [UUID] {
+        // A note over the list hides its to-dos.
+        if !isSearching, list.isNotes || noteEditor != nil { return [] }
         if let expanded { return [expanded] }
         return orderedSelection
     }
@@ -292,6 +317,7 @@ final class WindowModel {
     func go(to id: ListID) {
         searchText = ""
         searchPresented = false
+        leaveNote()
         list = id
     }
 
@@ -303,6 +329,10 @@ final class WindowModel {
         tagFilter = nil
         hideLater = false
         headerText = makeHeaderText()
+        closeNote()
+        noteSelection = []
+        isMovingNotes = false
+        openLastNote()
     }
 
     /// Goes to Today once the project or area shown is deleted, in another window or on another device.
@@ -382,6 +412,7 @@ final class WindowModel {
 
     /// ⌘N: a new to-do in the current list. With a selection it goes just below it, as Things does.
     func newTodo() {
+        leaveNote()
         if let last = orderedSelection.last, expanded == nil {
             newTodo(below: last)
             return
@@ -639,7 +670,7 @@ final class WindowModel {
         renaming = RecordRef(.area, id)
     }
 
-    var canAddHeading: Bool { if case .project = list, !isSearching { true } else { false } }
+    var canAddHeading: Bool { if case .project = list, !isSearching, noteEditor == nil { true } else { false } }
 
     func newHeading() {
         guard case .project(let p) = list,

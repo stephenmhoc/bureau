@@ -22,9 +22,10 @@ public extension Library {
         _ = loadedVersion
         return Self.newestDeletionFirst([RecordType.project, .area, .heading, .note].flatMap(trashedStates))
             .map { s in
-                var shown = s
-                shown.deleted = false
-                return TrashedList(ref: s.ref, title: Note(shown)?.displayTitle ?? s.fields["title"]?.string ?? "")
+                var there = s
+                there.deleted = false
+                // A note without a title goes by its first words, as in its list.
+                return TrashedList(ref: s.ref, title: Note(there)?.displayTitle ?? s.fields["title"]?.string ?? "")
             }
     }
 

@@ -82,7 +82,7 @@ extension WindowModel {
     }
 
     var canPasteTodos: Bool {
-        guard !isSearching, pastePlacement != nil, list != .trash, list != .logbook else { return false }
+        guard !isSearching, noteEditor == nil, pastePlacement != nil, list != .trash, list != .logbook else { return false }
         let pb = NSPasteboard.general
         return pb.availableType(from: [Self.todoIDsType, .string]) != nil
     }

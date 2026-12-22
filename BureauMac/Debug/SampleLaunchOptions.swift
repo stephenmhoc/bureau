@@ -14,11 +14,21 @@ enum SampleLaunchOptions {
         let s = model.library.snapshot
         if let name = d.string(forKey: "BureauSampleList") {
             let lists: [String: ListID] = ["inbox": .inbox, "today": .today, "upcoming": .upcoming, "anytime": .anytime,
-                                           "someday": .someday, "logbook": .logbook, "trash": .trash]
+                                           "someday": .someday, "logbook": .logbook, "trash": .trash,
+                                           "notes": .notes, "journal": .journal]
             if let id = lists[name] { model.go(to: id) }
             else if name.hasPrefix("project:"), let p = s.projects.first(where: { $0.title == name.dropFirst(8) }) { model.go(to: .project(p.id)) }
             else if name.hasPrefix("area:"), let a = s.areas.first(where: { $0.title == name.dropFirst(5) }) { model.go(to: .area(a.id)) }
         }
+        // `-BureauSampleThen notes`: another list a moment later, as after a click.
+        if let then = d.string(forKey: "BureauSampleThen") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1500))
+                model.go(to: then == "notes" ? .notes : .today)
+            }
+        }
+        // `-BureauSampleNote Offsite`: that note open, over the list or beside its column.
+        if let title = d.string(forKey: "BureauSampleNote"), let n = s.notes(in: .notes).first(where: { $0.title.hasPrefix(title) }) { model.openNoteOverList(n.id) }
         let rows = model.content.allTodos
         if d.integer(forKey: "BureauSampleOpen") > 0, d.integer(forKey: "BureauSampleOpen") <= rows.count {
             model.open(rows[d.integer(forKey: "BureauSampleOpen") - 1].id)

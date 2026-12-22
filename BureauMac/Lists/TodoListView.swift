@@ -21,6 +21,7 @@ struct TodoListView: View {
         let content = dated.content
         let tags = model.filterTags
         let trashedLists = model.list == .trash ? library.trashedLists() : []
+        let notes = library.snapshot.notes(in: model.list), pinned = model.list == .today ? library.snapshot.pinnedNotes : []
         let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
         GeometryReader { geo in
             // The mockups' column: 44pt in from the pane, checkboxes 8pt further, at most ~620pt wide.
@@ -90,11 +91,28 @@ struct TodoListView: View {
                     draftRow(inset: inset, trail: trail)
                 }
 
+                if !notes.isEmpty {
+                    // An area's or project's notes, after its to-dos.
+                    Text("Notes")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 6)
+                        .overlay(alignment: .bottom) { Rectangle().fill(Palette.separator).frame(height: 1) }
+                        .padding(.top, 24).padding(.bottom, 4)
+                        .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                        .plainRow()
+                    ForEach(notes) { note in
+                        ListNoteRow(note: note, model: model)
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
+                            .plainRow()
+                    }
+                }
+
                 if let projectID {
                     projectEnd(projectID, inset: inset, trail: trail)
                 }
 
-                if isEmpty(content) && trashedLists.isEmpty && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
+                if isEmpty(content) && notes.isEmpty && trashedLists.isEmpty && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
                     EmptyListView(list: model.list)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 70)
@@ -106,6 +124,20 @@ struct TodoListView: View {
                         .padding(.top, 12).padding(.bottom, 30)
                         .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
                         .plainRow()
+                }
+
+                if !pinned.isEmpty {
+                    Text("Pinned")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
+                        .padding(.top, 20).padding(.bottom, 4)
+                        .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                        .plainRow()
+                    ForEach(pinned) { note in
+                        PinnedNoteCard(note: note, model: model)
+                            .padding(.bottom, 8)
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
+                            .plainRow()
+                    }
                 }
 
                 Color.clear.frame(height: SelectionBar.clearance).plainRow()
@@ -137,7 +169,7 @@ struct TodoListView: View {
             // Rows moving, arriving and leaving, sections coming and going, and new to-dos' cards, all animate; the
             // list itself appearing doesn't. A to-do's card animates from `WindowModel.expanded`.
             .animation(Motion.rows(reduce: reduceMotion),
-                       value: ListLayoutKey(content, projects: (trashedLists.map(\.id) + dated.projects.values.flatMap { $0.map(\.id) }).sorted { $0.uuidString < $1.uuidString }))
+                       value: ListLayoutKey(content, projects: ((notes + pinned).map(\.id) + trashedLists.map(\.id) + dated.projects.values.flatMap { $0.map(\.id) }).sorted { $0.uuidString < $1.uuidString }))
             .animation(Motion.card(reduce: reduceMotion), value: model.draft.map { DraftSpot(section: $0.section, after: $0.after) })
         }
         .modifier(RowPopoverHost(model: model))
@@ -727,7 +759,7 @@ private struct ProjectLinkRow: View {
     }
 }
 
-/// A deleted project, area or heading in the Trash: its icon, its name and which it is.
+/// A deleted project, area, heading or note in the Trash: its icon, its name and which it is.
 private struct TrashedListRow: View {
     let list: TrashedList
     let model: WindowModel
@@ -758,6 +790,7 @@ private struct TrashedListRow: View {
         switch list.ref.type {
         case .area: "Area"
         case .heading: "Heading"
+        case .note: "Note"
         default: "Project"
         }
     }
@@ -766,6 +799,7 @@ private struct TrashedListRow: View {
         switch list.ref.type {
         case .area: areaSymbol(list.title)
         case .heading: "text.line.first.and.arrowtriangle.forward"
+        case .note: "note.text"
         default: "circle"
         }
     }
@@ -907,7 +941,8 @@ private extension ListID {
         case .allProjects: "No projects yet."
         case .deadlines: "No to-dos with deadlines."
         case .repeating: "No repeating to-dos."
-        case .notes, .handwritten, .journal: "No notes yet."
+        case .notes, .handwritten: "No notes yet."
+        case .journal: "Nothing from your agents yet."
         case .area: "No to-dos or projects here yet."
         case .project: "No to-dos in this project yet."
         }

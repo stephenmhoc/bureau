@@ -7,6 +7,7 @@ struct BureauCommands: Commands {
     let app: AppModel
     @FocusedValue(\.windowModel) private var model
     @FocusedValue(\.quickFind) private var quickFind
+    @FocusedValue(\.noteHost) private var noteHost
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
@@ -15,8 +16,12 @@ struct BureauCommands: Commands {
 
         CommandGroup(replacing: .newItem) {
             Button("New To-Do") { run { $0.newTodo() } }
-                .keyboardShortcut("n")
+                .keyboardShortcut(showsNotes ? nil : KeyboardShortcut("n"))
                 .disabled(!(model?.canCreateTodo ?? canOpen))
+            // ⌘N where notes are showing, as in Apple Notes.
+            Button("New Note") { run { $0.newNote() } }
+                .keyboardShortcut(showsNotes ? KeyboardShortcut("n") : KeyboardShortcut("n", modifiers: [.command, .option, .control]))
+                .disabled(!canOpen)
             Button("New Repeating To-Do") { model?.newRepeatingTodo() }
                 .disabled(!(model?.canCreateTodo ?? false))
             Button("New Heading") { model?.newHeading() }
@@ -33,14 +38,16 @@ struct BureauCommands: Commands {
             Divider()
             Button("New Bureau Window") { openWindow(id: MainWindow.sceneID) }
                 .keyboardShortcut("n", modifiers: [.command, .control])
+            Button("Open Note in New Window") { for id in notes { openWindow(id: NoteWindow.sceneID, value: id) } }
+                .disabled(notes.isEmpty || model == nil)
         }
 
         CommandGroup(replacing: .printItem) {
             Button("Page Setup…") { PrintList.pageSetup(window: NSApp.keyWindow) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
-            Button("Print…") { model.map { PrintList.print($0, window: NSApp.keyWindow) } }
+            Button("Print…") { print() }
                 .keyboardShortcut("p")
-                .disabled(model == nil)
+                .disabled(noteHost?.host.noteEditor == nil && (model == nil || (model?.list.isNotes == true && model?.isSearching != true)))
         }
 
         // In the app menu after Settings, as Things has it. Holding Option, as in the Finder, it doesn't ask first.
@@ -66,6 +73,9 @@ struct BureauCommands: Commands {
                 Button("Delete Immediately…") { model.map { $0.askToDeleteImmediately(Array($0.selection)) } }
                     .keyboardShortcut(.delete)
                     .disabled((model?.selection.isEmpty ?? true) || (model?.isEditing ?? true))
+            } else if !notes.isEmpty {
+                Button(notes.count == 1 ? "Delete Note" : "Delete Notes") { deleteNotes() }
+                    .keyboardShortcut(isWriting ? nil : KeyboardShortcut(.delete))
             } else {
                 Button("Delete To-Do") { model?.delete() }
                     .keyboardShortcut(.delete)
@@ -74,9 +84,17 @@ struct BureauCommands: Commands {
         }
 
         CommandGroup(after: .textEditing) {
-            Button("Quick Find") { quickFind?.show() }
-                .keyboardShortcut("f")
-                .disabled(quickFind == nil)
+            // While a note is being read or written, ⌘F looks in it.
+            if let editor = noteHost?.host.noteEditor, model?.isSearching != true, editor.isFocused || editor.isFinding || quickFind == nil {
+                Button("Find in Note…") { editor.showFind() }.keyboardShortcut("f")
+                Button("Find Next") { editor.page.find(.nextMatch) }.keyboardShortcut("g")
+                Button("Find Previous") { editor.page.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("Quick Find") { quickFind?.show() }.disabled(quickFind == nil)
+            } else {
+                Button("Quick Find") { quickFind?.show() }
+                    .keyboardShortcut("f")
+                    .disabled(quickFind == nil)
+            }
             Button("Search") { run { $0.searchPresented = true } }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(!canOpen)
@@ -86,11 +104,11 @@ struct BureauCommands: Commands {
             Button("When…") { model?.show(.when) }
                 .keyboardShortcut("s")
                 .disabled(!canAct)
-            Button("Move…") { model?.show(.move) }
+            Button("Move…") { if notes.isEmpty { model?.show(.move) } else { noteHost?.host.moveNotes() } }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
-                .disabled(!canAct)
+                .disabled(!canAct && (noteHost?.host.pinnable.isEmpty ?? true))
             Button("Tags…") { model?.show(.tags) }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .keyboardShortcut(isWriting ? nil : KeyboardShortcut("t", modifiers: [.command, .shift]))
                 .disabled(!canAct)
             Button("Deadline…") { model?.show(.deadline) }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
@@ -102,9 +120,18 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(!canAct || (model?.targets.count ?? 0) != 1)
             Divider()
+            if let host = noteHost?.host, !notes.isEmpty {
+                Button(!host.pinnable.isEmpty && host.pinnable.allSatisfy(\.pinned) ? "Unpin Note" : "Pin Note") { host.togglePinned() }
+                    .disabled(host.pinnable.isEmpty)
+                Button("Link To-Do…") { host.noteEditor?.isLinking = true }.disabled(host.noteEditor?.isEditable != true)
+                Button("New To-Do from Selection") { host.noteEditor?.newTodoFromSelection() }.disabled(host.noteEditor?.hasSelection != true)
+            } else {
+                Button("Link to Note…") { model?.show(.linkNote) }.disabled(!canAct || (model?.targets.count ?? 0) != 1)
+            }
+            Divider()
             Menu("Complete") {
                 Button(allDone ? "Mark as Open" : "Mark as Completed") { model?.complete() }
-                    .keyboardShortcut("k")
+                    .keyboardShortcut(isWriting ? nil : KeyboardShortcut("k"))
                     .disabled(!canAct)
                 Button("Mark as Canceled") { model?.complete(canceled: true) }
                     .keyboardShortcut("k", modifiers: [.command, .option])
@@ -148,7 +175,7 @@ struct BureauCommands: Commands {
                 .disabled(model?.showInListTarget == nil)
             Button("Log Completed") { model?.logCompleted() }
                 .keyboardShortcut("y", modifiers: [.command, .shift])
-                .disabled(model == nil || model?.list == .logbook || model?.list == .trash)
+                .disabled(model == nil || model?.list == .logbook || model?.list == .trash || model?.showsNotes == true)
             Divider()
             Button("Move Up") { model?.moveSelection(up: true) }
                 .keyboardShortcut(.upArrow)
@@ -170,6 +197,11 @@ struct BureauCommands: Commands {
                     }
                 }
                 Divider()
+                ForEach([ListID.notes, .handwritten, .journal], id: \.self) { id in
+                    let button = Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen)
+                    if id == .notes { button.keyboardShortcut("7") } else { button }
+                }
+                Divider()
                 // Lists Things has only here, not in the sidebar; no shortcuts, as in Things.
                 ForEach(ListID.goToOnly, id: \.self) { id in
                     Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen)
@@ -189,6 +221,31 @@ struct BureauCommands: Commands {
 
     private func run(_ command: @escaping (WindowModel) -> Void) {
         if let model { command(model) } else { app.run(command) { openWindow(id: MainWindow.sceneID) } }
+    }
+
+    /// The notes a command acts on, in either kind of window.
+    private var notes: [UUID] { noteHost?.host.noteTargets ?? [] }
+    private var showsNotes: Bool { model?.showsNotes ?? (noteHost != nil) }
+    /// A note's text has the keyboard, and with it the shortcuts notes and to-dos both use.
+    private var isWriting: Bool { noteHost?.host.noteEditor.map { $0.isFocused && $0.isEditable } ?? false }
+
+    /// ⌘⌫ in the title, the find bar or a search field is that field's own: it clears back to the start of the line.
+    private func deleteNotes() {
+        if NSApp.currentEvent?.type == .keyDown, let field = NSApp.keyWindow?.firstResponder as? NSText, field.isEditable {
+            field.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        } else {
+            noteHost?.host.deleteNotes(notes)
+        }
+    }
+
+    /// The note showing, or else the list.
+    private func print() {
+        if let editor = noteHost?.host.noteEditor, model?.isSearching != true {
+            editor.flush()
+            if let note = editor.note { NotePrint.print(note, window: NSApp.keyWindow) }
+        } else if let model {
+            PrintList.print(model, window: NSApp.keyWindow)
+        }
     }
 
     private var canAct: Bool { (model?.hasTargets ?? false) && model?.list != .trash }

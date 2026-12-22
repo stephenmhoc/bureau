@@ -1,0 +1,567 @@
+import AppKit
+import BureauCore
+import BureauKit
+import Observation
+import SwiftUI
+
+/// One note open in one window: the page it's written on, kept in step with its `NoteSession`, and everything the menus
+/// and the toolbar do to it. It outlives the view that shows it, so going to another note and back keeps the place and Undo.
+///
+/// The session's text can change at any time: another window, another device, or a merge as it's saved. Those changes go
+/// into the page as small edits, which keeps the selection, what's on screen, and Undo. While an input method is composing
+/// they wait, and what was composed is merged with them.
+@Observable
+final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
+    let session: NoteSession
+    let library: Library
+    /// A journal entry: read, not written, in its night colours.
+    let isNight: Bool
+
+    @ObservationIgnored let page: NoteTextView
+    @ObservationIgnored let scroll = NoteScrollView()
+    @ObservationIgnored private(set) var styler: NoteStyler
+    @ObservationIgnored private(set) var history = NoteHistory()
+    /// The text the page and the session last agreed on.
+    @ObservationIgnored private(set) var text: String
+
+    /// Whether the text, rather than the title or the list, has the keyboard.
+    private(set) var isFocused = false
+    /// The find bar is open, and ⌘F and ⌘G are its.
+    private(set) var isFinding = false
+    /// The kind of block the cursor is in, for the Format menu's ticks.
+    private(set) var block: MarkdownEditing.Block = .body
+    private(set) var isInList = false
+    private(set) var hasSelection = false
+    /// The popovers for linking a to-do and for moving the note.
+    var isLinking = false
+    var isMoving = false
+
+    /// Esc in the page.
+    @ObservationIgnored var onEscape: () -> Void = {}
+    /// Shows a to-do, in the window the note is in or another.
+    @ObservationIgnored var onOpenTodo: (UUID) -> Void = { _ in }
+    @ObservationIgnored var onOpenList: (ListID) -> Void = { _ in }
+    @ObservationIgnored var undoManager: () -> UndoManager? = { nil }
+
+    @ObservationIgnored private var hasKeyboard = false
+    /// The lines showing their Markdown marks.
+    @ObservationIgnored private var activeLines: NSRange?
+    @ObservationIgnored private var isApplying = false
+    /// The command making the change under way, and where it leaves the selection.
+    @ObservationIgnored private var editName: String?
+    @ObservationIgnored private var editSelection: NSRange?
+    @ObservationIgnored private var selectionBefore = NSRange()
+    @ObservationIgnored private var lastTyped = Date.distantPast
+    private static let open = NSHashTable<NoteEditor>.weakObjects()
+
+    var id: UUID { session.id }
+    var isEditable: Bool { !isNight }
+    var note: Note? { library.snapshot.note(id) }
+
+    init(_ session: NoteSession, in library: Library) {
+        self.session = session
+        self.library = library
+        isNight = library.snapshot.note(session.id)?.kind == .journal
+        text = session.text
+        styler = NoteStyler(size: NoteZoom.size)
+        page = NoteTextView(title: NoteTitleView())
+        super.init()
+        page.editor = self
+        page.title.editor = self
+        page.delegate = self
+        page.isEditable = isEditable
+        page.title.isEditable = isEditable
+        page.string = text
+        page.title.show(session.title)
+        page.setSelectedRange(NSRange(location: 0, length: 0))
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = true
+        scroll.documentView = page
+        if isNight { scroll.appearance = NSAppearance(named: .darkAqua) }
+        scroll.onFindBar = { [weak self] in self?.isFinding = $0 }
+        restyle()
+        page.setSurroundings(above: NoteContextLine(editor: self).environment(library), below: NoteLinkedTodos(editor: self).environment(library))
+        updateFormat()
+        observe()
+        Self.open.add(self)
+    }
+
+    // MARK: Keeping in step
+
+    private func observe() {
+        withObservationTracking {
+            _ = session.text
+            _ = session.title
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.pull()
+                self?.observe()
+            }
+        }
+    }
+
+    /// Takes in text that came from elsewhere.
+    func pull() {
+        page.title.show(session.title)
+        page.layOutPage()
+        guard !page.hasMarkedText(), !isApplying, session.text != text else { return }
+        // Typed since, in this same moment: that goes in first, merged.
+        if page.string != text { return typed() }
+        apply(TextEdit.edits(from: text, to: session.text), remote: true)
+        text = session.text
+    }
+
+    /// Puts the page and the session in step, whichever has changed.
+    func takeIn() { if page.string != text { typed() } else { pull() } }
+
+    /// The page's text changed here: typing, a paste, a correction, a command.
+    private func typed() {
+        let now = String(decoding: Array(page.string.utf16), as: UTF16.self)
+        // Nothing new after all, such as composing that was given up: what arrived meanwhile can go in now.
+        guard let change = NoteHistory.Change(from: text, to: now) else { return pull() }
+        if Date().timeIntervalSince(lastTyped) > 4 { history.close() }
+        lastTyped = Date()
+        history.record([change], name: editName ?? NoteHistory.typing, before: selectionBefore, after: editSelection ?? page.selectedRange())
+        let base = text
+        text = now
+        style(around: NSRange(location: change.location, length: change.inserted.utf16.count))
+        session.edit(text: now, from: base)
+        if session.text != text { pull() }
+        updateFormat()
+    }
+
+    /// Puts replacements into the page, last first, without them counting as typing.
+    private func apply(_ edits: [TextEdit], remote: Bool) {
+        guard !edits.isEmpty, let storage = page.textStorage else { return }
+        isApplying = true
+        defer { isApplying = false }
+        var selection = page.selectedRange()
+        let anchor = remote ? firstLineShown() : nil
+        var anchorAt = anchor?.character ?? 0
+        func moved(_ p: Int, _ e: TextEdit) -> Int {
+            let end = NSMaxRange(e.range), new = e.text.utf16.count
+            return p <= e.range.location ? p : p >= end ? p + new - e.range.length : e.range.location + min(p - e.range.location, new)
+        }
+        for e in edits where NSMaxRange(e.range) <= storage.length {
+            let old = (storage.string as NSString).substring(with: e.range)
+            storage.replaceCharacters(in: e.range, with: e.text)
+            if remote {
+                history.rebase(over: NoteHistory.Change(location: e.range.location, removed: old, inserted: e.text))
+                let a = moved(selection.location, e), b = moved(NSMaxRange(selection), e)
+                selection = NSRange(location: a, length: max(0, b - a))
+                anchorAt = moved(anchorAt, e)
+            }
+        }
+        // Everything, when it's in many places, which is rare; otherwise only the lines it's in.
+        if edits.count == 1, let e = edits.first { style(around: NSRange(location: e.range.location, length: e.text.utf16.count)) } else { restyle() }
+        if remote {
+            page.setSelectedRange(selection)
+            if let anchor { scroll(to: anchorAt, offset: anchor.offset) }
+        }
+        page.needsDisplay = true
+    }
+
+    /// The first character on screen and how far below the top it is, to keep the page still as text above it changes.
+    private func firstLineShown() -> (character: Int, offset: CGFloat)? {
+        guard let container = page.textContainer, page.window != nil, (page.textStorage?.length ?? 0) > 0 else { return nil }
+        let shown = page.visibleRect.minY - page.textContainerOrigin.y
+        guard shown > 0 else { return nil }
+        let glyph = page.marks.glyphIndex(for: NSPoint(x: 0, y: shown), in: container)
+        return (page.marks.characterIndexForGlyph(at: glyph), page.marks.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY - shown)
+    }
+
+    private func scroll(to character: Int, offset: CGFloat) {
+        let length = page.textStorage?.length ?? 0
+        guard length > 0 else { return }
+        page.marks.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(character + 1, length)))
+        let line = page.marks.lineFragmentRect(forGlyphAt: page.marks.glyphIndexForCharacter(at: min(character, length - 1)), effectiveRange: nil)
+        let clip = scroll.contentView, y = line.minY - offset + page.textContainerOrigin.y
+        let delta = y - page.visibleRect.minY
+        guard abs(delta) > 0.5 else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + delta))
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    func titleChanged(_ new: String) {
+        session.edit(title: new)
+        page.layOutPage()
+    }
+
+    /// Hands everything on the page to the session, what's being composed too, and writes it.
+    func flush() {
+        page.commitComposing()
+        page.title.commitComposing()
+        if page.string != text { typed() }
+        session.save()
+    }
+
+    /// For quitting, sleep and disconnecting: every note open in any window.
+    static func saveAll() { for editor in open.allObjects { editor.flush() } }
+
+    // MARK: Delegate
+
+    func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+        if !isApplying, !view.hasMarkedText() { selectionBefore = view.selectedRange() }
+        return true
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard !isApplying, !page.hasMarkedText() else { return }
+        typed()
+        page.typingAttributes = styler.base
+    }
+
+    /// The cursor never stops inside a list's mark, which isn't there to see: it goes to the words, or on to the line above.
+    func textView(_ view: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange) -> NSRange {
+        guard new.length == 0, !isApplying, !view.hasMarkedText(), let end = endOfHiddenMark(at: new.location) else { return new }
+        let start = (view.string as NSString).lineRange(for: new).location
+        if old.length == 0, old.location == end, new.location == end - 1 { return NSRange(location: start > 0 ? start - 1 : end, length: 0) }
+        return NSRange(location: end, length: 0)
+    }
+
+    private func endOfHiddenMark(at location: Int) -> Int? {
+        guard let storage = page.textStorage, location < storage.length else { return nil }
+        let s = storage.string as NSString, line = s.lineRange(for: NSRange(location: location, length: 0))
+        var i = line.location
+        while i < NSMaxRange(line), s.character(at: i) == 32 || s.character(at: i) == 9 { i += 1 }
+        guard i < NSMaxRange(line) else { return nil }
+        var mark = NSRange()
+        switch storage.attribute(.noteMark, at: i, longestEffectiveRange: &mark, in: line) as? NoteMark {
+        case .bullet, .check: return location < NSMaxRange(mark) ? NSMaxRange(mark) : nil
+        default: return nil
+        }
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard !isApplying, !page.hasMarkedText() else { return }
+        // Moving the cursor ends a run of typing; typing itself moves it too, but the text has changed by then.
+        if page.textStorage?.length == text.utf16.count { history.close() }
+        showMarks()
+        updateFormat()
+    }
+
+    func focusChanged(_ focused: Bool) {
+        hasKeyboard = focused
+        showMarks()
+        // Later, because focus can move during a SwiftUI update.
+        Task { if self.isFocused != self.hasKeyboard { self.isFocused = self.hasKeyboard } }
+    }
+
+    // MARK: Styling
+
+    /// The selection, when its lines should show their marks: while writing, on one line. Selecting across lines leaves the
+    /// marks as they were, or the text would move under the pointer.
+    private var active: NSRange? { hasKeyboard && isEditable ? activeLines : nil }
+
+    private func showMarks() {
+        guard let storage = page.textStorage else { return }
+        let s = storage.string as NSString, selection = page.selectedRange()
+        guard NSMaxRange(selection) <= s.length else { return }
+        var new: NSRange?
+        if hasKeyboard, isEditable {
+            var end = 0, contents = 0, start = 0
+            s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: selection.location, length: 0))
+            if NSMaxRange(selection) > contents, selection.length > 0 { return }
+            new = NSRange(location: start, length: contents - start)
+        }
+        guard new != activeLines else { return }
+        let old = activeLines
+        activeLines = new
+        isApplying = true
+        defer { isApplying = false }
+        for line in [old, new].compactMap({ $0 }) where line.location <= s.length {
+            styler.style(storage, around: line, active: active)
+            NoteTables.style(storage, around: line, active: active, styler: styler)
+        }
+        page.typingAttributes = styler.base
+    }
+
+    private func lineOfCursor() -> NSRange? {
+        let s = page.string as NSString, at = page.selectedRange().location
+        guard hasKeyboard, isEditable, at <= s.length else { return nil }
+        var end = 0, contents = 0, start = 0
+        s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: at, length: 0))
+        return NSRange(location: start, length: contents - start)
+    }
+
+    private func style(around range: NSRange) {
+        guard let storage = page.textStorage else { return }
+        let s = storage.string as NSString
+        activeLines = lineOfCursor()
+        // The line before too: Return leaves it, and its marks hide.
+        let from = max(0, range.location - 1)
+        let around = NSRange(location: from, length: min(s.length, NSMaxRange(range) + 1) - from)
+        styler.style(storage, around: around, active: active)
+        NoteTables.style(storage, around: around, active: active, styler: styler)
+        if isNight { NightStyle.apply(to: storage, size: styler.size) }
+        page.typingAttributes = styler.base
+        page.marks.size = styler.size
+    }
+
+    func restyle() {
+        guard let storage = page.textStorage else { return }
+        activeLines = lineOfCursor()
+        styler.style(storage, active: active)
+        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, styler: styler)
+        if isNight { NightStyle.apply(to: storage, size: styler.size) }
+        page.marks.size = styler.size
+        page.typingAttributes = styler.base
+        page.insertionPointColor = .controlAccentColor
+        page.title.setFont(size: styler.size * (isNight ? 1.9 : 1.65), italic: isNight, color: isNight ? .white : NSColor(Palette.ink))
+        page.layOutPage()
+    }
+
+    /// A table's columns fit the page.
+    func pageWidthChanged() {
+        guard let storage = page.textStorage, text.contains("|") else { return }
+        let was = isApplying
+        isApplying = true
+        defer { isApplying = was }
+        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, styler: styler)
+        if isNight { NightStyle.apply(to: storage, size: styler.size) }
+    }
+
+    /// View › Zoom In and Out.
+    func zoomChanged() {
+        guard styler.size != NoteZoom.size else { return }
+        let anchor = firstLineShown()
+        styler = NoteStyler(size: NoteZoom.size)
+        restyle()
+        if let anchor { scroll(to: anchor.character, offset: anchor.offset) }
+    }
+
+    static func zoomChanged() { for editor in open.allObjects { editor.zoomChanged() } }
+
+    private func updateFormat() {
+        let s = page.string as NSString, selection = page.selectedRange()
+        guard selection.location <= s.length else { return }
+        var start = 0, end = 0, contents = 0
+        s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: selection.location, length: 0))
+        let line = MarkdownLine(s.substring(with: NSRange(location: start, length: contents - start)))
+        let now: MarkdownEditing.Block = switch line.kind {
+        case .heading(1): .title
+        case .heading(2): .heading
+        case .heading: .subheading
+        case .bullet: .bullet
+        case .number: .number
+        case .check: .check
+        case .quote: .quote
+        default: .body
+        }
+        // Written only when they change, since the menus are made again each time.
+        if now != block { block = now }
+        if line.isList != isInList { isInList = line.isList }
+        if (selection.length > 0) != hasSelection { hasSelection.toggle() }
+    }
+
+    // MARK: Changing the text
+
+    /// One edit from a key or a command, as a step in Undo.
+    func apply(_ edit: TextEdit, name: String) {
+        guard isEditable, !page.hasMarkedText() else { return }
+        if name != NoteHistory.typing { history.close() }
+        (editName, editSelection) = (name, edit.selection)
+        defer { (editName, editSelection) = (nil, nil) }
+        guard page.shouldChangeText(in: edit.range, replacementString: edit.text) else { return }
+        page.textStorage?.replaceCharacters(in: edit.range, with: edit.text)
+        page.didChangeText()
+        if let selection = edit.selection, NSMaxRange(selection) <= (page.textStorage?.length ?? 0) { page.setSelectedRange(selection) }
+        if name != NoteHistory.typing { history.close() }
+    }
+
+    func undo() { if !page.hasMarkedText(), isEditable, let step = history.takeUndo() { replay(step.changes.reversed().map(\.reversed), selecting: step.before) } }
+    func redo() { if !page.hasMarkedText(), isEditable, let step = history.takeRedo() { replay(step.changes, selecting: step.after) } }
+
+    private func replay(_ changes: [NoteHistory.Change], selecting selection: NSRange) {
+        let base = text
+        for c in changes { apply([TextEdit(c.removedRange, c.inserted)], remote: false) }
+        text = String(decoding: Array(page.string.utf16), as: UTF16.self)
+        session.edit(text: text, from: base)
+        let length = page.textStorage?.length ?? 0
+        page.setSelectedRange(NSMaxRange(selection) <= length ? selection : NSRange(location: length, length: 0))
+        page.scrollRangeToVisible(page.selectedRange())
+        if session.text != text { pull() }
+        updateFormat()
+    }
+
+    enum Command: Hashable {
+        case block(MarkdownEditing.Block), bold, italic, strikethrough, code, link, indent, outdent, table
+    }
+
+    /// The Format menu, the toolbar and their shortcuts.
+    func perform(_ command: Command) {
+        guard isEditable, !page.hasMarkedText() else { return }
+        let selection = page.selectedRange()
+        let (edit, name): (TextEdit?, String) = switch command {
+        case .block(let b): (MarkdownEditing.toggle(b, text, selection), Self.name(b))
+        case .bold: (MarkdownEditing.wrap("**", text, selection), "Bold")
+        case .italic: (MarkdownEditing.wrap("*", text, selection), "Italic")
+        case .strikethrough: (MarkdownEditing.wrap("~~", text, selection), "Strikethrough")
+        case .code: (MarkdownEditing.wrap("`", text, selection), "Code")
+        case .link: (link(selection), "Add Link")
+        case .indent: (MarkdownEditing.indent(text, selection, by: 1), "Indent")
+        case .outdent: (MarkdownEditing.indent(text, selection, by: -1), "Outdent")
+        case .table: (table(selection), "Insert Table")
+        }
+        if let edit { apply(edit, name: name) }
+        page.focusWhenReady()
+        page.scrollRangeToVisible(page.selectedRange())
+    }
+
+    static func name(_ b: MarkdownEditing.Block) -> String {
+        switch b {
+        case .body: "Body"
+        case .title: "Title"
+        case .heading: "Heading"
+        case .subheading: "Subheading"
+        case .bullet: "Bulleted List"
+        case .number: "Numbered List"
+        case .check: "Checklist"
+        case .quote: "Quote"
+        }
+    }
+
+    /// With an address copied, it's the one linked to.
+    private func link(_ selection: NSRange) -> TextEdit? {
+        guard !(text as NSString).substring(with: selection).contains(where: \.isNewline) else { return nil }
+        let copied = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return MarkdownEditing.link(text, selection, to: selection.length > 0 && NoteLinks.isAddress(copied) ? copied : "")
+    }
+
+    /// An empty table below the line the cursor is on, with its first heading selected to type over.
+    private func table(_ selection: NSRange) -> TextEdit {
+        let s = text as NSString
+        var start = 0, end = 0, contents = 0
+        s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: NSMaxRange(selection), length: 0))
+        let lead = contents == start ? "" : "\n\n"
+        let new = lead + "| Column | Column |\n| --- | --- |\n|  |  |\n"
+        return TextEdit(NSRange(location: contents, length: 0), new, selection: NSRange(location: contents + lead.utf16.count + 2, length: 6))
+    }
+
+    /// Ticks or unticks a box, leaving the cursor where it was.
+    func tick(at character: Int) {
+        guard let edit = MarkdownEditing.toggleCheck(text, at: character) else { return }
+        let selection = page.selectedRange()
+        let done = edit.text == "x"
+        page.animateTick(at: character)
+        apply(TextEdit(edit.range, edit.text, selection: selection), name: done ? "Check Item" : "Uncheck Item")
+    }
+
+    /// The edit ⌫ makes just after a list's mark: out a level, or no longer a list.
+    func removingMark(at location: Int) -> TextEdit? {
+        let s = text as NSString
+        guard location > 0, location <= s.length else { return nil }
+        var start = 0, end = 0, contents = 0
+        s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: location, length: 0))
+        let line = MarkdownLine(s.substring(with: NSRange(location: start, length: contents - start)))
+        guard line.isList, location == start + line.prefix, !MarkdownEditing.isInCode(text, at: location) else { return nil }
+        if line.indent > 0 { return MarkdownEditing.indent(text, NSRange(location: location, length: 0), by: -1) }
+        return TextEdit(NSRange(location: start, length: line.prefix), "", selection: NSRange(location: start, length: 0))
+    }
+
+    /// The banner's Keep Mine: my version of the text goes back, as a step Undo can take back.
+    func keepMine() {
+        page.commitComposing()
+        if page.string != text { typed() }
+        session.keepMine()
+        let before = page.selectedRange(), edits = TextEdit.edits(from: text, to: session.text)
+        var changes: [NoteHistory.Change] = []
+        for e in edits { changes.append(NoteHistory.Change(location: e.range.location, removed: (text as NSString).substring(with: e.range), inserted: e.text)) }
+        apply(edits, remote: false)
+        text = session.text
+        history.record(changes, name: "Keep Mine", before: before, after: page.selectedRange())
+        history.close()
+    }
+
+    // MARK: Focus and to-dos
+
+    func focusText(atStart: Bool = false) {
+        if atStart { page.setSelectedRange(NSRange(location: 0, length: 0)) }
+        page.focusWhenReady()
+    }
+
+    /// Where writing starts: the title of a new note, otherwise the text.
+    func focus() {
+        guard session.title.isEmpty, session.text.isEmpty, isEditable else { return focusText() }
+        page.title.focusAtEnd()
+    }
+
+    func showFind() {
+        page.focusWhenReady()
+        page.find(.showFindInterface)
+    }
+
+    /// A to-do from the selected words, in the note's list or else the Inbox, linked to the note. Several lines make several.
+    @discardableResult
+    func newTodoFromSelection() -> [UUID] {
+        let selected = page.selectedRange()
+        guard selected.length > 0, let note else { return [] }
+        let titles = (page.string as NSString).substring(with: selected).split(whereSeparator: \.isNewline)
+            .compactMap { Note.plainText(String($0)) }
+        guard !titles.isEmpty else { return [] }
+        let place: TodoPlacement = note.project.map { .project($0) } ?? note.area.map { .area($0) } ?? .inbox, undo = undoManager()
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName(titles.count == 1 ? "New To-Do" : "New To-Dos") }
+        return titles.compactMap { title in
+            guard let id = library.addTodo(title, at: place, undo: undo) else { return nil }
+            library.link(RecordRef(.todo, id), to: session.ref, undo: undo)
+            return id
+        }
+    }
+}
+
+/// Says when the find bar opens and closes, however that happens.
+final class NoteScrollView: NSScrollView {
+    var onFindBar: (Bool) -> Void = { _ in }
+    override var isFindBarVisible: Bool { didSet { if isFindBarVisible != oldValue { onFindBar(isFindBarVisible) } } }
+}
+
+/// The size notes are shown at, kept for every note.
+enum NoteZoom {
+    static let key = "note.zoom"
+    static let normal: CGFloat = 17
+    private static let steps: [CGFloat] = [12, 13, 14, 15, 16, 17, 19, 21, 24, 28, 34]
+
+    static var size: CGFloat {
+        let saved = UserDefaults.standard.double(forKey: key)
+        return steps.contains(saved) ? saved : normal
+    }
+
+    static func canStep(_ by: Int) -> Bool { steps.firstIndex(of: size).map { steps.indices.contains($0 + by) } ?? false }
+
+    static func step(_ by: Int) {
+        guard canStep(by), let i = steps.firstIndex(of: size) else { return }
+        set(steps[i + by])
+    }
+
+    static func set(_ size: CGFloat) {
+        UserDefaults.standard.set(Double(size), forKey: key)
+        NoteEditor.zoomChanged()
+    }
+}
+
+/// The journal's own look, over the ordinary styling: lavender type, and headings in the interface's face.
+enum NightStyle {
+    static let background = Color(hex: 0x17151F)
+    static let text = Color(hex: 0xC9C5D6)
+    static let quiet = Color(hex: 0xA5A0B8)
+
+    static func apply(to storage: NSTextStorage, size: CGFloat) {
+        let whole = NSRange(location: 0, length: storage.length), ink = NSColor(Palette.ink)
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        storage.enumerateAttribute(.foregroundColor, in: whole) { value, range, _ in
+            if value as? NSColor == ink { storage.addAttribute(.foregroundColor, value: NSColor(text), range: range) }
+        }
+        let s = storage.string as NSString
+        s.enumerateSubstrings(in: whole, options: .byLines) { line, range, _, _ in
+            guard let line else { return }
+            let kind = MarkdownLine(line)
+            guard case .heading(let n) = kind.kind else { return }
+            let words = NSRange(location: range.location + kind.prefix, length: range.length - kind.prefix)
+            storage.addAttributes([.font: NSFont.systemFont(ofSize: size * (n == 1 ? 1.15 : 0.94), weight: .semibold), .foregroundColor: NSColor.white], range: words)
+        }
+    }
+}

@@ -13,7 +13,9 @@ public struct TextEdit: Hashable, Sendable {
     /// The small edits that turn one text into another, last first, so applying them in order keeps every range right
     /// and leaves the lines that didn't change alone, selection included.
     public static func edits(from old: String, to new: String) -> [TextEdit] {
-        guard old != new else { return [] }
+        // Compared as UTF-16 throughout: Swift calls an accented letter equal however it's written, but its length differs,
+        // and every range after it would be off.
+        guard !old.utf16.elementsEqual(new.utf16) else { return [] }
         func lines(_ s: String) -> [String] {
             var out: [String] = []
             (s as NSString).enumerateSubstrings(in: NSRange(location: 0, length: (s as NSString).length), options: [.byLines, .substringNotRequired]) { _, _, full, _ in
@@ -26,7 +28,7 @@ public struct TextEdit: Hashable, Sendable {
         for line in a { starts.append(starts.last! + line.utf16.count) }
         // Runs of changed lines, as (old lines, new text).
         var removed = Set<Int>(), inserted = Set<Int>()
-        for change in b.difference(from: a) {
+        for change in b.difference(from: a, by: { $0.utf16.elementsEqual($1.utf16) }) {
             switch change {
             case .remove(let i, _, _): removed.insert(i)
             case .insert(let i, _, _): inserted.insert(i)
@@ -55,8 +57,7 @@ public struct TextEdit: Hashable, Sendable {
             return TextEdit(NSRange(location: start, length: old.utf16.count), new)
         }
         var suffix = 0, x = a.endIndex, y = b.endIndex
-        while x > a.startIndex, y > b.startIndex, a[a.index(before: x)] == b[b.index(before: y)],
-              a[a.index(before: x)].utf16.count == b[b.index(before: y)].utf16.count {
+        while x > a.startIndex, y > b.startIndex, a[a.index(before: x)].utf16.elementsEqual(b[b.index(before: y)].utf16) {
             x = a.index(before: x)
             y = b.index(before: y)
             suffix += a[x].utf16.count
@@ -136,7 +137,10 @@ public enum MarkdownEditing {
     /// Whether a place is inside a fenced code block, where Markdown's marks are only text.
     public static func isInCode(_ text: String, at location: Int) -> Bool {
         let before = (text as NSString).substring(to: min(location, (text as NSString).length))
-        return !before.split(separator: "\n", omittingEmptySubsequences: false).dropLast().filter { MarkdownLine(String($0)).kind == .fence }.count.isMultiple(of: 2)
+        return !before.split(separator: "\n", omittingEmptySubsequences: false).dropLast().filter { line in
+            let start = line.drop { $0 == " " || $0 == "\t" }
+            return start.hasPrefix("```") || start.hasPrefix("~~~")
+        }.count.isMultiple(of: 2)
     }
 
     /// Return in a list starts the next item; on an empty item it ends the list, or steps out one level.
@@ -219,10 +223,14 @@ public enum MarkdownEditing {
         var r = selection
         if r.length == 0 {
             let l = line(s, at: r.location).range
-            func isWord(_ i: Int) -> Bool { Character(Unicode.Scalar(s.character(at: i)) ?? "a").isLetter || Character(Unicode.Scalar(s.character(at: i)) ?? "a").isNumber }
+            // Whole characters, or a mark could land inside an accented letter or an emoji.
+            func word(_ i: Int) -> NSRange? {
+                let c = s.rangeOfComposedCharacterSequence(at: i)
+                return s.substring(with: c).first.map { $0.isLetter || $0.isNumber } == true ? c : nil
+            }
             var a = r.location, b = r.location
-            while a > l.location, isWord(a - 1) { a -= 1 }
-            while b < NSMaxRange(l), isWord(b) { b += 1 }
+            while a > l.location, let c = word(a - 1) { a = c.location }
+            while b < NSMaxRange(l), let c = word(b) { b = NSMaxRange(c) }
             r = NSRange(location: a, length: b - a)
         }
         // Spaces at the ends would stop Markdown seeing the marks.

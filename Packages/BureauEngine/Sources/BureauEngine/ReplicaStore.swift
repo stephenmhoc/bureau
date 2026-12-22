@@ -259,6 +259,13 @@ public final class ReplicaStore: @unchecked Sendable {
         }
     }
 
+    /// Whether changes made here to a record haven't yet come back in a pull, so what the server makes of them isn't known.
+    public func isAwaitingDelivery(_ ref: RecordRef) throws -> Bool {
+        try db.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM outbox WHERE type = ? AND id = ?)", arguments: [ref.type.rawValue, ref.id.uuidString]) ?? false
+        }
+    }
+
     /// Records the server's answers. Applied ops stay in the view until the pull that carries them; refused ones go
     /// now, except a refused create, which is kept in view with the refusal (see `rejectedChanges`).
     ///

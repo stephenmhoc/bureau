@@ -36,6 +36,7 @@ final class NoteEditor: NSObject {
 
     init(_ session: NoteSession, isJournal: Bool) {
         self.session = session
+        session.opened()
         isReadOnly = isJournal
         styler = NoteStyler(size: Self.size(view.traitCollection))
         super.init()
@@ -100,7 +101,8 @@ final class NoteEditor: NSObject {
         guard view.markedTextRange == nil else { return }
         let new = session.text
         defer { synced = new }
-        guard view.text != new else { return }
+        // Not `!=`, to which two ways to write an accent are the same.
+        guard !view.text.utf16.elementsEqual(new.utf16) else { return }
         let edits = TextEdit.edits(from: view.text, to: new), selection = view.selectedRange, anchor = anchor()
         func moved(_ p: Int) -> Int { edits.reduce(p) { Self.moved($0, by: $1) } }
         let undo = view.undoManager
