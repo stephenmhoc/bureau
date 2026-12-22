@@ -364,6 +364,7 @@ public struct Printer {
         if target == .builtin(.today) {
             let f = DateFormatter()
             f.calendar = calendar
+            f.locale = calendar.locale
             f.timeZone = calendar.timeZone
             f.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
             return "Today · " + f.string(from: today.date(calendar: calendar))

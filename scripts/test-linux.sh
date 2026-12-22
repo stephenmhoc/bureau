@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs `swift test` for each Swift package on Linux, in Docker on docker-server.
-#   scripts/test-linux.sh                         BureauCore, BureauEngine, and Server if it exists
+#   scripts/test-linux.sh                         BureauCore, BureauEngine, BureauClient, Server and CLI
 #   scripts/test-linux.sh Packages/BureauCore     just the packages named
 #   scripts/test-linux.sh -- --filter Merge       extra arguments after -- go to swift test
 # Settings: BUREAU_CI_HOST (ssh host, default docker-server),
@@ -21,6 +21,7 @@ done
 if ((${#pkgs[@]} == 0)); then
   pkgs=(Packages/BureauCore Packages/BureauEngine Packages/BureauClient)
   [[ -f Server/Package.swift ]] && pkgs+=(Server)
+  pkgs+=(CLI)   # and with it BureauKit, as far as it goes on Linux
 fi
 for p in "${pkgs[@]}"; do
   [[ -f $p/Package.swift ]] || { echo "No Package.swift in $p" >&2; exit 2; }

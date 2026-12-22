@@ -78,3 +78,40 @@ struct RepeatConvergenceTests {
         #expect(mac.trash().allTodos.isEmpty)
     }
 }
+
+/// The other records two devices may both make while apart: tonight's note for Nightly, and Settings.
+@MainActor
+struct NightlyConvergenceTests {
+    let server = try! ServerStore()
+    let mac = Library(store: try! ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+    let phone = Library(store: try! ReplicaStore(actor: .user(device: "phone"), node: "phone"))
+
+    func syncAll() throws {
+        let sync = RepeatConvergenceTests().sync
+        for _ in 1...2 { try sync(mac, server, "mac"); try sync(phone, server, "phone") }
+    }
+
+    @Test func notesLeftOnTwoDevicesAreBothKept() throws {
+        mac.leaveNightlyNote("Check the garden.")
+        phone.leaveNightlyNote("Look at the invoices.")
+        phone.leaveNightlyNote("Look at the invoices first.")
+        try syncAll()
+        let note = try #require(mac.nightlyNote)
+        #expect(phone.nightlyNote?.body == note.body && mac.snapshot.notes.count == 1)
+        let kept = try server.appliedOps().contains { if case .noteEdit(_, "Look at the invoices first.", _) = $0.kind { true } else { false } }
+        #expect(note.body.contains("garden"))
+        #expect(note.body.contains("invoices first") || kept, "in the note, or kept beside it")
+        #expect(try mac.store.rejected().isEmpty && phone.store.rejected().isEmpty)
+    }
+
+    @Test func aTimeZoneIChooseWinsOverOneThatWasOnlyADefault() throws {
+        mac.leaveNightlyNote("x")
+        phone.setHomeTimeZone(TimeZone(identifier: "Asia/Tokyo")!)
+        try syncAll()
+        #expect(mac.homeTimeZone.identifier == "Asia/Tokyo" && phone.homeTimeZone.identifier == "Asia/Tokyo")
+        phone.leaveNightlyNote("y")
+        try syncAll()
+        #expect(try server.timeZone()?.identifier == "Asia/Tokyo")
+        #expect(try mac.store.rejected().isEmpty && phone.store.rejected().isEmpty)
+    }
+}

@@ -188,3 +188,36 @@ extension LibraryTests {
         #expect(library.search("roadmap").map(\.title) == ["Review the roadmap again", "Roadmap review"])
     }
 }
+
+/// The note I leave Nightly.
+@MainActor @Suite struct NightlyNotes {
+    let library = Library(store: try! ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+
+    @Test func thereIsOneANightAndItCanBeTakenBack() throws {
+        let zone = try #require(TimeZone(identifier: "America/New_York")), evening = try Date("2026-12-22T03:00:00Z", strategy: .iso8601)
+        library.setHomeTimeZone(zone)
+        library.now = { evening }
+        library.leaveNightlyNote("first")
+        library.leaveNightlyNote("second")
+        let note = try #require(library.nightlyNote)
+        #expect(note.body == "second" && note.id == Nightly.noteID("2026-12-22") && library.snapshot.notes.count == 1)
+        library.now = { evening.addingTimeInterval(8 * 3600) }
+        #expect(library.nightlyNote?.id == note.id, "six in the morning")
+        library.leaveNightlyNote(" ")
+        #expect(library.nightlyNote == nil)
+        library.leaveNightlyNote("third")
+        #expect(library.nightlyNote?.body == "third" && library.nightlyNote?.id == note.id)
+        library.now = { evening.addingTimeInterval(10 * 3600) }
+        #expect(library.nightlyNote == nil, "eight in the morning: that night is over")
+        library.leaveNightlyNote("next")
+        #expect(library.snapshot.notes.count == 2)
+        // One made some other way, as an older app might.
+        library.now = { evening.addingTimeInterval(40 * 3600) }
+        try library.store.perform(.create(["kind": "nightly_note", "body": "other"]), on: RecordRef(.note, .v7(now: evening.addingTimeInterval(39 * 3600))))
+        library.reload()
+        #expect(library.nightlyNote?.body == "other")
+        #expect(library.homeTimeZone == zone)
+        library.setHomeTimeZone(.gmt)
+        #expect(library.homeTimeZone == .gmt)
+    }
+}

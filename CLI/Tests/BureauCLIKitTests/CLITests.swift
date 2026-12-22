@@ -1,7 +1,9 @@
 import BureauCore
 import BureauEngine
 import BureauKit
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 import Testing
 @testable import BureauCLIKit
@@ -122,6 +124,7 @@ struct CLITests {
         #expect(Resolve.todo(["#feed"], in: library.snapshot, search: search) == .one(library.snapshot.todo(other)!))
     }
 
+    #if canImport(Security)
     // MARK: Connecting
 
     /// Changes that never reached the old server outlive a new connection, unless forced.
@@ -160,6 +163,7 @@ struct CLITests {
         #expect(!FileManager.default.fileExists(atPath: env.replicaURL(old).path))
         #expect(FileManager.default.fileExists(atPath: env.replicaURL(connection("new")).path))
     }
+    #endif
 
     // MARK: add → placement
 
@@ -308,6 +312,7 @@ struct CLITests {
         #expect(json.contains("\"area\" : null"))
     }
 
+    #if canImport(Security)
     @Test func setupLinkComesFromTheFirstNonEmptyLine() throws {
         #expect(try SetupLinkInput.link(in: "bureau://connect?u=x&t=y\n") == "bureau://connect?u=x&t=y")
         #expect(try SetupLinkInput.link(in: "\n   \n  bureau://connect?a=1  \r\nignored\n") == "bureau://connect?a=1")
@@ -315,6 +320,7 @@ struct CLITests {
         #expect(throws: CLIError.self) { try SetupLinkInput.link(in: "") }
         #expect(!SetupLinkInput.argumentRefused.contains("bud_"))
     }
+    #endif
 
     @Test func environment() {
         let e = CLIEnvironment(environment: ["BUREAU_CLI_DATA_DIR": "/tmp/x", "BUREAU_CLI_KEYCHAIN_SERVICE": "test.service"])
@@ -323,6 +329,6 @@ struct CLITests {
         #expect(CLIEnvironment(keychainService: "flag", environment: ["BUREAU_CLI_KEYCHAIN_SERVICE": "env"]).keychainService == "flag")
         let d = CLIEnvironment(environment: [:])
         #expect(d.keychainService == "com.merimerimeri.bureau.cli.connection")
-        #expect(d.dataDirectory.path.hasSuffix("Library/Application Support/Bureau CLI"))
+        #expect(d.dataDirectory.path.hasSuffix("/Bureau CLI"))
     }
 }

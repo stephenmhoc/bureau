@@ -2,7 +2,11 @@ import BureauClient
 import BureauCore
 import BureauEngine
 import BureauKit
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import Testing
 @testable import BureauCLIKit
@@ -27,7 +31,10 @@ final class LocalServer: AgentTransport, @unchecked Sendable {
     func wait(since: Int64) async throws -> WaitResponse { fatalError() }
     func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { try store.revisions(request, as: principal) }
     func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try store.revision(request, as: principal) }
-    func agentSelf() async throws -> AgentSelf { AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope) }
+    func agentSelf() async throws -> AgentSelf { 
+        AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope, limits: policy.limits,
+                  today: try store.usage(of: policy.name), timeZone: try store.timeZone()?.identifier)
+    }
 }
 
 @MainActor
@@ -193,6 +200,28 @@ struct MCPTests {
         #expect(try await call("activity", ["since": "soon"])["error"] != nil)
     }
 
+    @Test func saysWhatItsLimitsAreAndWhenOneIsReached() async throws {
+        server.policy.limits = AgentLimits(suggestions: 2, needsYou: 0)
+        try store.setTimeZone(try #require(TimeZone(identifier: "Europe/London")))
+        guard case .array(let tools)? = try await rpc("tools/list")["result"]?["tools"] else { Issue.record("no tools"); return }
+        #expect(tools.first { $0["name"] == "suggest_todo" }?["description"]?.string?.hasSuffix("At most 2 a day.") == true)
+        #expect(try await call("suggest_todo", ["title": "a"])["left_today"] == 1)
+        #expect(try await call("suggest_todo", ["title": "b"])["left_today"] == 0)
+        let refused = try await call("suggest_todo", ["title": "c"])["error"]?.string
+        #expect(refused == "This agent has made all 2 of the suggestions it may make today. The count starts again at midnight (Europe/London). Don't retry today, and don't add it another way.")
+        #expect(try await call("flag_for_me", ["title": "d"])["error"] == "The owner lets this agent make no Needs you flags. Don't retry.")
+        #expect(try store.usage(of: "scout").blockedNeedsYou == 1)
+    }
+
+    @Test func todayIsTheOwnersWhereverItRuns() async throws {
+        // Always a different day from the one here for part of the day, and from each other for all but an hour of it.
+        for name in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+            let zone = try #require(TimeZone(identifier: name))
+            try store.setTimeZone(zone)
+            #expect(try await call("suggest_todo", ["title": .string(name), "deadline": "today"])["deadline"] == .string(LocalDay.of(Date(), in: zone)))
+        }
+    }
+
     @Test func aLostAnswerDoesntAddTwice() async throws {
         server.losesNextAnswer = true
         #expect(try await call("suggest_todo", ["title": "Once"])["done"] == true)
@@ -252,6 +281,11 @@ struct MCPTests {
         try mac.perform(.create(["kind": "nightly_note", "body": "Look at the build."]), on: RecordRef(.note, .v7()))
         try syncMac()
         #expect(try await call("read_my_note_for_tonight")["note"]?["body"] == "Look at the build.")
+        // One from another night isn't tonight's.
+        let old = Nightly.night(at: Date(timeIntervalSinceNow: -3 * 86_400), in: .current)
+        try mac.perform(.create(["kind": "nightly_note", "body": "Old."]), on: RecordRef(.note, Nightly.noteID(old)))
+        try syncMac()
+        #expect(try await call("read_my_note_for_tonight")["note"]?["body"] == "Look at the build.")
         #expect(try await call("write_note", ["title": "No text"])["error"] == "body is missing.")
     }
 
@@ -278,6 +312,33 @@ struct MCPTests {
         #expect(throws: CLIError.self) { try AgentKey.load(env, environment: ["BUREAU_KEY": "bud_x", "BUREAU_SERVER": "https://example.com", "BUREAU_SERVER_KEY": config]) }
         #expect(throws: CLIError.self) { try AgentKey.load(env, environment: ["BUREAU_KEY": key, "BUREAU_SERVER": "http://example.com", "BUREAU_SERVER_KEY": config]) }
         #expect(throws: CLIError.self) { try AgentKey.load(env, environment: ["BUREAU_KEY": key, "BUREAU_SERVER": "https://example.com"]) }
+    }
+
+    /// An agent's shell never gets to use my key when there's one of its own, however wrong.
+    @Test func commandsUseTheAgentsKeyWhenThereIsOne() throws {
+        let env = CLIEnvironment(keychainService: "com.merimerimeri.bureau.tests.acting-\(UUID().uuidString)", environment: [:])
+        let key = "bur_" + String(repeating: "a", count: 40)
+        let config = Envelope.KeyConfig(keyID: 1, publicKey: Curve25519.KeyAgreement.PrivateKey().publicKey).encoded.base64EncodedString()
+        let server = ["BUREAU_SERVER": "https://example.com", "BUREAU_SERVER_KEY": config]
+        func token(_ environment: [String: String]) throws -> String? {
+            switch try Acting.now(env, environment: environment.merging(server) { $1 }) {
+            case .owner: nil
+            case .agent(let c): c.token
+            }
+        }
+        #expect(try token(["BUREAU_KEY": key]) == key)
+        for bad in ["", "bud_mine", "bur_short"] { #expect(throws: CLIError.self) { try token(["BUREAU_KEY": bad]) } }
+        #if canImport(Security)
+        #expect(try token([:]) == nil && token(["CLAUDECODE": "1"]) == nil, "no key of its own")
+
+        try env.agentKeychain.save(try AgentKey.connection(key: key, env, environment: server))
+        defer { try? env.agentKeychain.delete() }
+        #expect(try token(["CLAUDECODE": "1"]) == key && token(["CODEX_THREAD_ID": "x"]) == key)
+        #expect(try token([:]) == nil && token(["CLAUDECODE": ""]) == nil, "a shell of mine")
+        #else
+        #expect(throws: CLIError.self) { try token([:]) }
+        #endif
+        #expect(AgentLink.commandSession(["CLAUDE_CODE_SESSION_ID": "ab-1"]) == "ab-1" && AgentLink.commandSession(["BUREAU_SESSION": "a\nb"]).hasPrefix("cli-"))
     }
 }
 

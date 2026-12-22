@@ -73,5 +73,13 @@ public struct AgentSelf: Codable, Sendable, Equatable {
     public var name: String
     public var permissions: Set<Permission>
     public var scope: Scope
-    public init(name: String, permissions: Set<Permission>, scope: Scope) { (self.name, self.permissions, self.scope) = (name, permissions, scope) }
+    /// Its daily limits, and what it has used of them today. nil from a server that doesn't count yet.
+    public var limits: AgentLimits?
+    public var today: AgentUsage?
+    /// The time zone in Settings, such as `Europe/London`: whose day it is, wherever the agent runs. nil: none is set.
+    public var timeZone: String?
+    public init(name: String, permissions: Set<Permission>, scope: Scope, limits: AgentLimits? = nil, today: AgentUsage? = nil, timeZone: String? = nil) {
+        (self.name, self.permissions, self.scope) = (name, permissions, scope)
+        (self.limits, self.today, self.timeZone) = (limits, today, timeZone)
+    }
 }

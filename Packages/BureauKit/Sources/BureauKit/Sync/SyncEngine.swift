@@ -1,3 +1,4 @@
+#if canImport(Darwin)
 import BureauClient
 import BureauCore
 import BureauEngine
@@ -459,3 +460,4 @@ final class StatusBroadcaster: Sendable {
 fileprivate extension Duration {
     var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
 }
+#endif

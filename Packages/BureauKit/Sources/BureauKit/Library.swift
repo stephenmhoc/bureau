@@ -57,10 +57,13 @@ public final class Library {
 
     /// With `doneSince`, to-dos completed or canceled before it are left out, so an app extension, which has little
     /// memory, doesn't read a Logbook of thousands to change one to-do.
-    public init(store: ReplicaStore, doneSince: Date? = nil) {
+    /// - Parameter observes: false for a caller that writes the replica itself and says when to `reload()`: taking in a
+    ///   library page by page, it would otherwise be read again after every page.
+    public init(store: ReplicaStore, doneSince: Date? = nil, observes: Bool = true) {
         self.store = store
         self.doneSince = doneSince
         reload()
+        guard observes else { return }
         // One way in: every change to what the device shows, made here, by sync or by another process, ends in
         // `reload()`, which reads the replica as it is now. Changes made here reload at once, so the view never lags a
         // keystroke; the rest arrive through this observation, which only says that something changed. Because the

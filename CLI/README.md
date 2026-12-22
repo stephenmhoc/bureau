@@ -1,7 +1,7 @@
 # CLI
 
-`bureau`, the command-line client, built with swift-argument-parser. M1 is Mac only: it reads and writes through
-BureauKit, which is Apple-only. A Linux build, for cloud agents, is still to come.
+`bureau`, the command-line client, built with swift-argument-parser. On a Mac it's a device of
+yours. The Linux build, for cloud agents, only acts as an agent.
 
 - **M1:** `bureau connect`, `status`, `today`, `list`, `add`, `done`, `find` and `disconnect`, each with `--json`.
 - **M3:** `bureau mcp`, the local stdio MCP server agents run (`claude mcp add bureau -- bureau mcp`). It seals every call to the server and lists only the tools the key's permissions allow.
@@ -36,6 +36,7 @@ cd CLI && swift build && swift test
 | `bureau note new "<title>"` | A new note, its text from `--body` or stdin; `--list <project/area>`. |
 | `bureau note edit <id, title or words>` | `--old` with `--new` (the old text must be in the note exactly once), `--append`, `--stdin` for the whole text, `--title`; with none, opens `$EDITOR`. Changes made elsewhere meanwhile are merged. |
 | `bureau journal [id or title]` | The latest journal entry, or one of them. `--list` lists them. |
+| `bureau nightly ["<note>"]` | Leaves Nightly a note for tonight, in place of any before it; alone, shows it; `--clear` takes it back. |
 | `bureau mcp` | The MCP server, on stdin and stdout, until stdin closes. |
 | `bureau mcp key` | Saves an agent's key (pasted at the prompt or piped in, never an argument) after checking it with the server. `--remove` forgets it. |
 | `bureau disconnect` | Removes the Keychain item and deletes the local copy. Refuses while changes are unsent, unless `--force`. |
@@ -46,9 +47,24 @@ cd CLI && swift build && swift test
 2. `bureau mcp key`, and paste it. It's kept in the Keychain apart from the CLI's own connection.
 3. `claude mcp add bureau -- bureau mcp`.
 
-`bureau mcp` acts as that agent: its changes carry its name and a session id, one to a process. Other commands act as this
-device, which is you. `BUREAU_KEY` overrides the saved key, and `BUREAU_SERVER` with `BUREAU_SERVER_KEY` (the key config,
-base64) the server. The tools are listed in `docs/ARCHITECTURE.md`, "Agent interfaces".
+`bureau mcp` acts as that agent: its changes carry its name and a session id, one to a process. `BUREAU_KEY` overrides
+the saved key, and `BUREAU_SERVER` with `BUREAU_SERVER_KEY` (the key config, base64) the server. The tools are listed in
+`docs/ARCHITECTURE.md`, "Agent interfaces".
+
+**Other commands act as you**, with two exceptions, where they use the agent's key and never yours:
+
+- `BUREAU_KEY` is set. If it's wrong, the command fails.
+- An agent is running the command (Claude Code, Codex, Gemini CLI, Cursor and others say so in the environment) and a key is
+  saved with `bureau mcp key`.
+
+Then `bureau` says on stderr which agent it's acting as, `add` makes a suggestion, and commands that only you may use are
+refused. `BUREAU_SESSION` names the session, so what several commands did can be undone together.
+
+This is a guard against accidents, **not a security boundary**. An agent that can run commands as you can also clear those
+variables, or read what you can. If no agent key is saved, `bureau` run by an agent acts as you.
+
+**On Linux** there's only the agent's side: `BUREAU_KEY`, `BUREAU_SERVER` and `BUREAU_SERVER_KEY` must all be set. See
+`docs/RELEASING.md`, "The Linux CLI".
 
 ## Conventions
 

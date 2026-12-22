@@ -238,7 +238,8 @@ extension Value {
     init(json: Any) {
         switch json {
         case let n as NSNumber:
-            if CFGetTypeID(n) == CFBooleanGetTypeID() { self = .bool(n.boolValue) } else if let i = Int64(exactly: n) { self = .int(i) } else { self = .string(n.stringValue) }
+            // A Bool bridges to a number too, and only its type says which it was.
+            if String(cString: n.objCType) == "c" { self = .bool(n.boolValue) } else if let i = Int64(exactly: n) { self = .int(i) } else { self = .string(n.stringValue) }
         case let s as String: self = .string(s)
         case let a as [Any]: self = .array(a.map(Value.init(json:)))
         case let o as [String: Any]: self = .object(o.mapValues(Value.init(json:)))

@@ -140,9 +140,12 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
     public var keys: Int
     /// The soonest a live key expires, if any does.
     public var expiresAt: Date?
+    /// Its daily limits, and today's use of them. nil from a server that doesn't count yet.
+    public var limits: AgentLimits?
+    public var today: AgentUsage?
     public var id: String { name }
     public init(name: String, scope: Scope, permissions: [Permission], paused: Bool, createdAt: Date, lastUsed: Date?, keys: Int,
-                expiresAt: Date?) {
+                expiresAt: Date?, limits: AgentLimits? = nil, today: AgentUsage? = nil) {
         self.name = name
         self.scope = scope
         self.permissions = permissions
@@ -151,6 +154,8 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
         self.lastUsed = lastUsed
         self.keys = keys
         self.expiresAt = expiresAt
+        self.limits = limits
+        self.today = today
     }
 }
 
@@ -216,11 +221,14 @@ public struct CreateAgentKeyRequest: Codable, Sendable, Equatable {
     public var permissions: [Permission]
     public var scope: Scope
     public var expiresAt: Date?
-    public init(name: String, permissions: [Permission], scope: Scope, expiresAt: Date? = nil) {
+    /// Daily limits. nil leaves an existing agent's as they are, and gives a new one `AgentLimits.standard`.
+    public var limits: AgentLimits?
+    public init(name: String, permissions: [Permission], scope: Scope, expiresAt: Date? = nil, limits: AgentLimits? = nil) {
         self.name = name
         self.permissions = permissions
         self.scope = scope
         self.expiresAt = expiresAt
+        self.limits = limits
     }
 }
 
@@ -234,6 +242,12 @@ public struct AgentKeyResponse: Codable, Sendable, Equatable {
 public struct AgentNameRequest: Codable, Sendable, Equatable {
     public var name: String
     public init(name: String) { self.name = name }
+}
+
+public struct AgentLimitsRequest: Codable, Sendable, Equatable {
+    public var name: String
+    public var limits: AgentLimits
+    public init(name: String, limits: AgentLimits) { self.name = name; self.limits = limits }
 }
 
 public struct PauseAgentRequest: Codable, Sendable, Equatable {

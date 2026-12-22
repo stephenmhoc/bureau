@@ -1,0 +1,38 @@
+import BureauCore
+import Foundation
+import GRDB
+
+/// Agents' daily limits, counted per agent and day of mine, whichever keys and sessions it used.
+extension ServerStore {
+    /// The time zone in Settings, or the server's own setting until there's one. nil: nobody has said, and it goes by UTC.
+    public func timeZone() throws -> TimeZone? { try db.read { try knownZone($0) } }
+
+    private func knownZone(_ db: Database) throws -> TimeZone? {
+        try load(Schema.settings, db)?.fields["timeZone"]?.string.flatMap(TimeZone.init(identifier:)) ?? fallbackZone
+    }
+
+    func timeZone(_ db: Database) throws -> TimeZone { try knownZone(db) ?? .gmt }
+
+    /// What an agent has used of its limits today.
+    public func usage(of agent: String, now: Date = Date()) throws -> AgentUsage { try db.read { try usage(of: agent, now: now, $0) } }
+
+    func usage(of agent: String, now: Date, _ db: Database) throws -> AgentUsage {
+        var out = AgentUsage(day: LocalDay.of(now, in: try timeZone(db)))
+        for row in try Row.fetchAll(db, sql: "SELECT kind, used, blocked FROM agent_usage WHERE agent = ? AND day = ?", arguments: [agent, out.day]) {
+            switch AgentLimits.Kind(rawValue: row["kind"]) {
+            case .suggestions: (out.suggestions, out.blockedSuggestions) = (row["used"], row["blocked"])
+            case .needsYou: (out.needsYou, out.blockedNeedsYou) = (row["used"], row["blocked"])
+            case nil: break
+            }
+        }
+        return out
+    }
+
+    func count(_ agent: String, _ kind: AgentLimits.Kind, blocked: Bool, now: Date, _ db: Database) throws {
+        let column = blocked ? "blocked" : "used"
+        try db.execute(sql: """
+            INSERT INTO agent_usage (agent, day, kind, \(column)) VALUES (?, ?, ?, 1)
+            ON CONFLICT (agent, day, kind) DO UPDATE SET \(column) = \(column) + 1
+            """, arguments: [agent, LocalDay.of(now, in: try timeZone(db)), kind.rawValue])
+    }
+}

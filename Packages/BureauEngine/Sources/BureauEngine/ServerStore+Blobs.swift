@@ -140,7 +140,7 @@ extension ServerStore {
     /// Purging something takes its attachments with it, keys and all: from then on nobody can read their blobs. One that
     /// another note's text shows, because its link was copied there as text, becomes that note's instead.
     func purgeAttachments(of owner: RecordRef, clock: HLC, now: Date, _ db: Database) throws {
-        let rows = try Row.fetchAll(db, sql: "SELECT * FROM record WHERE type = 'attachment' AND lower(json_extract(fields, '$.owner')) = ?",
+        let rows = try Row.fetchAll(db, sql: "SELECT * FROM record WHERE type = 'attachment' AND \(Self.reference("owner")) = ?",
                                     arguments: [owner.description.lowercased()])
         for a in try rows.map(Self.state) where !a.purged {
             let other = try String.fetchOne(db, sql: """

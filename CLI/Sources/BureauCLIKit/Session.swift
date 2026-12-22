@@ -2,7 +2,9 @@ import BureauCore
 import BureauEngine
 import BureauKit
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 import Synchronization
 
 /// Where the CLI keeps things. The environment overrides them for tests.
@@ -22,13 +24,15 @@ public struct CLIEnvironment: Sendable {
         if let dir = environment["BUREAU_CLI_DATA_DIR"], !dir.isEmpty {
             dataDirectory = URL(filePath: dir, directoryHint: .isDirectory)
         } else {
-            dataDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            dataDirectory = (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory)
                 .appending(path: "Bureau CLI", directoryHint: .isDirectory)
         }
         syncTimeout = .seconds(environment["BUREAU_CLI_SYNC_TIMEOUT"].flatMap(Double.init) ?? 10)
     }
 
+    #if canImport(Security)
     public var keychain: ConnectionKeychain { ConnectionKeychain(service: keychainService) }
+    #endif
 
     /// One database per server and device name.
     public func replicaURL(_ c: Connection) -> URL {
@@ -41,6 +45,7 @@ public struct CLIEnvironment: Sendable {
     }
 }
 
+#if canImport(Security)
 /// How a sync went. Messages are fixed text: never content or credentials.
 public enum SyncOutcome: Equatable, Sendable {
     case synced
@@ -222,6 +227,8 @@ public final class Session {
         }
     }
 }
+
+#endif
 
 /// Lets exactly one of several racing tasks resume a continuation.
 final class Once: Sendable {

@@ -115,6 +115,14 @@ import Testing
         #expect(try server.record(session)?.fields["undone"] == 1 && text(note) == after)
     }
 
+    @Test func whatRefersToARecordIsFoundByAnIndex() throws {
+        let plan = try server.db.read {
+            try Row.fetchAll($0, sql: "EXPLAIN QUERY PLAN SELECT type, id FROM record WHERE \(ServerStore.refersTo)",
+                             arguments: ServerStore.referenceArguments(RecordRef(.project, .v7()))).map { $0["detail"] as String }
+        }
+        #expect(ServerStore.referenceKeys.allSatisfy { key in plan.contains { $0.contains("record_\(key)") } } && !plan.contains { $0.hasPrefix("SCAN") }, "\(plan)")
+    }
+
     @Test func aNotesRevisionsAreFoundByAnIndex() throws {
         let plan = try server.db.read {
             try Row.fetchAll($0, sql: "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM revision WHERE note_id = 'x' AND kind = 'edit' AND review = 'unreviewed'")

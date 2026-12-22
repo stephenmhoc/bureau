@@ -61,18 +61,62 @@ public struct Scope: Codable, Sendable, Hashable {
     }
 }
 
+/// How many times in one of my days an agent may ask for my attention. The server counts, whatever key or session it used.
+public struct AgentLimits: Codable, Sendable, Hashable {
+    public enum Kind: String, Codable, Sendable, CaseIterable { case suggestions, needsYou = "needs_you" }
+
+    public var suggestions: Int
+    public var needsYou: Int
+    public init(suggestions: Int, needsYou: Int) { (self.suggestions, self.needsYou) = (suggestions, needsYou) }
+
+    /// For an agent I set none for. Needs you is lower because it interrupts.
+    public static let standard = AgentLimits(suggestions: 20, needsYou: 5)
+    public var isValid: Bool { (0...1000).contains(suggestions) && (0...1000).contains(needsYou) }
+
+    public subscript(_ kind: Kind) -> Int { kind == .suggestions ? suggestions : needsYou }
+
+    /// What an op by an agent counts as: a new suggestion, or a to-do that starts to need me.
+    public static func kind(of op: Op, existing: Fields?) -> Kind? {
+        guard op.actor.isAgent, op.record.type == .todo else { return nil }
+        switch op.kind {
+        case .create(let f): return f["needsYou"]?.bool == true ? .needsYou : f["state"] == "suggested" ? .suggestions : nil
+        case .set(let f): return f["needsYou"]?.bool == true && existing?["needsYou"]?.bool != true ? .needsYou : nil
+        default: return nil
+        }
+    }
+}
+
+/// What an agent has used of its limits on one day of mine, and how often it was refused for being over.
+public struct AgentUsage: Codable, Sendable, Hashable {
+    /// `2026-12-22`, in the time zone in Settings.
+    public var day: String
+    public var suggestions: Int
+    public var needsYou: Int
+    public var blockedSuggestions: Int
+    public var blockedNeedsYou: Int
+    public init(day: String, suggestions: Int = 0, needsYou: Int = 0, blockedSuggestions: Int = 0, blockedNeedsYou: Int = 0) {
+        self.day = day
+        (self.suggestions, self.needsYou) = (suggestions, needsYou)
+        (self.blockedSuggestions, self.blockedNeedsYou) = (blockedSuggestions, blockedNeedsYou)
+    }
+
+    public subscript(_ kind: AgentLimits.Kind) -> Int { kind == .suggestions ? suggestions : needsYou }
+}
+
 /// An agent's standing: its permissions, scope and whether it's paused.
 public struct AgentPolicy: Sendable, Hashable {
     public var name: String
     public var permissions: Set<Permission>
     public var scope: Scope
+    public var limits: AgentLimits
     public var paused: Bool
     public var revoked: Bool
 
-    public init(name: String, permissions: Set<Permission>, scope: Scope, paused: Bool = false, revoked: Bool = false) {
+    public init(name: String, permissions: Set<Permission>, scope: Scope, limits: AgentLimits = .standard, paused: Bool = false, revoked: Bool = false) {
         self.name = name
         self.permissions = permissions
         self.scope = scope
+        self.limits = limits
         self.paused = paused
         self.revoked = revoked
     }

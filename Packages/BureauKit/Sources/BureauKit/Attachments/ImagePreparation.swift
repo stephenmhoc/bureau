@@ -1,3 +1,4 @@
+#if canImport(Darwin)
 import BureauCore
 import Foundation
 import ImageIO
@@ -93,3 +94,4 @@ enum ImagePreparation {
         return false
     }
 }
+#endif

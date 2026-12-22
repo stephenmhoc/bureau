@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bureau": {
+      "command": "bureau",
+      "args": ["mcp"]
+    }
+  }
+}
