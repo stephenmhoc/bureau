@@ -21,7 +21,7 @@ final class DeviceAdmin {
     /// Asks again every few seconds, so a device registering elsewhere shows up for approval.
     func watch(_ app: AppModel) async {
         (list, error) = (nil, nil)
-        guard app.connection != nil else { return }
+        guard app.hasDevices else { return }
         while !Task.isCancelled, let wait = await reload(app) {
             try? await Task.sleep(for: max(wait, .seconds(isAdding ? 2 : 5)))
         }
@@ -30,6 +30,9 @@ final class DeviceAdmin {
     /// Returns how long to leave the server alone at least, or nil when asking again won't change its answer.
     @discardableResult
     func reload(_ app: AppModel) async -> Duration? {
+        #if DEBUG
+        if app.connection == nil, app.hasDevices { list = list ?? SampleData.devices; return nil }
+        #endif
         do {
             let fresh = try await app.adminClient().devices()
             if fresh != list { list = fresh }
@@ -62,6 +65,11 @@ final class DeviceAdmin {
     func decline(_ p: PendingDeviceInfo, _ app: AppModel) { run(app) { try await $0.deny(registration: p.id) } }
     func revoke(_ d: DeviceInfo, _ app: AppModel) { run(app) { try await $0.revoke(device: d.id) } }
     func revoke(_ a: AgentInfo, _ app: AppModel) { run(app) { try await $0.revoke(agent: a.name) } }
+
+    func setLimits(_ limits: AgentLimits, of a: AgentInfo, _ app: AppModel) async throws {
+        try await app.adminClient().setLimits(agent: a.name, limits)
+        await reload(app)
+    }
 
     private func run(_ app: AppModel, _ action: @escaping (SealedClient) async throws -> Void) {
         Task {

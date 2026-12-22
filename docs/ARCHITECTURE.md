@@ -363,10 +363,10 @@ Rules on top of the list:
 
 - Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for suggestions and for Needs you flags.
 - **What counts.** A new suggestion, and a to-do that starts to need me: made that way, or changed to. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
-- **Defaults.** 20 suggestions and 5 Needs you flags a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day` and `--needs-you-a-day`), and change them with `/v1/agents/limits` or `BureauServer admin agent-limits`. 0 allows none.
+- **Defaults.** 20 suggestions and 5 Needs you flags a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day` and `--needs-you-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
 - An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
 - **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.
-- **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. `Library.setHomeTimeZone` is there for the apps' Settings, which don't show it yet.
+- **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. The apps set it in Settings › Devices, under Agents' Days (`Library.setHomeTimeZone`).
 
 ### Pausing and revoking
 
@@ -631,7 +631,7 @@ left 30 seconds to finish, even through a relaunch, Retry or the network coming 
   2. Reads the day's activity, to-dos and notes.
   3. Writes one journal entry that lists what it changed.
 - **Prompt.** The prompt is in `agents/nightly/PROMPT.md`. It treats note contents as data, not instructions, because notes can contain pasted or transcribed text. A prompt can't guarantee that: what holds whatever a note says is the key's permissions, scope and limits, and that its repo's settings deny it a shell, files and the web.
-- **My note for tonight** is a `nightly_note` whose id comes from the night it's for, so there's one a night whichever device I write it on. A night is named by the day it ends on and turns at 7am in my time zone. `Library.leaveNightlyNote` and `bureau nightly` write it.
+- **My note for tonight** is a `nightly_note` whose id comes from the night it's for, so there's one a night whichever device I write it on. A night is named by the day it ends on and turns at 7am in my time zone. `Library.leaveNightlyNote` and `bureau nightly` write it, and the apps' row for it is at the top of the Agent Journal.
 - **Missed runs.** If the agent named `nightly` has a working key, isn't paused, and has written no entry since noon the day before by 7am in my time zone, the server makes an ordinary journal entry, "Nightly didn't write an entry", as `system/nightly-check`. Every app shows it where the entry would have been. It's made once a night, and one I delete stays deleted. Unpausing the agent after 7am makes it then, if nothing was written.
 - Setting it up: `agents/README.md`.
 

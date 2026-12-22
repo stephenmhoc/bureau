@@ -25,6 +25,8 @@ struct NoteHistoryView: View {
                     ForEach(Entry.grouped(history.items, calendar: library.calendar)) { entry in
                         if let item = entry.review { ReviewCard(item: item, history: history, editor: editor) { path.append(item) } } else { MineCard(items: entry.items) }
                     }
+                    // Text this large would leave no room for the list above a bar. Before the older pages, which come as they're reached.
+                    if textSize.isAccessibilitySize { remaining }
                     if history.hasMore, history.phase == .loaded {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
                             .task(id: history.items.count) { await history.loadMore() }
@@ -34,39 +36,35 @@ struct NoteHistoryView: View {
                 .animation(Motion.rows(reduce: reduceMotion), value: history.items)
             }
             .overlay { if history.items.isEmpty { empty } }
-            .safeAreaBar(edge: .bottom) { remaining }
+            .safeAreaBar(edge: .bottom) { if !textSize.isAccessibilitySize { remaining.padding(.horizontal, 16).padding(.bottom, 8) } }
             .background(Palette.tray)
             .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark", role: .close, action: close) } }
             .navigationDestination(for: NoteHistoryModel.Item.self) { VersionView(item: $0, history: history, editor: editor, close: close) }
         }
         .task { await history.load() }
-        .alert("Couldn’t undo them all", isPresented: $couldntFetch) {} message: { Text("Older edits couldn’t be read, so nothing was undone. Try again when you’re online.") }
+        .alert("Couldn’t undo them all", isPresented: $couldntFetch) {} message: { Text(HistoryWords.couldntUndoAll) }
         .onChange(of: app.syncStatus.lastSynced) { Task { await history.syncChanged() } }
     }
 
     // MARK: When there's nothing to show
 
     @ViewBuilder private var empty: some View {
-        switch history.phase {
-        case .loading: ProgressView("Loading History").foregroundStyle(Palette.muted)
-        case .loaded: ContentUnavailableView("No history yet", systemImage: "clock", description: Text("It starts once this note has synced."))
-        case .offline:
-            ContentUnavailableView { Label("You’re offline", systemImage: "icloud.slash") } description: { Text("History is kept on your server, and shows when Bureau can reach it.") } actions: { again }
-        case .failed(let why): ContentUnavailableView { Label("Couldn’t load History", systemImage: "exclamationmark.triangle") } description: { Text(why) } actions: { again }
-        }
+        if let words = HistoryWords.empty(history.phase, isConnected: app.revisionSource != nil) {
+            ContentUnavailableView { Label(words.title, systemImage: words.symbol) } description: { Text(words.why) } actions: { if history.phase != .loaded { again } }
+        } else { ProgressView("Loading History").foregroundStyle(Palette.muted) }
     }
 
-    private var again: some View { Button("Try Again") { Task { await history.load() } }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
+    private var again: some View { Button(HistoryWords.tryAgain) { Task { await history.load() } }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
 
     /// Over what was read before.
     @ViewBuilder private var trouble: some View {
-        let words: String? = switch history.phase { case .offline: "You’re offline. What you decide is sent later."; case .failed(let why): why; default: nil }
+        let words: String? = switch history.phase { case .offline: HistoryWords.stillOffline; case .failed(let why): why; default: nil }
         if let words {
             HStack(spacing: 10) {
                 Text(words).font(.footnote).foregroundStyle(Palette.muted)
                 Spacer(minLength: 0)
-                Button("Try Again") { Task { await history.load() } }.font(.footnote.weight(.semibold))
+                Button(HistoryWords.tryAgain) { Task { await history.load() } }.font(.footnote.weight(.semibold))
             }
             .padding(.horizontal, 4)
         }
@@ -77,12 +75,13 @@ struct NoteHistoryView: View {
     @ViewBuilder private var remaining: some View {
         // One has an Undo of its own.
         let left = history.items.filter { $0.revision.kind == .edit && $0.review == .unreviewed }.map(\.name)
-        let agents = left.reduce(into: [String]()) { out, name in if !out.contains(name), left.count(where: { $0 == name }) > 1 { out.append(name) } }
+        let older = history.hasMore && (library.snapshot.note(history.note).map { library.toReview($0).edits } ?? 0) > left.count
+        let agents = left.reduce(into: [String]()) { out, name in if !out.contains(name), older || left.count(where: { $0 == name }) > 1 { out.append(name) } }
         if !agents.isEmpty {
             VStack(spacing: 6) {
                 ForEach(agents.prefix(2), id: \.self) { agent in
                     Button { undoing = agent } label: {
-                        Text("Undo \(agent)’s Remaining Edits").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
+                        Text(HistoryWords.undoRemaining(of: agent)).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
                             .multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.glass).buttonBorderShape(.capsule).disabled(isFetching)
@@ -90,24 +89,15 @@ struct NoteHistoryView: View {
                         Button("Undo Edits", role: .destructive) { undoAll(of: agent) }
                     }
                 }
-                if !textSize.isAccessibilitySize { Text("Edits you kept stay as they are").font(.caption).foregroundStyle(Palette.muted) }
+                Text(HistoryWords.editsKeptStay).font(.caption).foregroundStyle(Palette.muted)
             }
-            .padding(.horizontal, 16).padding(.bottom, 8)
         }
     }
 
     private func undoAll(of agent: String) {
         isFetching = true
         Task {
-            // The oldest may be further back than has been read.
-            let wanted = library.snapshot.note(editor.id)?.unreviewed ?? 0
-            while history.hasMore, history.items.count(where: { $0.revision.kind == .edit && $0.revision.review == .unreviewed }) < wanted {
-                // The list may be reading them already.
-                if history.isLoadingMore { try? await Task.sleep(for: .milliseconds(50)); continue }
-                await history.loadMore()
-                if history.phase != .loaded { (isFetching, couldntFetch) = (false, true); return }
-            }
-            for session in history.unreviewedSessions where session.agentName == agent { history.undoRemaining(of: session) }
+            guard await history.undoRemaining(ofAgent: agent) else { (isFetching, couldntFetch) = (false, true); return }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             isFetching = false
         }
@@ -141,6 +131,8 @@ private struct ReviewCard: View {
     @Environment(Library.self) private var library
     @State private var diff: NoteDiff?
     @State private var failed = false
+    @State private var problem: String?
+    @State private var isUsing = false
 
     private var isCopy: Bool { item.revision.kind == .conflict }
     private var isOpen: Bool { item.canKeep }
@@ -149,16 +141,16 @@ private struct ReviewCard: View {
         VStack(alignment: .leading, spacing: 10) {
             FlowLayout(spacing: 8, lineSpacing: 4, minLineHeight: 22) {
                 if isCopy {
-                    Label("Changed in two places", systemImage: "arrow.triangle.branch").fontWeight(.semibold).foregroundStyle(Palette.ink)
+                    Label(HistoryWords.changedInTwoPlaces, systemImage: "arrow.triangle.branch").fontWeight(.semibold).foregroundStyle(Palette.ink)
                 } else {
                     AgentBadge(name: item.name)
-                    Text(item.review == nil ? "wrote this note" : diff?.summary ?? "changed the text").foregroundStyle(Palette.ink)
+                    Text(HistoryWords.did(item, diff)).foregroundStyle(Palette.ink)
                 }
                 Text(HistoryDate.text(item.revision.made, library)).foregroundStyle(Palette.muted)
             }
             .font(.subheadline)
             if isCopy {
-                Text("This version, from \(item.isThisDevice ? "this device" : item.name), couldn’t be merged with the note, so it was set aside. Green is what only it has.")
+                Text(HistoryWords.setAside(item))
                     .font(.footnote).foregroundStyle(Palette.muted)
             }
             if item.review != nil { change }
@@ -174,6 +166,7 @@ private struct ReviewCard: View {
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
         .contextMenu { Button("Show Whole Version", systemImage: "doc.text", action: show) }
         .task { if item.review != nil, diff == nil { await load() } }
+        .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {}
         .accessibilityElement(children: .contain)
     }
 
@@ -184,7 +177,7 @@ private struct ReviewCard: View {
 
     @ViewBuilder private var change: some View {
         if let diff { DiffView(diff: diff) } else if failed {
-            Button("Couldn’t load this change. Try Again") { Task { await load() } }.font(.footnote.weight(.medium))
+            Button(HistoryWords.couldntLoadChange + " " + HistoryWords.tryAgain) { Task { await load() } }.font(.footnote.weight(.medium))
         } else {
             RoundedRectangle(cornerRadius: 6).fill(Palette.pill).frame(height: 40).accessibilityLabel("Loading")
         }
@@ -194,24 +187,24 @@ private struct ReviewCard: View {
         switch item.review {
         case .unreviewed where isCopy:
             buttons {
-                Button("Use This Version") { Task { await use() } }.buttonStyle(.borderedProminent)
-                Button("Dismiss") { history.keep(item.id) }.buttonStyle(.bordered).tint(Palette.ink)
+                Button(HistoryWords.use) { Task { await use() } }.buttonStyle(.borderedProminent)
+                Button(HistoryWords.dismiss) { history.keep(item.id) }.buttonStyle(.bordered).tint(Palette.ink)
             }
         case .unreviewed:
             buttons {
-                Button("Keep") { history.keep(item.id) }.buttonStyle(.borderedProminent)
-                Button("Undo") { history.undo(item.id) }.buttonStyle(.bordered).tint(Palette.ink)
+                Button(HistoryWords.keep) { history.keep(item.id) }.buttonStyle(.borderedProminent)
+                Button(HistoryWords.undo) { history.undo(item.id) }.buttonStyle(.bordered).tint(Palette.ink)
             }
         case .conflict:
-            Text("This couldn’t be undone, because the same lines changed later. The text from before it was set aside as a version of its own.").font(.footnote).foregroundStyle(Palette.muted)
-            buttons { Button("Keep It") { history.keep(item.id) }.buttonStyle(.bordered).tint(Palette.ink) }
+            Text(HistoryWords.couldntUndo).font(.footnote).foregroundStyle(Palette.muted)
+            buttons { Button(HistoryWords.keepIt) { history.keep(item.id) }.buttonStyle(.bordered).tint(Palette.ink) }
         case .kept:
             HStack {
-                status(isCopy ? "Dealt with" : "You kept this", "checkmark", Color(light: Color(hex: 0x1F7A36), dark: Palette.syncGreen))
+                status(HistoryWords.settled(item) ?? "", "checkmark", Color(light: Color(hex: 0x1F7A36), dark: Palette.syncGreen))
                 Spacer(minLength: 8)
-                if item.canUndo { Button("Undo") { history.undo(item.id) }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted).buttonStyle(.plain).contentShape(Rectangle().inset(by: -10)) }
+                if item.canUndo { Button(HistoryWords.undo) { history.undo(item.id) }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted).buttonStyle(.plain).contentShape(Rectangle().inset(by: -10)) }
             }
-        case .undone: status(item.isWaiting ? "Undone once this syncs" : "You undid this", "arrow.uturn.backward", Palette.muted)
+        case .undone: status(HistoryWords.settled(item) ?? "", "arrow.uturn.backward", Palette.muted)
         case nil: EmptyView()
         }
     }
@@ -225,7 +218,14 @@ private struct ReviewCard: View {
     }
 
     private func use() async {
-        guard let text = try? await history.text(of: item.id) else { failed = true; return }
+        guard !isUsing else { return }
+        isUsing = true
+        defer { isUsing = false }
+        let was = editor.session.text
+        guard let text = try? await history.text(of: item.id) else { problem = HistoryWords.couldntLoadVersion; return }
+        // It may have been dismissed, or something typed, while it loaded.
+        guard history.items.first(where: { $0.id == item.id })?.canKeep == true else { return }
+        guard editor.session.text == was else { problem = HistoryWords.changedMeanwhile; return }
         editor.use(text)
         history.keep(item.id)
     }
@@ -275,7 +275,7 @@ private struct MineCard: View {
     private var words: String {
         let day = Day(items[0].revision.made, calendar: library.calendar), ago = day.days(until: library.today, calendar: library.calendar)
         let when = ago <= 0 ? "today" : ago == 1 ? "yesterday" : DayText.edited(items[0].revision.made, today: library.today, calendar: library.calendar)
-        return "Your \(items.count == 1 ? "edit" : "\(items.count) edits") on \(items[0].isThisDevice ? "this device" : items[0].name), \(when)"
+        return HistoryWords.mine(items, day: when)
     }
 }
 
@@ -300,7 +300,7 @@ private struct VersionView: View {
         }
         .overlay {
             if failed {
-                ContentUnavailableView { Label("Couldn’t load this version", systemImage: "icloud.slash") } actions: { Button("Try Again") { Task { await load() } }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
+                ContentUnavailableView { Label("Couldn’t load this version", systemImage: "icloud.slash") } actions: { Button(HistoryWords.tryAgain) { Task { await load() } }.buttonStyle(.bordered).buttonBorderShape(.capsule) }
             } else if lines == nil { ProgressView() }
         }
         .background(Palette.pane)
@@ -308,8 +308,8 @@ private struct VersionView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("More", systemImage: "ellipsis") {
-                    Button("Copy Text", systemImage: "document.on.document") { UIPasteboard.general.string = lines?.joined(separator: "\n") }
-                    Button("Use This Version", systemImage: "arrow.uturn.backward") {
+                    Button(HistoryWords.copy, systemImage: "document.on.document") { UIPasteboard.general.string = lines?.joined(separator: "\n") }
+                    Button(HistoryWords.use, systemImage: "arrow.uturn.backward") {
                         guard let lines else { return }
                         editor.use(lines.joined(separator: "\n"))
                         if item.revision.kind == .conflict { history.keep(item.id) }
@@ -342,9 +342,10 @@ struct DiffView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("\(line.kind == .added ? "Added" : "Removed"): \(Self.shown(line.text))")
             }
+            if lines.isEmpty { Text(HistoryWords.onlySpacing).font(.footnote).foregroundStyle(Palette.muted) }
             if shown.count < lines.count {
                 if showsAll { Text("And \(lines.count - shown.count) more lines").font(.footnote).foregroundStyle(Palette.muted) } else {
-                    Button("Show All \(lines.count) Lines") { showsAll = true }.font(.footnote.weight(.semibold))
+                    Button(HistoryWords.showAll(lines.count)) { showsAll = true }.font(.footnote.weight(.semibold))
                 }
             }
         }

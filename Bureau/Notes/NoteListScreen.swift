@@ -16,6 +16,7 @@ struct NoteListScreen: View {
     @Environment(\.colorScheme) private var scheme
     @State private var query = ""
     @State private var showsTitle = false
+    @State private var isLeavingNote = false
     @State private var bottomGap: CGFloat = 0
     @FocusState private var searching: Bool
     @Namespace private var glass
@@ -28,6 +29,7 @@ struct NoteListScreen: View {
             .map { Group(id: $0.id, title: $0.title, notes: $0.notes) } : found(q)
         List(selection: Binding(get: { isBeside ? model.noteID : nil }, set: { if isBeside, let id = $0 { model.openNote(id) } })) {
             ListHeader(model: model, list: list).padding(.top, fillsWindow ? 0 : 8).modifier(PlainRow()).selectionDisabled()
+            if isNight, q.isEmpty { NightlyNoteRow { isLeavingNote = true }.padding(.top, 10).modifier(PlainRow()).selectionDisabled() }
             ForEach(sections) { section in
                 if !section.title.isEmpty {
                     Text(section.title).font(.body.bold()).foregroundStyle(Palette.ink)
@@ -59,6 +61,7 @@ struct NoteListScreen: View {
         .environment(\.colorScheme, isNight ? .dark : scheme).environment(\.isNight, isNight)
         .toolbarVisibility(.hidden, for: .navigationBar)
         .background { SwipeBackEnabler(isNight: isNight) }
+        .sheet(isPresented: $isLeavingNote) { NightlyNoteForm(library: library) { isLeavingNote = false } }
     }
 
     private struct Group: Identifiable { var id: String, title: String, notes: [Note] }

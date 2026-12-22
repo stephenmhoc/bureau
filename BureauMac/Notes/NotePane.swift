@@ -146,12 +146,14 @@ struct NoteContextLine: View {
     var body: some View {
         // A note deleted a moment ago has nothing to say.
         let note = library.snapshot.note(editor.id)
+        // What I've decided and the server hasn't heard of changes History, not the note.
+        let left = note.map(library.toReview) ?? (0, 0)
         // What's waiting for me stays readable in a narrow page; the rest makes way for it.
         ViewThatFits(in: .horizontal) {
-            line(note, place: true, date: true, short: false)
-            line(note, place: true, date: false, short: false)
-            line(note, place: false, date: false, short: false)
-            line(note, place: false, date: false, short: true)
+            line(note, left, place: true, date: true, short: false)
+            line(note, left, place: true, date: false, short: false)
+            line(note, left, place: false, date: false, short: false)
+            line(note, left, place: false, date: false, short: true)
         }
         .font(.system(size: 11.5))
         .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
@@ -159,8 +161,10 @@ struct NoteContextLine: View {
         .frame(height: 18)
     }
 
-    private func line(_ note: Note?, place showsPlace: Bool, date: Bool, short: Bool) -> some View {
-        HStack(spacing: 8) {
+    private func line(_ note: Note?, _ left: (edits: Int, conflicts: Int), place showsPlace: Bool, date: Bool, short: Bool) -> some View {
+        // The agent whose change is waiting for me, when it was the last to change the note.
+        let edited = left.edits > 0 ? note?.updatedBy.agentName : nil
+        return HStack(spacing: 8) {
             if showsPlace, let place = note.flatMap({ library.snapshot.place(of: $0) }) {
                 Button { editor.onOpenList(place.list) } label: {
                     Label(place.path, systemImage: place.symbol).labelStyle(.tightIcon(place.tint))
@@ -168,16 +172,16 @@ struct NoteContextLine: View {
                 .buttonStyle(.plain)
                 .help("Show \(place.path)")
             }
-            if let edited = note.flatMap(Self.editedBy) {
-                if short { AgentBadge(name: edited) } else { EditedBadge(name: edited) }
+            if let edited {
+                AgentBadge(name: edited, label: short ? nil : "Edited by \(edited)")
             } else if let agent = note?.agentName {
                 AgentBadge(name: agent)
             }
-            if let words = note.flatMap({ Self.toReview($0, short: short) }) {
+            if let words = HistoryWords.toReview(left, short: short) {
                 Button(words) { editor.onShowHistory() }
                     .buttonStyle(.plain)
                     .fontWeight(.semibold)
-                    .foregroundStyle(note.flatMap(Self.editedBy).map(AgentStyle.text) ?? Palette.due)
+                    .foregroundStyle(edited.map(AgentStyle.text) ?? Palette.due)
                     .help("Show History")
             }
             if date, let note {
@@ -187,33 +191,6 @@ struct NoteContextLine: View {
             if let note, let publishing = editor.publishing { PublishStatusLine(note: note, publishing: publishing, size: 11.5) { editor.publish() } }
             if note?.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon).help("Pinned") }
         }
-    }
-
-    /// The agent whose change is waiting for me, when it was the last to change the note.
-    static func editedBy(_ note: Note) -> String? { note.unreviewed > 0 ? note.updatedBy.agentName : nil }
-
-    /// - Parameter short: one count for both kinds, for a page with no room to name them.
-    static func toReview(_ note: Note, short: Bool = false) -> String? {
-        if short, note.unreviewed > 0, note.conflicts > 0 { return "\(note.unreviewed + note.conflicts) to review" }
-        var parts: [String] = []
-        if note.unreviewed > 0 { parts.append("\(note.unreviewed) edit\(note.unreviewed == 1 ? "" : "s") to review") }
-        if note.conflicts > 0 { parts.append("changed in two places") }
-        guard let first = parts.first else { return nil }
-        return ([first.prefix(1).uppercased() + first.dropFirst()] + parts.dropFirst()).joined(separator: ", ")
-    }
-}
-
-/// "Edited by Claude Code", in the agent's colours.
-private struct EditedBadge: View {
-    let name: String
-
-    var body: some View {
-        HStack(spacing: 4) {
-            AgentAvatar(name: name, size: 14)
-            Text("Edited by \(name)").fontWeight(.semibold).foregroundStyle(AgentStyle.text(name))
-        }
-        .padding(.leading, 3).padding(.trailing, 7).padding(.vertical, 1)
-        .background(Capsule().fill(AgentStyle.tint(name)))
     }
 }
 
