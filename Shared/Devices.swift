@@ -1,0 +1,152 @@
+import BureauCore
+import BureauKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import Foundation
+import Observation
+
+/// The devices and agents that can reach the server, registrations waiting for approval, and what can be done about
+/// them, for Settings › Devices. Only an owner device (one with the whole library) may manage them; the server
+/// enforces that, and `error` says so when it refuses.
+@MainActor
+@Observable
+final class DeviceAdmin {
+    private(set) var list: DeviceListResponse?
+    private(set) var error: String?
+    /// While a new device is being added, its registration should show up soon.
+    @ObservationIgnored var isAdding = false
+
+    var pending: [PendingDeviceInfo] { list?.pending ?? [] }
+
+    /// Asks again every few seconds, so a device registering elsewhere shows up for approval.
+    func watch(_ app: AppModel) async {
+        guard app.connection != nil else { return }
+        while !Task.isCancelled, let wait = await reload(app) {
+            try? await Task.sleep(for: max(wait, .seconds(isAdding ? 2 : 5)))
+        }
+    }
+
+    /// Returns how long to leave the server alone at least, or nil when asking again won't change its answer.
+    @discardableResult
+    func reload(_ app: AppModel) async -> Duration? {
+        do {
+            let fresh = try await app.adminClient().devices()
+            if fresh != list { list = fresh }
+            error = nil
+            return .zero
+        } catch is CancellationError {
+            return nil
+        } catch {
+            // Closing the screen cancels the request under way, which is nothing to report.
+            if Task.isCancelled { return nil }
+            self.error = Self.describe(error)
+            switch error {
+            case SealedClient.Failure.server(let status, _) where status == 401 || status == 403: return nil
+            case SealedClient.Failure.rateLimited(let after): return .seconds(after ?? 30)
+            default: return .zero
+            }
+        }
+    }
+
+    func approve(_ p: PendingDeviceInfo, name: String, scope: Scope, _ app: AppModel) async throws {
+        try await app.adminClient().approve(ApproveRequest(registration: p.id, scope: scope, name: name))
+        await reload(app)
+    }
+
+    func decline(_ p: PendingDeviceInfo, _ app: AppModel) { run(app) { try await $0.deny(registration: p.id) } }
+    func revoke(_ d: DeviceInfo, _ app: AppModel) { run(app) { try await $0.revoke(device: d.id) } }
+    func revoke(_ a: AgentInfo, _ app: AppModel) { run(app) { try await $0.revoke(agent: a.name) } }
+
+    private func run(_ app: AppModel, _ action: @escaping (SealedClient) async throws -> Void) {
+        Task {
+            do { try await action(app.adminClient()); await reload(app) } catch { self.error = Self.describe(error) }
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case SealedClient.Failure.server(let status, let message) where status == 403:
+            message == "only a device with the whole library can manage devices"
+                ? "Only a device with your whole library can manage devices. Use one of those."
+                : "The server refused: \(message ?? "forbidden")."
+        case SealedClient.Failure.server(_, let message): "The server refused: \(message ?? "unknown error")."
+        case SealedClient.Failure.rateLimited: "The server asked Bureau to slow down. Try again in a moment."
+        default: "Can't reach the server."
+        }
+    }
+
+    /// Why an approval didn't go through.
+    static func describeApproval(_ error: Error) -> String {
+        switch error {
+        case SealedClient.Failure.server(let status, _) where status == 409: "Another device already has that name."
+        case SealedClient.Failure.server(let status, _) where status == 404: "This registration lapsed. Ask the device to start again."
+        default: describe(error)
+        }
+    }
+
+    static func scopeText(_ scope: Scope, in library: Library?) -> String {
+        if scope.everything { return "Whole library" }
+        let s = library?.snapshot
+        var parts = scope.areas.compactMap { id in s?.areas.first { $0.id == id }?.title }.sorted()
+        parts += scope.projects.compactMap { id in s?.projects.first { $0.id == id }?.title }.sorted()
+        let unknown = scope.areas.count + scope.projects.count - parts.count
+        if unknown > 0 { parts.append(unknown == 1 ? "1 other list" : "\(unknown) other lists") }
+        if scope.journal { parts.append("Journal") }
+        if scope.unfiled { parts.append("Unfiled") }
+        return parts.isEmpty ? "Nothing" : parts.joined(separator: ", ")
+    }
+
+    static func symbol(_ platform: DevicePlatform?) -> String {
+        switch platform {
+        case .mac: "laptopcomputer"
+        case .iphone: "iphone"
+        case .cli: "terminal"
+        case nil: "desktopcomputer"
+        }
+    }
+
+    static func lastSeen(_ date: Date?, prefix: String = "Last seen") -> String {
+        guard let date else { return "Never connected" }
+        if Date().timeIntervalSince(date) < 120 { return "\(prefix) just now" }
+        return "\(prefix) " + date.formatted(.relative(presentation: .named))
+    }
+}
+
+enum VerificationCode {
+    /// `123 456`.
+    static func display(_ code: String) -> String { code.count == 6 ? code.prefix(3) + " " + code.suffix(3) : code }
+    static func spoken(_ code: String) -> String { "Code " + code.map(String.init).joined(separator: " ") }
+}
+
+/// What an approved device gets, as it's being chosen.
+struct ScopeChoice {
+    var everything = true
+    var areas: Set<UUID> = []
+    var projects: Set<UUID> = []
+    var journal = false
+    var unfiled = false
+
+    var scope: Scope { everything ? .all : Scope(areas: areas, projects: projects, journal: journal, unfiled: unfiled) }
+
+    /// Open projects not already covered by a chosen area.
+    func projects(in s: LibrarySnapshot) -> [Project] {
+        s.projects.filter { $0.isOpen && ($0.area.map { !areas.contains($0) } ?? true) }
+    }
+
+    var unfiledNote: String {
+        areas.isEmpty && projects.isEmpty
+            ? "Without Unfiled or a list, nothing made on this device can sync."
+            : "Without Unfiled, this device doesn't get your Inbox, and new to-dos made on it with no list go to its first list instead."
+    }
+}
+
+/// QR codes for setup links, drawn by Core Image.
+enum QRCode {
+    static func image(for text: String, scale: CGFloat = 8) -> CGImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) else { return nil }
+        return CIContext().createCGImage(output, from: output.extent)
+    }
+}

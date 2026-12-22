@@ -100,9 +100,10 @@ targets:
         # A window per list on the iPad.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
-        # To-dos dragged inside Bureau, as on the Mac.
-        # 120 frames a second on the iPhones that can
+        # 120 frames a second on the iPhones that can.
         CADisableMinimumFrameDurationOnPhone: true
+        NSCameraUsageDescription: Bureau uses the camera only to scan a setup code from another of your devices.
+        # To-dos dragged inside Bureau, as on the Mac.
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.merimerimeri.bureau.todo-ids
             UTTypeDescription: Bureau To-Dos
@@ -329,6 +330,10 @@ targets:
       - BureauUITests
     dependencies:
       - target: Bureau
+      # ConnectTests plays the other device.
+      - package: BureauCore
+      - package: BureauEngine
+      - package: BureauKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.uitests

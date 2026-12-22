@@ -1,22 +1,207 @@
+import BureauCore
+import BureauEngine
 import BureauKit
 import SwiftUI
 
 /// Settings, from the Lists screen.
 struct SettingsView: View {
+    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(PreferenceKeys.logMode) private var logMode: ListSession.LogMode = .immediately
+    @AppStorage(BadgeCount.key) private var badge: BadgeCount = .today
+    @AppStorage(PreferenceKeys.appearance) private var appearance: AppAppearance = .automatic
+    @AppStorage(PreferenceKeys.groupToday) private var groupToday = false
 
     var body: some View {
         NavigationStack {
-            Form {}
-                .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            Form {
+                Section {
+                    NavigationLink { SyncSettings() } label: {
+                        LabeledContent("Sync") {
+                            if app.connection == nil { Text("Not connected") } else { SyncStatusLabel(status: app.syncStatus).labelStyle(DotLabelStyle()) }
+                        }
+                    }
+                    NavigationLink("Devices") { DevicesView() }.disabled(app.connection == nil)
+                }
+                Section {
+                    Picker("Move to Logbook", selection: $logMode) {
+                        ForEach(ListSession.LogMode.allCases, id: \.self) { Text($0.title) }
+                    }
+                    Toggle("Group Today by project or area", isOn: $groupToday)
+                } footer: {
+                    Text(logModeNote)
+                }
+                Section {
+                    Picker("Badge count", selection: $badge) { ForEach(BadgeCount.allCases, id: \.self) { Text($0.title) } }
+                    Picker("Appearance", selection: $appearance) { ForEach(AppAppearance.allCases, id: \.self) { Text($0.title) } }
+                }
+                if app.reminders.permission == .denied {
+                    Section {
+                        Button("Open Notification Settings", action: app.reminders.openNotificationSettings)
+                    } footer: {
+                        Text("Notifications are turned off for Bureau, so reminders and the badge won’t appear.")
+                    }
+                }
+                Section {} footer: {
+                    Text(Self.version).frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .task { await app.reminders.readPermission() }
+        .preferredColorScheme(appearance.colorScheme)
+    }
+
+    private var logModeNote: String {
+        switch logMode {
+        case .immediately: "Checked to-dos stay for a moment, then go to the Logbook."
+        case .daily: "Checked to-dos stay in their lists until midnight."
+        case .manually: "Checked to-dos stay in their lists until you choose Log Completed from a list’s ••• menu."
+        }
+    }
+
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        return "Bureau \(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    }
+}
+
+extension AppAppearance {
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .automatic: nil
+        case .light: .light
+        case .dark: .dark
         }
     }
 }
 
-/// The first screen, until this device is connected to a server.
-struct WelcomeView: View {
+/// The sync line's dot, small and close beside its text.
+struct DotLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) { configuration.icon; configuration.title }
+    }
+}
+
+/// The server, how syncing is going, what it refused, and disconnecting.
+private struct SyncSettings: View {
+    @Environment(AppModel.self) private var app
+    @State private var error: String?
+    @State private var confirmsDisconnect = false
+    @State private var disconnectFailed = false
+
     var body: some View {
-        ContentUnavailableView("Welcome to Bureau", systemImage: "star", description: Text("Connect to your server to begin."))
+        Form {
+            if let c = app.connection {
+                Section {
+                    LabeledContent("Server", value: c.serverURL.host() ?? c.serverURL.absoluteString)
+                    LabeledContent(thisDevice.capitalizedFirst, value: c.deviceName)
+                    LabeledContent("Status") { SyncStatusLabel(status: app.syncStatus).labelStyle(DotLabelStyle()) }
+                    if app.syncStatus.unconfirmed > 0 { LabeledContent("Waiting to send", value: "\(app.syncStatus.unconfirmed)") }
+                } footer: {
+                    Text("Every request is sealed to this server’s key before it leaves \(thisDevice), so the network in between sees only ciphertext.")
+                }
+                if app.syncStatus.phase == .unauthorized {
+                    Section {
+                        PasteButton(payloadType: String.self) { strings in Task { @MainActor in renew(strings.first ?? "") } }
+                        if let error { Text(error).foregroundStyle(Palette.due) }
+                    } footer: {
+                        Text("Copy a new setup link for “\(c.deviceName)” and paste it here to go on syncing.")
+                    }
+                }
+                if app.syncStatus.rejectedCount > 0 { RefusedChanges() }
+                Section {
+                    if app.syncStatus.phase == .unauthorized || app.syncStatus.phase == .updateRequired {
+                        Button("Try Again", action: app.restartSync)
+                    } else {
+                        Button("Sync Now", action: app.syncNow)
+                    }
+                    Button("Disconnect…", role: .destructive) { confirmsDisconnect = true }
+                        .confirmationDialog("Disconnect \(thisDevice) from the server?", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
+                            Button("Disconnect and Erase the Copy Here", role: .destructive) { disconnect(erase: true) }
+                            Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
+                        } message: {
+                            Text(app.syncStatus.erasingLoses)
+                        }
+                }
+            } else {
+                Text("These to-dos aren’t connected to a server.").foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Sync").navigationBarTitleDisplayMode(.inline)
+        .alert("Bureau Couldn’t Disconnect", isPresented: $disconnectFailed) {} message: {
+            Text("Its token couldn’t be deleted from the Keychain, so \(thisDevice) is still connected. Try again.")
+        }
+    }
+
+    private func disconnect(erase: Bool) { disconnectFailed = !app.disconnect(eraseLocalData: erase) }
+
+    /// A new token for this same device.
+    private func renew(_ link: String) {
+        do { try app.connect(setupLink: link); error = nil } catch { self.error = AppModel.describe(connecting: error) }
+    }
+}
+
+/// Changes the server refused: what each was and why. Something it refused to create is still here, so it can move to
+/// a list this device syncs; other changes can be sent again where that could work, or dismissed.
+private struct RefusedChanges: View {
+    @Environment(AppModel.self) private var app
+    @State private var changes: [RejectedChange] = []
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            ForEach(changes) { change in
+                Menu { actions(change) } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(change.heading).foregroundStyle(Palette.ink).lineLimit(2)
+                            Text(change.reason + " " + change.made.formatted(.relative(presentation: .named)))
+                                .font(.subheadline).foregroundStyle(Palette.muted)
+                        }
+                        .multilineTextAlignment(.leading)
+                        Spacer(minLength: 8)
+                        Image(systemName: "ellipsis").foregroundStyle(Palette.metaIcon)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if let error { Text(error).foregroundStyle(Palette.due) }
+            let done = changes.filter { !$0.kept }
+            if done.count > 1 { Button("Dismiss All") { app.dismissRejected(done.map(\.id)) } }
+        } header: {
+            Text("Refused by the server")
+        } footer: {
+            Text("These changes made on \(thisDevice) didn’t reach the server, so they’re not on your other devices.")
+        }
+        .onChange(of: app.syncStatus, initial: true) { changes = app.rejectedChanges() }
+    }
+
+    @ViewBuilder private func actions(_ change: RejectedChange) -> some View {
+        let lists = change.kept ? app.library?.syncedLists(for: change.record.type) ?? [] : []
+        if !lists.isEmpty {
+            Menu("Move To", systemImage: "arrow.right") {
+                ForEach(lists.indices, id: \.self) { i in
+                    Button(lists[i].title.isEmpty ? "Untitled" : lists[i].title) { app.library?.refile(change.record, to: lists[i].placement) }
+                }
+            }
+        }
+        if change.canRetry { Button("Try Again", systemImage: "arrow.clockwise") { retry(change) } }
+        if !change.text.isEmpty { Button("Copy Text", systemImage: "doc.on.doc") { UIPasteboard.general.string = change.text } }
+        if change.kept {
+            // To the Trash, not gone: this is its only copy.
+            Button("Delete", systemImage: "trash", role: .destructive) { app.library?.delete(change.record) }
+        } else {
+            Button("Dismiss", systemImage: "xmark") { app.dismissRejected([change.id]) }
+        }
+    }
+
+    private func retry(_ change: RejectedChange) {
+        Task {
+            do { try await app.retryRejected(change.id); error = nil } catch { self.error = "This change can’t be sent again." }
+            changes = app.rejectedChanges()
+        }
     }
 }

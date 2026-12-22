@@ -1,4 +1,45 @@
-# Releasing Bureau for Mac
+# Releasing Bureau
+
+The iPhone and iPad app goes to TestFlight, for internal testers only. The Mac app is a DMG, below. Neither is ever in
+the App Store.
+
+## iPhone and iPad
+
+```sh
+scripts/release-ios.sh check     # is the API key there, and does Apple accept it
+scripts/release-ios.sh upload    # sign, archive, check and upload the commit checked out
+```
+
+The build number is the commit count, so each upload needs a new commit (or `BUREAU_BUILD_NUMBER`). TestFlight builds
+stop opening after 90 days; upload again before then. The to-dos are on the server and in the app's own database, and
+survive an update.
+
+One-time setup:
+
+1. **An App Store Connect API key.** [App Store Connect](https://appstoreconnect.apple.com) → Users and Access →
+   Integrations → App Store Connect API → Team Keys, with the **Admin** role, which signing needs. The key Quill
+   releases with will do, if its `.p8` was kept; it can be downloaded only once. Then:
+
+   ```sh
+   mkdir -p ~/.appstoreconnect/private_keys && mv ~/Downloads/AuthKey_*.p8 ~/.appstoreconnect/private_keys/
+   chmod 600 ~/.appstoreconnect/private_keys/*.p8
+   printf 'ASC_KEY_ID=%s\nASC_ISSUER_ID=%s\n' <Key ID> <Issuer ID> > .dev/appstore.env
+   ```
+
+2. **The app's record.** Run `scripts/release-ios.sh build` first, which registers the App IDs. Then in App Store Connect →
+   Apps → + → New App: iOS, bundle ID `com.merimerimeri.bureau`, any SKU, and a name nobody else in the App Store has,
+   such as "Bureau by Merimerimeri" (the Home Screen says Bureau whatever it is). Apple's API can't do this.
+3. **A tester.** In the app's TestFlight tab, make an internal testing group with automatic distribution and add
+   yourself. Install TestFlight on the iPhone and iPad.
+
+Then connect each device to the server: the first with `scripts/deploy.sh new-token <name>`, which puts its setup link
+on the clipboard, and the rest from Settings › Devices › Add a Device on a device that's already set up.
+
+Not tried yet: signing with the key. If Xcode doesn't register the app group by itself, add
+`group.com.merimerimeri.bureau` under Identifiers → App Groups and turn it on for `com.merimerimeri.bureau` and its
+`.widgets`, `.share` and `.notify` App IDs.
+
+## Mac
 
 Bureau for Mac ships as a Developer ID signed, notarized DMG that updates itself with Sparkle. It's
 never in the App Store. The `bureau` CLI ships inside it, signed with its own keychain access group.

@@ -142,12 +142,7 @@ private struct SyncSettings: View {
             Button("Disconnect and Erase This Mac's Copy", role: .destructive) { disconnect(erase: true) }
             Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
         } message: {
-            let onlyHere = model.syncStatus.unconfirmed + model.syncStatus.rejectedCount
-            if onlyHere > 0 {
-                Text(onlyHere == 1 ? "1 change hasn't reached the server. Erasing loses it." : "\(onlyHere) changes haven't reached the server. Erasing loses them.")
-            } else {
-                Text("Everything is on the server. You can connect again with a new setup link.")
-            }
+            Text(model.syncStatus.erasingLoses)
         }
     }
 
@@ -196,10 +191,10 @@ private struct RegistrationSection: View {
             case .waiting(let verification, let name):
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Approve “\(name)” on a device that's already set up, in Settings › Devices. Check that it shows this code:")
-                    Text(verification.prefix(3) + " " + verification.suffix(3))
+                    Text(VerificationCode.display(verification))
                         .font(.system(size: 34, weight: .semibold, design: .monospaced))
                         .textSelection(.enabled)
-                        .accessibilityLabel("Verification code \(verification.map(String.init).joined(separator: " "))")
+                        .accessibilityLabel(VerificationCode.spoken(verification))
                     HStack { ProgressView().controlSize(.small); Text("Waiting for approval…").foregroundStyle(.secondary) }
                 }
             case .failed(let message):
@@ -261,7 +256,7 @@ struct RejectedChangesSection: View {
                     }
                     .controlSize(.small)
                 } label: {
-                    Text(change.title.map { "\(Self.title(change)): “\($0)”" } ?? Self.title(change))
+                    Text(change.heading)
                         .lineLimit(2)
                     Text(change.reason + " " + change.made.formatted(.relative(presentation: .named)))
                 }
@@ -298,74 +293,6 @@ struct RejectedChangesSection: View {
                 retryError = "This change can't be sent again."
             }
             reload()
-        }
-    }
-
-    private static func title(_ change: RejectedChange) -> String {
-        let thing = switch change.record.type {
-        case .todo: "to-do"
-        case .note: "note"
-        case .project: "project"
-        case .area: "area"
-        case .heading: "heading"
-        case .attachment: "attachment"
-        case .link: "link"
-        case .agent: "agent"
-        case .device: "device"
-        case .session: "session"
-        case .settings: "settings"
-        }
-        let aThing = ("aeiou".contains(thing.first!) ? "an " : "a ") + thing
-        return switch change.kind {
-        case .create: "New \(thing)"
-        case .set: "Change to \(aThing)"
-        case .delete: "Deleting \(aThing)"
-        case .restore: "Restoring \(aThing)"
-        case .purge: "Deleting \(aThing) for good"
-        case .noteEdit: "Edit to a note"
-        case .review: "Review of a note's changes"
-        case .undoSession: "Undo"
-        }
-    }
-}
-
-/// One line of sync status, for Settings and the sidebar's footer.
-struct SyncStatusLabel: View {
-    let status: SyncStatus
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            Label {
-                Text(text(now: context.date))
-            } icon: {
-                Circle().fill(color).frame(width: 7, height: 7)
-            }
-        }
-    }
-
-    private var color: Color {
-        switch status.phase {
-        case .idle where status.rejectedCount > 0, .syncing where status.rejectedCount > 0: .orange
-        case .idle: status.lastSynced == nil ? .secondary : .green
-        case .syncing: .blue
-        case .offline: .orange
-        case .unauthorized, .updateRequired: .red
-        }
-    }
-
-    private func text(now: Date) -> String {
-        let refused = status.rejectedCount == 0 ? nil : status.rejectedCount == 1 ? "1 change didn't sync" : "\(status.rejectedCount) changes didn't sync"
-        switch status.phase {
-        case .idle where refused != nil, .syncing where refused != nil: return refused!
-        case .offline where refused != nil: return "Offline, " + refused!
-        case .syncing: return "Syncing…"
-        case .offline: return status.unconfirmed > 0 ? "Offline, \(status.unconfirmed) changes waiting" : "Offline"
-        case .unauthorized: return "The server no longer accepts this Mac"
-        case .updateRequired: return "Update Bureau to keep syncing"
-        case .idle:
-            guard let last = status.lastSynced else { return "Not synced yet" }
-            if now.timeIntervalSince(last) < 60 { return "Synced just now" }
-            return "Synced " + last.formatted(.relative(presentation: .named))
         }
     }
 }

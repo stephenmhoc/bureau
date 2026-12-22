@@ -5,14 +5,25 @@ import SwiftUI
 struct RootView: View {
     let opening: ListID?
     @Environment(AppModel.self) private var app
+    @AppStorage(PreferenceKeys.appearance) private var appearance: AppAppearance = .automatic
 
     var body: some View {
-        switch app.state {
-        case .notConnected: WelcomeView()
-        case .ready(let library): MainView(library: library, opening: opening).id(ObjectIdentifier(library))
-        case .failed(let reason):
-            ContentUnavailableView("Bureau can’t open", systemImage: "exclamationmark.triangle", description: Text(reason))
+        Group {
+            switch app.state {
+            case .notConnected: WelcomeView()
+            case .ready(let library):
+                MainView(library: library, opening: opening).id(ObjectIdentifier(library))
+                    .alert("Bureau Is Already Connected", isPresented: Binding(get: { app.pendingSetupLink != nil }, set: { if !$0 { app.pendingSetupLink = nil } })) {
+                    } message: {
+                        Text("A setup link was opened. To use it, disconnect in Settings › Sync first, then open it again.")
+                    }
+            case .failed(let reason):
+                ContentUnavailableView {
+                    Label("Bureau can’t open", systemImage: "exclamationmark.triangle")
+                } description: { Text(reason) } actions: { Button("Try Again", action: app.reopen) }
+            }
         }
+        .preferredColorScheme(appearance.colorScheme)
     }
 }
 
@@ -25,6 +36,8 @@ struct MainView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @SceneStorage("list") private var savedList: Data?
+    @AppStorage(PreferenceKeys.logMode) private var logMode: ListSession.LogMode = .immediately
+    @AppStorage(PreferenceKeys.groupToday) private var groupToday = false
     @State private var restored = false
     private let opening: ListID?
 
@@ -55,6 +68,8 @@ struct MainView: View {
         .focusedSceneValue(\.screen, model)
         .modifier(RouteHandler(model: model, isRestored: restored))
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
+        .onChange(of: logMode, initial: true) { _, new in model.session.logMode = new }
+        .onChange(of: groupToday, initial: true) { _, new in model.session.groupsToday = new }
         .onAppear(perform: restore)
         .onChange(of: model.shown) { _, new in
             savedList = try? JSONEncoder().encode(new)

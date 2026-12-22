@@ -1,8 +1,6 @@
 import AppKit
 import BureauCore
 import BureauKit
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 /// Settings › Devices: the devices and agents that can reach the server, registrations waiting for approval, and
@@ -10,8 +8,7 @@ import SwiftUI
 /// enforces that, and this pane says so when it refuses.
 struct DevicesSettings: View {
     @Environment(AppModel.self) private var model
-    @State private var list: DeviceListResponse?
-    @State private var error: String?
+    @State private var admin = DeviceAdmin()
     @State private var adding = false
     @State private var approving: PendingDeviceInfo?
     @State private var revokingDevice: DeviceInfo?
@@ -24,20 +21,20 @@ struct DevicesSettings: View {
                     Text("Connect this Mac to your server in the Sync tab first.").foregroundStyle(.secondary)
                 }
             } else {
-                if let error {
+                if let error = admin.error {
                     Section { Text(error).foregroundStyle(.red) }
                 }
-                if let pending = list?.pending, !pending.isEmpty {
+                if !admin.pending.isEmpty {
                     Section("Waiting for Approval") {
-                        ForEach(pending) { p in PendingRow(pending: p, approve: { approving = p }, decline: { decline(p) }) }
+                        ForEach(admin.pending) { p in PendingRow(pending: p, approve: { approving = p }, decline: { admin.decline(p, model) }) }
                     }
                 }
                 Section {
-                    if let list {
+                    if let list = admin.list {
                         ForEach(list.devices) { d in
-                            DeviceRow(device: d, isThisMac: d.id == list.you, scopeText: scopeText(d.scope)) { revokingDevice = d }
+                            DeviceRow(device: d, isThisMac: d.id == list.you, scopeText: DeviceAdmin.scopeText(d.scope, in: model.library)) { revokingDevice = d }
                         }
-                    } else if error == nil {
+                    } else if admin.error == nil {
                         HStack { ProgressView().controlSize(.small); Text("Loading…").foregroundStyle(.secondary) }
                     }
                 } header: {
@@ -46,12 +43,12 @@ struct DevicesSettings: View {
                         Spacer()
                         Button("Add a Device…") { adding = true }
                             .controlSize(.small)
-                            .disabled(list == nil)
+                            .disabled(admin.list == nil)
                     }
                 }
-                if let agents = list?.agents, !agents.isEmpty {
+                if let agents = admin.list?.agents, !agents.isEmpty {
                     Section("Agents") {
-                        ForEach(agents) { a in AgentRow(agent: a, scopeText: scopeText(a.scope)) { revokingAgent = a } }
+                        ForEach(agents) { a in AgentRow(agent: a, scopeText: DeviceAdmin.scopeText(a.scope, in: model.library)) { revokingAgent = a } }
                     }
                 }
             }
@@ -59,30 +56,27 @@ struct DevicesSettings: View {
         .formStyle(.grouped)
         // Polls while the pane is open, so a device registering elsewhere shows up for approval.
         .task(id: model.connection?.token) {
-            guard model.connection != nil else { return }
-            while !Task.isCancelled, let wait = await reload() {
-                try? await Task.sleep(for: max(wait, .seconds(adding ? 2 : 5)))
-            }
+            await admin.watch(model)
         }
+        .onChange(of: adding) { admin.isAdding = adding }
         .sheet(isPresented: $adding) {
-            AddDeviceSheet(pending: list?.pending ?? []) { p in
+            AddDeviceSheet(pending: admin.pending) { p in
                 adding = false
                 approving = p
             }
         }
         .sheet(item: $approving) { p in
             ApproveSheet(pending: p, library: model.library) { name, scope in
-                try await model.adminClient().approve(ApproveRequest(registration: p.id, scope: scope, name: name))
-                await reload()
+                try await admin.approve(p, name: name, scope: scope, model)
             }
         }
         .confirmationDialog("Revoke \(revokingDevice?.name ?? "")?", isPresented: present($revokingDevice)) {
-            Button("Revoke", role: .destructive) { if let d = revokingDevice { revoke(d) } }
+            Button("Revoke", role: .destructive) { if let d = revokingDevice { admin.revoke(d, model) } }
         } message: {
             Text("It stops syncing at once. Its own copy stays on it until it's erased there; to use it again, add it again.")
         }
         .confirmationDialog("Revoke \(revokingAgent?.name ?? "")?", isPresented: present($revokingAgent)) {
-            Button("Revoke", role: .destructive) { if let a = revokingAgent { revoke(a) } }
+            Button("Revoke", role: .destructive) { if let a = revokingAgent { admin.revoke(a, model) } }
         } message: {
             Text("Its keys are deleted and it can't read or change anything. What it did stays in History.")
         }
@@ -91,77 +85,6 @@ struct DevicesSettings: View {
     private func present<T>(_ item: Binding<T?>) -> Binding<Bool> {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
     }
-
-    /// Returns how long to leave the server alone at least, or nil when asking again won't change its answer.
-    @discardableResult
-    private func reload() async -> Duration? {
-        do {
-            let fresh = try await model.adminClient().devices()
-            if fresh != list { list = fresh }
-            error = nil
-            return .zero
-        } catch {
-            self.error = Self.describe(error)
-            switch error {
-            case SealedClient.Failure.server(let status, _) where status == 401 || status == 403: return nil
-            case SealedClient.Failure.rateLimited(let after): return .seconds(after ?? 30)
-            default: return .zero
-            }
-        }
-    }
-
-    private func run(_ action: @escaping () async throws -> Void) {
-        Task {
-            do { try await action(); await reload() } catch { self.error = Self.describe(error) }
-        }
-    }
-
-    private func decline(_ p: PendingDeviceInfo) { run { try await model.adminClient().deny(registration: p.id) } }
-    private func revoke(_ d: DeviceInfo) { run { try await model.adminClient().revoke(device: d.id) } }
-    private func revoke(_ a: AgentInfo) { run { try await model.adminClient().revoke(agent: a.name) } }
-
-    static func describe(_ error: Error) -> String {
-        switch error {
-        case SealedClient.Failure.server(let status, let message) where status == 403:
-            return message == "only a device with the whole library can manage devices"
-                ? "Only a device with your whole library can manage devices. Use one of those."
-                : "The server refused: \(message ?? "forbidden")."
-        case SealedClient.Failure.server(_, let message):
-            return "The server refused: \(message ?? "unknown error")."
-        case SealedClient.Failure.rateLimited:
-            return "The server asked Bureau to slow down. Try again in a moment."
-        default:
-            return "Can't reach the server."
-        }
-    }
-
-    private func scopeText(_ scope: Scope) -> String {
-        if scope.everything { return "Whole library" }
-        let library = model.library?.snapshot
-        var parts: [String] = []
-        parts += scope.areas.compactMap { id in library?.areas.first { $0.id == id }?.title }.sorted()
-        parts += scope.projects.compactMap { id in library?.projects.first { $0.id == id }?.title }.sorted()
-        let unknown = scope.areas.count + scope.projects.count - parts.count
-        if unknown > 0 { parts.append(unknown == 1 ? "1 other list" : "\(unknown) other lists") }
-        if scope.journal { parts.append("Journal") }
-        if scope.unfiled { parts.append("Unfiled") }
-        return parts.isEmpty ? "Nothing" : parts.joined(separator: ", ")
-    }
-}
-
-private func platformSymbol(_ platform: DevicePlatform?) -> String {
-    switch platform {
-    case .mac: "laptopcomputer"
-    case .iphone: "iphone"
-    case .cli: "terminal"
-    case nil: "desktopcomputer"
-    }
-}
-
-private func lastSeenText(_ date: Date?, prefix: String = "Last seen") -> String {
-    guard let date else { return "Never connected" }
-    if Date().timeIntervalSince(date) < 120 { return "\(prefix) just now" }
-    return "\(prefix) " + date.formatted(.relative(presentation: .named))
 }
 
 private struct DeviceRow: View {
@@ -180,9 +103,9 @@ private struct DeviceRow: View {
         } label: {
             Label {
                 Text(device.name)
-                Text("\(scopeText) · \(lastSeenText(isThisMac ? Date() : device.lastSeen))")
+                Text("\(scopeText) · \(DeviceAdmin.lastSeen(isThisMac ? Date() : device.lastSeen))")
             } icon: {
-                Image(systemName: platformSymbol(device.platform))
+                Image(systemName: DeviceAdmin.symbol(device.platform))
             }
         }
     }
@@ -202,7 +125,7 @@ private struct AgentRow: View {
                     Text(agent.name)
                     if agent.paused { Text("Paused").font(.caption).foregroundStyle(.orange) }
                 }
-                Text("\(scopeText) · \(agent.permissions.count) permissions · \(lastSeenText(agent.lastUsed, prefix: "Last used"))")
+                Text("\(scopeText) · \(agent.permissions.count) permissions · \(DeviceAdmin.lastSeen(agent.lastUsed, prefix: "Last used"))")
             } icon: {
                 Image(systemName: "sparkles")
             }
@@ -227,15 +150,10 @@ private struct PendingRow: View {
                 Text(pending.name)
                 Text("Code \(VerificationCode.display(pending.verification)) · asked " + pending.createdAt.formatted(.relative(presentation: .named)))
             } icon: {
-                Image(systemName: platformSymbol(pending.platform))
+                Image(systemName: DeviceAdmin.symbol(pending.platform))
             }
         }
     }
-}
-
-enum VerificationCode {
-    /// `123 456`.
-    static func display(_ code: String) -> String { code.count == 6 ? code.prefix(3) + " " + code.suffix(3) : code }
 }
 
 /// Makes a setup code and shows it as text, a QR code and a link to paste on the new device. New registrations show
@@ -266,11 +184,10 @@ private struct AddDeviceSheet: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let qr = QRCode.image(for: link) {
-                    Image(nsImage: qr)
+                    Image(qr, scale: 1, label: Text("QR code for the setup link"))
                         .interpolation(.none)
                         .resizable()
                         .frame(width: 180, height: 180)
-                        .accessibilityLabel("QR code for the setup link")
                 }
                 Text(SetupCode.display(invite.code))
                     .font(.system(size: 22, weight: .semibold, design: .monospaced))
@@ -330,7 +247,7 @@ private struct AddDeviceSheet: View {
         copied = false
         do { invite = try await model.adminClient().invite() } catch {
             invite = nil
-            self.error = DevicesSettings.describe(error)
+            self.error = DeviceAdmin.describe(error)
         }
     }
 }
@@ -343,17 +260,9 @@ private struct ApproveSheet: View {
     let approve: (String, Scope) async throws -> Void
 
     @State private var name = ""
-    @State private var everything = true
-    @State private var areas: Set<UUID> = []
-    @State private var projects: Set<UUID> = []
-    @State private var journal = false
-    @State private var unfiled = false
+    @State private var choice = ScopeChoice()
     @State private var error: String?
     @State private var working = false
-
-    private var scope: Scope {
-        everything ? .all : Scope(areas: areas, projects: projects, journal: journal, unfiled: unfiled)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -368,33 +277,31 @@ private struct ApproveSheet: View {
                     Text("Approve only if the new device shows exactly this code.")
                 }
                 Section("What it can see") {
-                    Picker("Scope", selection: $everything) {
+                    Picker("Scope", selection: $choice.everything) {
                         Text("Everything").tag(true)
                         Text("Only some lists").tag(false)
                     }
                     .pickerStyle(.radioGroup)
                     .labelsHidden()
-                    if !everything {
-                        let snapshot = library?.snapshot
-                        ForEach(snapshot?.areas ?? []) { area in
-                            Toggle(area.title.isEmpty ? "Untitled Area" : area.title, isOn: member(area.id, of: $areas))
+                    if !choice.everything {
+                        let snapshot = library?.snapshot ?? LibrarySnapshot()
+                        ForEach(snapshot.areas) { area in
+                            Toggle(area.title.isEmpty ? "Untitled Area" : area.title, isOn: member(area.id, of: $choice.areas))
                         }
-                        ForEach((snapshot?.projects ?? []).filter { $0.isOpen && ($0.area.map { !areas.contains($0) } ?? true) }) { project in
-                            Toggle(project.title.isEmpty ? "Untitled Project" : project.title, isOn: member(project.id, of: $projects))
+                        ForEach(choice.projects(in: snapshot)) { project in
+                            Toggle(project.title.isEmpty ? "Untitled Project" : project.title, isOn: member(project.id, of: $choice.projects))
                                 .padding(.leading, project.area == nil ? 0 : 16)
                         }
-                        Toggle("Journal", isOn: $journal)
-                        Toggle("Unfiled notes and to-dos (Inbox, Today without a list)", isOn: $unfiled)
-                        if !unfiled {
-                            Text(areas.isEmpty && projects.isEmpty
-                                ? "Without Unfiled or a list, nothing made on this device can sync."
-                                : "Without Unfiled, this device doesn't get your Inbox, and new to-dos made on it with no list go to its first list instead.")
+                        Toggle("Journal", isOn: $choice.journal)
+                        Toggle("Unfiled notes and to-dos (Inbox, Today without a list)", isOn: $choice.unfiled)
+                        if !choice.unfiled {
+                            Text(choice.unfiledNote)
                                 .foregroundStyle(.secondary)
                                 .font(.callout)
                         }
                     }
                 }
-                if !everything {
+                if !choice.everything {
                     Section {
                         Text("Records outside its scope are never sent to it. It can't add or approve other devices.")
                             .foregroundStyle(.secondary)
@@ -412,7 +319,7 @@ private struct ApproveSheet: View {
             }
             .padding()
         }
-        .frame(width: 460, height: everything ? 360 : 560)
+        .frame(width: 460, height: choice.everything ? 360 : 560)
         .onAppear { name = pending.name }
     }
 
@@ -426,30 +333,12 @@ private struct ApproveSheet: View {
         working = true
         Task {
             do {
-                try await approve(name, scope)
+                try await approve(name, choice.scope)
                 dismiss()
-            } catch SealedClient.Failure.server(let status, _) where status == 409 {
-                error = "Another device already has that name."
-            } catch SealedClient.Failure.server(let status, _) where status == 404 {
-                error = "This registration lapsed. Ask the device to start again."
             } catch {
-                self.error = DevicesSettings.describe(error)
+                self.error = DeviceAdmin.describeApproval(error)
             }
             working = false
         }
-    }
-}
-
-/// QR codes for setup links, drawn by Core Image.
-enum QRCode {
-    static func image(for text: String, scale: CGFloat = 8) -> NSImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) else { return nil }
-        let rep = NSCIImageRep(ciImage: output)
-        let image = NSImage(size: rep.size)
-        image.addRepresentation(rep)
-        return image
     }
 }

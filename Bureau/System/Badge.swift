@@ -2,22 +2,6 @@ import BureauKit
 import Foundation
 import UserNotifications
 
-/// What the app icon's badge counts. A setting, kept under the Mac's key with the Mac's values.
-nonisolated enum BadgeCount: String, CaseIterable, Sendable {
-    case none, today, todayAndInbox
-
-    static let key = "badgeCount"
-    static var chosen: BadgeCount { UserDefaults.standard.string(forKey: key).flatMap(BadgeCount.init) ?? .today }
-
-    func count(in s: LibrarySnapshot, on day: Day) -> Int {
-        switch self {
-        case .none: 0
-        case .today: s.badge(.today, today: day)
-        case .todayAndInbox: s.badge(.today, today: day) + s.badge(.inbox, today: day)
-        }
-    }
-}
-
 /// Sets the badge, and leaves a silent notification for each of the next midnights that sets it again, so it's right
 /// in the morning even if Bureau hasn't run. Shown only once notifications are allowed, which the first reminder asks.
 @MainActor

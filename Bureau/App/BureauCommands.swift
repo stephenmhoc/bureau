@@ -50,6 +50,10 @@ struct BureauCommands: Commands {
             Button("Delete To-Do") { act { $0.delete($1) } }
                 .keyboardShortcut(.delete)
                 .disabled(!canAct || screen?.isEditing ?? true)
+            Divider()
+            Button("Log Completed") { if let screen { ScreenModel.animated { screen.session.logCompleted() } } }
+                .keyboardShortcut("y", modifiers: [.command, .shift])
+                .disabled(screen == nil)
         }
         CommandMenu("Go") {
             ForEach(Array([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook].enumerated()), id: \.element) { i, list in
