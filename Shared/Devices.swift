@@ -20,6 +20,7 @@ final class DeviceAdmin {
 
     /// Asks again every few seconds, so a device registering elsewhere shows up for approval.
     func watch(_ app: AppModel) async {
+        (list, error) = (nil, nil)
         guard app.connection != nil else { return }
         while !Task.isCancelled, let wait = await reload(app) {
             try? await Task.sleep(for: max(wait, .seconds(isAdding ? 2 : 5)))
@@ -50,6 +51,11 @@ final class DeviceAdmin {
 
     func approve(_ p: PendingDeviceInfo, name: String, scope: Scope, _ app: AppModel) async throws {
         try await app.adminClient().approve(ApproveRequest(registration: p.id, scope: scope, name: name))
+        await reload(app)
+    }
+
+    func decline(_ p: PendingDeviceInfo, _ app: AppModel) async throws {
+        try await app.adminClient().deny(registration: p.id)
         await reload(app)
     }
 
@@ -142,11 +148,13 @@ struct ScopeChoice {
 
 /// QR codes for setup links, drawn by Core Image.
 enum QRCode {
+    private static let context = CIContext()
+
     static func image(for text: String, scale: CGFloat = 8) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) else { return nil }
-        return CIContext().createCGImage(output, from: output.extent)
+        return context.createCGImage(output, from: output.extent)
     }
 }

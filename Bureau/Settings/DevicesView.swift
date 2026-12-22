@@ -5,6 +5,7 @@ import SwiftUI
 /// Settings › Devices: what can reach the server, what's waiting for approval, and adding a device.
 struct DevicesView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var phase
     @State private var admin = DeviceAdmin()
     @State private var isAdding = false
     @State private var approving: PendingDeviceInfo?
@@ -43,17 +44,16 @@ struct DevicesView: View {
                         let isThis = d.id == list.you
                         row(d.name, "\(DeviceAdmin.scopeText(d.scope, in: app.library)), \(DeviceAdmin.lastSeen(isThis ? .now : d.lastSeen).lowercasedFirst)",
                             DeviceAdmin.symbol(d.platform)) {
-                            if isThis { Text(thisDevice.capitalizedFirst).foregroundStyle(.secondary) } else { more { revoking = .device(d) } }
+                            if isThis { Text(thisDevice.capitalizedFirst).foregroundStyle(.secondary) } else { more(d.name) { revoking = .device(d) } }
                         }
                     }
-                    Button("Add a Device…") { isAdding = true }
                 } header: { Text("Devices") }
                 if !list.agents.isEmpty {
                     Section("Agents") {
                         ForEach(list.agents) { a in
                             row(a.name + (a.paused ? " (paused)" : ""),
                                 "\(DeviceAdmin.scopeText(a.scope, in: app.library)), \(DeviceAdmin.lastSeen(a.lastUsed, prefix: "Last used").lowercasedFirst)", "sparkles") {
-                                more { revoking = .agent(a) }
+                                more(a.name) { revoking = .agent(a) }
                             }
                         }
                     }
@@ -63,11 +63,22 @@ struct DevicesView: View {
             }
         }
         .navigationTitle("Devices").navigationBarTitleDisplayMode(.inline)
-        .task(id: app.connection?.token) { await admin.watch(app) }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Add a Device", systemImage: "plus") { isAdding = true }.disabled(admin.list == nil)
+            }
+        }
+        // Only while it's on screen: a request iOS cuts off in the background would come back as an error.
+        .task(id: phase == .active ? app.connection?.token : nil) { if phase == .active { await admin.watch(app) } }
         .refreshable { await admin.reload(app) }
         .onChange(of: isAdding) { admin.isAdding = isAdding }
         .sheet(isPresented: $isAdding) { AddDeviceView(admin: admin) }
-        .sheet(item: $approving) { p in NavigationStack { ApproveView(pending: p, admin: admin) { approving = nil } } }
+        .sheet(item: $approving) { p in 
+            NavigationStack {
+                ApproveView(pending: p, admin: admin) { approving = nil }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { approving = nil } } }
+            }
+        }
         .alert("Revoke \(revoking?.name ?? "")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), presenting: revoking) { r in
             Button("Revoke", role: .destructive) {
                 switch r {
@@ -79,11 +90,11 @@ struct DevicesView: View {
         } message: { Text($0.consequence) }
     }
 
-    private func more(_ revoke: @escaping () -> Void) -> some View {
+    private func more(_ name: String, _ revoke: @escaping () -> Void) -> some View {
         Menu { Button("Revoke…", systemImage: "xmark.circle", role: .destructive, action: revoke) } label: {
             Image(systemName: "ellipsis").foregroundStyle(Palette.metaIcon).frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .accessibilityLabel("More")
+        .accessibilityLabel("More for \(name)")
     }
 
     private func row(_ title: String, _ detail: String, _ symbol: String, @ViewBuilder trailing: () -> some View) -> some View {
@@ -93,10 +104,10 @@ struct DevicesView: View {
                 Text(title).foregroundStyle(Palette.ink)
                 Text(detail).font(.subheadline).foregroundStyle(Palette.muted)
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 4)
             trailing()
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -110,6 +121,8 @@ private struct AddDeviceView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var invite: InviteResponse?
+    @State private var link = ""
+    @State private var qr: CGImage?
     @State private var error: String?
     /// Registrations already waiting when this opened, so only new ones are offered here.
     @State private var earlier: Set<UUID> = []
@@ -121,8 +134,8 @@ private struct AddDeviceView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    if let invite, let c = app.connection {
-                        code(invite, link: Invitation(serverURL: c.serverURL, keyConfig: c.keyConfig, code: invite.code).link)
+                    if let invite {
+                        code(invite)
                     } else if let error {
                         Problem(error)
                         Button("Try Again") { Task { await makeCode() } }.frame(minHeight: 44)
@@ -145,27 +158,30 @@ private struct AddDeviceView: View {
         }
     }
 
-    @ViewBuilder private func code(_ invite: InviteResponse, link: String) -> some View {
+    @ViewBuilder private func code(_ invite: InviteResponse) -> some View {
         Text("Scan this in Bureau on the new device, or send it the link.")
             .foregroundStyle(Palette.muted).multilineTextAlignment(.center)
-        if let qr = QRCode.image(for: link) {
-            // Always dark on white, which every camera reads.
-            Image(qr, scale: 1, label: Text("QR code for the setup link")).interpolation(.none).resizable().scaledToFit()
-                .padding(16).background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.white))
-                .frame(maxWidth: 260)
-        }
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let left = max(0, Int(invite.expiresAt.timeIntervalSince(context.date)))
             VStack(spacing: 12) {
                 if left > 0 {
+                    if let qr {
+                        // Always dark on white, which every camera reads.
+                        Image(qr, scale: 1, label: Text("QR code for the setup link")).interpolation(.none).resizable().scaledToFit()
+                            .padding(16).background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.white))
+                            .frame(maxWidth: 260)
+                            .padding(.bottom, 8)
+                    }
                     Text("Works once, for \(left / 60):\(String(format: "%02d", left % 60))").monospacedDigit().foregroundStyle(Palette.muted)
-                    ShareLink(item: link) { Label("Send Link", systemImage: "square.and.arrow.up").frame(minHeight: 44) }
+                        .accessibilityLabel("Works once, for \(Duration.seconds(left).formatted(.units(allowed: [.minutes, .seconds], width: .wide)))")
                 } else {
                     Text("This code has expired.").foregroundStyle(Palette.due)
                     Button("New Code") { Task { await makeCode() } }.frame(minHeight: 44)
                 }
             }
         }
+        // Not in the countdown, which would take an open share sheet away with it.
+        ShareLink(item: link) { Label("Send Link", systemImage: "square.and.arrow.up").frame(minHeight: 44) }
         ForEach(arrived) { p in
             BigButton("Review “\(p.name)”") { approving = p }
         }
@@ -176,7 +192,13 @@ private struct AddDeviceView: View {
 
     private func makeCode() async {
         error = nil
-        do { invite = try await app.adminClient().invite() } catch {
+        do {
+            let new = try await app.adminClient().invite()
+            guard let c = app.connection else { return }
+            link = Invitation(serverURL: c.serverURL, keyConfig: c.keyConfig, code: new.code).link
+            qr = QRCode.image(for: link)
+            invite = new
+        } catch {
             invite = nil
             self.error = DeviceAdmin.describe(error)
         }
@@ -235,13 +257,13 @@ private struct ApproveView: View {
             }
             if let error { Text(error).foregroundStyle(Palette.due) }
             Section {
-                Button("Decline", role: .destructive) { admin.decline(pending, app); done() }.disabled(isWorking)
+                Button("Decline", role: .destructive) { act { try await admin.decline(pending, app) } }.disabled(isWorking)
             }
         }
         .navigationTitle("Approve Device").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("Approve", action: approve).disabled(isWorking || !DeviceName.isValid(name))
+                Button("Approve") { act { try await admin.approve(pending, name: name, scope: choice.scope, app) } }.disabled(isWorking || !DeviceName.isValid(name))
             }
         }
     }
@@ -252,10 +274,10 @@ private struct ApproveView: View {
         })
     }
 
-    private func approve() {
+    private func act(_ action: @escaping () async throws -> Void) {
         isWorking = true
         Task {
-            do { try await admin.approve(pending, name: name, scope: choice.scope, app); done() } catch { self.error = DeviceAdmin.describeApproval(error) }
+            do { try await action(); done() } catch { self.error = DeviceAdmin.describeApproval(error) }
             isWorking = false
         }
     }

@@ -35,7 +35,8 @@ One-time setup:
 Then connect each device to the server: the first with `scripts/deploy.sh new-token <name>`, which puts its setup link
 on the clipboard, and the rest from Settings › Devices › Add a Device on a device that's already set up.
 
-Not tried yet: signing with the key. If Xcode doesn't register the app group by itself, add
+Not tried yet: signing with the key. If archiving says the team has no devices, register one first (developer.apple.com →
+Devices → +, or plug the iPhone in and open it in Xcode's Devices window). If Xcode doesn't register the app group by itself, add
 `group.com.merimerimeri.bureau` under Identifiers → App Groups and turn it on for `com.merimerimeri.bureau` and its
 `.widgets`, `.share` and `.notify` App IDs.
 

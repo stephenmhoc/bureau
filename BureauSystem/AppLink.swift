@@ -16,7 +16,7 @@ nonisolated enum AppRoute: Hashable, Sendable {
 ///
 /// - `bureau://show?id=today`, or the id of a to-do, project or area.
 /// - `bureau://add?title=Buy%20milk&notes=…&list=…`
-/// - `bureau://connect?…` and `bureau://invite?…`, setup links.
+/// - `bureau://connect?…`, a setup link.
 nonisolated enum AppLink: Hashable, Sendable {
     case route(AppRoute)
     case setup(String)
@@ -38,7 +38,7 @@ nonisolated enum AppLink: Hashable, Sendable {
             let title = Self.clean(value("title") ?? "", limit: Self.longestTitle, lines: false)
             let notes = Self.clean(value("notes") ?? "", limit: Self.longestNotes, lines: true)
             self = .route(.add(title: title, notes: notes, list: value("list").flatMap(ListID.init(token:))))
-        case "connect", "invite":
+        case "connect":
             guard url.absoluteString.utf8.count <= 4_000 else { return nil }
             self = .setup(url.absoluteString)
         default:

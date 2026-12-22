@@ -10,6 +10,12 @@ enum Badge {
     static let days = 3
     private static let prefix = "badge-"
 
+    /// Asks for notifications, once, and shows the badge if I agree.
+    static func allow() async {
+        guard (try? await UNUserNotificationCenter.current().requestAuthorization(options: Reminders.authorizationOptions)) == true else { return }
+        await update(Replica.host?.currentLibrary()?.snapshot)
+    }
+
     static func update(_ snapshot: LibrarySnapshot?, now: Date = .now, calendar: Calendar = .current) async {
         let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().badgeSetting == .enabled else { return }

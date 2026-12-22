@@ -83,12 +83,31 @@ struct AppLinkTests {
 
     @Test @MainActor func setupLinksOnlyWait() {
         let app = AppModel(library: nil)
-        for s in ["bureau://connect?u=https://evil.example&k=a&t=bud_x&d=phone", "bureau://invite?c=ABCD"] {
-            app.open(URL(string: s)!)
-            #expect(app.pendingSetupLink == s)
-        }
+        let s = "bureau://connect?u=https://evil.example&k=a&t=bud_x&d=phone"
+        app.open(URL(string: s)!)
+        #expect(app.pendingSetupLink == s)
         #expect(app.connection == nil)
         #expect(app.registration == nil)
+    }
+
+    @Test @MainActor func aNewTokenKeepsThePinnedKey() throws {
+        final class Kept: ConnectionKeeping {
+            var saved: Connection?
+            func load() throws -> Connection? { saved }
+            func save(_ c: Connection) throws { saved = c }
+            func delete() throws { saved = nil }
+        }
+        func key(_ byte: UInt8) -> Data { Data([1, 0, 0x20] + Array(repeating: byte, count: 32) + [0, 4, 0, 1, 0, 3]) }
+        let kept = Kept(), app = AppModel(keychain: kept)
+        func link(_ k: UInt8, _ token: String) -> String {
+            Connection(serverURL: URL(string: "http://localhost:9")!, keyConfig: key(k), token: token, deviceName: "test-\(ProcessInfo.processInfo.processIdentifier)").setupLink
+        }
+        try app.connect(setupLink: link(9, "bud_one"))
+        #expect(throws: AppModel.ConnectError.otherKey) { try app.connect(setupLink: link(5, "bud_two")) }
+        #expect(kept.saved?.token == "bud_one")
+        try app.connect(setupLink: link(9, "bud_three"))
+        #expect(kept.saved?.token == "bud_three" && kept.saved?.keyConfig == key(9))
+        app.disconnect(eraseLocalData: true)
     }
 }
 

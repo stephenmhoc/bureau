@@ -87,13 +87,15 @@ final class AppModel {
     }
     #endif
 
-    /// A `bureau://connect` or `bureau://invite` link opened from outside the app. Anyone can make one, and it holds
+    /// A `bureau://connect` link opened from outside the app. Anyone can make one, and it holds
     /// a token or a setup code, so nothing acts on it: Settings shows whose server it is, and connects only when the
     /// person says so. Unchecked, so read it with `SetupLink.parse`. Never log it.
     var pendingSetupLink: String?
     #if os(iOS)
     /// How many times the app has come on screen.
     @ObservationIgnored private var visits = 0
+    /// The open windows' models, to save what's being typed in them before disconnecting.
+    @ObservationIgnored let screens = NSHashTable<ScreenModel>.weakObjects()
     #endif
     /// Delivers the connected library's reminders.
     let reminders = Reminders()
@@ -154,6 +156,8 @@ final class AppModel {
             guard current.deviceName == connection.deviceName, current.serverURL == connection.serverURL else {
                 throw ConnectError.alreadyConnected
             }
+            // The pinned key is what keeps the network out, so a new token never brings a new key with it.
+            guard current.keyConfig == connection.keyConfig else { throw ConnectError.otherKey }
             connection.nodeID = current.nodeID
         }
         try keychain.save(connection)
@@ -185,25 +189,35 @@ final class AppModel {
         registrationTask = Task { [weak self] in
             do {
                 let pending = try await DeviceRegistration.register(invitation, name: name, platform: Self.platform)
+                guard !Task.isCancelled else { return }
                 self?.registration = .waiting(verification: pending.verification, name: name)
                 let connection = try await DeviceRegistration.waitForApproval(pending)
                 guard let self, !Task.isCancelled else { return }
                 try self.keychain.save(connection)
+                #if os(iOS)
+                // Opened in the background, the replica could hold a lock when iOS suspends the app, which kills it.
+                while UIApplication.shared.applicationState == .background { try await Task.sleep(for: .milliseconds(300)) }
+                #endif
                 self.registration = nil
                 self.open(connection)
-            } catch is CancellationError {
-            } catch let error as DeviceRegistration.Failure {
-                self?.registration = .failed(error.errorDescription ?? "Registration failed.")
-            } catch let error as SealedClient.Failure {
-                if case .rateLimited = error {
-                    self?.registration = .failed("The server is busy. Wait a minute and try again.")
-                } else {
-                    self?.registration = .failed("The server refused the registration.")
-                }
             } catch {
-                Self.log.error("Registration failed: \(String(describing: error), privacy: .private)")
-                self?.registration = .failed("Couldn't reach the server.")
+                // Cancelled, and maybe another begun since: what became of this one doesn't matter.
+                guard let self, !Task.isCancelled else { return }
+                self.registration = .failed(Self.describe(registering: error))
             }
+        }
+    }
+
+    private static func describe(registering error: Error) -> String {
+        switch error {
+        case let e as DeviceRegistration.Failure: return e.errorDescription ?? "Registration failed."
+        case SealedClient.Failure.rateLimited: return "The server is busy. Wait a minute and try again."
+        case is SealedClient.Failure: return "The server refused the registration."
+        case is ConnectionKeychain.Failure:
+            return "It was approved, but Bureau couldn't save the connection on this device. Remove it in Settings › Devices on the other device, then start again."
+        default:
+            log.error("Registration failed: \(String(describing: error), privacy: .private)")
+            return "Couldn't reach the server."
         }
     }
 
@@ -257,11 +271,13 @@ final class AppModel {
 
     enum ConnectError: LocalizedError {
         case alreadyConnected
+        case otherKey
         case badName
         case notConnected
         var errorDescription: String? {
             switch self {
             case .alreadyConnected: "Disconnect from the current server first."
+            case .otherKey: "This link has another key for this server. If you gave the server a new key, disconnect first, keeping the copy here."
             case .badName: "Use lowercase letters, digits and dashes for this device's name."
             case .notConnected: "This device isn't connected."
             }
@@ -272,6 +288,10 @@ final class AppModel {
     /// start clean; changes not yet sent are lost. Returns false, changing nothing, when the token can't be removed.
     @discardableResult
     func disconnect(eraseLocalData: Bool) -> Bool {
+        #if os(iOS)
+        // What's being typed goes with the rest: kept with the copy, or erased with it.
+        for screen in screens.allObjects { screen.saveEdits() }
+        #endif
         do { try keychain.delete() } catch {
             Self.log.error("Couldn't remove the saved connection: \(String(describing: error), privacy: .private)")
             return false
@@ -290,6 +310,9 @@ final class AppModel {
         statusTask?.cancel()
         syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
         if let replica { Self.erase(replica) }
+        #if os(iOS)
+        if eraseLocalData { DraftBackup.entries = [:] }
+        #endif
         connection = nil
         state = .notConnected
         reminders.detach()

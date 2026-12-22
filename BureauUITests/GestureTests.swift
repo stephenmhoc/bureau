@@ -62,7 +62,7 @@ final class GestureTests: XCTestCase {
         pause()
         app.typeText("Dropped here")
         pause()
-        app.buttons["Done"].firstMatch.exists ? app.buttons["Done"].firstMatch.tap() : app.typeText("\n")
+        app.buttons["Done"].firstMatch.isHittable ? app.buttons["Done"].firstMatch.tap() : app.typeText("\n")
         pause()
         let new = row("Dropped here")
         XCTAssert(new.waitForExistence(timeout: 3))

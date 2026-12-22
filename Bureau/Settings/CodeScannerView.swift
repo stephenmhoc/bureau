@@ -16,16 +16,16 @@ struct CodeScannerView: View {
             Group {
                 switch access {
                 case true?:
-                    Scanner { text in
+                    Scanner(found: { text in
                         dismiss()
                         found(text)
-                    }
+                    }, failed: { access = false })
                     .ignoresSafeArea(edges: .bottom)
                 case false?:
                     ContentUnavailableView {
                         Label("Bureau can’t use the camera", systemImage: "camera")
                     } description: {
-                        Text("Allow it in Settings, or paste the setup link instead.")
+                        Text("Another app may be using it, or it isn’t allowed in Settings. You can paste the setup link instead.")
                     } actions: {
                         Button("Open Settings") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -43,8 +43,9 @@ struct CodeScannerView: View {
 
 private struct Scanner: UIViewControllerRepresentable {
     let found: (String) -> Void
+    let failed: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(found: found) }
+    func makeCoordinator() -> Coordinator { Coordinator(found: found, failed: failed) }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
@@ -53,16 +54,26 @@ private struct Scanner: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-        if !context.coordinator.isDone { try? scanner.startScanning() }
+        guard !context.coordinator.isDone, !scanner.isScanning else { return }
+        do { try scanner.startScanning() } catch {
+            // Not while the view is updating.
+            Task { failed() }
+        }
     }
 
     static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) { scanner.stopScanning() }
 
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         private let found: (String) -> Void
+        private let failed: () -> Void
         private(set) var isDone = false
 
-        init(found: @escaping (String) -> Void) { self.found = found }
+        init(found: @escaping (String) -> Void, failed: @escaping () -> Void) {
+            self.found = found
+            self.failed = failed
+        }
+
+        func dataScanner(_ scanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) { failed() }
 
         func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
             // Passing over other codes in view: only a setup link is worth stopping for.

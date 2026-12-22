@@ -89,6 +89,11 @@ public enum DeviceRegistration {
                 transientFailures += 1
                 if transientFailures > 30 { throw error }
                 delay = .seconds(min(30, 2 * transientFailures))
+            } catch SealedClient.Failure.transport(let status) where status >= 500 {
+                // The tunnel, or the server restarting. Giving up would throw away an approval that may be on its way.
+                transientFailures += 1
+                if transientFailures > 30 { throw SealedClient.Failure.transport(status: status) }
+                delay = .seconds(min(30, 2 * transientFailures))
             }
             try await sleep(delay)
         }

@@ -11,6 +11,8 @@ struct WelcomeView: View {
     @State private var name = ""
     @State private var error: String?
     @State private var scanning = false
+    @Environment(\.scenePhase) private var phase
+    @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 48
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Step: Hashable { case start, confirm, waiting }
@@ -39,12 +41,22 @@ struct WelcomeView: View {
         .background(Palette.pane.ignoresSafeArea())
         .animation(Motion.rows(reduce: reduceMotion), value: step)
         .sheet(isPresented: $scanning) { CodeScannerView { read($0) } }
-        .onChange(of: app.pendingSetupLink, initial: true) {
-            guard let opened = app.pendingSetupLink else { return }
-            app.pendingSetupLink = nil
-            // Not over a registration that's waiting: anything can open a link.
-            if app.registration == nil { read(opened) }
+        .onChange(of: app.pendingSetupLink, initial: true) { takeOpened() }
+        .onChange(of: phase) { takeOpened() }
+        .onChange(of: error) { if let error { AccessibilityNotification.Announcement(error).post() } }
+    }
+
+    /// A link opened from outside, in the window in front. Anything can open one, so it never takes the place of one
+    /// I'm being asked about or that's waiting for approval.
+    private func takeOpened() {
+        guard phase == .active, let opened = app.pendingSetupLink else { return }
+        app.pendingSetupLink = nil
+        switch app.registration {
+        case .registering, .waiting: return
+        case .failed: startOver()
+        case nil: break
         }
+        if link == nil { read(opened) } else { error = "Another setup link was opened. To use that one, cancel, then open it again." }
     }
 
     // MARK: Steps
@@ -102,7 +114,7 @@ struct WelcomeView: View {
             VStack(spacing: 24) {
                 title("Approve “\(name)”", "On the device that’s already set up, open Settings › Devices and approve this one. Check that it shows this code:")
                 Text(VerificationCode.display(code))
-                    .font(.system(size: 48, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .font(.system(size: codeSize, weight: .semibold, design: .rounded)).monospacedDigit()
                     .minimumScaleFactor(0.5).lineLimit(1)
                     .foregroundStyle(Palette.ink)
                     .accessibilityLabel(VerificationCode.spoken(code))

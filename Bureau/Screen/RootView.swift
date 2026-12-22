@@ -13,10 +13,7 @@ struct RootView: View {
             case .notConnected: WelcomeView()
             case .ready(let library):
                 MainView(library: library, opening: opening).id(ObjectIdentifier(library))
-                    .alert("Bureau Is Already Connected", isPresented: Binding(get: { app.pendingSetupLink != nil }, set: { if !$0 { app.pendingSetupLink = nil } })) {
-                    } message: {
-                        Text("A setup link was opened. To use it, disconnect in Settings › Sync first, then open it again.")
-                    }
+                    .modifier(OpenedSetupLink())
             case .failed(let reason):
                 ContentUnavailableView {
                     Label("Bureau can’t open", systemImage: "exclamationmark.triangle")
@@ -31,6 +28,7 @@ struct RootView: View {
 /// beside the list, or over it when it's held upright.
 struct MainView: View {
     @State private var model: ScreenModel
+    @Environment(AppModel.self) private var app
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -70,7 +68,7 @@ struct MainView: View {
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
         .onChange(of: logMode, initial: true) { _, new in model.session.logMode = new }
         .onChange(of: groupToday, initial: true) { _, new in model.session.groupsToday = new }
-        .onAppear(perform: restore)
+        .onAppear { app.screens.add(model); restore() }
         .onChange(of: model.shown) { _, new in
             savedList = try? JSONEncoder().encode(new)
             withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = false }

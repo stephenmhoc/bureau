@@ -61,7 +61,10 @@ extension AppModel {
     func open(_ url: URL) {
         switch AppLink(url) {
         case .route(let route): AppRouter.shared.open(route)
-        case .setup(let link): pendingSetupLink = link
+        case .setup(let link):
+            // Nothing could ask about it, and it shouldn't turn up later.
+            if case .failed = state { return }
+            pendingSetupLink = link
         case nil: break
         }
     }

@@ -447,7 +447,7 @@ private struct ListMenu: View {
     var body: some View {
         Menu {
             Button("Select", systemImage: "checkmark.circle") { model.startSelecting() }
-            if model.session.logMode != .immediately {
+            if model.session.logMode != .immediately, model.session.list != .logbook, model.session.list != .trash {
                 Button("Log Completed", systemImage: "book.closed") { ScreenModel.animated { model.session.logCompleted() } }
             }
             if case .project(let id) = model.session.list {

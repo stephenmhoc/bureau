@@ -31,7 +31,7 @@ struct TodoRow: View {
                     .lineLimit(textSize.isAccessibilitySize ? 6 : 3)
                     .lineHeight(.multiple(factor: 22 / 17))
                 if textSize.isAccessibilitySize, let deadline { DeadlineText(deadline: deadline) }
-                TodoMeta(todo: todo, list: list)
+                TodoMeta(todo: todo, list: list, isGrouped: list == .today && model.session.groupsToday && !todo.evening)
             }
             Spacer(minLength: 0)
             // Beside the title, unless the text is so large that they'd squeeze each other.
@@ -96,6 +96,8 @@ private struct MetaItem: View {
 struct TodoMeta: View {
     let todo: Todo
     let list: ListID
+    /// It's under a header that names its project or area.
+    var isGrouped = false
     @Environment(Library.self) private var library
 
     var body: some View {
@@ -111,7 +113,7 @@ struct TodoMeta: View {
                     Glyph("star", size: 14).foregroundStyle(Palette.star).accessibilityHidden(false).accessibilityLabel("Today")
                 }
             }
-            if list.showsContext {
+            if list.showsContext, !isGrouped {
                 if let p = s.project(s.projectID(of: todo)) {
                     MetaItem(text: p.title, symbol: "circle")
                 } else if let a = s.area(todo.area) {

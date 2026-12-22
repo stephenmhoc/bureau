@@ -50,6 +50,12 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .task { await app.reminders.readPermission() }
+        // The badge needs the same permission as reminders, so choosing one asks.
+        .onChange(of: badge) { _, new in
+            if new != .none, app.reminders.permission != .denied { Task { await Badge.allow(); await app.reminders.readPermission() } }
+        }
+        // An opened setup link is asked about over the lists.
+        .onChange(of: app.pendingSetupLink) { if app.pendingSetupLink != nil { dismiss() } }
         .preferredColorScheme(appearance.colorScheme)
     }
 

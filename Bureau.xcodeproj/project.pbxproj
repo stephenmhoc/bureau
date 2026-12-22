@@ -181,6 +181,7 @@
 		F895DE9C9B3EB34796921A84 /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF0A5F81ED680C86901BB51 /* Formatting.swift */; };
 		FB0CD6E1F2E90DF8C6AE373C /* CardSpot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4D5DFA136EE885BF9DA2096 /* CardSpot.swift */; };
 		FBB2AC3D7661B89B8388CB24 /* Spotlight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7958EB50953D517678F1BD3E /* Spotlight.swift */; };
+		FBD82C43B99CBEAE304126CA /* OpenedSetupLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9F6456E9C3BB9A3DDF8B8DE /* OpenedSetupLink.swift */; };
 		FC312059CDCB81BE032FF62D /* ChecklistEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 082965794BF619154A0A3195 /* ChecklistEditor.swift */; };
 		FC5E66741E9062377E8C011B /* Badges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7963096373B30AE6E2632728 /* Badges.swift */; };
 		FD28BB8DD419586E060012DD /* TodoCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5151DF9B0E25F3E888FED8 /* TodoCard.swift */; };
@@ -389,6 +390,7 @@
 		F364933A1A4908B42CF6DADD /* QuickEntryShortcutRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickEntryShortcutRows.swift; sourceTree = "<group>"; };
 		F42663A2564794A5803B526B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		F57F5FE3606728E0870D0AA4 /* ListsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsView.swift; sourceTree = "<group>"; };
+		F9F6456E9C3BB9A3DDF8B8DE /* OpenedSetupLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenedSetupLink.swift; sourceTree = "<group>"; };
 		FA0DAEEB6608A94C416820AF /* Bureau.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Bureau.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FEF6C91AC33F36C6C80E877B /* BureauTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BureauTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -701,6 +703,7 @@
 				AE03D862EB775AC508879E5E /* CodeScannerView.swift */,
 				A2740A8CB2A750928BB58919 /* ConnectView.swift */,
 				84F3332BC66262A05C420D15 /* DevicesView.swift */,
+				F9F6456E9C3BB9A3DDF8B8DE /* OpenedSetupLink.swift */,
 				F42663A2564794A5803B526B /* SettingsView.swift */,
 			);
 			path = Settings;
@@ -1188,6 +1191,7 @@
 				1CE5749ED5C284E6769DC0E6 /* MonthGrid.swift in Sources */,
 				A0BA691563AF9063F9BAF610 /* Motion.swift in Sources */,
 				04CD0A3327C07E2B66EF81FD /* NewTodo.swift in Sources */,
+				FBD82C43B99CBEAE304126CA /* OpenedSetupLink.swift in Sources */,
 				6E020D87708CB88F640BCDDE /* Palette.swift in Sources */,
 				88A5545BA4D7436B1CE91B52 /* PickerFrame.swift in Sources */,
 				8EB7D0B353B32613C8EDF712 /* Preferences.swift in Sources */,

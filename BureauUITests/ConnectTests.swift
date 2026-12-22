@@ -25,14 +25,20 @@ final class ConnectTests: XCTestCase {
         // Anything can open a link, so nothing happens until the person agrees.
         app = XCUIApplication()
         app.launch()
-        XCTAssert(app.staticTexts["Welcome to Bureau"].waitForExistence(timeout: 10), "this simulator is already connected; erase Bureau from it")
+        // Left connected by a run that failed: the Keychain outlives deleting the app.
+        if app.buttons["New To-Do"].firstMatch.waitForExistence(timeout: 4) { openSettings(); openSync(); disconnect() }
+        XCTAssert(app.staticTexts["Welcome to Bureau"].waitForExistence(timeout: 10))
         shoot("1 welcome")
-        app.open(URL(string: "bureau://connect?u=http://example.com&k=x&c=y")!)
+        open(URL(string: "bureau://connect?u=http://example.com&k=x&c=y")!)
         XCTAssert(app.staticTexts["The server address must use https."].waitForExistence(timeout: 5))
         let link = Invitation(serverURL: url, keyConfig: key, code: try await owner.invite().code, suggestedName: name).link
-        app.open(URL(string: link)!)
+        open(URL(string: link)!)
         XCTAssert(app.staticTexts["Connect to \(url.host()!)?"].waitForExistence(timeout: 5))
         shoot("2 confirm")
+        // Another one doesn't take its place.
+        open(URL(string: "bureau://connect?u=https://example.com&k=x&c=y")!)
+        XCTAssert(element(containing: "Another setup link was opened").waitForExistence(timeout: 5))
+        XCTAssert(app.staticTexts["Connect to \(url.host()!)?"].exists)
         var asking = try await owner.devices().pending.first { $0.name == name }
         XCTAssertNil(asking)
         app.buttons["Connect"].tap()
@@ -68,6 +74,17 @@ final class ConnectTests: XCTestCase {
 
         openSettings()
         shoot("4 settings")
+        // A link opened now, even over Settings, only asks: someone else's can't be used, and a new token for this
+        // device can, if the person agrees.
+        open(URL(string: link)!)
+        XCTAssert(app.alerts["Bureau Is Already Connected"].waitForExistence(timeout: 5))
+        app.alerts.buttons["OK"].tap()
+        openSettings()
+        open(URL(string: Connection(serverURL: url, keyConfig: key, token: "bud_notreal", deviceName: name).setupLink)!)
+        XCTAssert(app.alerts["Use the New Setup Link?"].waitForExistence(timeout: 5))
+        shoot("4b renewal")
+        app.alerts.buttons["Cancel"].tap()
+        openSettings()
         app.buttons["Devices"].firstMatch.tap()
         XCTAssert(app.staticTexts["testenv"].waitForExistence(timeout: 10) || element(containing: "testenv").exists)
         // Another device asks to join, and this one lets it.
@@ -81,8 +98,8 @@ final class ConnectTests: XCTestCase {
         app.buttons["Approve"].tap()
         let joined = try await DeviceRegistration.waitForApproval(pending, interval: .milliseconds(500))
         XCTAssertEqual(joined.deviceName, tablet)
-        XCTAssert(app.buttons["Add a Device…"].waitForExistence(timeout: 5))
-        app.buttons["Add a Device…"].tap()
+        XCTAssert(app.navigationBars["Devices"].waitForExistence(timeout: 5))
+        app.buttons["Add a Device"].firstMatch.tap()
         XCTAssert(app.images["QR code for the setup link"].waitForExistence(timeout: 10))
         shoot("7 add")
         app.buttons["Close"].firstMatch.tap()
@@ -92,16 +109,25 @@ final class ConnectTests: XCTestCase {
         try await owner.revoke(device: try XCTUnwrap(all.first { $0.name == tablet }).id)
         try await owner.revoke(device: try XCTUnwrap(all.first { $0.name == name }).id)
         app.navigationBars["Devices"].buttons.firstMatch.tap()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sync'")).firstMatch.tap()
+        openSync()
         XCTAssert(element(containing: "no longer accepts").waitForExistence(timeout: 40))
         shoot("8 revoked")
-        app.buttons["Disconnect…"].tap()
-        app.buttons["Disconnect and Erase the Copy Here"].firstMatch.tap()
+        disconnect()
         XCTAssert(app.staticTexts["Welcome to Bureau"].waitForExistence(timeout: 10))
     }
 
+    /// As a tapped link does, leaving the app running: `app.open` starts it afresh.
+    private func open(_ url: URL) { XCUIDevice.shared.system.open(url) }
+
     private func element(containing text: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func openSync() { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sync'")).firstMatch.tap() }
+
+    private func disconnect() {
+        app.buttons["Disconnect…"].tap()
+        app.buttons["Disconnect and Erase the Copy Here"].firstMatch.tap()
     }
 
     private func openSettings() {
