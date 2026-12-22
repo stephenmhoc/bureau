@@ -1,5 +1,10 @@
 import UIKit
 
+nonisolated extension NSAttributedString.Key {
+    /// How much room an image takes over its line's words.
+    static let noteImageRoom = NSAttributedString.Key("bureau.noteImageRoom")
+}
+
 /// The marks a note's text leaves room for: bullets, a quote's bar and a rule are drawn with the paragraph they belong to, so
 /// they never lag behind it. Checkboxes are views (`CheckMark`), since they animate; here they only say where they go.
 nonisolated final class NoteFragment: NSTextLayoutFragment {
@@ -9,6 +14,7 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     fileprivate var color = UIColor.label
     /// The body's.
     fileprivate var font: UIFont?
+    fileprivate var chip = UIColor.secondarySystemFill
 
     /// A table's row, when it's drawn here rather than set as text.
     fileprivate(set) var row: NoteTableRow?
@@ -17,8 +23,15 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     /// How far below its words' line that is: TextKit puts a row's spacing over the words, and this evens it out.
     fileprivate var lineDrop: CGFloat = 0
 
+    /// Whether a file's name is among its words, to draw as a chip.
+    fileprivate var hasFile = false
+
+    /// The room over an image's words while they show.
+    fileprivate var above: CGFloat = 0
+    override var topMargin: CGFloat { above > 0 ? above : super.topMargin }
+
     override var renderingSurfaceBounds: CGRect {
-        guard mark != nil || row != nil || line != nil else { return super.renderingSurfaceBounds }
+        guard mark != nil || row != nil || line != nil || hasFile else { return super.renderingSurfaceBounds }
         let width = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
         return super.renderingSurfaceBounds.union(CGRect(x: -layoutFragmentFrame.minX, y: 0, width: width, height: layoutFragmentFrame.height + lineDrop))
     }
@@ -30,6 +43,7 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     }
 
     override func draw(at point: CGPoint, in context: CGContext) {
+        if hasFile { drawFiles(at: point, in: context) }
         super.draw(at: point, in: context)
         drawRow(at: point, in: context)
         guard let mark, let at = markOrigin else { return }
@@ -63,6 +77,30 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
 }
 
 private nonisolated extension NoteFragment {
+    /// A chip behind each file's name, on every line it wraps to, with a symbol in the room before it.
+    func drawFiles(at point: CGPoint, in context: CGContext) {
+        UIGraphicsPushContext(context)
+        defer { UIGraphicsPopContext() }
+        for line in textLineFragments {
+            let text = line.attributedString, all = line.characterRange
+            text.enumerateAttribute(.noteFile, in: all) { value, range, _ in
+                guard value != nil, let font = text.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont else { return }
+                let size = font.pointSize / 0.82, room = NoteImages.symbolRoom(size), isStart = range.location > 0 && (text.string as NSString).character(at: range.location - 1) == 91
+                let origin = CGPoint(x: point.x + line.typographicBounds.minX, y: point.y + line.typographicBounds.minY)
+                // Half of a letter's extra room counts as before the place between it and the next.
+                let from = origin.x + line.locationForCharacter(at: range.location).x - (isStart ? room / 2 : size * 0.4)
+                let to = origin.x + line.locationForCharacter(at: NSMaxRange(range)).x + size * 0.225
+                let base = origin.y + line.glyphOrigin.y, box = CGRect(x: from, y: base - font.ascender - size * 0.14, width: to - from, height: font.lineHeight + size * 0.28)
+                chip.setFill()
+                UIBezierPath(roundedRect: box, cornerRadius: box.height * 0.3).fill()
+                guard isStart else { return }
+                let isImage = range.location > 1 && (text.string as NSString).character(at: range.location - 2) == 33
+                guard let symbol = UIImage(systemName: isImage ? "photo" : "doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: font.pointSize * 0.9))?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }
+                symbol.draw(at: CGPoint(x: from + size * 0.35, y: box.midY - symbol.size.height / 2))
+            }
+        }
+    }
+
     func drawRow(at point: CGPoint, in context: CGContext) {
         guard row != nil || line != nil else { return }
         UIGraphicsPushContext(context)
@@ -79,10 +117,11 @@ private nonisolated extension NoteFragment {
 
 /// Gives each paragraph of a note a fragment that knows its mark.
 nonisolated final class NoteFragments: NSObject, NSTextLayoutManagerDelegate {
-    private let ink: UIColor, quiet: UIColor, headingLine: UIColor, rowLine: UIColor
+    private let ink: UIColor, quiet: UIColor, chip: UIColor, file: UIColor, headingLine: UIColor, rowLine: UIColor
 
     @MainActor override init() {
         (ink, quiet) = (UIColor(Palette.ink), UIColor(Palette.checkBorder))
+        (chip, file) = (UIColor(Palette.pill), UIColor(Palette.metaIcon))
         (headingLine, rowLine) = (UIColor(Palette.checkBorder.opacity(0.6)), UIColor(Palette.separator))
     }
 
@@ -94,6 +133,10 @@ nonisolated final class NoteFragments: NSObject, NSTextLayoutManagerDelegate {
             fragment.line = (text.attribute(.noteTableLine, at: 0, effectiveRange: nil) as? Bool).map { $0 ? headingLine : rowLine }
             if fragment.row == nil, let p = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle { fragment.lineDrop = p.lineSpacing * 0.45 }
             return fragment
+        }
+        if text.length > 0, let room = text.attribute(.noteImageRoom, at: 0, effectiveRange: nil) as? CGFloat { fragment.above = room }
+        text.enumerateAttribute(.noteFile, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+            if value != nil { fragment.hasFile = true; (fragment.chip, fragment.color) = (chip, file); stop.pointee = true }
         }
         // The mark is at the start, past the indent if there is one.
         var at = 0

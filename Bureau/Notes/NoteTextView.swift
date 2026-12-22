@@ -1,3 +1,4 @@
+import BureauCore
 import BureauKit
 import SwiftUI
 import UIKit
@@ -13,6 +14,15 @@ final class NoteTextView: UITextView {
     /// The line whose box was just ticked, which animates once it's drawn again.
     var ticked: Int?
     private let fragments = NoteFragments()
+    /// The images on screen, and some views to use again.
+    private var pictures: [NotePictureView] = [], spare: [NotePictureView] = []
+    var shape: (UUID) -> CGSize = { _ in .zero }
+    var pictureSource: () -> AttachmentStore? = { nil }
+    var pictureMenu: (NotePictureView) -> UIMenu? = { _ in nil }
+    /// And whether it was the note that it hasn't been sent that was tapped.
+    var onOpenPicture: (NotePictureView, Bool) -> Void = { _, _ in }
+    /// Pasting something other than words. Returns whether there was anything.
+    var onPasteFiles: () -> Bool = { false }
 
     var onTab: (_ levels: Int) -> Void = { _ in }
     var onWrap: (String) -> Void = { _ in }
@@ -96,6 +106,7 @@ final class NoteTextView: UITextView {
         }
         super.layoutSubviews()
         layoutChecks()
+        layoutPictures()
     }
 
     /// The paragraphs on screen, with where they are in the page.
@@ -132,6 +143,45 @@ final class NoteTextView: UITextView {
         for view in checks.dropFirst(used) { view.isHidden = true }
     }
 
+    /// Puts each image in sight in the room above its line's text. Views stay with their image while the page scrolls and changes.
+    private func layoutPictures() {
+        guard let manager = textLayoutManager else { return }
+        var old = pictures
+        pictures = []
+        visibleFragments { f, frame in
+            guard let text = (f.textElement as? NSTextParagraph)?.attributedString, text.length > 0, let picture = text.attribute(.noteImage, at: 0, effectiveRange: nil) as? NoteImage else { return }
+            let view: NotePictureView
+            if let i = old.firstIndex(where: { $0.id == picture.id }) { view = old.remove(at: i) } else {
+                view = spare.popLast() ?? NotePictureView()
+                view.menu = { [weak self] in self?.pictureMenu($0) }
+                view.onTap = { [weak self] in self?.onOpenPicture($0, $1) }
+                // Under the cursor and the selection.
+                if view.superview == nil { insertSubview(view, at: 0) }
+            }
+            pictures.append(view)
+            view.location = manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location)
+            view.frame = CGRect(origin: CGPoint(x: frame.minX, y: frame.minY + NoteImages.margin(bodySize)), size: shape(picture.id))
+            view.isHidden = false
+            view.show(picture, from: pictureSource(), scale: traitCollection.displayScale)
+        }
+        for view in old {
+            view.clear()
+            view.isHidden = true
+            if spare.count < 4 { spare.append(view) } else { view.removeFromSuperview() }
+        }
+    }
+
+    /// Images are behind the text, so that a selection shows over them, but it's they that are touched.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        return picture(at: point) ?? hit
+    }
+
+    func picture(at point: CGPoint) -> NotePictureView? { pictures.first { $0.frame.contains(point) } }
+    func picture(_ id: UUID, near location: Int) -> NotePictureView? { pictures.filter { $0.id == id }.min { abs($0.location - location) < abs($1.location - location) } }
+    /// Their records have come.
+    func reloadPictures(_ ids: Set<UUID>) { for v in pictures where v.id.map(ids.contains) ?? false { v.load() } }
+
     /// The line of the checkbox at a point, allowing for a finger.
     func check(at point: CGPoint) -> Int? {
         checks.first { !$0.isHidden && $0.frame.insetBy(dx: -12, dy: -9).contains(point) }?.location
@@ -141,7 +191,11 @@ final class NoteTextView: UITextView {
     func link(at point: CGPoint) -> String? {
         guard let range = characterRange(at: point) else { return nil }
         let i = offset(from: beginningOfDocument, to: range.start)
-        guard i < textStorage.length, firstRect(for: range).insetBy(dx: -6, dy: -6).contains(point) else { return nil }
+        guard i < textStorage.length else { return nil }
+        // A file's symbol is to the left of its name.
+        let file = textStorage.attribute(.noteFile, at: i, effectiveRange: nil) as? UUID, r = firstRect(for: range)
+        guard r.insetBy(dx: -6, dy: -6).union(file == nil ? r : r.offsetBy(dx: -NoteImages.symbolRoom(bodySize), dy: 0)).contains(point) else { return nil }
+        if let file { return AttachmentLink.url(file) }
         return textStorage.attribute(.noteLink, at: i, effectiveRange: nil) as? String
     }
 
@@ -156,6 +210,17 @@ final class NoteTextView: UITextView {
                     let location = manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location)
                     out.append(UIAccessibilityCustomAction(name: "\(done ? "Untick" : "Tick") \(Note.plainText(text.string) ?? "Empty Item")") { [weak self] _ in self?.onTick(location); return true })
                 }
+                if text.length > 0, let picture = text.attribute(.noteImage, at: 0, effectiveRange: nil) as? NoteImage {
+                    out.append(UIAccessibilityCustomAction(name: picture.alt.isEmpty ? "Open Image" : "Open Image, \(picture.alt)") { [weak self] _ in
+                        guard let self, let v = self.picture(picture.id, near: 0) else { return false }
+                        self.onOpenPicture(v, false)
+                        return true
+                    })
+                }
+                text.enumerateAttribute(.noteFile, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+                    guard let id = value as? UUID else { return }
+                    out.append(UIAccessibilityCustomAction(name: "Open \((text.string as NSString).substring(with: range))") { [weak self] _ in self?.onOpen(AttachmentLink.url(id)); return true })
+                }
                 text.enumerateAttribute(.noteLink, in: NSRange(location: 0, length: text.length)) { value, range, _ in
                     guard let link = value as? String else { return }
                     out.append(UIAccessibilityCustomAction(name: "Open \((text.string as NSString).substring(with: range))") { [weak self] _ in self?.onOpen(link); return true })
@@ -164,6 +229,15 @@ final class NoteTextView: UITextView {
             return out
         }
         set {}
+    }
+
+    /// Read out, an image is what it shows rather than its address. While I'm typing it's the text as it is, which the cursor is in.
+    override var accessibilityValue: String? {
+        get {
+            guard !isFirstResponder, let text, text.contains(AttachmentLink.prefix) else { return super.accessibilityValue }
+            return text.replacing(/!\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) { $0.1.isEmpty ? "Image" : "Image: \($0.1)" }
+        }
+        set { super.accessibilityValue = newValue }
     }
 
     /// A tap on a table's row that's drawn goes to the letter that shows there.
@@ -197,11 +271,13 @@ final class NoteTextView: UITextView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(toggleBoldface(_:)) || action == #selector(toggleItalics(_:)) { return isEditable && isFirstResponder }
+        if action == #selector(paste(_:)), isEditable, isFirstResponder, UIPasteboard.general.hasImages { return true }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
         if isEditable, selectedRange.length > 0, UIPasteboard.general.hasURLs, let url = UIPasteboard.general.url?.absoluteString, onPasteLink(url) { return }
+        if isEditable, onPasteFiles() { return }
         super.paste(sender)
     }
 

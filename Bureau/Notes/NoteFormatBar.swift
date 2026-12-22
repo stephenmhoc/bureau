@@ -12,6 +12,7 @@ final class NoteFormatBar: UIView {
     static let height: CGFloat = 46
     var perform: (NoteFormat) -> Void = { _ in }
     var hide: () -> Void = {}
+    var add: (NoteEditor.Source) -> Void = { _ in }
     private var toggles: [MarkdownEditing.Block: UIButton] = [:]
     private let formats = UIVisualEffectView(effect: UIGlassEffect()), scroll = UIScrollView()
 
@@ -22,7 +23,10 @@ final class NoteFormatBar: UIView {
         let styles = button("Styles", "textformat")
         styles.menu = menu()
         styles.showsMenuAsPrimaryAction = true
-        let items = [styles, button("Checklist", "checklist", .block(.check)), button("Bulleted List", "list.bullet", .block(.bullet)),
+        let picture = button("Add Image or File", "photo")
+        picture.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] in $0(self?.sources ?? []) }])
+        picture.showsMenuAsPrimaryAction = true
+        let items = [styles, button("Checklist", "checklist", .block(.check)), button("Bulleted List", "list.bullet", .block(.bullet)), picture,
                      button("Bold", "bold", .wrap("**")), button("Italic", "italic", .wrap("*")),
                      button("Outdent", "decrease.indent", .indent(-1)), button("Indent", "increase.indent", .indent(1)),
                      button("Link", "link", .link), button("Table", "tablecells", .table)]
@@ -72,6 +76,14 @@ final class NoteFormatBar: UIView {
         for (block, button) in toggles where button.isSelected != (block == on) {
             button.isSelected = block == on
         }
+    }
+
+    private var sources: [UIMenuElement] {
+        func action(_ title: String, _ symbol: String, _ source: NoteEditor.Source) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in self?.add(source) }
+        }
+        return [action("Photo Library", "photo.on.rectangle", .photos)] + (NotePicker.hasCamera ? [action("Take Photo", "camera", .camera)] : [])
+            + [action("Choose Files", "folder", .files)]
     }
 
     private func menu() -> UIMenu {

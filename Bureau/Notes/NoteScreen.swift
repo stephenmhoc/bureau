@@ -19,11 +19,43 @@ struct NoteScreen: View {
     private var pane: Color { isNight ? Palette.night : Palette.pane }
 
     var body: some View {
-        let note = library.snapshot.note(editor.id)
         GeometryReader { geo in
+            // Beside the page when there's room for both, or else over it.
+            let beside = geo.size.width >= 740, history = editor.showsHistory ? editor.history : nil
+            HStack(spacing: 0) {
+                page
+                if beside, let history {
+                    NoteHistoryView(editor: editor, history: history) { close() }
+                        .frame(width: 340)
+                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .background {
+                            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            shape.fill(Palette.tray).stroke(Palette.rim, lineWidth: 0.5).shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+                        }
+                        .padding(.trailing, 14).padding(.vertical, 8)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .background(pane.ignoresSafeArea())
+            .sheet(isPresented: Binding(get: { history != nil && !beside }, set: { if !$0, !beside { editor.showsHistory = false } })) {
+                if let history = editor.history {
+                    NoteHistoryView(editor: editor, history: history) { close() }
+                        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+                        .environment(library).environment(app)
+                }
+            }
+        }
+        .ignoresSafeArea(.keyboard)
+    }
+
+    private func close() { withAnimation(Motion.rows(reduce: reduceMotion)) { editor.showsHistory = false } }
+
+    private var page: some View {
+        let note = library.snapshot.note(editor.id)
+        return GeometryReader { geo in
             let safe = geo.safeAreaInsets
-            Page(editor: editor, covered: UIEdgeInsets(top: safe.top + barHeight, left: 0, bottom: safe.bottom, right: 0),
-                 header: NoteHeader(id: editor.id, model: model, isNight: isNight).environment(library))
+            Page(editor: editor, files: app.attachments, covered: UIEdgeInsets(top: safe.top + barHeight, left: 0, bottom: safe.bottom, right: 0),
+                 header: NoteHeader(id: editor.id, model: model, isNight: isNight, history: editor.history, review: Self.review(editor, library, app)).environment(library))
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
                     // Text fades out under the buttons.
@@ -39,6 +71,10 @@ struct NoteScreen: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
                     .animation(Motion.card(reduce: reduceMotion), value: editor.session.conflict == nil)
                 }
+                .overlay(alignment: .top) {
+                    if editor.adding > 0 { AddingPill(count: editor.adding).padding(.top, barHeight).transition(.opacity) }
+                }
+                .animation(.easeOut(duration: 0.2), value: editor.adding > 0)
         }
         .ignoresSafeArea(.keyboard)
         .overlay {
@@ -63,7 +99,10 @@ struct NoteScreen: View {
                 Spacer(minLength: 0)
                 if let note {
                     Menu {
-                        Section { Button("Find in Note", systemImage: "magnifyingglass") { editor.find() } }
+                        Section {
+                            Button("Find in Note", systemImage: "magnifyingglass") { editor.find() }
+                            if !isNight { Button("History", systemImage: "clock.arrow.circlepath") { editor.showHistory(library, app.revisionSource) } }
+                        }
                         NoteMenu(note: note, model: model)
                     } label: { GlassCircle(symbol: "ellipsis") }
                         .buttonStyle(.plain)
@@ -96,6 +135,11 @@ struct NoteScreen: View {
         .padding(.top, 62)
     }
 
+    /// Kept by the editor's own view, so it doesn't keep the editor.
+    private static func review(_ editor: NoteEditor, _ library: Library, _ app: AppModel) -> () -> Void {
+        { [weak editor] in editor?.showHistory(library, app.revisionSource) }
+    }
+
     /// Links come from whoever wrote the note, agents included, so only ones that can do no harm are opened.
     // Static, since the editor keeps it, and this view keeps the editor.
     private static func open(_ link: String, _ app: AppModel) {
@@ -107,12 +151,15 @@ struct NoteScreen: View {
 /// The editor's page, in whatever view shows it now: turning an iPad or resizing its window moves it, cursor and all.
 private struct Page<Header: View>: UIViewRepresentable {
     let editor: NoteEditor
+    let files: AttachmentStore?
     let covered: UIEdgeInsets
     let header: Header
 
     func makeUIView(context: Context) -> Holder { Holder(editor.page) }
 
     func updateUIView(_ view: Holder, context: Context) {
+        // Before it's laid out, so images have their room from the start.
+        editor.files = files
         editor.page.covered = covered
         editor.view.setHeader(UIHostingConfiguration { header }.margins(.all, 0))
     }
@@ -145,13 +192,16 @@ private struct NoteHeader: View {
     let id: UUID
     let model: ScreenModel
     let isNight: Bool
+    /// For what's been reviewed here since the server last counted.
+    let history: NoteHistoryModel?
+    let review: () -> Void
     @Environment(Library.self) private var library
 
     var body: some View {
         if let note = library.snapshot.note(id) {
             VStack(alignment: .leading, spacing: 12) {
                 FlowLayout(spacing: 12, lineSpacing: 4, minLineHeight: 22) {
-                    if let agent = note.agentName { AgentBadge(name: agent) }
+                    badges(note)
                     Text(date(note))
                     if let home = note.home(in: library.snapshot) {
                         Button { model.go(to: home.list) } label: {
@@ -167,6 +217,26 @@ private struct NoteHeader: View {
                 if !todos.isEmpty { linked(todos, note) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Who wrote it or last changed it, and what's left to look at, which opens History.
+    @ViewBuilder private func badges(_ note: Note) -> some View {
+        let _ = history?.items, left = library.toReview(note)
+        if left.edits + left.conflicts == 0 {
+            if let agent = note.agentName { AgentBadge(name: agent) }
+        } else {
+            let editor = note.updatedBy.agentName ?? note.agentName
+            Button(action: review) {
+                FlowLayout(spacing: 10, minLineHeight: 22) {
+                    if let editor { AgentBadge(name: editor, label: left.edits > 0 && note.updatedBy.agentName != nil ? "Edited by \(editor)" : nil) }
+                    Text(left.edits == 0 ? "Changed in two places" : left.edits == 1 ? "1 edit to review" : "\(left.edits) edits to review")
+                        .fontWeight(.semibold).foregroundStyle(editor.map(AgentStyle.text) ?? Palette.textButton)
+                }
+                .contentShape(Rectangle().inset(by: -10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens History")
         }
     }
 

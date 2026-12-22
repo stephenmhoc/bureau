@@ -1,7 +1,9 @@
+import BureauCore
 import BureauKit
 import Observation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// The open note's editor: keeps its text view and its `NoteSession` the same, styles what's typed, and does what the keys, the
 /// format bar and the menus ask. A window keeps one for as long as its note is open, however the views around it change.
@@ -34,6 +36,21 @@ final class NoteEditor: NSObject {
     @ObservationIgnored private var isApplying = false
     @ObservationIgnored private var isClosed = false
 
+    /// The images and files in notes. nil only when their folder can't be opened.
+    @ObservationIgnored var files: AttachmentStore? { didSet { if files !== oldValue { filesChanged() } } }
+    /// How many images are still being read.
+    var adding = 0
+    @ObservationIgnored var picker: NotePicker?
+    /// Its revisions, once History has been opened, and whether it's open now.
+    private(set) var history: NoteHistoryModel?
+    var showsHistory = false
+    @ObservationIgnored private var attachments: [UUID: Attachment] = [:]
+    /// Shown in the note, but not here yet: their records come with a sync of their own.
+    @ObservationIgnored private var missing: Set<UUID> = []
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var spots: [Weak<NoteSpot>] = []
+    private struct Weak<T: AnyObject> { weak var value: T? }
+
     var id: UUID { session.id }
 
     init(_ session: NoteSession, isJournal: Bool) {
@@ -65,11 +82,19 @@ final class NoteEditor: NSObject {
         // After the event that did it: the text view may be halfway through putting the word in.
         view.onComposed = { [weak self] in Task { self?.composed() } }
         view.onTick = { [weak self] in self?.toggleCheck(at: $0) }
-        view.onOpen = { [weak self] in self?.openLink($0) }
-        view.onWidth = { [weak self] in self?.setTables() }
+        view.onOpen = { [weak self] in self?.follow($0) }
+        view.onWidth = { [weak self] in self?.setTables(); self?.setPictures() }
+        view.shape = { [weak self] in self?.shape($0) ?? .zero }
+        view.pictureSource = { [weak self] in self?.files }
+        view.pictureMenu = { [weak self] in self?.menu(for: $0) }
+        view.onOpenPicture = { [weak self] in self?.open($0, onStatus: $1) }
+        view.onPasteFiles = { [weak self] in self?.pasteFiles() ?? false }
+        view.textDropDelegate = self
+        view.pasteConfiguration = isJournal ? nil : UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.text, .url, .image, .item].map(\.identifier))
         view.onDeleteAtStart = { [weak self] in self?.view.title.becomeFirstResponder() }
         bar.perform = { [weak self] in self?.format($0) }
         bar.hide = { [weak self] in self?.stopEditing() }
+        bar.add = { [weak self] in self?.pick($0) }
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.delegate = self
         view.addGestureRecognizer(tap)
@@ -171,6 +196,21 @@ final class NoteEditor: NSObject {
         activate()
     }
 
+    func showHistory(_ library: Library, _ source: (any RevisionSource)?) {
+        if history == nil { history = NoteHistoryModel(note: id, library: library, source: source) }
+        // What was just typed is part of what's compared.
+        session.save()
+        withAnimation(Motion.rows(reduce: UIAccessibility.isReduceMotionEnabled)) { showsHistory = true }
+    }
+
+    /// An earlier or set-aside version in place of the text: an edit like any other, so Undo takes it back.
+    func use(_ text: String) {
+        guard !isReadOnly else { return }
+        session.edit(text: text)
+        session.save()
+        pull()
+    }
+
     /// Saves, and takes a blank note away. The page stays as it is while it leaves the screen.
     func close() {
         guard !isClosed else { return }
@@ -204,6 +244,67 @@ final class NoteEditor: NSObject {
         // From the line before too, whose table may just have lost this row.
         let from = max(0, done.location - 1)
         setTables(around: NSRange(location: from, length: NSMaxRange(done) - from))
+        setPictures(around: done)
+    }
+
+    /// Makes room for the images in the note, each its own size at once, whether or not it's here yet.
+    private func setPictures(around range: NSRange? = nil) {
+        let storage = view.textStorage
+        guard view.room > 0, view.markedTextRange == nil else { return }
+        NoteImages.style(storage, around: range ?? NSRange(location: 0, length: storage.length), active: view.isFirstResponder ? view.selectedRange : nil, styler: styler) { shape($0) }
+        wrapPictureWords(range)
+        view.setNeedsLayout()
+    }
+
+    /// On the cursor's line the Markdown under an image is wider than a phone, and `NoteImages` has it all on one line, whose end
+    /// nobody could see. Here the image's room is over the whole paragraph instead of its first line, so the words can wrap.
+    private func wrapPictureWords(_ range: NSRange?) {
+        let storage = view.textStorage, all = NSRange(location: 0, length: storage.length)
+        guard let line = activeLines, line.length > 0, NSIntersectionRange(range ?? all, line).length > 0 || range?.length == 0 else { return }
+        storage.enumerateAttribute(.noteImage, in: line) { value, r, _ in
+            guard let picture = value as? NoteImage else { return }
+            let whole = storage.mutableString.lineRange(for: r), p = NSMutableParagraphStyle()
+            p.lineBreakMode = .byCharWrapping
+            storage.addAttributes([.paragraphStyle: p, .noteImageRoom: shape(picture.id).height + 2 * NoteImages.margin(styler.size)], range: whole)
+        }
+    }
+
+    private func shape(_ id: UUID) -> CGSize {
+        if attachments[id] == nil {
+            attachments[id] = files?.attachment(id)
+            if attachments[id] == nil { missing.insert(id); look() }
+        }
+        return NoteImages.size(width: attachments[id]?.width, height: attachments[id]?.height, room: view.room)
+    }
+
+    private func filesChanged() {
+        (attachments, missing) = ([:], [])
+        setPictures()
+    }
+
+    /// Looks for the records of images that weren't here, now and then while the note is open.
+    private func look() {
+        guard looking == nil else { return }
+        looking = Task { [weak self] in
+            for wait in [1, 2, 4, 8, 15] + Array(repeating: 30, count: 60) {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self, !self.isClosed, !self.missing.isEmpty else { break }
+                let found = self.missing.filter { self.files?.attachment($0) != nil }
+                if !found.isEmpty {
+                    self.missing.subtract(found)
+                    self.setPictures()
+                    self.view.reloadPictures(found)
+                }
+            }
+            self?.looking = nil
+        }
+    }
+
+    /// A place in the text to come back to.
+    func spot(_ location: Int) -> NoteSpot {
+        let spot = NoteSpot(location)
+        spots = spots.filter { $0.value != nil } + [Weak(value: spot)]
+        return spot
     }
 
     /// Sets tables in columns to fit the page. Without a range, all of them, as when the page's width changes.
@@ -312,9 +413,133 @@ final class NoteEditor: NSObject {
     /// Backspace just after a list's mark takes the whole mark away.
     private func deleteMark(_ caret: Int) -> Bool {
         let l = line(at: caret)
+        if deletePicture(caret, l.range) { return true }
         guard !isApplying, l.line.isList, caret == l.range.location + l.line.prefix, !MarkdownEditing.isInCode(view.text, at: caret) else { return false }
         apply(TextEdit(NSRange(location: l.range.location, length: l.line.prefix), "", selection: NSRange(location: l.range.location, length: 0)))
         return true
+    }
+
+    /// Backspace at the end of an image's line takes the image away, and at the start of the words under it goes to it first,
+    /// rather than joining them to its Markdown.
+    private func deletePicture(_ caret: Int, _ line: NSRange) -> Bool {
+        guard !isApplying else { return false }
+        if let picture = pictureLine(at: caret), caret == NSMaxRange(picture.range) {
+            apply(TextEdit(picture.range, "", selection: NSRange(location: picture.range.location, length: 0)))
+            return true
+        }
+        guard caret == line.location, caret > 0, let above = pictureLine(at: caret - 1) else { return false }
+        let isEmpty = view.textStorage.mutableString.substring(with: line).allSatisfy(\.isNewline)
+        if isEmpty { return false }
+        view.selectedRange = NSRange(location: NSMaxRange(above.range), length: 0)
+        return true
+    }
+
+    /// Typing right before or after an image starts a line of its own, so that the image stays one.
+    private func typeBeside(_ range: NSRange, _ new: String) -> Bool {
+        guard range.length == 0, !new.isEmpty, let picture = pictureLine(at: range.location) else { return false }
+        if range.location == NSMaxRange(picture.range) {
+            apply(TextEdit(range, "\n" + new, selection: NSRange(location: range.location + 1 + new.utf16.count, length: 0)))
+        } else if range.location == picture.range.location {
+            apply(TextEdit(range, new + "\n", selection: NSRange(location: range.location + new.utf16.count, length: 0)))
+        } else { return false }
+        return true
+    }
+
+    /// The image a line is, and where, without its line ending.
+    private func pictureLine(at location: Int) -> (picture: NoteImage, range: NSRange)? {
+        let s = view.textStorage.mutableString
+        guard location <= s.length else { return nil }
+        var start = 0, contents = 0
+        s.getLineStart(&start, end: nil, contentsEnd: &contents, for: NSRange(location: location, length: 0))
+        let range = NSRange(location: start, length: contents - start)
+        guard range.length > 0, view.textStorage.attribute(.noteImage, at: start, effectiveRange: nil) != nil, let p = NoteImages.image(in: s.substring(with: range)) else { return nil }
+        return (p, range)
+    }
+
+    // MARK: Images
+
+    /// The line showing an image, nearest to where it was: the text may have changed since.
+    private func line(of id: UUID, near location: Int) -> (picture: NoteImage, range: NSRange)? {
+        var best: (picture: NoteImage, range: NSRange)?
+        let s = view.textStorage
+        s.enumerateAttribute(.noteImage, in: NSRange(location: 0, length: s.length)) { value, range, _ in
+            guard (value as? NoteImage)?.id == id, let l = pictureLine(at: range.location) else { return }
+            if best.map({ abs($0.range.location - location) > abs(l.range.location - location) }) ?? true { best = l }
+        }
+        return best
+    }
+
+    /// Full screen, or why it isn't there.
+    private func open(_ v: NotePictureView, onStatus: Bool) {
+        guard let picture = v.picture, let files, let presenter else { return }
+        if v.trouble != nil { return v.load() }
+        if onStatus { return askToRetry(v) }
+        guard v.image != nil else { return }
+        let location = v.location
+        PictureViewer.present(picture, v.image, from: presenter, files: files, source: { [weak self] in self?.view.picture(picture.id, near: location) },
+                              describe: isReadOnly ? nil : { [weak self] in self?.describe(picture.id, near: location, $0) },
+                              delete: isReadOnly ? nil : { [weak self] in self?.remove(picture.id, near: location) })
+    }
+
+    private func askToRetry(_ v: NotePictureView) {
+        guard let id = v.id, let why = v.failure else { return }
+        let alert = UIAlertController(title: "This image hasn’t been sent", message: why + " It’s safe on this device.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Not Now", style: .cancel))
+        let retry = UIAlertAction(title: "Retry", style: .default) { [weak self] _ in self?.files?.retry(id) }
+        alert.addAction(retry)
+        alert.preferredAction = retry
+        presenter?.present(alert, animated: true)
+    }
+
+    private func describe(_ id: UUID, near location: Int, _ words: String) {
+        guard let l = line(of: id, near: location) else { return }
+        apply(TextEdit(l.range, AttachmentLink.markdown(id, alt: words), selection: view.selectedRange))
+    }
+
+    private func remove(_ id: UUID, near location: Int) {
+        guard let l = line(of: id, near: location) else { return }
+        // Its line goes too, but for the last, which has no end to take.
+        let whole = view.textStorage.mutableString.lineRange(for: l.range), was = view.selectedRange
+        apply(TextEdit(whole, "", selection: NSRange(location: Self.moved(was.location, by: TextEdit(whole, "")), length: 0)))
+    }
+
+    private func menu(for v: NotePictureView) -> UIMenu? {
+        guard let picture = v.picture, let files else { return nil }
+        let id = picture.id, location = v.location
+        func trouble(_ title: String, _ error: any Error) { presenter?.present(NoteFile.alert(title, error), animated: true) }
+        var items: [UIMenuElement] = [
+            UIAction(title: "Copy", image: UIImage(systemName: "document.on.document")) { _ in
+                Task {
+                    guard let a = files.attachment(id), let data = try? await files.data(for: id) else { return }
+                    UIPasteboard.general.setData(data, forPasteboardType: (UTType(mimeType: a.mime) ?? .image).identifier)
+                }
+            },
+            UIAction(title: "Share…", image: UIImage(systemName: "square.and.arrow.up")) { [weak self, weak v] _ in
+                Task {
+                    guard let self, let presenter = self.presenter else { return }
+                    do { try await NoteFile.share(id, named: picture.alt, files: files, from: presenter) { $0.sourceView = v ?? self.view } } catch { trouble("Couldn’t share the image", error) }
+                }
+            },
+            UIAction(title: "Save to Photos", image: UIImage(systemName: "square.and.arrow.down")) { _ in
+                Task { do { try await NoteFile.saveToPhotos(id, files: files) } catch { trouble("Couldn’t save the image", error) } }
+            },
+        ]
+        if !isReadOnly {
+            items.append(UIMenu(options: .displayInline, children: [UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.remove(id, near: location) }]))
+        }
+        return UIMenu(children: items)
+    }
+
+    /// Where a link goes: an image or file opens here, anything else outside the note.
+    func follow(_ link: String) {
+        guard let id = AttachmentLink.ids(in: link).first else { return openLink(link) }
+        guard let files, let presenter else { return }
+        var name = ""
+        let s = view.textStorage
+        s.enumerateAttribute(.noteFile, in: NSRange(location: 0, length: s.length)) { value, range, stop in
+            if value as? UUID == id { name = s.mutableString.substring(with: range); stop.pointee = true }
+        }
+        Task { do { try await NoteFile.open(id, named: name, files: files, from: presenter) } catch { presenter.present(NoteFile.alert("Couldn’t open it", error), animated: true) } }
     }
 
     private var lineIsList: Bool { line(at: view.selectedRange.location).line.isList }
@@ -332,7 +557,7 @@ final class NoteEditor: NSObject {
     }
 
     /// Makes an edit as if it had been typed: one step of undo.
-    private func apply(_ e: TextEdit) {
+    func apply(_ e: TextEdit) {
         guard let r = view.textRange(e.range) else { return }
         isApplying = true
         view.replace(r, withText: e.text)
@@ -371,6 +596,7 @@ final class NoteEditor: NSObject {
 extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
     func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorage.EditActions, range: NSRange, changeInLength delta: Int) {
         guard mask.contains(.editedCharacters) else { return }
+        for spot in spots { spot.value?.follow(range, delta) }
         guard let old = edited else { edited = range; return }
         // What changed before is now somewhere else.
         let start = min(old.location, range.location), end = max(NSMaxRange(old) + (range.location < NSMaxRange(old) ? delta : 0), NSMaxRange(range))
@@ -390,7 +616,13 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
             return false
         }
         guard !isApplying, view.markedTextRange == nil else { return true }
+        // Text from another note may show its images, which this one then needs for itself.
+        if let files, new.utf16.count > 36, case let own = files.adopt(new, into: id), own != new {
+            apply(TextEdit(range, own, selection: NSRange(location: range.location + own.utf16.count, length: 0)))
+            return false
+        }
         if new == "\n" { return !newline(range) }
+        if typeBeside(range, new) { return false }
         if new.isEmpty, range.length == 1, view.selectedRange.length == 0, NSMaxRange(range) == view.selectedRange.location { return !deleteMark(NSMaxRange(range)) }
         return true
     }
@@ -468,7 +700,7 @@ extension NoteEditor: UIGestureRecognizerDelegate {
     // Asked as the finger lands, so that every other touch goes to the text at once.
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         let p = touch.location(in: view)
-        return (!isReadOnly && view.check(at: p) != nil) || link(at: p) != nil
+        return (!isReadOnly && view.check(at: p) != nil) || view.picture(at: p) == nil && link(at: p) != nil
     }
 
     // Nothing of the text view's own may take the tap too: that would bring the keyboard up.
@@ -478,7 +710,7 @@ extension NoteEditor: UIGestureRecognizerDelegate {
 
     @objc private func tapped(_ g: UITapGestureRecognizer) {
         let p = g.location(in: view)
-        if !isReadOnly, let location = view.check(at: p) { toggleCheck(at: location) } else if let link = link(at: p) { openLink(link) }
+        if !isReadOnly, let location = view.check(at: p) { toggleCheck(at: location) } else if let link = link(at: p) { follow(link) }
     }
 }
 

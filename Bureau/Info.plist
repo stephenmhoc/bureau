@@ -43,7 +43,9 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Bureau uses the camera only to scan a setup code from another of your devices.</string>
+	<string>Bureau uses the camera to take photos for your notes, and to scan a setup code from another of your devices.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Bureau saves an image from a note to your photos when you ask it to.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
