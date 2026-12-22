@@ -56,9 +56,18 @@ public struct InnerRouter: Sendable {
             if let session, session.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) == nil {
                 return Self.error(400, "bad session id")
             }
-            guard let header = request.header(Wire.Header.authorization), header.hasPrefix("Bearer "),
-                  let found = try? await blocking({ try auth.caller(forToken: String(header.dropFirst("Bearer ".count)), session: session) })
-            else {
+            guard let header = request.header(Wire.Header.authorization), header.hasPrefix("Bearer ") else {
+                failed(ip)
+                return Self.error(401, "unauthorized")
+            }
+            let answer: AuthStore.Caller?
+            do {
+                answer = try await blocking { try auth.caller(forToken: String(header.dropFirst("Bearer ".count)), session: session) }
+            } catch {
+                // The database failed, which says nothing about the token. A 401 would sign the device out.
+                return unavailable(request, error)
+            }
+            guard let found = answer else {
                 failed(ip)
                 return Self.error(401, "unauthorized")
             }
@@ -127,9 +136,14 @@ public struct InnerRouter: Sendable {
         } catch is DecodingError {
             return Self.error(400, "bad request body")
         } catch {
-            logger.error("sealed request failed", metadata: ["route": "\(request.path)", "error": "\(type(of: error))"])
-            return Self.error(500, "internal error")
+            return unavailable(request, error)
         }
+    }
+
+    /// Something failed here, such as the database: clients keep what they have and try again later.
+    private func unavailable(_ request: BinaryHTTP.Request, _ error: Error) -> BinaryHTTP.Response {
+        logger.error("sealed request failed", metadata: ["route": "\(request.path)", "error": "\(type(of: error))"])
+        return Self.error(503, "internal error")
     }
 
     /// Registering and claiming: the two routes a device without a token can reach.

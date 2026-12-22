@@ -180,8 +180,15 @@ import FoundationNetworking
         #expect(policy.name == "claude-code" && policy.permissions == [.readTodos, .suggestTodos] && policy.scope.areas == [area])
         #expect(session == "s1" && !caller.isOwner && caller.rateKey == "agent/claude-code")
 
-        // A second key keeps the agent's policy.
-        let second = try auth.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: [.publish], scope: .all))
+        // A second key needs the agent's own policy: neither wider nor narrower access is granted by surprise.
+        for (permissions, scope) in [([.publish], Scope.all), ([.readTodos], Scope(areas: [area])),
+                                     ([.readTodos, .suggestTodos], Scope())] as [([Permission], Scope)] {
+            #expect(throws: AuthError.agentDiffers) {
+                try auth.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: permissions, scope: scope))
+            }
+        }
+        let second = try auth.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: [.suggestTodos, .readTodos],
+                                                                   scope: Scope(areas: [area])))
         guard case .agent(let p2, _) = try auth.caller(forToken: second.key)?.principal else { Issue.record("no agent"); return }
         #expect(p2.permissions == [.readTodos, .suggestTodos])
         #expect(try auth.list(caller: owner).agents.first?.keys == 2)

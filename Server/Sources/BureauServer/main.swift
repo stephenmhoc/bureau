@@ -27,6 +27,7 @@ func usage() -> Never {
                BureauServer admin revoke <device>
                BureauServer admin new-agent-key <agent> --permissions <p,p,…> [--everything] [--area <uuid>]…
                    [--project <uuid>]… [--journal] [--unfiled] [--expires-days N]
+                   another key for an existing agent needs the same permissions and lists
                    permissions: \(Permission.allCases.map(\.rawValue).joined(separator: ", "))
                BureauServer admin revoke-agent <agent>
 
@@ -150,8 +151,11 @@ func admin(_ args: [String]) throws {
             guard let n = Double(days), n > 0 else { fail("--expires-days must be a positive number") }
             return Date().addingTimeInterval(n * 86400)
         }
-        let key = try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope, expiresAt: expires))
-        print(key.key)
+        do {
+            print(try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope, expiresAt: expires)).key)
+        } catch AuthError.agentDiffers {
+            fail("\(name) already exists with other permissions or lists; ask for the same ones, or run revoke-agent first")
+        }
     case "revoke-agent":
         try auth.revoke(agent: positional())
         print("revoked")
