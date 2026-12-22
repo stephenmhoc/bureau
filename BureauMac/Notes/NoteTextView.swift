@@ -100,7 +100,18 @@ final class NoteTextView: NSTextView {
     /// The title and what's around it sit inside the text view, where accessibility wouldn't look.
     override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + [above, title, below].compactMap { $0 } + fileElements() }
 
-    func setSurroundings(above: some View, below: some View) {
+    /// Only while the page is in a window: the views hold the editor, which holds this, and nothing else would let go.
+    private func updateSurroundings() {
+        guard let editor else { return }
+        if window == nil {
+            [above, below].forEach { $0?.removeFromSuperview() }
+            (above, below) = (nil, nil)
+        } else if above == nil {
+            setSurroundings(above: NoteContextLine(editor: editor).environment(editor.library), below: NoteLinkedTodos(editor: editor).environment(editor.library))
+        }
+    }
+
+    private func setSurroundings(above: some View, below: some View) {
         self.above = host(above) { [weak self] height in
             guard let self, abs(height - aboveHeight) > 0.5 else { return }
             aboveHeight = height
@@ -235,6 +246,7 @@ final class NoteTextView: NSTextView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+        updateSurroundings()
         if window == nil { editor?.files.release() }
         if let window { NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: window) }
         guard let window, wantsFocus else { return }

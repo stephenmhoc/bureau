@@ -94,7 +94,6 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         if isNight { scroll.appearance = NSAppearance(named: .darkAqua) }
         scroll.onFindBar = { [weak self] in self?.isFinding = $0 }
         restyle()
-        page.setSurroundings(above: NoteContextLine(editor: self).environment(library), below: NoteLinkedTodos(editor: self).environment(library))
         updateFormat()
         observe()
         Self.open.add(self)

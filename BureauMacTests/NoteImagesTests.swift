@@ -152,6 +152,18 @@ struct NoteImagesTests {
         }
     }
 
+    @Test func aNoteLeftBehindIsLetGo() async throws {
+        weak var left: NoteEditor?
+        try await inWindow { model, _ in
+            left = try editor("first", model)
+            try await settle(200)
+            #expect(left?.page.window != nil)
+            for i in 0..<9 { _ = try editor("other", model, title: "Note \(i)"); try await settle(30) }
+            try await settle(300)
+            #expect(left == nil)
+        }
+    }
+
     @Test func onlyTheCursorsLineShowsMarkdown() async throws {
         try await inWindow { model, _ in
             let e = try editor("", model)
