@@ -177,8 +177,14 @@ final class WindowModel {
         focusingItem = item.id
     }
 
-    init(library: Library) {
+    /// For what notes need besides the library: their images, and the server's History.
+    @ObservationIgnored private(set) weak var app: AppModel?
+    /// History is open beside the note, and stays open from one note to the next.
+    var showsNoteHistory = false
+
+    init(library: Library, app: AppModel? = nil) {
         self.library = library
+        self.app = app
         session = ListSession(library: library)
         session.animating = { body in Self.animated(body) }
         session.shows = { [weak self] t in self.map { $0.isShown(t, tag: $0.activeTag) } ?? true }

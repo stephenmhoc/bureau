@@ -17,6 +17,7 @@ struct BureauMacApp: App {
             MainActor.assumeIsolated {
                 for window in model.windows.allObjects { window.saveEdits() }
                 NoteEditor.saveAll()
+                NoteOpened.clear()
                 quickEntry.saveDrafts()
             }
         }
@@ -24,6 +25,7 @@ struct BureauMacApp: App {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { _ in
             MainActor.assumeIsolated { NoteEditor.saveAll() }
         }
+        NoteOpened.clear()
         Updates.start()
         GeneralPreferences.startAfterLaunch(model)
     }
@@ -52,6 +54,7 @@ struct BureauMacApp: App {
             .environment(model)
             .environment(quickEntry)
         }
+        .onChange(of: model.attachments == nil) { _, gone in if gone { NoteOpened.clear() } }
         .onChange(of: model.reminders.revealing) { _, id in
             guard id != nil else { return }
             // A reminder was clicked with no window open. A click that launched Bureau may still get the one SwiftUI opens.

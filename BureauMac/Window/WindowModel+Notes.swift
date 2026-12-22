@@ -71,10 +71,11 @@ extension WindowModel: NoteHost {
             return editor
         }
         guard let session = library.noteSession(id) else { return nil }
-        let editor = NoteEditor(session, in: library)
+        let editor = NoteEditor(session, in: library, app: app)
         editor.onEscape = { [weak self] in self?.leaveText() }
         editor.onOpenTodo = { [weak self] in self?.reveal($0) }
         editor.onOpenList = { [weak self] in self?.go(to: $0) }
+        editor.onShowHistory = { [weak self] in self?.showsNoteHistory = true }
         editor.undoManager = { [weak self] in self?.undo }
         recentEditors.append(editor)
         if recentEditors.count > 8 { recentEditors.removeFirst() }

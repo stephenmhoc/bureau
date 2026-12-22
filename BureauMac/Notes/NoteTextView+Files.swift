@@ -1,0 +1,370 @@
+import AppKit
+import BureauCore
+import BureauKit
+import Quartz
+import UniformTypeIdentifiers
+
+nonisolated extension NSPasteboard.PasteboardType {
+    /// The Markdown of an image dragged out of a note, so another note can take it as it is.
+    static let noteImage = NSPasteboard.PasteboardType("com.merimerimeri.bureau.note-image")
+}
+
+/// An image or a file under the pointer or in the selection.
+struct NoteFileSpot {
+    var id: UUID
+    /// The image's description or the file's name.
+    var words: String
+    var isImage: Bool
+    /// The image's whole line, without its ending, or the file's name.
+    var range: NSRange
+    /// In the view.
+    var rect: NSRect
+}
+
+/// Images and files in the page: selecting, opening, dragging, copying, and taking in new ones.
+extension NoteTextView {
+    // MARK: Where they are
+
+    private func place(_ rect: NSRect) -> NSRect { rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y) }
+
+    func fileSpot(at point: NSPoint) -> NoteFileSpot? {
+        guard let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let i = marks.characterIndexForGlyph(at: marks.glyphIndex(for: p, in: textContainer))
+        guard i < storage.length else { return nil }
+        let line = (string as NSString).lineRange(for: NSRange(location: i, length: 0))
+        if let spot = image(on: line) { return spot.rect.contains(point) ? spot : nil }
+        var found: NoteFileSpot?
+        storage.enumerateAttribute(.noteFile, in: line) { value, range, stop in
+            guard let id = value as? UUID, let rect = marks.chips(range).first(where: { $0.contains(p) }) else { return }
+            found = NoteFileSpot(id: id, words: (string as NSString).substring(with: range), isImage: false, range: range, rect: place(rect))
+            stop.pointee = true
+        }
+        return found
+    }
+
+    /// The image a line is.
+    func image(on line: NSRange) -> NoteFileSpot? {
+        guard let storage = textStorage, line.location < storage.length else { return nil }
+        var range = NSRange()
+        guard let image = storage.attribute(.noteImage, at: line.location, longestEffectiveRange: &range, in: NSRange(location: 0, length: storage.length)) as? NoteImage,
+              let rect = marks.imageRect(at: range.location) else { return nil }
+        return NoteFileSpot(id: image.id, words: image.alt, isImage: true, range: range, rect: place(rect))
+    }
+
+    /// The image that's selected, by a click or from the text around it.
+    var selectedImage: NoteFileSpot? {
+        let selected = selectedRange()
+        guard selected.length > 0 else { return nil }
+        return image(on: NSRange(location: selected.location, length: 0)).flatMap { $0.range == selected ? $0 : nil }
+    }
+
+    private var shownCharacters: NSRange {
+        guard let textContainer, let storage = textStorage, storage.length > 0 else { return NSRange() }
+        let glyphs = marks.glyphRange(forBoundingRectWithoutAdditionalLayout: visibleRect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y), in: textContainer)
+        let shown = marks.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        return NSIntersectionRange(shown, NSRange(location: 0, length: storage.length))
+    }
+
+    /// The images and files on screen.
+    private func shownFiles() -> [NoteFileSpot] {
+        var out: [NoteFileSpot] = []
+        let shown = shownCharacters
+        guard window != nil, shown.length > 0, let storage = textStorage else { return [] }
+        storage.enumerateAttribute(.noteImage, in: shown) { value, range, _ in
+            if value != nil, let spot = image(on: range) { out.append(spot) }
+        }
+        storage.enumerateAttribute(.noteFile, in: shown) { value, range, _ in
+            guard let id = value as? UUID else { return }
+            for rect in marks.chips(range) { out.append(NoteFileSpot(id: id, words: (string as NSString).substring(with: range), isImage: false, range: range, rect: place(rect))) }
+        }
+        return out
+    }
+
+    func redrawFiles() { for spot in shownFiles() { setNeedsDisplay(spot.rect.insetBy(dx: -5, dy: -5)) } }
+
+    /// VoiceOver can't see what's only drawn.
+    func fileElements() -> [Any] {
+        shownFiles().map { spot in
+            let e = NSAccessibilityElement()
+            e.setAccessibilityParent(self)
+            e.setAccessibilityRole(spot.isImage ? .image : .button)
+            e.setAccessibilityLabel(spot.words.isEmpty ? "Image" : spot.words)
+            if let problem = editor?.files.problem(spot.id) { e.setAccessibilityHelp(problem) }
+            if let window { e.setAccessibilityFrame(window.convertToScreen(convert(spot.rect, to: nil))) }
+            return e
+        }
+    }
+
+    // MARK: The mouse
+
+    /// Returns true when the click was on an image or a file.
+    func clickFile(_ event: NSEvent, at point: NSPoint) -> Bool {
+        guard let editor, let spot = fileSpot(at: point), !event.modifierFlags.contains(.shift) else { return false }
+        // While its Markdown shows, the words under the image are text like any other; the image itself never is.
+        if editor.files.problem(spot.id) != nil, event.clickCount == 1, !spot.isImage || marks.retryRect(spot.id, in: spot.rect).contains(point) {
+            editor.files.retry(spot.id)
+            return true
+        }
+        window?.makeFirstResponder(self)
+        if spot.isImage {
+            setSelectedRange(spot.range)
+            if event.clickCount == 2 { quickLook(spot); return true }
+        }
+        guard let first = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) else { return true }
+        var next = first
+        while next.type == .leftMouseDragged {
+            let to = convert(next.locationInWindow, from: nil)
+            if hypot(to.x - point.x, to.y - point.y) > 4 { drag(spot, event); return true }
+            guard let e = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) else { return true }
+            next = e
+        }
+        if !spot.isImage { quickLook(spot) }
+        return true
+    }
+
+    private func drag(_ spot: NoteFileSpot, _ event: NSEvent) {
+        guard let editor else { return }
+        let promise = NoteFilePromise.make(spot, files: editor.files, markdown: spot.isImage ? (string as NSString).substring(with: spot.range) : nil)
+        let item = NSDraggingItem(pasteboardWriter: promise), image = marks.dragImage(spot.id)
+        var frame = spot.rect
+        // Small enough to see where it's going.
+        let scale = min(1, 220 / max(frame.width, frame.height))
+        frame.size = NSSize(width: frame.width * scale, height: frame.height * scale)
+        let at = convert(event.locationInWindow, from: nil)
+        frame.origin = NSPoint(x: at.x - frame.width / 2, y: at.y - frame.height / 2)
+        item.setDraggingFrame(frame, contents: image ?? NSWorkspace.shared.icon(for: .data))
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    // MARK: Quick Look, saving and copying
+
+    func quickLook(_ spot: NoteFileSpot) {
+        guard let editor else { return }
+        let look = NoteQuickLook.shared
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible, look.id == spot.id { return QLPreviewPanel.shared().orderOut(nil) }
+        Task {
+            do {
+                let url = try await editor.files.openable(spot.id, words: spot.words)
+                // Gone to another note meanwhile.
+                guard window != nil else { return }
+                look.show(url, id: spot.id, from: window.map { $0.convertToScreen(convert(spot.rect, to: nil)) })
+                guard let panel = QLPreviewPanel.shared() else { return }
+                panel.updateController()
+                if panel.isVisible { panel.reloadData() } else { panel.makeKeyAndOrderFront(nil) }
+            } catch { editor.problem = NoteFiles.words(error) }
+        }
+    }
+
+    // Quick Look only ever asks on the main thread; its older declarations don't say so.
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { MainActor.assumeIsolated { NoteQuickLook.shared.url != nil } }
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { MainActor.assumeIsolated { NoteQuickLook.shared.control(true) } }
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { MainActor.assumeIsolated { NoteQuickLook.shared.control(false) } }
+
+    func save(_ spot: NoteFileSpot) {
+        guard let editor, let window else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = NoteFiles.name(spot.words, editor.files.record(spot.id))
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task {
+                do {
+                    guard let store = editor.files.store else { throw AttachmentStore.Failure.offline }
+                    let data = try await store.data(for: spot.id)
+                    try await Task.detached { try data.write(to: url) }.value
+                } catch { editor.problem = NoteFiles.words(error) }
+            }
+        }
+    }
+
+    /// The picture for other apps, and its Markdown for notes.
+    func copyFile(_ spot: NoteFileSpot, to pasteboard: NSPasteboard = .general) {
+        let markdown = AttachmentLink.markdown(spot.id, alt: spot.words, isImage: spot.isImage)
+        pasteboard.clearContents()
+        pasteboard.setString(markdown, forType: .string)
+        let mine = pasteboard.changeCount
+        guard spot.isImage, let files = editor?.files, let type = files.record(spot.id).flatMap({ UTType(mimeType: $0.mime) }) else { return }
+        Task {
+            // Unless something else has been copied while it loaded.
+            guard let data = try? await files.store?.data(for: spot.id), pasteboard.changeCount == mine else { return }
+            let item = NSPasteboardItem()
+            item.setData(data, forType: .init(type.identifier))
+            item.setString(markdown, forType: .string)
+            pasteboard.clearContents()
+            pasteboard.writeObjects([item])
+        }
+    }
+
+    /// The items at the top of the menu for an image or a file.
+    func fileMenu(at point: NSPoint) -> [NSMenuItem] {
+        guard let spot = fileSpot(at: point), let editor else { return [] }
+        if spot.isImage { setSelectedRange(spot.range) }
+        func item(_ title: String, _ action: Selector) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = self
+            i.representedObject = spot
+            return i
+        }
+        var out: [NSMenuItem] = []
+        if let problem = editor.files.problem(spot.id) {
+            out += [NSMenuItem(title: problem, action: nil, keyEquivalent: ""), item("Try Again", #selector(retryFile(_:))), .separator()]
+        }
+        let what = spot.isImage ? "Image" : "File"
+        out += [item("Quick Look", #selector(lookAtFile(_:))), item("Save \(what)…", #selector(saveFile(_:))), item("Copy \(what)", #selector(copyFileItem(_:)))]
+        if isEditable, spot.isImage { out += [item("Describe Image", #selector(describeFile(_:))), item("Delete Image", #selector(deleteFile(_:)))] }
+        return out
+    }
+
+    @objc private func retryFile(_ item: NSMenuItem) { (item.representedObject as? NoteFileSpot).map { editor?.files.retry($0.id) } }
+    @objc private func lookAtFile(_ item: NSMenuItem) { (item.representedObject as? NoteFileSpot).map(quickLook) }
+    @objc private func saveFile(_ item: NSMenuItem) { (item.representedObject as? NoteFileSpot).map(save) }
+    @objc private func copyFileItem(_ item: NSMenuItem) { (item.representedObject as? NoteFileSpot).map { copyFile($0) } }
+    @objc private func deleteFile(_ item: NSMenuItem) { editor?.deleteSelectedImage() }
+    /// The words between the brackets, ready to be typed: what VoiceOver says and what shows where the image can't.
+    @objc private func describeFile(_ item: NSMenuItem) {
+        guard let spot = item.representedObject as? NoteFileSpot else { return }
+        window?.makeFirstResponder(self)
+        let bracket = (string as NSString).range(of: "[", range: spot.range)
+        guard bracket.location != NSNotFound else { return }
+        setSelectedRange(NSRange(location: bracket.location + 1, length: spot.words.utf16.count))
+    }
+
+    // MARK: Taking in
+
+    /// Pastes an image, files, or text that has images of other notes in it. False when it's only text.
+    func pasteFiles(from pasteboard: NSPasteboard) -> Bool {
+        guard isEditable, !hasMarkedText(), let editor else { return false }
+        if let text = pasteboard.string(forType: .string), text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil {
+            editor.insert(text: text, at: selectedRange())
+            return true
+        }
+        let items = NoteFileItem.items(in: pasteboard)
+        guard !items.isEmpty else { return false }
+        editor.add(items, at: selectedRange())
+        return true
+    }
+
+    private static let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+
+    /// Images from the iPhone's camera come in this way too.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { isEditable ? super.readablePasteboardTypes + NoteFileItem.types : super.readablePasteboardTypes }
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        isEditable ? [.noteImage] + NoteFileItem.types + Self.promises + super.acceptableDragTypes : super.acceptableDragTypes
+    }
+
+    override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if NoteFileItem.types.contains(type) { return pasteFiles(from: pasteboard) }
+        return super.readSelection(from: pasteboard, type: type)
+    }
+
+    private func holdsFiles(_ pasteboard: NSPasteboard) -> Bool {
+        pasteboard.availableType(from: [.noteImage] + Self.promises) != nil || !NoteFileItem.items(in: pasteboard).isEmpty
+    }
+
+    override func dragOperation(for info: any NSDraggingInfo, type: NSPasteboard.PasteboardType) -> NSDragOperation {
+        guard isEditable, type == .noteImage || NoteFileItem.types.contains(type) || Self.promises.contains(type) else { return super.dragOperation(for: info, type: type) }
+        return type == .noteImage && info.draggingSource as? NSView === self ? .move : .copy
+    }
+
+    override func performDragOperation(_ info: any NSDraggingInfo) -> Bool {
+        let pasteboard = info.draggingPasteboard, to = NSRange(location: characterIndexForInsertion(at: convert(info.draggingLocation, from: nil)), length: 0)
+        guard isEditable, !hasMarkedText(), let editor else { return super.performDragOperation(info) }
+        if let markdown = pasteboard.string(forType: .noteImage) {
+            if info.draggingSource as? NSView === self { editor.moveSelectedImage(to: to.location) } else { editor.insert(text: markdown, at: to) }
+        } else if info.draggingSource as? NSView !== self, let text = pasteboard.string(forType: .string), text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil {
+            editor.insert(text: text, at: to)
+        } else if holdsFiles(pasteboard) {
+            let items = NoteFileItem.items(in: pasteboard)
+            if items.isEmpty { receive(pasteboard, at: to) } else { editor.add(items, at: to) }
+        } else {
+            return super.performDragOperation(info)
+        }
+        window?.makeFirstResponder(self)
+        return true
+    }
+
+    /// Files another app makes only once they're dropped, such as Photos' and Mail's.
+    private func receive(_ pasteboard: NSPasteboard, at place: NSRange) {
+        guard let editor, let receivers = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !receivers.isEmpty else { return }
+        let folder = NoteOpened.folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let queue = OperationQueue(), place = editor.keepPlace(place)
+        for receiver in receivers {
+            receiver.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { url, error in
+                let failed = error != nil
+                Task { @MainActor in
+                    if failed { editor.problem = "That couldn’t be added." } else { editor.add([.file(url)], at: editor.place(place)) }
+                }
+            }
+        }
+    }
+}
+
+/// An image or file dragged out of a note: a file where it's dropped, and its Markdown for another note.
+nonisolated final class NoteFilePromise: NSFilePromiseProvider {
+    private var markdown: String?
+    /// The provider keeps its delegate weakly.
+    private var writer: NoteFileWriter?
+
+    @MainActor static func make(_ spot: NoteFileSpot, files: NoteFiles, markdown: String?) -> NoteFilePromise {
+        let writer = NoteFileWriter(spot, files), type = files.record(spot.id).flatMap { UTType(mimeType: $0.mime) } ?? .data
+        let promise = NoteFilePromise(fileType: type.identifier, delegate: writer)
+        (promise.markdown, promise.writer) = (markdown, writer)
+        return promise
+    }
+
+    override func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        super.writableTypes(for: pasteboard) + (markdown == nil ? [] : [.noteImage])
+    }
+
+    override func writingOptions(forType type: NSPasteboard.PasteboardType, pasteboard: NSPasteboard) -> NSPasteboard.WritingOptions {
+        type == .noteImage ? [] : super.writingOptions(forType: type, pasteboard: pasteboard)
+    }
+
+    override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        type == .noteImage ? markdown : super.pasteboardPropertyList(forType: type)
+    }
+}
+
+final class NoteFileWriter: NSObject, NSFilePromiseProviderDelegate {
+    private let spot: NoteFileSpot
+    private let files: NoteFiles
+
+    init(_ spot: NoteFileSpot, _ files: NoteFiles) { (self.spot, self.files) = (spot, files) }
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { NoteFiles.name(spot.words, files.record(spot.id)) }
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping ((any Error)?) -> Void) {
+        Task {
+            do {
+                guard let store = files.store else { throw AttachmentStore.Failure.offline }
+                try await store.data(for: spot.id).write(to: url)
+                completionHandler(nil)
+            } catch { completionHandler(error) }
+        }
+    }
+
+    func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { .main }
+}
+
+/// What Quick Look's panel is showing.
+final class NoteQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    static let shared = NoteQuickLook()
+    var url: URL?
+    private(set) var id: UUID?
+    private var frame: NSRect?
+
+    func show(_ url: URL, id: UUID, from frame: NSRect?) { (self.url, self.id, self.frame) = (url, id, frame) }
+
+    /// The page takes the panel, or gives it up.
+    func control(_ takes: Bool) {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        panel.dataSource = takes ? self : nil
+        panel.delegate = takes ? self : nil
+        if !takes { url = nil }
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { url == nil ? 0 : 1 }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { url as NSURL? }
+    func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect { frame ?? .zero }
+}

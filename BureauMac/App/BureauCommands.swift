@@ -164,8 +164,12 @@ struct BureauCommands: Commands {
             // No shortcut, as in Things, where ⌘I is italic in notes.
             Button("Get Info") { model?.getInfo() }
                 .disabled(!canAct || (model?.isEditing ?? true))
-            Button("History…") { model?.showHistory() }
-                .disabled(model?.historyRecord == nil)
+            if let host = noteHost?.host, host.noteEditor != nil, model?.isSearching != true {
+                Button(host.showsNoteHistory ? "Hide History" : "Show History") { host.showsNoteHistory.toggle() }
+            } else {
+                Button("History…") { model?.showHistory() }
+                    .disabled(model?.historyRecord == nil)
+            }
             Button("Convert to Project…") { model?.convertToProject() }
                 .disabled(!(model?.canConvertToProject ?? false))
             Button("Remove From Project/Area") { model?.removeFromList() }
@@ -242,7 +246,7 @@ struct BureauCommands: Commands {
     private func print() {
         if let editor = noteHost?.host.noteEditor, model?.isSearching != true {
             editor.flush()
-            if let note = editor.note { NotePrint.print(note, window: NSApp.keyWindow) }
+            if let note = editor.note { NotePrint.print(note, app: app, window: NSApp.keyWindow) }
         } else if let model {
             PrintList.print(model, window: NSApp.keyWindow)
         }

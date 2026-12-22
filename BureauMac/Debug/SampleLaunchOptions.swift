@@ -29,6 +29,31 @@ enum SampleLaunchOptions {
         }
         // `-BureauSampleNote Offsite`: that note open, over the list or beside its column.
         if let title = d.string(forKey: "BureauSampleNote"), let n = s.notes(in: .notes).first(where: { $0.title.hasPrefix(title) }) { model.openNoteOverList(n.id) }
+        // `-BureauSampleNoteHistory YES`: History open beside it.
+        model.showsNoteHistory = d.bool(forKey: "BureauSampleNoteHistory")
+        // `-BureauSampleImages YES`: a picture and a file at the top of it, and `-BureauSampleCursor 40` puts the cursor there.
+        if d.bool(forKey: "BureauSampleImages"), let editor = model.noteEditor, let store = editor.files.store {
+            Task { @MainActor in
+                let image = NSImage(size: NSSize(width: 900, height: 420), flipped: false) { r in
+                    NSGradient(colors: [NSColor.systemOrange, .systemPink, .systemIndigo])?.draw(in: r, angle: 35)
+                    NSColor.white.withAlphaComponent(0.85).setFill()
+                    NSBezierPath(ovalIn: NSRect(x: 620, y: 230, width: 120, height: 120)).fill()
+                    return true
+                }
+                guard let data = image.tiffRepresentation, let picture = try? await store.addImage(data, to: editor.id, alt: "Sunset over the venue"),
+                      let file = try? await store.addFile(Data("agenda".utf8), name: "Agenda.pdf", mime: "application/pdf", to: editor.id) else { return }
+                editor.insert(text: "The plan is in \(file.markdown), with times.\n\n\(picture.markdown)\n\n", at: NSRange())
+                if let at = d.string(forKey: "BureauSampleCursor").flatMap(Int.init) {
+                    editor.focusText()
+                    try? await Task.sleep(for: .milliseconds(300))
+                    editor.page.setSelectedRange(NSRange(location: at, length: 0))
+                }
+                if d.bool(forKey: "BureauSampleSelectImage") {
+                    editor.focusText()
+                    editor.page.setSelectedRange((editor.text as NSString).range(of: picture.markdown))
+                }
+            }
+        }
         let rows = model.content.allTodos
         if d.integer(forKey: "BureauSampleOpen") > 0, d.integer(forKey: "BureauSampleOpen") <= rows.count {
             model.open(rows[d.integer(forKey: "BureauSampleOpen") - 1].id)

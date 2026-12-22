@@ -21,6 +21,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     @ObservationIgnored let scroll = NoteScrollView()
     @ObservationIgnored private(set) var styler: NoteStyler
     @ObservationIgnored private(set) var history = NoteHistory()
+    @ObservationIgnored let files: NoteFiles
+    let review: NoteReview
     /// The text the page and the session last agreed on.
     @ObservationIgnored private(set) var text: String
 
@@ -35,11 +37,14 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// The popovers for linking a to-do and for moving the note.
     var isLinking = false
     var isMoving = false
+    /// Why an image or file couldn't be added, opened or saved, until it's been read.
+    var problem: String?
 
     /// Esc in the page.
     @ObservationIgnored var onEscape: () -> Void = {}
     /// Shows a to-do, in the window the note is in or another.
     @ObservationIgnored var onOpenTodo: (UUID) -> Void = { _ in }
+    @ObservationIgnored var onShowHistory: () -> Void = {}
     @ObservationIgnored var onOpenList: (ListID) -> Void = { _ in }
     @ObservationIgnored var undoManager: () -> UndoManager? = { nil }
 
@@ -52,21 +57,28 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     @ObservationIgnored private var editSelection: NSRange?
     @ObservationIgnored private var selectionBefore = NSRange()
     @ObservationIgnored private var lastTyped = Date.distantPast
+    /// Places in the text to come back to, such as where an image goes once it's ready, which move as it changes.
+    @ObservationIgnored private var places: [UUID: NSRange] = [:]
     private static let open = NSHashTable<NoteEditor>.weakObjects()
 
     var id: UUID { session.id }
     var isEditable: Bool { !isNight }
     var note: Note? { library.snapshot.note(id) }
 
-    init(_ session: NoteSession, in library: Library) {
+    init(_ session: NoteSession, in library: Library, app: AppModel? = nil) {
         self.session = session
         self.library = library
         isNight = library.snapshot.note(session.id)?.kind == .journal
         text = session.text
         styler = NoteStyler(size: NoteZoom.size)
         page = NoteTextView(title: NoteTitleView())
+        files = NoteFiles(app: app)
+        review = NoteReview(session.id, library: library, app: app)
         super.init()
         page.editor = self
+        page.marks.files = files
+        files.editor = self
+        review.editor = self
         page.title.editor = self
         page.delegate = self
         page.isEditable = isEditable
@@ -124,6 +136,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         if Date().timeIntervalSince(lastTyped) > 4 { history.close() }
         lastTyped = Date()
         history.record([change], name: editName ?? NoteHistory.typing, before: selectionBefore, after: editSelection ?? page.selectedRange())
+        movePlaces(over: change)
         let base = text
         text = now
         style(around: NSRange(location: change.location, length: change.inserted.utf16.count))
@@ -140,18 +153,16 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         var selection = page.selectedRange()
         let anchor = remote ? firstLineShown() : nil
         var anchorAt = anchor?.character ?? 0
-        func moved(_ p: Int, _ e: TextEdit) -> Int {
-            let end = NSMaxRange(e.range), new = e.text.utf16.count
-            return p <= e.range.location ? p : p >= end ? p + new - e.range.length : e.range.location + min(p - e.range.location, new)
-        }
         for e in edits where NSMaxRange(e.range) <= storage.length {
             let old = (storage.string as NSString).substring(with: e.range)
             storage.replaceCharacters(in: e.range, with: e.text)
+            let change = NoteHistory.Change(location: e.range.location, removed: old, inserted: e.text)
+            movePlaces(over: change)
             if remote {
-                history.rebase(over: NoteHistory.Change(location: e.range.location, removed: old, inserted: e.text))
-                let a = moved(selection.location, e), b = moved(NSMaxRange(selection), e)
+                history.rebase(over: change)
+                let a = change.moved(selection.location), b = change.moved(NSMaxRange(selection))
                 selection = NSRange(location: a, length: max(0, b - a))
-                anchorAt = moved(anchorAt, e)
+                anchorAt = change.moved(anchorAt)
             }
         }
         // Everything, when it's in many places, which is rare; otherwise only the lines it's in.
@@ -239,6 +250,13 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         // Moving the cursor ends a run of typing; typing itself moves it too, but the text has changed by then.
         if page.textStorage?.length == text.utf16.count { history.close() }
         showMarks()
+        if files.selection != page.selectedRange() {
+            files.selection = page.selectedRange()
+            // An image has a ring; the text under it takes no room and would leave a sliver.
+            let highlight = isImage(files.selection) ? NSColor.clear : .selectedTextBackgroundColor
+            if page.selectedTextAttributes[.backgroundColor] as? NSColor != highlight { page.selectedTextAttributes = [.backgroundColor: highlight] }
+            files.redraw()
+        }
         updateFormat()
     }
 
@@ -264,7 +282,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
             var end = 0, contents = 0, start = 0
             s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: selection.location, length: 0))
             if NSMaxRange(selection) > contents, selection.length > 0 { return }
-            new = NSRange(location: start, length: contents - start)
+            // A selected image is just the image.
+            if !isImage(selection) { new = NSRange(location: start, length: contents - start) }
         }
         guard new != activeLines else { return }
         let old = activeLines
@@ -274,13 +293,14 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         for line in [old, new].compactMap({ $0 }) where line.location <= s.length {
             let done = styler.style(storage, around: line, active: active)
             NoteTables.style(storage, around: done, active: active, styler: styler)
+            styleFiles(around: done)
         }
         page.typingAttributes = styler.base
     }
 
     private func lineOfCursor() -> NSRange? {
         let s = page.string as NSString, at = page.selectedRange().location
-        guard hasKeyboard, isEditable, at <= s.length else { return nil }
+        guard hasKeyboard, isEditable, at <= s.length, !isImage(page.selectedRange()) else { return nil }
         var end = 0, contents = 0, start = 0
         s.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: at, length: 0))
         return NSRange(location: start, length: contents - start)
@@ -296,6 +316,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         // A code fence restyles the whole note, so every table in it is set again.
         let done = styler.style(storage, around: around, active: active)
         NoteTables.style(storage, around: NSUnionRange(done, around), active: active, styler: styler)
+        styleFiles(around: NSUnionRange(done, around))
         if isNight { NightStyle.apply(to: storage, size: styler.size) }
         page.typingAttributes = styler.base
         page.marks.size = styler.size
@@ -306,6 +327,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         activeLines = lineOfCursor()
         styler.style(storage, active: active)
         NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, styler: styler)
+        styleFiles(around: NSRange(location: 0, length: storage.length))
         if isNight { NightStyle.apply(to: storage, size: styler.size) }
         page.marks.size = styler.size
         page.typingAttributes = styler.base
@@ -314,9 +336,30 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         page.layOutPage()
     }
 
-    /// A table's columns fit the page.
+    private func styleFiles(around range: NSRange) {
+        guard let storage = page.textStorage else { return }
+        NoteImages.style(storage, around: range, active: active, styler: styler, shape: files.shape)
+    }
+
+    /// The size of an image is known now.
+    func restyleFiles() {
+        let was = isApplying
+        isApplying = true
+        defer { isApplying = was }
+        styleFiles(around: NSRange(location: 0, length: page.textStorage?.length ?? 0))
+    }
+
+    private func isImage(_ range: NSRange) -> Bool {
+        guard range.length > 0, let storage = page.textStorage, NSMaxRange(range) <= storage.length else { return false }
+        return NoteImages.image(in: (storage.string as NSString).substring(with: range)) != nil && storage.attribute(.noteImage, at: range.location, effectiveRange: nil) != nil
+    }
+
+    /// Tables' columns and images fit the page.
     func pageWidthChanged() {
-        guard let storage = page.textStorage, text.contains("|") else { return }
+        files.room = page.textContainer?.size.width ?? 0
+        guard let storage = page.textStorage else { return }
+        if text.contains(AttachmentLink.prefix) { restyleFiles() }
+        guard text.contains("|") else { return }
         let was = isApplying
         isApplying = true
         defer { isApplying = was }
@@ -389,6 +432,131 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     enum Command: Hashable {
         case block(MarkdownEditing.Block), bold, italic, strikethrough, code, link, indent, outdent, table
+    }
+
+    // MARK: Images and files
+
+    /// Keeps a place in the text while something is got ready for it.
+    func keepPlace(_ range: NSRange) -> UUID {
+        let key = UUID()
+        places[key] = range
+        return key
+    }
+
+    func place(_ key: UUID) -> NSRange { places[key] ?? page.selectedRange() }
+
+    private func movePlaces(over change: NoteHistory.Change) {
+        if !page.marks.tints.isEmpty {
+            page.marks.tints = page.marks.tints.compactMap { t in
+                let a = change.moved(t.range.location), b = change.moved(NSMaxRange(t.range))
+                return b > a ? .init(range: NSRange(location: a, length: b - a), agent: t.agent) : nil
+            }
+            review.textChanged()
+        }
+        guard !places.isEmpty else { return }
+        places = places.mapValues { r in
+            let a = change.moved(r.location), b = change.moved(NSMaxRange(r))
+            return NSRange(location: a, length: max(0, b - a))
+        }
+    }
+
+    /// Adds images and files where the cursor was or they were dropped, once they've been encrypted. Writing goes on
+    /// meanwhile, and they still land in the right place.
+    func add(_ items: [NoteFileItem], at range: NSRange) {
+        guard isEditable, let store = files.store else { return }
+        let key = keepPlace(range)
+        Task {
+            defer { places[key] = nil }
+            var made: [(markdown: String, isImage: Bool)] = [], why: String?
+            for item in items {
+                do { made.append(try await item.add(to: store, note: id)) } catch { why = (error as? AttachmentStore.Failure)?.description ?? "That couldn’t be added." }
+            }
+            // An input method's text isn't disturbed.
+            while page.hasMarkedText() { try? await Task.sleep(for: .milliseconds(100)) }
+            if page.string != text { typed() }
+            if !made.isEmpty {
+                let isFiles = made.allSatisfy { !$0.isImage }
+                if isFiles { insertWords(made.map(\.markdown).joined(separator: " "), at: place(key), name: made.count == 1 ? "Insert File" : "Insert Files") }
+                else { insertLines(made.map(\.markdown).joined(separator: "\n"), at: place(key), name: made.count == 1 ? "Insert Image" : "Insert Images") }
+                // The note may have been left while this was going on.
+                if page.window == nil { flush() }
+            }
+            if let why { problem = why }
+        }
+    }
+
+    /// Text with images in it, from this note or another, whose images become this one's too.
+    func insert(text pasted: String, at range: NSRange) {
+        let mine = files.store?.adopt(pasted, into: id) ?? pasted
+        if NoteImages.image(in: mine) != nil { insertLines(mine.trimmingCharacters(in: .whitespacesAndNewlines), at: range, name: "Paste") }
+        else { insertWords(mine, at: range, name: "Paste") }
+    }
+
+    private func insertWords(_ new: String, at range: NSRange, name: String) {
+        let at = min(range.location, text.utf16.count), length = min(range.length, text.utf16.count - at)
+        put(TextEdit(NSRange(location: at, length: length), new, selection: NSRange(location: at + new.utf16.count, length: 0)), at: range, name: name)
+    }
+
+    /// On lines of their own, going on below.
+    private func insertLines(_ new: String, at range: NSRange, name: String) {
+        let s = text as NSString, at = min(range.location, s.length), to = min(NSMaxRange(range), s.length)
+        var start = 0, contents = 0, end = 0
+        s.getLineStart(&start, end: nil, contentsEnd: nil, for: NSRange(location: at, length: 0))
+        s.getLineStart(nil, end: &end, contentsEnd: &contents, for: NSRange(location: to, length: 0))
+        let isBlank = s.substring(with: NSRange(location: start, length: at - start)).allSatisfy(\.isWhitespace)
+        let lead = isBlank ? "" : "\n", from = isBlank ? start : at, tail = to < contents || end == contents ? "\n" : ""
+        put(TextEdit(NSRange(location: from, length: to - from), lead + new + tail, selection: NSRange(location: from + (lead + new).utf16.count + (tail.isEmpty ? end - contents : 1), length: 0)),
+            at: range, name: name)
+    }
+
+    /// The cursor follows what's put where it is; anywhere else, it stays with what's being written.
+    private func put(_ edit: TextEdit, at range: NSRange, name: String) {
+        let follows = page.selectedRange() == range
+        apply(follows ? edit : TextEdit(edit.range, edit.text), name: name)
+        if follows { page.scrollRangeToVisible(page.selectedRange()) }
+    }
+
+    /// Takes the selected image and its line away.
+    func deleteSelectedImage() {
+        guard let image = page.selectedImage else { return }
+        apply(removing(image.range), name: "Delete Image")
+    }
+
+    private func removing(_ range: NSRange) -> TextEdit {
+        let s = text as NSString, line = s.lineRange(for: range)
+        // The last line goes with the break before it.
+        guard NSMaxRange(line) == NSMaxRange(range), line.location > 0 else { return TextEdit(line, "", selection: NSRange(location: line.location, length: 0)) }
+        let before = s.rangeOfComposedCharacterSequence(at: line.location - 1)
+        return TextEdit(NSRange(location: before.location, length: NSMaxRange(line) - before.location), "", selection: NSRange(location: before.location, length: 0))
+    }
+
+    /// An image dragged to another place in its own note.
+    func moveSelectedImage(to location: Int) {
+        guard let image = page.selectedImage else { return }
+        let s = text as NSString, markdown = s.substring(with: image.range), line = s.lineRange(for: image.range)
+        guard location < line.location || location > NSMaxRange(line) else { return }
+        let key = keepPlace(NSRange(location: location, length: 0))
+        defer { places[key] = nil }
+        apply(removing(image.range), name: "Move Image")
+        page.setSelectedRange(place(key))
+        insertLines(markdown, at: place(key), name: "Move Image")
+    }
+
+    /// File › Insert Image… and Insert File….
+    func choose(images: Bool) {
+        guard isEditable, let window = page.window else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        if images { panel.allowedContentTypes = [.image] }
+        panel.prompt = "Insert"
+        let key = keepPlace(page.selectedRange())
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            let at = place(key)
+            places[key] = nil
+            if response == .OK { add(panel.urls.map(NoteFileItem.file), at: at) }
+        }
     }
 
     /// The Format menu, the toolbar and their shortcuts.
