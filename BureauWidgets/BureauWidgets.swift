@@ -38,8 +38,9 @@ struct ListEntry: TimelineEntry {
 }
 
 struct ListProvider: AppIntentTimelineProvider {
-    /// How long a to-do just checked stays before it leaves, as in the app.
-    private static let lingers: TimeInterval = 3
+    /// A to-do just checked stays a moment before it leaves, as in the app. "Just" allows for iOS launching the app
+    /// to check it.
+    private static let just: TimeInterval = 8, lingers: TimeInterval = 2
 
     func placeholder(in context: Context) -> ListEntry { ListEntry(date: .now, glance: .sample) }
 
@@ -59,7 +60,7 @@ struct ListProvider: AppIntentTimelineProvider {
     }
 
     private func entries(_ intent: ListWidgetIntent) async -> [ListEntry] {
-        let now = Date.now, just = now.addingTimeInterval(-Self.lingers)
+        let now = Date.now, just = now.addingTimeInterval(-Self.just)
         let list = intent.list?.list ?? .today
         return await MainActor.run {
             (try? Replica.read(doneSince: just) { s in

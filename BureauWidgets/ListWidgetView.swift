@@ -161,25 +161,22 @@ private struct CheckboxToggleStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let box = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        Button { configuration.isOn.toggle() } label: {
-            ZStack {
-                if mode == .fullColor {
-                    box.fill(configuration.isOn ? Palette.blue : Palette.checkFill)
-                    box.strokeBorder(Palette.checkBorder, lineWidth: 1.5).opacity(configuration.isOn ? 0 : 1)
-                } else {
-                    box.fill(.primary.opacity(configuration.isOn ? 0.25 : 0))
-                    box.strokeBorder(.primary.opacity(configuration.isOn ? 1 : 0.6), lineWidth: 1.5)
-                }
-                if configuration.isOn {
-                    Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .heavy))
-                        .foregroundStyle(mode == .fullColor ? .white : .primary)
-                }
+        // WidgetKit draws both states ahead and flips between them the moment it's tapped, so no control of its own here.
+        ZStack {
+            if mode == .fullColor {
+                box.fill(configuration.isOn ? Palette.blue : Palette.checkFill)
+                box.strokeBorder(Palette.checkBorder, lineWidth: 1.5).opacity(configuration.isOn ? 0 : 1)
+            } else {
+                box.fill(.primary.opacity(configuration.isOn ? 0.25 : 0))
+                box.strokeBorder(.primary.opacity(configuration.isOn ? 1 : 0.6), lineWidth: 1.5)
             }
-            .frame(width: size, height: size)
-            // Easier to hit than it looks, without pushing the rows apart.
-            .contentShape(Rectangle().inset(by: -6))
+            Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .heavy))
+                .foregroundStyle(mode == .fullColor ? .white : .primary)
+                .opacity(configuration.isOn ? 1 : 0)
         }
-        .buttonStyle(.plain)
+        .frame(width: size, height: size)
+        // Easier to hit than it looks, without pushing the rows apart.
+        .padding(6).contentShape(Rectangle()).padding(-6)
         .widgetAccentable()
     }
 }
