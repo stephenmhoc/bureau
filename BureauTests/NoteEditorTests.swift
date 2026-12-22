@@ -135,6 +135,60 @@ struct NoteEditorTests {
         for no in ["bureau://connect?server=https://example.com", "javascript:alert(1)", "file:///etc/hosts", "shortcuts://run-shortcut?name=a"] { #expect(NoteEditor.url(no) == nil, "\(no)") }
     }
 
+    private static let wide = "| Option | What it costs |\n|---|---|\n| Keep going | Nothing now, but a day or two of somebody's time every month |\n| Buy | A lot of money, though someone else fixes it when it breaks |\n\nAfter\n"
+
+    private func rowIsDrawn(_ e: NoteEditor, _ words: String) -> Bool {
+        e.view.textStorage.attribute(.noteTableRow, at: (e.view.text as NSString).range(of: words).location, effectiveRange: nil) != nil
+    }
+
+    @Test func aWideTableIsWrappedAndOnlyTheRowBeingEditedShowsItsMarkdown() throws {
+        let e = try open(Self.wide), text: String = e.view.text
+        #expect(rowIsDrawn(e, "Option") && rowIsDrawn(e, "Keep") && rowIsDrawn(e, "Buy"))
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: (text as NSString).range(of: "going").location, length: 0)
+        #expect(!rowIsDrawn(e, "Keep") && rowIsDrawn(e, "Option") && rowIsDrawn(e, "Buy"))
+        e.view.insertText("on ")
+        #expect(!rowIsDrawn(e, "Keep") && rowIsDrawn(e, "Buy"))
+        e.view.selectedRange = NSRange(location: e.view.text.utf16.count, length: 0)
+        #expect(rowIsDrawn(e, "Keep"))
+        #expect(e.view.text == text.replacingOccurrences(of: "going", with: "on going"))
+    }
+
+    @Test func aTapOnADrawnCellGoesToTheLetterThatShows() throws {
+        let e = try open(Self.wide), s = e.view.text as NSString
+        e.view.layoutIfNeeded()
+        let manager = try #require(e.view.textLayoutManager)
+        manager.ensureLayout(for: manager.documentRange)
+        var rows: [CGRect] = []
+        manager.enumerateTextLayoutFragments(from: nil, options: []) { f in
+            if (f as? NoteFragment)?.row != nil { rows.append(f.layoutFragmentFrame.offsetBy(dx: e.view.textContainerInset.left, dy: e.view.textContainerInset.top)) }
+            return true
+        }
+        #expect(rows.count == 4)
+        func hit(_ x: CGFloat, _ row: Int) throws -> Int {
+            let p = try #require(e.view.closestPosition(to: CGPoint(x: x, y: rows[row].minY + 14)))
+            return e.view.offset(from: e.view.beginningOfDocument, to: p)
+        }
+        #expect(try hit(e.view.textContainerInset.left + 1, 2) == s.range(of: "Keep").location)
+        #expect(NSLocationInRange(try hit(e.view.bounds.width - 60, 2), s.range(of: "Nothing now, but a day or two of somebody's time")))
+        #expect(NSLocationInRange(try hit(e.view.bounds.width - 60, 3), s.range(of: "A lot of money, though someone else fixes it when it breaks")))
+    }
+
+    @Test func tablesFollowThePagesWidthAndCodeBlocks() throws {
+        let e = try open(Self.wide + "\n| a | b |\n|---|---|\n| c | d |\n")
+        func isSet(_ words: String) -> Bool { e.view.textStorage.attribute(.noteTable, at: (e.view.text as NSString).range(of: words).location, effectiveRange: nil) != nil }
+        #expect(rowIsDrawn(e, "Keep") && isSet("| c") && !rowIsDrawn(e, "| c"))
+        e.page.frame.size.width = 1100
+        e.page.layoutIfNeeded()
+        e.view.layoutIfNeeded()
+        #expect(isSet("Keep") && !rowIsDrawn(e, "Keep"))
+        // A fence restyles the whole note, and the table before it keeps its columns.
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = (e.view.text as NSString).range(of: "After\n")
+        e.view.insertText("```\n")
+        #expect(isSet("Keep") && !isSet("| c"))
+    }
+
     @Test func typingJustAsAChangeArrivesKeepsBoth() async throws {
         let e = try open("one\ntwo\nthree\n")
         e.view.selectedRange = NSRange(location: 13, length: 0)
@@ -224,8 +278,8 @@ struct NoteEditorTests {
     }
 
     /// A long note isn't all laid out, so where its last line is can only be guessed at first.
-    @Test func theCursorIsOnScreenAtTheEndOfALongNote() async throws {
-        let e = try open(String(repeating: "## A heading\n\nSome words that go on for long enough to need a second line on a phone.\n\n- one\n", count: 1000))
+    @Test(arguments: [false, true]) func theCursorIsOnScreenAtTheEndOfALongNote(hasTables: Bool) async throws {
+        let e = try open((hasTables ? Self.wide : "") + String(repeating: "## A heading\n\nSome words that go on for long enough to need a second line on a phone.\n\n- one\n", count: 1000))
         e.view.selectedRange = NSRange(location: e.view.text.utf16.count, length: 0)
         e.view.becomeFirstResponder()
         e.page.covered.bottom = 300
@@ -237,8 +291,8 @@ struct NoteEditorTests {
     }
 
     /// A long note takes a key in about 6 ms here, unoptimised. The limit only catches it becoming slow to type in.
-    @Test func aLongNoteTakesKeysQuickly() throws {
-        let part = "## A heading\n\nSome words with **bold**, *italic*, `code` and [a link](https://example.com) among them, to fill a line or two.\n\n- one\n- two\n- [ ] three\n\n> A quote.\n\n"
+    @Test(arguments: [false, true]) func aLongNoteTakesKeysQuickly(hasTables: Bool) throws {
+        let part = (hasTables ? Self.wide + "\n" : "") + "## A heading\n\nSome words with **bold**, *italic*, `code` and [a link](https://example.com) among them, to fill a line or two.\n\n- one\n- two\n- [ ] three\n\n> A quote.\n\n"
         let text = String(repeating: part, count: 100 * 1024 / part.utf8.count)
         let clock = ContinuousClock()
         var e: NoteEditor!
@@ -249,7 +303,7 @@ struct NoteEditorTests {
         for _ in 0..<30 { keys.append(clock.measure { e.view.insertText("a"); e.view.layoutIfNeeded() }) }
         keys.sort()
         let save = clock.measure { e.session.save() }
-        print("LONG NOTE opening \(opening), key median \(keys[15]) worst \(keys[29]), save \(save)")
+        print("LONG NOTE tables \(hasTables) opening \(opening), key median \(keys[15]) worst \(keys[29]), save \(save)")
         #expect(keys[15] < .milliseconds(40))
     }
 }
