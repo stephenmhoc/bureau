@@ -155,6 +155,76 @@ final class Device {
         #expect(d.publishing.jobs.isEmpty && d.posts(id).count == 1)
     }
 
+    /// Killed with the request on its way, so what's on disk is what was there at that moment.
+    @Test(arguments: both) func aRelaunchStraightAfterAnAttemptWaitsForTheSite(_ site: PublishSite) async throws {
+        let d = Device("mac", sites), id = d.note(), url = d.url
+        nonisolated(unsafe) var atTheTime: [PublishJob] = []
+        sites.failNext(.lostReply) { r in
+            guard r.isMake else { return false }
+            atTheTime = (try? OutboxStore(url: url).jobs()) ?? []
+            return true
+        }
+        try d.publish(id, to: site)
+        await d.settle()
+        let job = try #require(atTheTime.first)
+        #expect(job.mayHaveLanded, "written down first")
+        d.publishing.detach(erase: false)
+        let store = try OutboxStore(url: url)
+        try store.save([job])
+        store.close()
+        d.launch()
+        let before = sites.requests.count
+        await d.settle()
+        d.publishing.retry(job.id)
+        await d.settle()
+        #expect(sites.requests.count == before, "the site may still be working on it")
+        await d.settle(2)
+        #expect(made(site) == 1 && d.publishing.jobs.isEmpty)
+    }
+
+    /// Another post with the same date is somebody else's.
+    @Test func aPostFromTheSameSecondIsLeftAlone() async throws {
+        let d = Device("mac", sites), first = d.note("", "First words."), second = d.note("", "Quite different.")
+        try d.publish(first, to: FakeSites.microSite)
+        await d.settle()
+        sites.failNext(.unreachable, \.isMake)
+        try d.publish(second, to: FakeSites.microSite)
+        await d.settle(3)
+        #expect(sites.blogPosts.compactMap { ($0["content"] as? [String])?.first } == ["First words.", "Quite different."])
+    }
+
+    /// Publish was tapped offline, and the other device's post arrived by sync before it went.
+    @Test(arguments: both) func aSyncedPostStopsASecondOne(_ site: PublishSite) async throws {
+        let mac = Device("mac", sites), phone = Device("phone", sites), id = mac.note("Why", "One.")
+        try phone.pull(id, from: mac)
+        sites.failNext(.unreachable)
+        var job = PublishJob(note: id, site: site, title: "Why", body: "Two.", date: mac.time)
+        job.tags = []
+        try mac.publishing.publish([job])
+        await mac.settle()
+        try phone.publish(id, to: site)
+        await phone.settle()
+        try mac.library.store.acknowledge(Dictionary(uniqueKeysWithValues: try mac.library.store.pending().map { ($0.id, .applied(seq: 1)) }))
+        try mac.pull(id, from: phone)
+        await mac.settle(2)
+        #expect(made(site) == 1 && mac.publishing.jobs.first?.problem == .postedElsewhere)
+        let there = try #require(phone.posts(id).first)
+        #expect(mac.posts(id) == [there], "what the phone wrote about it stays")
+    }
+
+    /// Found on the site, it mustn't replace what the device that sent it knows.
+    @Test func whatTheSenderSaysWinsOverWhatWasFound() async throws {
+        let mac = Device("mac", sites), phone = Device("phone", sites), id = mac.note()
+        try phone.pull(id, from: mac)
+        try mac.publish(id)
+        await mac.settle()
+        phone.time += 60
+        try phone.publish(id)
+        await phone.settle()
+        let sent = try #require(mac.posts(id).first), found = try #require(phone.posts(id).first)
+        #expect(found.digest == nil && Publication.merged([found], [sent]) == [sent] && Publication.merged([sent], [found]) == [sent])
+    }
+
     /// Micro.blog's answer has only the address, so it's read back. Failing at that isn't failing to post.
     @Test func failingToReadThePostBackIsntFailingToPost() async throws {
         let d = Device("mac", sites), id = d.note()
@@ -315,6 +385,28 @@ final class Device {
         d.publishing.retry(d.publishing.jobs[0].id, replacing: true)
         await d.settle(2)
         #expect(made(site) == 1 && d.posts(id).first?.status == .published)
+    }
+
+    @Test(arguments: both) func revertingAPostThatsGoneMakesNothing(_ site: PublishSite) async throws {
+        let d = Device("mac", sites), id = d.note()
+        try d.publish(id, to: site)
+        await d.settle()
+        sites.deleteAll()
+        try d.publishing.makeDraft(d.posts(id)[0], of: d.library.snapshot.note(id)!)
+        await d.settle(2)
+        #expect(made(site) == 0 && d.publishing.jobs.isEmpty && d.posts(id).isEmpty)
+    }
+
+    @Test func aPostTakenDownOnMicroblogIsntPutBackUnasked() async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One.")
+        try d.publish(id, to: FakeSites.microSite)
+        await d.settle()
+        sites.setBlogStatus(0, "draft")
+        try d.library.store.editNote(RecordRef(.note, id), body: "Two.")
+        d.library.reload()
+        try d.publish(id, to: FakeSites.microSite)
+        await d.settle()
+        #expect(d.publishing.jobs.first?.problem == .changedThere && text(FakeSites.microSite) == "One.")
     }
 
     @Test func myOwnFooterInGhostIsKept() async throws {
@@ -491,6 +583,9 @@ final class Device {
     @Test func images() {
         #expect(run("![](bureau://attachment/\(UUID().uuidString))")["images"]?.result == .blocked)
         #expect(run("![](bureau://attachment/odd)")["images"]?.result == .blocked)
+        let good = "![](bureau://attachment/\(UUID().uuidString))"
+        #expect(PublishChecks.run(title: "T", body: good + "\n\n![](bureau://attachment/odd)", edits: nil, canSendImages: true).map(\.result) == [.blocked])
+        #expect(PublishChecks.run(title: "T", body: good, edits: nil, canSendImages: true).map(\.result) == [.passed])
         #expect(run("![](https://example.com/a.png)")["images"] == nil)
         #expect(run("![](a.png)")["images"]?.result == .warning)
     }

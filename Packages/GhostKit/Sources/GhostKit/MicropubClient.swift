@@ -11,9 +11,9 @@ public struct MicropubPost: Sendable, Equatable {
     public let published: Date?
 
     /// Micropub has no `updated_at`, so this fingerprint stands in for it: a post that no longer
-    /// matches changed somewhere else.
+    /// matches changed somewhere else, its being public included.
     public var version: String {
-        let digest = SHA256.hash(data: Data(([title, content] + categories).joined(separator: "\u{0}").utf8))
+        let digest = SHA256.hash(data: Data(([title, content, status.rawValue] + categories.sorted()).joined(separator: "\u{0}").utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 }
@@ -128,7 +128,7 @@ public struct MicropubClient: Sendable {
         if let destination {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"mp-destination\"\r\n\r\n\(destination)\r\n".utf8))
         }
-        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\nContent-Type: \(mimeType)\r\n\r\n".utf8))
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(GhostClient.headerSafe(filename))\"\r\nContent-Type: \(GhostClient.headerSafe(mimeType))\r\n\r\n".utf8))
         body.append(data)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         let (_, response) = try await exchange(Self.mediaEndpoint, method: "POST", body: body,

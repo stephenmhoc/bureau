@@ -84,7 +84,15 @@ struct GhostBackend: PublishBackend {
         }
         var post = outgoing(job)
         post.footer = footer
-        return landed(try await client.updatePost(id: there.id, updatedAt: there.updatedAt, post))
+        do {
+            return landed(try await client.updatePost(id: there.id, updatedAt: there.updatedAt, post))
+        } catch let conflict as GhostError {
+            guard case .conflict = conflict else { throw conflict }
+            // Perhaps with this job's own earlier request, which only just got through.
+            let now = try await client.post(id: there.id)
+            guard Marker(in: now.codeinjectionFoot ?? "")?.job == job.id else { throw conflict }
+            return landed(now)
+        }
     }
 
     private func outgoing(_ job: PublishJob) -> OutgoingPost {
@@ -116,8 +124,11 @@ struct MicroblogBackend: PublishBackend {
         if let url = job.post { return try await update(url, with: job, checking: !job.replaces) }
         let recent = try await client.posts(limit: 100, offset: 0)
         // Updating it finds nothing to do when it already says this.
-        if let there = recent.first(where: { isFrom(job.attempts, $0) || same($0, title: title, content: markdown, since: since) }) {
-            return try await update(there.url, with: job, checking: false)
+        if let mine = recent.first(where: { isFrom(job.attempts, $0) }) { return try await update(mine.url, with: job, checking: false) }
+        if let there = recent.first(where: { same($0, title: title, content: markdown, since: since) }) {
+            // Another device's, or the one I made by hand. It's mine to leave as it is, but not to change without asking.
+            guard isDone(there, job) else { throw SendStop.postedElsewhere(landed(there, url: there.url)) }
+            return landed(there, url: there.url)
         }
         try await making()
         let url = try await client.create(title: title, content: markdown, categories: EntryBuilder.normalizedTags(job.tags),
@@ -135,10 +146,16 @@ struct MicroblogBackend: PublishBackend {
             return await read(try await client.setStatus(url: url, .draft), job)
         }
         let tags = EntryBuilder.normalizedTags(job.tags)
-        if Self.plain(there.content) == Self.plain(markdown), Self.plain(there.title) == Self.plain(title), (there.status == .draft) == job.isDraft,
-           Set(there.categories) == Set(tags) { return landed(there, url: url) }
+        if isDone(there, job) { return landed(there, url: url) }
         if checking, let version = job.version, version != there.version { throw SendStop.changedThere }
         return await read(try await client.update(url: url, title: title, content: markdown, categories: tags, status: job.isDraft ? .draft : .published), job)
+    }
+
+    /// Whether the post is already all that the job would make it.
+    private func isDone(_ post: MicropubPost, _ job: PublishJob) -> Bool {
+        let (title, markdown) = job.content()
+        return Self.plain(post.content) == Self.plain(markdown) && Self.plain(post.title) == Self.plain(title)
+            && (post.status == .draft) == job.isDraft && Set(post.categories) == Set(EntryBuilder.normalizedTags(job.tags))
     }
 
     /// The post is there whatever happens now, so failing to read it back isn't a failure to send it. Without its version,
@@ -159,11 +176,14 @@ struct MicroblogBackend: PublishBackend {
 
     private func isFrom(_ attempts: [PublishJob.Attempt], _ post: MicropubPost) -> Bool {
         attempts.contains { a in
-            if let date = post.published, abs(date.timeIntervalSince(a.date)) < 1 { return true }
+            // The date alone could be another note's, so it has to start the same way too, however Micro.blog tidied it.
+            if let date = post.published, abs(date.timeIntervalSince(a.date)) < 1, Self.start(post.title + post.content) == Self.start(a.title + a.content) { return true }
             // Two minutes, for clocks that differ.
             return same(post, title: a.title, content: a.content, since: min(a.date, a.at).addingTimeInterval(-120))
         }
     }
+
+    private static func start(_ text: String) -> String { String(text.lazy.filter { $0.isLetter || $0.isNumber }.prefix(60)) }
 
     private static func plain(_ text: String) -> String {
         text.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)

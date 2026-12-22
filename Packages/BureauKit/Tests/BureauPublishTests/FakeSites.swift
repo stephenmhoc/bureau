@@ -61,6 +61,7 @@ final class FakeSites: @unchecked Sendable {
 
     func editGhost(_ i: Int, _ change: (inout [String: Any]) -> Void) { locked { change(&ghost[i]); ghost[i]["updated_at"] = stamp() } }
     func editBlog(_ i: Int, content: String) { locked { blog[i]["content"] = [content] } }
+    func setBlogStatus(_ i: Int, _ status: String) { locked { blog[i]["post-status"] = [status] } }
     func deleteAll() { locked { ghost = []; blog = [] } }
 
     private func stamp() -> String {

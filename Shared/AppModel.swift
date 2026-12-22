@@ -377,6 +377,8 @@ final class AppModel {
         visits += 1
         if case .failed = state { reopen(); return }
         library?.reload()
+        publishing.reconcile()
+        publishing.flush()
         guard let engine, syncStatus.phase != .unauthorized, syncStatus.phase != .updateRequired else { return }
         let previous = engineHandoff
         engineHandoff = Task {

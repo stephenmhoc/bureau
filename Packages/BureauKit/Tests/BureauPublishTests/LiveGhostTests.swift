@@ -11,8 +11,8 @@ private let liveSite: PublishSite? = {
 }()
 
 /// Against a real, throwaway Ghost on this machine: what the fake one can't prove, such as whether Ghost keeps the footer and
-/// lists it. Runs only with BUREAU_TEST_GHOST_URL and BUREAU_TEST_GHOST_KEY set, and only on localhost. "Publishing" in
-/// docs/ARCHITECTURE.md says how to make one.
+/// lists it. Runs only with BUREAU_TEST_GHOST_URL and BUREAU_TEST_GHOST_KEY set, and only on localhost. For one, run the
+/// `ghost:6-alpine` image with NODE_ENV=development and SQLite, and give it a custom integration for its Admin API key.
 @MainActor
 @Suite(.enabled(if: liveSite != nil), .serialized)
 struct LiveGhostTests {

@@ -5,14 +5,20 @@ import SwiftUI
 /// Settings › Publishing, inside each platform's own form: this device's blogs, and what's waiting to go to them.
 struct PublishingSettings: View {
     @Environment(AppModel.self) private var app
-    @State private var adding: SiteKind?
-    @State private var editing: PublishSite?
+    @State private var request: Request?
+
+    /// A blog to add, or one to change.
+    private struct Request: Identifiable {
+        var kind: SiteKind
+        var site: PublishSite?
+        var id: String { site?.id ?? kind.rawValue }
+    }
 
     var body: some View {
         let publishing = app.publishing
         Section {
             ForEach(publishing.sites) { site in
-                Button { editing = site } label: {
+                Button { request = Request(kind: site.kind, site: site) } label: {
                     HStack(spacing: 12) {
                         SiteBadge(kind: site.kind)
                         VStack(alignment: .leading, spacing: 1) {
@@ -26,7 +32,7 @@ struct PublishingSettings: View {
                 }
                 .buttonStyle(.plain)
             }
-            Menu("Add a Blog") { ForEach(SiteKind.allCases) { kind in Button("\(kind.title)…") { adding = kind } } }
+            Menu("Add a Blog") { ForEach(SiteKind.allCases) { kind in Button("\(kind.title)…") { request = Request(kind: kind) } } }
                 .fixedSize()
                 #if os(macOS)
                 .menuStyle(.button).buttonStyle(.bordered)
@@ -37,7 +43,7 @@ struct PublishingSettings: View {
         } footer: {
             Text("Each blog’s key is kept only in \(thisDevice)’s Keychain. It isn’t synced, and your Bureau server never sees it, so add your blogs on each device you publish from.")
         }
-        .sheet(item: $adding) { SiteSheet(kind: $0, site: nil, publishing: publishing) }
+        .sheet(item: $request) { SiteSheet(kind: $0.kind, site: $0.site, publishing: publishing) }
         if !publishing.jobs.isEmpty {
             Section {
                 ForEach(publishing.jobs) { job in
@@ -55,8 +61,6 @@ struct PublishingSettings: View {
                 Text("Each goes out as the note was when you published it.")
             }
         }
-        // On a section of its own, since one view can't have two sheets.
-        Section {}.sheet(item: $editing) { SiteSheet(kind: $0.kind, site: $0, publishing: publishing) }
     }
 }
 
@@ -72,6 +76,7 @@ struct SiteSheet: View {
     @State private var blogs: [SiteSetup.Blog] = []
     @State private var blog: String?
     @State private var isChecking = false
+    @State private var checking: Task<Void, Never>?
     @State private var result: (text: String, isGood: Bool)?
     @State private var confirmsRemoval = false
 
@@ -106,6 +111,7 @@ struct SiteSheet: View {
                     Section {
                         Button("Test Connection") { test(site) }.disabled(isChecking)
                         Button("Remove from \(thisDevice.capitalizedFirst)…", role: .destructive) { confirmsRemoval = true }
+                            .disabled(isChecking)
                             .confirmationDialog("Remove \(site.name)?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
                                 Button("Remove", role: .destructive) { remove(site) }
                             } message: { Text("Its key is deleted from \(thisDevice). Nothing changes on the blog.") }
@@ -130,6 +136,8 @@ struct SiteSheet: View {
         // A swipe would lose the key that was typed.
         .interactiveDismissDisabled(isChecking || !key.isEmpty)
         .onAppear { name = site?.name ?? "" }
+        // Cancelled while it was checking, nothing is kept.
+        .onDisappear { checking?.cancel() }
     }
 
     private var canSave: Bool {
@@ -139,7 +147,7 @@ struct SiteSheet: View {
 
     private func check(_ body: @escaping () async throws -> Void) {
         (isChecking, result) = (true, nil)
-        Task {
+        checking = Task {
             do { try await body() } catch { result = (Publishing.words(for: error, kind), false) }
             isChecking = false
         }
@@ -160,14 +168,16 @@ struct SiteSheet: View {
             } else {
                 let found = try await publishing.blogs(token: key)
                 if let site {
-                    guard let same = found.first(where: { $0.id == site.address.absoluteString }) else { result = ("That token is for another blog.", false); return }
+                    guard let same = found.first(where: { site.isFor($0) }) else { result = ("That token is for another blog.", false); return }
                     new = try SiteSetup.microblog(same, token: key, name: name)
                 } else {
                     guard !found.isEmpty else { result = ("This account has no blog yet.", false); return }
                     if found.count > 1, blog == nil { blogs = found; result = ("This account has several blogs. Choose one.", true); return }
-                    new = try SiteSetup.microblog(found.first { $0.id == blog } ?? found[0], token: key, name: name)
+                    guard let chosen = blog == nil ? found.first : found.first(where: { $0.id == blog }) else { (blogs, blog) = (found, nil); return }
+                    new = try SiteSetup.microblog(chosen, token: key, name: name)
                 }
             }
+            guard !Task.isCancelled else { return }
             try publishing.add(new)
             dismiss()
         }

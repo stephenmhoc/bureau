@@ -36,6 +36,8 @@ public struct GhostClient: Sendable {
         guard scheme == "https" || ["localhost", "127.0.0.1"].contains(host) else { throw GhostError.invalidURL }
         components.scheme = scheme
         components.query = nil
+        components.user = nil
+        components.password = nil
         components.fragment = nil
         var path = components.path
         while path.hasSuffix("/") { path.removeLast() }
@@ -155,14 +157,17 @@ public struct GhostClient: Sendable {
         return try decode(TagsEnvelope.self, from: data).tags
     }
 
+    /// For a multipart header, which a quote or a new line would end.
+    static func headerSafe(_ s: String) -> String { s.filter { $0 != "\"" && !$0.isNewline } }
+
     /// Uploads an image and returns its public URL.
     public func uploadImage(_ data: Data, filename: String, mimeType: String) async throws -> URL {
         let boundary = "bureau-\(UUID().uuidString)"
         var body = Data()
         func line(_ s: String) { body.append(Data((s + "\r\n").utf8)) }
         line("--\(boundary)")
-        line("Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"")
-        line("Content-Type: \(mimeType)")
+        line("Content-Disposition: form-data; name=\"file\"; filename=\"\(Self.headerSafe(filename))\"")
+        line("Content-Type: \(Self.headerSafe(mimeType))")
         line("")
         body.append(data)
         line("")

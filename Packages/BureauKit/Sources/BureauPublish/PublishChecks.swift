@@ -128,7 +128,10 @@ public enum PublishChecks {
         func scheme(_ url: String) -> String { URLComponents(string: url)?.scheme?.lowercased() ?? "" }
         let inBureau = outline.images.contains { scheme($0.url) == "bureau" }
         let others = outline.images.count { !["http", "https", "bureau"].contains(scheme($0.url)) }
-        if inBureau, !canSendImages || own.isEmpty {
+        if canSendImages, outline.images.contains(where: { scheme($0.url) == "bureau" && PublishText.attachments(in: "![](\($0.url))").isEmpty }) {
+            return [PublishCheck(id: "images", title: "An image’s address isn’t right", detail: "It isn’t one of this note’s images. Take it out or add it again.", result: .blocked)]
+        }
+        if inBureau, !canSendImages {
             return [PublishCheck(id: "images", title: "Notes with images can’t be published yet",
                                  detail: "Bureau can’t put this note’s images on a site yet. Take them out to publish the rest.", result: .blocked)]
         }

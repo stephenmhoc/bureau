@@ -550,15 +550,15 @@ its own copy, so a fix to one is made in the other by hand.
 
 A reply can be lost after the site has made the post, and the app can quit at any moment. Before a request that makes a
 post, the attempt is written to the outbox; if it can't be, nothing is sent. A request whose answer never came is left
-30 seconds to finish. Then:
+30 seconds to finish, even through a relaunch, Retry or the network coming back. Then:
 
 - **Ghost.** Each post has an HTML comment in its footer code, `<!-- bureau:<note id>:<job id> -->`, which readers don't see on the
   page but is in its source. Before making a post, always, Bureau lists the posts made since the note was and reads their footers.
   Its own job there means the post arrived. Another job for the same note means another device published it, and it
-  asks before updating that one. Updates carry the comment too, so a lost reply to one isn't mistaken for somebody
+  asks before updating that one. The same goes for one a sync has brought word of. Updates carry the comment too, so a lost reply to one isn't mistaken for somebody
   else's edit. Anything else in the footer is kept.
 - **Micro.blog** has nowhere to hide a mark. Before making a post, Bureau looks through the last 100 for one with the same
-  text and title, or with the exact second it chose as an earlier attempt's date. Updates compare the text there first.
+  text and title, or, for an earlier attempt, with the exact second it chose as the date and the same first words. Updates compare the text there first.
 - **A cancelled job** that may have arrived is remembered, so publishing the note again updates that post.
 - **What's left:** two devices making the same note's post within the same second or two, before either is on the site; and on
   Micro.blog, a second device that hasn't synced and publishes different text.

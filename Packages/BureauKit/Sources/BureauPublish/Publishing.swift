@@ -21,8 +21,10 @@ public final class Publishing {
     public private(set) var jobs: [PublishJob] = []
     /// The job being sent now.
     public private(set) var sending: UUID?
-    /// Set when the Keychain or the outbox can't be read.
-    public private(set) var failure: String?
+    /// Why the Keychain or the outbox can't be read, if one can't.
+    public var failure: String? { outboxFailure ?? sitesFailure }
+    private var sitesFailure: String?
+    private var outboxFailure: String?
 
     /// Answers "agent edits reviewed" (M5). Nil until notes have revisions to review.
     @ObservationIgnored public weak var reviews: (any AgentEditReviews)?
@@ -67,15 +69,16 @@ public final class Publishing {
     public func attach(_ library: Library, outbox url: URL?) {
         close()
         // On an iPhone launched before its first unlock, the Keychain couldn't be read then.
-        if failure != nil { loadSites() }
+        if sitesFailure != nil { loadSites() }
         self.library = library
+        outboxFailure = nil
         storeURL = url
         do {
             let store = try OutboxStore(url: url)
             (jobs, receipts) = (try store.jobs(), try store.receipts())
             self.store = store
         } catch {
-            failure = "Bureau couldn’t open its Outbox."
+            outboxFailure = "Bureau couldn’t open its Outbox."
         }
         reconcile()
         flush()
@@ -98,7 +101,7 @@ public final class Publishing {
     // MARK: Sites
 
     private func loadSites() {
-        do { (sites, failure) = (try keeper.load(), nil) } catch { failure = "Bureau couldn’t read its sites from the Keychain." }
+        do { (sites, sitesFailure) = (try keeper.load(), nil) } catch { sitesFailure = "Bureau couldn’t read its sites from the Keychain." }
     }
 
     public func site(_ id: String) -> PublishSite? { sites.first { $0.id == id } }
@@ -109,7 +112,7 @@ public final class Publishing {
         var all = try keeper.load()
         if let i = all.firstIndex(where: { $0.id == site.id }) { all[i] = site } else { all.append(site) }
         try keeper.save(all)
-        (sites, failure) = (all, nil)
+        (sites, sitesFailure) = (all, nil)
         // A new key may be all they were waiting for.
         for job in jobs where job.site == site.id && [.key, .noSite].contains(job.problem) { retry(job.id) }
     }
@@ -152,6 +155,11 @@ public final class Publishing {
 
     public func publication(of note: Note, on site: String) -> Publication? { publications(of: note).first { $0.site == site } }
 
+    /// What's known of a note's post on a site, even one that's gone, or a note that's been deleted.
+    private func known(_ note: UUID, on site: String) -> Publication? {
+        Publication.merged(library?.snapshot.note(note)?.published ?? [], receipts[note] ?? []).first { $0.site == site }
+    }
+
     private func known(_ note: Note) -> [Publication] { Publication.merged(note.published, receipts[note.id] ?? []) }
 
     public func jobs(for note: UUID) -> [PublishJob] { jobs.filter { $0.note == note } }
@@ -166,9 +174,8 @@ public final class Publishing {
             guard let shown = library.snapshot.note(note)?.published, Publication.merged(shown, posts) != shown else { continue }
             let key = note.uuidString + posts.map { "\($0.site)\($0.changed.timeIntervalSince1970)" }.sorted().joined()
             guard putBack[key, default: 0] < 3 else { continue }
-            putBack[key, default: 0] += 1
-            // Refused while an iPhone's replica is closed in the background. The next sync comes back here.
-            _ = try? library.recordPublished(posts, on: note)
+            // It throws while an iPhone's replica is closed in the background, which isn't one of the tries.
+            if (try? library.recordPublished(posts, on: note)) != nil { putBack[key, default: 0] += 1 }
         }
     }
 
@@ -196,7 +203,7 @@ public final class Publishing {
                 guard images != nil || !MarkdownOutline(job.body).images.contains(where: { $0.url.lowercased().hasPrefix("bureau:") }) else { throw Refusal.hasImages }
             }
             do { job.attempts = try store.attempts(note: job.note, site: job.site) } catch { throw Refusal.cannotSave }
-            job.nextTry = soonest(job)
+            job.notBefore = job.attempts.last?.at.addingTimeInterval(Self.settling)
             added.append(job)
         }
         guard !added.isEmpty else { return }
@@ -220,7 +227,7 @@ public final class Publishing {
         if replacing {
             if job.problem == .gone { (job.post, job.version) = (nil, nil) } else { job.replaces = true }
         }
-        (job.problem, job.message, job.nextTry, job.failures) = (nil, nil, soonest(job), 0)
+        (job.problem, job.message, job.nextTry, job.failures) = (nil, (job.notBefore ?? .distantPast) > now() ? job.message : nil, nil, 0)
         update(job)
         flush()
     }
@@ -254,12 +261,9 @@ public final class Publishing {
     static let settling: TimeInterval = 30
     static let waits: [TimeInterval] = [15, 30, 60, 120, 300, 900]
 
-    /// At once, unless a request to make the post went unanswered a moment ago: the site may still be working on it.
-    private func soonest(_ job: PublishJob) -> Date? { job.attempts.last?.at.addingTimeInterval(Self.settling) }
-
     private func networkReturned() {
         for var job in jobs where job.isWaiting && job.nextTry != nil {
-            job.nextTry = soonest(job)
+            job.nextTry = nil
             replace(job)
         }
         flush()
@@ -277,15 +281,15 @@ public final class Publishing {
         }
     }
 
-    /// Sends what's due and returns when there's nothing more to do for now. For background time.
-    public func finishSending() async {
+    /// Sends what's due and returns when there's nothing more to do for now. Tests wait on it; the apps' sends hold background time of their own.
+    func finishSending() async {
         flush()
         await running?.value
     }
 
     private func isDue(_ job: PublishJob) -> Bool {
         if case .linkAfter = job.form { return false }
-        return job.isWaiting && (job.nextTry ?? .distantPast) <= now()
+        return job.isWaiting && (job.due ?? .distantPast) <= now()
     }
 
     private func sendDue() async {
@@ -299,7 +303,7 @@ public final class Publishing {
 
     private func waitForNext() {
         if jobs.contains(where: isDue) { return flush() }
-        guard let next = jobs.filter({ $0.isWaiting }).compactMap(\.nextTry).min() else { return }
+        guard let next = jobs.filter({ $0.isWaiting }).compactMap(\.due).min() else { return }
         timer?.cancel()
         timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0.1, next.timeIntervalSince(self?.now() ?? .now))))
@@ -320,8 +324,9 @@ public final class Publishing {
         defer { if self.store === store { sending = nil } }
         var job = job
         do {
+            if sitesFailure != nil { loadSites() }
             guard let site = site(job.site) else {
-                if failure != nil { throw GhostError.unreachable("") }
+                if sitesFailure != nil { throw GhostError.unreachable("") }
                 return stop(job, .noSite, "\(job.siteName) isn’t set up on this device. Add it in Settings › Publishing.")
             }
             let backend = try site.backend(session: session)
@@ -342,10 +347,16 @@ public final class Publishing {
     /// A note can't have been published before it was made. A day, for clocks that differ.
     private func earliest(_ note: UUID) -> Date { (library?.snapshot.note(note)?.createdAt ?? .distantPast).addingTimeInterval(-86400) }
 
-    /// Writes down that a post is about to be made. Throws, and so nothing is sent, if that can't be saved.
+    /// Writes down that a post is about to be made. Throws, and so nothing is sent, if that can't be saved, or if a sync
+    /// brought word since Publish was tapped that another device made it.
     private func making(_ id: UUID, _ store: OutboxStore) throws {
         guard self.store === store, var job = jobs.first(where: { $0.id == id }) else { throw CancellationError() }
+        if let there = known(job.note, on: job.site), there.status != .gone {
+            throw SendStop.postedElsewhere(Landed(post: there.post, url: there.url, version: there.version, isDraft: there.status == .draft, slug: there.slug))
+        }
         let (title, content) = job.content()
+        // On disk with the attempt, so a crash now waits like a lost answer does.
+        job.notBefore = now().addingTimeInterval(Self.settling)
         job.attempts.append(.init(job: id, title: title, content: content, date: job.date, at: now()))
         do { try store.save([job]) } catch { throw Refusal.cannotSave }
         replace(job)
@@ -384,8 +395,8 @@ public final class Publishing {
 
     /// What's known of the note's post now.
     private func publication(_ job: PublishJob, _ landed: Landed, sent: Bool) -> Publication {
-        let old = library?.snapshot.note(job.note).flatMap { known($0).first { $0.site == job.site && $0.post == landed.post } }
-        var p = old ?? Publication(site: job.site, post: landed.post, status: .draft, at: job.date)
+        let last = known(job.note, on: job.site)
+        var p = last.flatMap { $0.post == landed.post ? $0 : nil } ?? Publication(site: job.site, post: landed.post, status: .draft, at: job.date)
         p.status = landed.isDraft ? .draft : .published
         p.name = job.siteName
         p.url = landed.isDraft ? nil : landed.url
@@ -401,7 +412,8 @@ public final class Publishing {
                 (p.link, p.digest) = (nil, Publication.digest(title: job.title, body: job.body))
             }
         }
-        p.changed = later(than: old)
+        // Only found there, it gives way to what the device that sent it says.
+        p.changed = sent ? later(than: last) : Date(timeIntervalSince1970: 0)
         return p
     }
 
@@ -432,18 +444,22 @@ public final class Publishing {
             stop(job, .changedThere, "This post was changed on \(name) since you last sent it from Bureau.")
         case SendStop.postedElsewhere(let landed):
             // Known here from now on, so it can be updated.
-            let post = publication(job, landed, sent: false)
-            try? store.remember(post, note: job.note)
-            keep(post, job.note)
+            if known(job.note, on: job.site)?.post != landed.post {
+                let post = publication(job, landed, sent: false)
+                try? store.remember(post, note: job.note)
+                keep(post, job.note)
+            }
             var job = job
             (job.post, job.version) = (landed.post, landed.version)
             stop(job, .postedElsewhere, "Another device already published this note to \(name).")
         case GhostError.notFound where job.post != nil:
-            if var post = library?.snapshot.note(job.note).flatMap({ known($0).first { $0.site == job.site } }) {
+            if var post = known(job.note, on: job.site), post.post == job.post {
                 (post.status, post.url, post.changed) = (.gone, nil, later(than: post))
                 try? store.remember(post, note: job.note)
                 keep(post, job.note)
             }
+            // Nothing left to take back, and nothing to send again.
+            if job.action == .makeDraft, (try? store.cancel(job, followers: [])) != nil { return jobs.removeAll { $0.id == job.id } }
             stop(job, .gone, "This post is no longer on \(name).")
         case GhostError.unauthorized, GhostError.invalidKey:
             stop(job, .key, "\(name) didn’t accept its key. Put in a new one in Settings › Publishing.")
@@ -465,6 +481,7 @@ public final class Publishing {
             job.message = "Couldn’t reach \(job.siteName). It’s sent when that works again."
         } else {
             delay = max(delay, Self.settling)
+            job.notBefore = now().addingTimeInterval(Self.settling)
             if case .server(let status, _) = error { job.message = status == 429 ? "\(job.siteName) asked Bureau to wait." : "\(job.siteName) isn’t working right now." }
             else { job.message = "\(job.siteName) didn’t answer. Bureau checks whether it arrived before sending it again." }
         }

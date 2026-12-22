@@ -203,7 +203,7 @@ private struct DestinationRow: View {
                 // Not disabled, which would dim the words about what's wrong.
                 .allowsHitTesting(job == nil)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
-                if let post = destination.existing, job == nil { menu(post) }
+                if let post = destination.existing, job == nil, post.url != nil || post.status == .published { menu(post) }
             }
             if let job { OutboxButtons(job: job, publishing: publishing).padding(.leading, 42) }
         }
@@ -212,12 +212,13 @@ private struct DestinationRow: View {
 
     private func menu(_ post: Publication) -> some View {
         Menu {
+            Text("\(post.status == .draft ? "Sent" : "Published") \(post.at.formatted(date: .abbreviated, time: .shortened))")
             if let url = post.url {
                 Button("View Post", systemImage: "safari") { openURL(url) }
                 ShareLink(item: url)
             }
-            if post.status == .published, let note = post.isOnSite(of: draft, publishing) {
-                Button("Revert to Draft", systemImage: "eye.slash") { try? publishing.makeDraft(post, of: note) }
+            if post.status == .published {
+                Button("Revert to Draft", systemImage: "eye.slash") { draft.revertToDraft(post) }
             }
         } label: {
             Image(systemName: "ellipsis").foregroundStyle(Palette.metaIcon).frame(width: 28, height: 28).contentShape(Rectangle())
@@ -225,10 +226,6 @@ private struct DestinationRow: View {
         .menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
         .accessibilityLabel("Post on \(destination.site.name)")
     }
-}
-
-private extension Publication {
-    @MainActor func isOnSite(of draft: PublishDraft, _ publishing: Publishing) -> Note? { publishing.site(site) == nil ? nil : draft.current }
 }
 
 /// What can be done about a post in the outbox.

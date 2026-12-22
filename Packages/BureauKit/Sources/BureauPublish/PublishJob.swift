@@ -72,6 +72,9 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     public var failures = 0
     /// Not before this. Nil is as soon as possible.
     public var nextTry: Date?
+    /// Not before this whatever happens, the network coming back and Retry included: the site may still be working on a
+    /// request it hasn't answered.
+    public var notBefore: Date?
     /// Attempts at making the post whose answer never came, this job's and those of ones cancelled before it.
     public var attempts: [Attempt] = []
     /// Images already on the site, by attachment, so a retry doesn't upload them twice.
@@ -83,6 +86,8 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
 
     /// Goes after the post it links to.
     public var waitsForAnother: Bool { if case .linkAfter = form { true } else { false } }
+    /// When it can go, or nil for at once.
+    var due: Date? { [nextTry, notBefore].compactMap(\.self).max() }
     public var isWaiting: Bool { problem == nil }
     /// Whether the post may be on the site although no answer came.
     public var mayHaveLanded: Bool { attempts.contains { $0.job == id } }

@@ -108,7 +108,7 @@ public final class PublishDraft: Identifiable {
         if let job = d.job { return job.message ?? (publishing.sending == job.id ? "Sending…" : "Waiting to be sent") }
         guard chosen.contains(d.id) else {
             guard let e = d.existing else { return d.site.kind == .ghost ? "Public post" : "Whole post" }
-            return e.status == .draft ? "Draft there" : "Published"
+            return (e.status == .draft ? "Draft from " : "Published ") + e.at.formatted(date: .abbreviated, time: .omitted)
         }
         let what = d.site.kind == .microblog && canSendLink && sendsLink ? "Link and first paragraph" : isDraft ? "Draft" : d.site.kind == .ghost ? "Public post" : "Whole post"
         guard let there = d.existing?.status, what != "Link and first paragraph" else { return what }
@@ -127,6 +127,12 @@ public final class PublishDraft: Identifiable {
         // A draft becoming public is published, not updated.
         if !isDraft, updates.contains(where: { $0.existing?.status == .draft }) { return "Publish Now" }
         return ready.count == 1 ? "Update Post" : "Update Posts"
+    }
+
+    /// Takes a public post back to a draft, as it is there.
+    public func revertToDraft(_ post: Publication) {
+        guard let current else { return }
+        do { try publishing.makeDraft(post, of: current); error = nil } catch { self.error = error.localizedDescription }
     }
 
     /// Puts the posts in the outbox. Returns whether it did; `error` says why not.

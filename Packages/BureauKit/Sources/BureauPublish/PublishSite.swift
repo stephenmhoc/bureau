@@ -27,6 +27,9 @@ public struct PublishSite: Codable, Sendable, Hashable, Identifiable, CustomStri
     public var id: String { "\(kind.rawValue):\(address.absoluteString)" }
     public var host: String { address.host() ?? address.absoluteString }
 
+    /// Whether this is set up for that blog of a Micro.blog account.
+    public func isFor(_ blog: SiteSetup.Blog) -> Bool { URL(string: blog.id).map { PublishSite(kind: kind, name: "", address: $0, key: "").id == id } ?? false }
+
     /// Without the key, in case it's ever printed or logged.
     public var description: String { "PublishSite(\(kind.rawValue))" }
     public var debugDescription: String { description }
@@ -92,7 +95,7 @@ public enum SiteSetup {
     }
 
     public static func microblog(_ blog: Blog, token: String, name: String = "") throws -> PublishSite {
-        guard let url = URL(string: blog.id), url.host() != nil else { throw GhostError.invalidURL }
+        guard let url = URL(string: blog.id), url.host() != nil, ["http", "https"].contains(url.scheme?.lowercased()) else { throw GhostError.invalidURL }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return PublishSite(kind: .microblog, name: name.isEmpty ? blog.name : name, address: url,
                            key: token.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -104,7 +107,7 @@ public enum SiteSetup {
         case .ghost:
             _ = try await GhostClient(baseURL: site.address, credentials: GhostCredentials(apiKey: site.key), session: session).recentPosts(limit: 1)
         case .microblog:
-            guard try await blogs(token: site.key, session: session).contains(where: { $0.id == site.address.absoluteString }) else { throw GhostError.notFound }
+            guard try await blogs(token: site.key, session: session).contains(where: { site.isFor($0) }) else { throw GhostError.notFound }
         }
     }
 }
