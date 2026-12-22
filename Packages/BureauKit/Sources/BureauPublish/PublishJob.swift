@@ -24,20 +24,28 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     public enum Problem: String, Codable, Sendable {
         /// The post was changed on the site since it was last sent.
         case changedThere
-        /// Another device published the note there first.
+        /// The note is there already, though this device didn't know.
         case postedElsewhere
-        /// The post is no longer on the site.
+        /// A post there may be this note's.
+        case looksPosted
+        /// The note was deleted after Publish was tapped.
+        case noteDeleted
+        /// The post couldn't be found on the site.
         case gone
-        /// The site refused the key.
+        /// The site refused the key, or doesn't let it do this.
         case key
         /// The site isn't set up on this device.
         case noSite
         case other
     }
 
-    /// An attempt to make a post that may have reached the site.
+    /// A request to change something that may have reached the site.
     public struct Attempt: Codable, Sendable, Equatable {
+        public enum Kind: String, Codable, Sendable { case make, update, makeDraft }
         public var job: UUID
+        public var kind = Kind.make
+        /// The publish id the post carries.
+        public var mark: UUID
         public var title: String
         public var content: String
         /// The date given to the post, to the second.
@@ -54,7 +62,8 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
 
     public var title: String
     public var body: String
-    public var isDraft: Bool
+    /// What the post is to be. Nil leaves one that's there as it is there: public, a draft or scheduled.
+    public var status: Publication.Status?
     public var tags: [String]
     public var slug: String?
     public var excerpt: String?
@@ -66,8 +75,24 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     public var post: String?
     /// The version of it that's known here.
     public var version: String?
+    /// What it was when last heard of.
+    public var knownStatus: Publication.Status?
+    /// The date the post was given when it was made, if it's there or was.
+    public var madeAt: Date?
+    /// The note's id in its posts: random, so it says nothing about the note.
+    public var mark = UUID()
     /// Send even if the post changed on the site.
     public var replaces = false
+    /// A post on the site that may be this note's.
+    public var lookalike: String?
+    /// Make the post even though one like it is there.
+    public var isNewAnyway = false
+    /// Send it even though the note was deleted since.
+    public var goesWithoutNote = false
+    /// I've agreed to scripts and the like in this text.
+    public var allowsActiveHTML = false
+    /// Cancelled when it might already be on the site: nothing more is sent, but it's looked for there.
+    public var isCancelled = false
 
     public var failures = 0
     /// Not before this. Nil is as soon as possible.
@@ -75,7 +100,7 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     /// Not before this whatever happens, the network coming back and Retry included: the site may still be working on a
     /// request it hasn't answered.
     public var notBefore: Date?
-    /// Attempts at making the post whose answer never came, this job's and those of ones cancelled before it.
+    /// Requests whose answer never came, this job's and those of ones cancelled before it.
     public var attempts: [Attempt] = []
     /// Images already on the site, by attachment, so a retry or an update doesn't upload them twice.
     public var uploaded: [UUID: URL] = [:]
@@ -92,13 +117,20 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     /// Whether the post may be on the site although no answer came.
     public var mayHaveLanded: Bool { attempts.contains { $0.job == id } }
 
-    public init(note: UUID, site: PublishSite, title: String, body: String, isDraft: Bool = false, tags: [String] = [], date: Date = .now) {
+    /// The state it's in, when there's nothing particular to say about it.
+    public func words(isSending: Bool) -> String {
+        if isCancelled { return isSending ? "Checking whether it got to \(siteName)…" : "It may already be on \(siteName). Bureau looks when it can." }
+        if action == .makeDraft { return isSending ? "Making it a draft on \(siteName)…" : "Waiting to be made a draft on \(siteName)" }
+        return isSending ? "Sending to \(siteName)…" : "Waiting to go to \(siteName)"
+    }
+
+    public init(note: UUID, site: PublishSite, title: String, body: String, status: Publication.Status? = .published, tags: [String] = [], date: Date = .now) {
         self.note = note
         self.site = site.id
         siteName = site.name
         self.title = title
         self.body = body
-        self.isDraft = isDraft
+        self.status = status
         self.tags = tags
         // Micropub's dates are whole seconds, and this one is compared with what comes back.
         self.date = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
@@ -123,6 +155,10 @@ struct Landed: Sendable, Equatable {
     var post: String
     var url: URL?
     var version: String?
-    var isDraft: Bool
+    var status: Publication.Status
     var slug: String?
+    /// The publish id it carries.
+    var mark: UUID?
+    /// It should carry one, and doesn't.
+    var isUnmarked = false
 }

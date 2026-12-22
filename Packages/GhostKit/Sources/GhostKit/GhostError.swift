@@ -9,8 +9,10 @@ public enum GhostError: Error, Equatable, Sendable {
     case unreachable(String)
     /// The connection dropped after the request may have reached the server.
     case outcomeUnknown(String)
-    /// 401/403: the token is wrong, revoked, or lacks permission.
+    /// 401: the token is wrong or revoked.
     case unauthorized(String)
+    /// 403: the token is good, but not for this.
+    case forbidden(String)
     case notFound
     /// 409: the post changed on the server since we last saw it.
     case conflict(String)
@@ -20,6 +22,15 @@ public enum GhostError: Error, Equatable, Sendable {
     /// The response wasn't what the Admin API returns (wrong URL, proxy page, etc.).
     case unexpectedResponse(String)
 
+    /// The site certainly didn't do what was asked, so it needn't be looked for there.
+    public var isRefusal: Bool {
+        switch self {
+        case .unreachable, .unauthorized, .forbidden, .notFound, .conflict, .rejected: true
+        case .server(let status, _): status == 429
+        default: false
+        }
+    }
+
     /// Worth retrying later without the user changing anything.
     public var isTransient: Bool {
         switch self {
@@ -27,6 +38,16 @@ public enum GhostError: Error, Equatable, Sendable {
         case .server(let status, _): status >= 500 || status == 429
         default: false
         }
+    }
+}
+
+extension GhostError {
+    static let longest = 200
+
+    /// A site's own words, short enough to show and to keep.
+    static func capped(_ message: String) -> String {
+        let line = message.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > longest ? line.prefix(longest) + "…" : line
     }
 }
 
@@ -41,6 +62,8 @@ extension GhostError: LocalizedError {
             "Couldn't reach the site. If it's on your tailnet, check that Tailscale is connected. (\(detail))"
         case .unauthorized(let message):
             "The site rejected the key: \(message)"
+        case .forbidden(let message):
+            "The site doesn't allow that with this key: \(message)"
         case .outcomeUnknown(let detail):
             "The connection dropped before the site answered. (\(detail))"
         case .notFound:

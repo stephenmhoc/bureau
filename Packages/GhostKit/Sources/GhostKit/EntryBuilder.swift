@@ -32,6 +32,12 @@ public enum EntryBuilder {
         return OutgoingPost(title: finalTitle, html: html(fromMarkdown: markdown), status: status, tags: cleanTags)
     }
 
+    /// The title a post gets on Ghost: the note's own, or its date and time.
+    public static func title(_ title: String, date: Date) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? dateTitle(for: date) : trimmed
+    }
+
     /// e.g. "Thursday, 30 October 2026 · 10:48 PM" (localized).
     public static func dateTitle(for date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         var day = Date.FormatStyle(date: .complete, time: .omitted, locale: locale, timeZone: timeZone)

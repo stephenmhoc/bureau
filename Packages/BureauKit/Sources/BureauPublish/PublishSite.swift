@@ -47,10 +47,45 @@ public struct PublishSite: Codable, Sendable, Hashable, Identifiable, CustomStri
     }
 }
 
+/// What's kept, read one by one, so a site this version can't read doesn't take the others with it.
+public struct SiteList: Sendable, Equatable {
+    public enum Failure: Error { case damaged }
+    public var sites: [PublishSite]
+    public var unreadable: Int
+
+    public init(_ sites: [PublishSite], unreadable: Int = 0) { (self.sites, self.unreadable) = (sites, unreadable) }
+
+    private static func items(_ data: Data) throws -> [Any] {
+        guard let items = try? JSONSerialization.jsonObject(with: data) as? [Any] else { throw Failure.damaged }
+        return items
+    }
+
+    private static func site(_ item: Any) -> PublishSite? {
+        guard item is [String: Any], let data = try? JSONSerialization.data(withJSONObject: item) else { return nil }
+        return try? JSONDecoder().decode(PublishSite.self, from: data)
+    }
+
+    init(data: Data) throws {
+        let all = try Self.items(data)
+        sites = all.compactMap(Self.site)
+        unreadable = all.count - sites.count
+    }
+
+    /// `sites` to keep in place of the ones in `data`, along with those there that can't be read.
+    static func data(_ sites: [PublishSite], replacing data: Data?) throws -> Data? {
+        let others = try data.map(items)?.filter { site($0) == nil } ?? []
+        guard !sites.isEmpty || !others.isEmpty else { return nil }
+        guard let new = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sites)) as? [Any] else { throw Failure.damaged }
+        return try JSONSerialization.data(withJSONObject: new + others)
+    }
+}
+
 /// Where the sites are kept: the Keychain, except in tests.
 public protocol SiteKeeping: Sendable {
-    func load() throws -> [PublishSite]
+    func load() throws -> SiteList
     func save(_ sites: [PublishSite]) throws
+    /// Whatever is there, readable or not.
+    func removeAll() throws
 }
 
 /// All of this device's sites in one Keychain item: readable after the first unlock, so the outbox can send in the
@@ -62,11 +97,13 @@ public struct SiteKeychain: SiteKeeping {
         item = ConnectionKeychain(service: service, account: "sites")
     }
 
-    public func load() throws -> [PublishSite] { try item.loadData().map { try JSONDecoder().decode([PublishSite].self, from: $0) } ?? [] }
+    public func load() throws -> SiteList { try item.loadData().map(SiteList.init) ?? SiteList([]) }
 
     public func save(_ sites: [PublishSite]) throws {
-        if sites.isEmpty { try item.delete() } else { try item.save(data: JSONEncoder().encode(sites)) }
+        if let data = try SiteList.data(sites, replacing: item.loadData()) { try item.save(data: data) } else { try item.delete() }
     }
+
+    public func removeAll() throws { try item.delete() }
 }
 
 /// Checking a key before it's kept.

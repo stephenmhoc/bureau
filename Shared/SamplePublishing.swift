@@ -11,8 +11,9 @@ import UniformTypeIdentifiers
 nonisolated private final class NoSites: SiteKeeping, @unchecked Sendable {
     private let lock = NSLock()
     private var sites: [PublishSite] = []
-    func load() throws -> [PublishSite] { lock.withLock { sites } }
+    func load() throws -> SiteList { SiteList(lock.withLock { sites }) }
     func save(_ new: [PublishSite]) throws { lock.withLock { sites = new } }
+    func removeAll() throws { try save([]) }
 }
 
 /// Answers every request as if there were no network, so nothing leaves the device.

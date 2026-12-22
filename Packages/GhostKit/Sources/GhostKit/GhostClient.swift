@@ -17,12 +17,13 @@ public struct GhostClient: Sendable {
 
     /// No disk cache or cookies, and redirects are refused: a signed request (and the writing
     /// in it) only ever goes to the exact site the user chose.
-    public static let privateSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
+    public static let privateSession = session(.ephemeral)
+
+    static func session(_ config: URLSessionConfiguration) -> URLSession {
         config.urlCache = nil
         config.httpCookieStorage = nil
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-    }()
+    }
 
     /// Normalizes what people paste: adds https, drops `/ghost`, query, trailing slash.
     public static func normalizeSiteURL(_ input: String) throws -> URL {
@@ -128,9 +129,21 @@ public struct GhostClient: Sendable {
         }
     }
 
-    /// The first post whose footer `matches`, newest first, among those created since `cutoff`. Goes by creation order,
+    /// Whether the site lists the post, drafts included. Throws when it can't say, so a site that answers "not found" to
+    /// everything never looks like one whose post was deleted.
+    public func lists(id: String) async throws -> Bool {
+        let data = try await send("GET", "posts/", query: [
+            URLQueryItem(name: "filter", value: "id:'\(id.filter { $0.isLetter || $0.isNumber })'"),
+            URLQueryItem(name: "limit", value: "1"),
+            URLQueryItem(name: "fields", value: "id"),
+        ])
+        struct Listed: Decodable { struct Post: Decodable { let id: String }; let posts: [Post] }
+        return try decode(Listed.self, from: data).posts.contains { $0.id == id }
+    }
+
+    /// The first post that `matches`, newest first, among those created since `cutoff`. Goes by creation order,
     /// which later edits to other posts can't disturb.
-    public func post(createdSince cutoff: Date, footer matches: (String) -> Bool) async throws -> GhostPost? {
+    public func post(createdSince cutoff: Date, where matches: (GhostPost) -> Bool) async throws -> GhostPost? {
         let pageSize = 100
         var page = 1
         while true {
@@ -141,7 +154,7 @@ public struct GhostClient: Sendable {
                 URLQueryItem(name: "fields", value: "id,title,slug,status,url,created_at,updated_at,published_at,codeinjection_foot"),
             ])
             let posts = try decode(PostsEnvelopeIn.self, from: data).posts
-            if let match = posts.first(where: { matches($0.codeinjectionFoot ?? "") }) { return match }
+            if let match = posts.first(where: matches) { return match }
             let reachedCutoff = posts.last.flatMap(\.createdAt).map { $0 < cutoff } ?? true
             if reachedCutoff || posts.count < pageSize { return nil }
             page += 1
@@ -233,12 +246,14 @@ public struct GhostClient: Sendable {
     }
 
     static func error(status: Int, data: Data) -> GhostError {
-        let message = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.errors.first.map {
+        let said = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.errors.first.map {
             [$0.message, $0.context].compactMap { $0 }.joined(separator: " ")
         } ?? HTTPURLResponse.localizedString(forStatusCode: status)
+        let message = GhostError.capped(said)
         switch status {
         case 300..<400: return .rejected("The site redirected to another address. Use the final address instead.")
-        case 401, 403: return .unauthorized(message)
+        case 401: return .unauthorized(message)
+        case 403: return .forbidden(message)
         case 404: return .notFound
         case 409: return .conflict(message)
         case 429: return .server(status: status, message: message)

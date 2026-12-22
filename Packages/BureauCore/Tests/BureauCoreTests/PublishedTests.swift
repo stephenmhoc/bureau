@@ -16,6 +16,7 @@ import Testing
         #expect(problem(.array([])) == nil)
         #expect(problem(.null) == nil)
         #expect(problem(with("url", nil)) == nil)
+        #expect(problem(with("status", "scheduled")) == nil)
         #expect(problem(with("site", "microblog:https://example.micro.blog/")) == nil)
     }
 

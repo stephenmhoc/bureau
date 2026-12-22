@@ -57,6 +57,7 @@ struct PublishForm: View {
         switch remedy {
         case .showHistory: showHistory.map { ("Show History", $0) }
         case .tryAgain: ("Try Again", draft.loadPictures)
+        case .allow: ("Allow", draft.allowActiveHTML)
         case nil: nil
         }
     }
@@ -83,7 +84,9 @@ struct PublishForm: View {
 
     private var summary: String {
         let tags = draft.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        return ([draft.isDraft ? "Draft" : "Public"] + (tags.isEmpty ? [] : [tags.joined(separator: ", ")])).joined(separator: " · ")
+        var states: [String] = []
+        for d in draft.ready where !states.contains(Self.word(draft.status(d))) { states.append(Self.word(draft.status(d))) }
+        return (states + (tags.isEmpty ? [] : [tags.joined(separator: ", ")])).joined(separator: " · ")
     }
 
     @ViewBuilder private var options: some View {
@@ -100,12 +103,18 @@ struct PublishForm: View {
         .accessibilityValue(showsOptions ? "Shown" : summary)
         if showsOptions {
             PublishDivider()
-            row("Who can see it") {
-                Picker("Who can see it", selection: $draft.isDraft) {
-                    Text("Public").tag(false)
-                    Text("Draft").tag(true)
+            let ready = draft.ready
+            ForEach(ready) { d in
+                let title = ready.count == 1 ? "Who can see it" : d.site.name
+                if d.id != ready.first?.id { PublishDivider() }
+                row(title) {
+                    Picker(title, selection: Binding { draft.status(d) } set: { draft.setStatus($0, for: d) }) {
+                        Text("Public").tag(Publication.Status.published)
+                        if d.existing?.status == .scheduled { Text("Scheduled").tag(Publication.Status.scheduled) }
+                        Text("Draft").tag(Publication.Status.draft)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(maxWidth: d.existing?.status == .scheduled ? 260 : 190)
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 190)
             }
             if draft.canSendLink {
                 PublishDivider()
@@ -117,8 +126,22 @@ struct PublishForm: View {
                     .pickerStyle(.menu).labelsHidden().fixedSize()
                 }
             }
-            PublishDivider()
-            field("Tags", "Separated by commas", $draft.tags, isLong: false)
+            if !ready.isEmpty { PublishDivider() }
+            field("Tags", draft.tagsDiffer ? "Each post keeps its own" : "Separated by commas", $draft.tags, isLong: false)
+            let suggested = draft.suggestedTags
+            if !suggested.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        Text("From the note").font(Self.detail).foregroundStyle(Palette.muted)
+                        ForEach(suggested, id: \.self) { tag in
+                            Button(tag, systemImage: "plus") { draft.addTag(tag) }.accessibilityLabel("Add the tag \(tag)")
+                        }
+                    }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                }
+                .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+                .padding(.bottom, 9)
+            }
             if draft.hasGhost {
                 PublishDivider()
                 field("Address", "Made from the title", $draft.slug, isLiteral: true, isLong: false)
@@ -126,6 +149,10 @@ struct PublishForm: View {
                 field("Excerpt", "The first words", $draft.excerpt)
             }
         }
+    }
+
+    private static func word(_ status: Publication.Status) -> String {
+        switch status { case .draft: "Draft"; case .scheduled: "Scheduled"; case .published, .gone: "Public" }
     }
 
     private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
@@ -227,7 +254,7 @@ private struct DestinationRow: View {
                 // Not disabled, which would dim the words about what's wrong.
                 .allowsHitTesting(job == nil)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
-                if let post = destination.existing, job == nil, post.url != nil || post.status == .published { menu(post) }
+                if let post = destination.existing, job == nil, post.url != nil || post.status != .draft { menu(post) }
             }
             if let job { OutboxButtons(job: job, publishing: publishing).padding(.leading, 42) }
         }
@@ -236,12 +263,12 @@ private struct DestinationRow: View {
 
     private func menu(_ post: Publication) -> some View {
         Menu {
-            Text("\(post.status == .draft ? "Sent" : "Published") \(post.at.formatted(date: .abbreviated, time: .shortened))")
+            Text("\(post.status == .published ? "Published" : "Sent") \(post.at.formatted(date: .abbreviated, time: .shortened))")
             if let url = post.url {
                 Button("View Post", systemImage: "safari") { openURL(url) }
                 ShareLink(item: url)
             }
-            if post.status == .published {
+            if post.status == .published || post.status == .scheduled {
                 Button("Revert to Draft", systemImage: "eye.slash") { draft.revertToDraft(post) }
             }
         } label: {
@@ -263,12 +290,16 @@ struct OutboxButtons: View {
         } else {
             HStack(spacing: 8) {
                 switch job.problem {
-                case .changedThere: Button("Replace It") { publishing.retry(job.id, replacing: true) }
+                case .changedThere: Button(job.action == .makeDraft ? "Make It a Draft" : "Replace It") { publishing.retry(job.id, replacing: true) }
+                case .looksPosted:
+                    Button("Update It") { publishing.updateLookalike(job.id) }
+                    Button("Make a New Post") { publishing.retry(job.id, replacing: true) }
+                case .noteDeleted: Button("Send Anyway") { publishing.retry(job.id, replacing: true) }
                 case .postedElsewhere: Button("Update It") { publishing.retry(job.id, replacing: true) }
                 case .gone: Button("Publish It Again") { publishing.retry(job.id, replacing: true) }
                 default: if !job.waitsForAnother { Button("Retry") { publishing.retry(job.id) } }
                 }
-                Button("Cancel") { publishing.cancel(job.id) }
+                Button(job.isCancelled ? "Don’t Look" : "Cancel") { publishing.cancel(job.id) }
             }
             .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
         }
@@ -359,12 +390,12 @@ struct PublishStatusLine: View {
 
     private func text(_ s: Publishing.NoteStatus) -> String {
         switch s {
-        case .problem(let job): return "Not sent to \(job.siteName)"
-        case .waiting(let job): return publishing.sending == job.id ? "Sending to \(job.siteName)…" : "Waiting to go to \(job.siteName)"
+        case .problem(let job): return job.isCancelled ? "It may be on \(job.siteName)" : job.action == .makeDraft ? "Not changed on \(job.siteName)" : "Not sent to \(job.siteName)"
+        case .waiting(let job): return job.words(isSending: publishing.sending == job.id)
         case .published(let posts, _):
             let live = posts.filter { $0.status == .published }, shown = live.isEmpty ? posts : live
             let names = shown.map { $0.name ?? $0.site }.formatted(.list(type: .and))
-            return live.isEmpty ? "Draft on \(names)" : "Published on \(names)"
+            return !live.isEmpty ? "Published on \(names)" : posts.allSatisfy { $0.status == .scheduled } ? "Scheduled on \(names)" : "Draft on \(names)"
         }
     }
 }

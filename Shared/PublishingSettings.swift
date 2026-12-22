@@ -6,6 +6,8 @@ import SwiftUI
 struct PublishingSettings: View {
     @Environment(AppModel.self) private var app
     @State private var request: Request?
+    @State private var confirmsRemoval = false
+    @State private var removalFailed = false
 
     /// A blog to add, or one to change.
     private struct Request: Identifiable {
@@ -38,6 +40,16 @@ struct PublishingSettings: View {
                 .menuStyle(.button).buttonStyle(.bordered)
                 #endif
             if let failure = publishing.failure { Text(failure).foregroundStyle(Palette.due) }
+            if publishing.keepsBlogs {
+                Button("Remove All Blogs…", role: .destructive) { confirmsRemoval = true }
+                    #if os(macOS)
+                    .buttonStyle(.bordered)
+                    #endif
+                    .confirmationDialog("Remove all blogs from \(thisDevice)?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
+                        Button("Remove All", role: .destructive) { removalFailed = (try? publishing.removeAllSites()) == nil }
+                    } message: { Text("Their keys are deleted from \(thisDevice). Nothing changes on the blogs.") }
+            }
+            if removalFailed { Text("The keys couldn’t be deleted from the Keychain. Try again.").foregroundStyle(Palette.due) }
         } header: {
             Text("Blogs")
         } footer: {
@@ -49,7 +61,7 @@ struct PublishingSettings: View {
                 ForEach(publishing.jobs) { job in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(job.title.allSatisfy(\.isWhitespace) ? "Untitled note" : job.title).foregroundStyle(Palette.ink)
-                        Text(job.message ?? (publishing.sending == job.id ? "Sending to \(job.siteName)…" : "Waiting to go to \(job.siteName)"))
+                        Text(job.message ?? job.words(isSending: publishing.sending == job.id))
                             .font(PublishForm.detail).foregroundStyle(job.problem == nil ? Palette.muted : Palette.due)
                         OutboxButtons(job: job, publishing: publishing)
                     }
@@ -186,4 +198,9 @@ struct SiteSheet: View {
     private func remove(_ site: PublishSite) {
         do { try publishing.remove(site); dismiss() } catch { result = ("Its key couldn’t be deleted from the Keychain. Try again.", false) }
     }
+}
+
+extension Publishing {
+    /// What disconnecting leaves behind, for the question before it.
+    var erasingKeeps: String { keepsBlogs ? " The keys of your blogs stay in \(thisDevice)’s Keychain unless you remove them too." : "" }
 }

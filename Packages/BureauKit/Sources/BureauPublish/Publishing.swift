@@ -22,7 +22,11 @@ public final class Publishing {
     /// The job being sent now.
     public private(set) var sending: UUID?
     /// Why the Keychain or the outbox can't be read, if one can't.
-    public var failure: String? { outboxFailure ?? sitesFailure }
+    public var failure: String? { outboxFailure ?? sitesFailure ?? unreadable }
+    /// Said about blogs that are kept but can't be read, which stop nothing.
+    private var unreadable: String?
+    /// Whether this device keeps any blog's key, one that can't be read included.
+    public var keepsBlogs: Bool { !sites.isEmpty || sitesFailure != nil || unreadable != nil }
     private var sitesFailure: String?
     private var outboxFailure: String?
 
@@ -89,6 +93,11 @@ public final class Publishing {
         storeURL = nil
     }
 
+    /// Erases the outbox of a copy, whether or not it was ever opened: what's waiting there holds the text of notes.
+    public func erase(_ url: URL) {
+        if storeURL == url { detach(erase: true) } else { OutboxStore.erase(url) }
+    }
+
     private func close() {
         timer?.cancel()
         running?.cancel()
@@ -99,15 +108,30 @@ public final class Publishing {
     // MARK: Sites
 
     private func loadSites() {
-        do { (sites, sitesFailure) = (try keeper.load(), nil) } catch { sitesFailure = "Bureau couldn’t read its sites from the Keychain." }
+        do {
+            let list = try keeper.load()
+            sites = list.sites
+            let n = list.unreadable
+            unreadable = n == 0 ? nil : "\(n == 1 ? "One blog" : "\(n) blogs") in \(Self.keychain) can’t be read by this version of Bureau. The others still work."
+            sitesFailure = nil
+        } catch SiteList.Failure.damaged {
+            (sites, unreadable) = ([], nil)
+            sitesFailure = "What Bureau kept about its blogs in \(Self.keychain) is damaged. Remove all blogs to start again."
+        } catch { sitesFailure = "Bureau couldn’t read its blogs from \(Self.keychain)." }
     }
+
+    #if os(macOS)
+    private static let keychain = "this Mac’s Keychain"
+    #else
+    private static let keychain = "the Keychain"
+    #endif
 
     public func site(_ id: String) -> PublishSite? { sites.first { $0.id == id } }
 
     /// Adds a site, or replaces the name and key of one that's here.
     public func add(_ site: PublishSite) throws {
         // Read again, so a list that couldn't be read is never written over.
-        var all = try keeper.load()
+        var all = try keeper.load().sites
         if let i = all.firstIndex(where: { $0.id == site.id }) { all[i] = site } else { all.append(site) }
         try keeper.save(all)
         (sites, sitesFailure) = (all, nil)
@@ -117,9 +141,15 @@ public final class Publishing {
 
     /// Forgets a site and its key. Its posts stay where they are.
     public func remove(_ site: PublishSite) throws {
-        let all = try keeper.load().filter { $0.id != site.id }
+        let all = try keeper.load().sites.filter { $0.id != site.id }
         try keeper.save(all)
         sites = all
+    }
+
+    /// Forgets every site and key on this device, even what can't be read. Posts stay where they are.
+    public func removeAllSites() throws {
+        try keeper.removeAll()
+        (sites, sitesFailure, unreadable) = ([], nil, nil)
     }
 
     public func test(_ site: PublishSite) async throws { try await SiteSetup.test(site, session: session) }
@@ -138,6 +168,7 @@ public final class Publishing {
         case GhostError.invalidKey: "That doesn’t look like a Ghost key, which is an ID, a colon and a long code."
         case GhostError.invalidURL: "That address isn’t right. It should look like https://blog.example.com."
         case GhostError.unauthorized: "\(kind.title) didn’t accept that \(kind == .ghost ? "key" : "token")."
+        case GhostError.forbidden: "\(kind.title) knows that \(kind == .ghost ? "key" : "token"), but doesn’t let it do this."
         case GhostError.unreachable, GhostError.outcomeUnknown: "Couldn’t reach it. Check the address and your connection."
         case GhostError.notFound, GhostError.unexpectedResponse: kind == .ghost ? "There’s no Ghost site at that address." : "That blog isn’t on this account any more."
         case GhostError.rejected(let why): why
@@ -180,12 +211,14 @@ public final class Publishing {
     // MARK: Publishing
 
     public enum Refusal: LocalizedError, Equatable {
-        case missingImage, file, leadsToBureau, empty, cannotSave
+        case missingImage, file, leadsToBureau, activeHTML, noteDeleted, empty, cannotSave
         public var errorDescription: String? {
             switch self {
             case .missingImage: "One of the note’s images isn’t on this device, so nothing was sent."
             case .file: "Files in a note can’t be published. Take them out to publish the rest."
             case .leadsToBureau: "Something in the note opens your Bureau, where nobody else can go. Take it out to publish the rest."
+            case .activeHTML: "There’s a script or something like it in the note. Allow it first, or take it out."
+            case .noteDeleted: "The note was deleted."
             case .empty: "There’s nothing to publish yet."
             case .cannotSave: "Bureau couldn’t save this to its Outbox, so nothing was sent."
             }
@@ -206,13 +239,22 @@ public final class Publishing {
                 if own.contains(where: { self.images?.kind(of: $0) == .file }) { throw Refusal.file }
                 let nowhere = URL(string: "https://example.com")!
                 guard !PublishText.leadsToBureau(PublishText.replacingImages(Dictionary(uniqueKeysWithValues: own.map { ($0, nowhere) }), in: job.body)) else { throw Refusal.leadsToBureau }
+                guard job.allowsActiveHTML || PublishText.activeHTML(in: job.body) == nil else { throw Refusal.activeHTML }
                 let there = uploads(of: job.note, to: job.site)
                 for id in job.images {
                     job.uploaded[id] = there[id]
                     guard there[id] != nil || images[id] != nil else { throw Refusal.missingImage }
                 }
             }
+            if let there = known(job.note, on: job.site) {
+                if job.post == there.post { (job.knownStatus, job.madeAt) = (there.status, there.at) }
+                // Not found before, it's looked for once more under another address, rather than made beside itself.
+                else if job.post == nil, there.status == .gone { (job.version, job.madeAt) = (there.version, there.at) }
+                job.mark = there.mark ?? job.mark
+            }
             do { job.attempts = try store.attempts(note: job.note, site: job.site) } catch { throw Refusal.cannotSave }
+            // The same as before, when there's no entry to have it from.
+            if known(job.note, on: job.site)?.mark == nil, let last = job.attempts.last { job.mark = last.mark }
             job.notBefore = job.attempts.last?.at.addingTimeInterval(Self.settling)
             added.append(job)
         }
@@ -230,29 +272,56 @@ public final class Publishing {
     /// Takes a public post back to a draft on its site, without sending the note as it is now.
     public func makeDraft(_ post: Publication, of note: Note) throws {
         guard let site = site(post.site) else { return }
-        var job = PublishJob(note: note.id, site: site, title: note.title, body: "", isDraft: true, date: now())
+        var job = PublishJob(note: note.id, site: site, title: note.title, body: "", status: .draft, date: now())
         (job.action, job.post, job.version) = (.makeDraft, post.post, post.version)
         try publish([job])
     }
 
-    /// Tries a job again now. - Parameter replacing: sends it even though the post there has changed, or makes a new post
-    /// when the old one is gone.
+    /// Tries a job again now. - Parameter replacing: goes on with what it stopped to ask: sends it even though the post there
+    /// has changed, or makes a new one when the old one can't be found or only looks like it, or sends a deleted note.
     public func retry(_ id: UUID, replacing: Bool = false) {
         guard sending != id, var job = jobs.first(where: { $0.id == id }) else { return }
         if replacing {
-            if job.problem == .gone { (job.post, job.version) = (nil, nil) } else { job.replaces = true }
+            switch job.problem {
+            case .gone:
+                job.post = nil
+                job.status = job.status ?? (job.knownStatus == .draft ? .draft : .published)
+            case .looksPosted: job.isNewAnyway = true
+            case .noteDeleted: job.goesWithoutNote = true
+            default: job.replaces = true
+            }
         }
         (job.problem, job.message, job.nextTry, job.failures) = (nil, (job.notBefore ?? .distantPast) > now() ? job.message : nil, nil, 0)
         update(job)
         flush()
     }
 
-    /// Takes a job out of the outbox, unless it's being sent. One that may have reached the site already is looked for if
-    /// the note is published there again.
+    /// For a job that stopped at a post that may be this note's: it is, so that one is updated, and stays as public as it is.
+    public func updateLookalike(_ id: UUID) {
+        guard sending != id, var job = jobs.first(where: { $0.id == id }), job.problem == .looksPosted, let post = job.lookalike else { return }
+        (job.post, job.version, job.status, job.replaces) = (post, nil, nil, true)
+        update(job)
+        retry(id)
+    }
+
+    /// Takes a job out of the outbox, unless it's being sent. One that may have got through already stays until the site has
+    /// been looked at, so what's there is known; cancelled again, it goes without that, and is looked for if the note is
+    /// published there again.
     @discardableResult
     public func cancel(_ id: UUID) -> Bool {
-        guard sending != id, let store, let job = jobs.first(where: { $0.id == id }) else { return false }
+        guard sending != id, let store, var job = jobs.first(where: { $0.id == id }) else { return false }
         let followers = followers(of: job) { $0.problem = .other; $0.message = "The post it links to wasn’t published." }
+        // These stopped after looking.
+        let hasLooked = [.changedThere, .postedElsewhere, .looksPosted, .gone].contains(job.problem)
+        if job.mayHaveLanded, !job.isCancelled, !hasLooked {
+            job.isCancelled = true
+            (job.problem, job.message, job.nextTry, job.failures) = (nil, nil, nil, 0)
+            do { try store.save([job] + followers) } catch { return false }
+            replace(job)
+            for f in followers { replace(f) }
+            flush()
+            return true
+        }
         do { try store.cancel(job, followers: followers) } catch { return false }
         jobs.removeAll { $0.id == id }
         for f in followers { replace(f) }
@@ -338,6 +407,7 @@ public final class Publishing {
         // Disconnected meanwhile, everything here belongs to what's gone.
         defer { if self.store === store { sending = nil } }
         var job = job
+        let tries = job.attempts.count
         do {
             if sitesFailure != nil { loadSites() }
             guard let site = site(job.site) else {
@@ -345,15 +415,58 @@ public final class Publishing {
                 return stop(job, .noSite, "\(job.siteName) isn’t set up on this device. Add it in Settings › Publishing.")
             }
             let backend = try site.backend(session: session)
+            let context = context(for: job)
+            if job.isCancelled {
+                let found = try await backend.look(for: job, context)
+                guard self.store === store else { return }
+                return settle(job, found, store)
+            }
+            try checkNoteIsThere(job)
+            // One of this job's own that got there may be known through another device by now: that's found below.
+            if job.post == nil, !job.mayHaveLanded { try checkNotPosted(job) }
             try await sendImages(of: &job, backend, store)
             let id = job.id
-            let landed = try await backend.send(job, since: earliest(job.note)) { try await self.making(id, store) }
+            let landed = try await backend.send(job, context) { try await self.attempting(id, store) }
             guard self.store === store else { return }
             finish(self.current(job), landed, store)
         } catch {
             guard self.store === store else { return }
-            handle(error, current(job), store)
+            var job = current(job)
+            // Refused, or never got there: nothing to look for.
+            if (error as? GhostError)?.isRefusal == true, job.attempts.count > tries {
+                job.attempts.removeSubrange(tries...)
+                job.notBefore = nil
+            }
+            handle(error, job, store)
         }
+    }
+
+    private func context(for job: PublishJob) -> SendContext {
+        var others: Set<String> = []
+        for n in library?.snapshot.notes ?? [] where n.id != job.note { others.formUnion(n.published.filter { $0.site == job.site }.map(\.post)) }
+        for (note, posts) in receipts where note != job.note { others.formUnion(posts.filter { $0.site == job.site }.map(\.post)) }
+        return SendContext(since: earliest(job.note), others: others)
+    }
+
+    /// A note I've deleted since, here or on another device, isn't posted without asking. Taking a post down still is.
+    private func checkNoteIsThere(_ job: PublishJob) throws {
+        if job.action == .post, !job.goesWithoutNote, let library, library.snapshot.note(job.note) == nil { throw Refusal.noteDeleted }
+    }
+
+    /// What became of a cancelled job, now that the site has been looked at.
+    private func settle(_ job: PublishJob, _ found: Found?, _ store: OutboxStore) {
+        guard let found else {
+            if (try? store.cancel(job, followers: [])) != nil { jobs.removeAll { $0.id == job.id } }
+            return
+        }
+        if found.isMine { return finish(job, found.landed, store) }
+        // It never got there. Whether the post is public is still worth knowing; that it changed is for the next update to notice.
+        if var post = known(job.note, on: job.site), post.status != found.landed.status {
+            (post.status, post.url, post.changed) = (found.landed.status, found.landed.status == .published ? found.landed.url : nil, later(than: post))
+            try? store.remember(post, note: job.note)
+            keep(post, job.note)
+        }
+        if (try? store.cancel(job, followers: [])) != nil { jobs.removeAll { $0.id == job.id } }
     }
 
     /// The job as it's kept now: what was noted while it was being sent is only there.
@@ -362,15 +475,16 @@ public final class Publishing {
     /// A note can't have been published before it was made. A day, for clocks that differ.
     private func earliest(_ note: UUID) -> Date { (library?.snapshot.note(note)?.createdAt ?? .distantPast).addingTimeInterval(-86400) }
 
-    /// Writes down that a post is about to be made. Throws, and so nothing is sent, if that can't be saved, or if a sync
-    /// brought word since Publish was tapped that another device made it.
-    private func making(_ id: UUID, _ store: OutboxStore) throws {
+    /// Writes down that something is about to be changed on the site. Throws, and so nothing is sent, if that can't be saved,
+    /// or if a sync brought word since Publish was tapped that the note is deleted or another device made the post.
+    private func attempting(_ id: UUID, _ store: OutboxStore) throws {
         guard self.store === store, var job = jobs.first(where: { $0.id == id }) else { throw CancellationError() }
-        try checkNotPosted(job)
-        let (title, content) = job.content()
+        try checkNoteIsThere(job)
+        if job.post == nil { try checkNotPosted(job) }
+        let (title, content) = job.content(), kind: PublishJob.Attempt.Kind = job.action == .makeDraft ? .makeDraft : job.post == nil ? .make : .update
         // On disk with the attempt, so a crash now waits like a lost answer does.
         job.notBefore = now().addingTimeInterval(Self.settling)
-        job.attempts.append(.init(job: id, title: title, content: content, date: job.date, at: now()))
+        job.attempts.append(.init(job: id, kind: kind, mark: job.mark, title: title, content: content, date: job.date, at: now()))
         do { try store.save([job]) } catch { throw Refusal.cannotSave }
         replace(job)
     }
@@ -378,11 +492,9 @@ public final class Publishing {
     private func sendImages(of job: inout PublishJob, _ backend: any PublishBackend, _ store: OutboxStore) async throws {
         let missing = job.images.filter { job.uploaded[$0] == nil }
         guard !missing.isEmpty else { return }
-        // Not for a post that a sync has said is another device's.
-        if job.post == nil { try checkNotPosted(job) }
         for id in missing {
             guard let image = try store.image(id, of: job.id) else { throw Refusal.missingImage }
-            let url = try await backend.upload(image.data, filename: "image-\(id.uuidString.suffix(8).lowercased()).\(image.fileExtension)", mimeType: image.mime)
+            let url = try await backend.upload(image.data, filename: "image-\(UUID().uuidString.prefix(8).lowercased()).\(image.fileExtension)", mimeType: image.mime)
             guard self.store === store else { throw CancellationError() }
             guard ["http", "https"].contains(url.scheme?.lowercased()) else { throw GhostError.unexpectedResponse("") }
             job.uploaded[id] = url
@@ -395,7 +507,7 @@ public final class Publishing {
     /// Stops when a sync brought word, since Publish was tapped, that another device made the post.
     private func checkNotPosted(_ job: PublishJob) throws {
         guard let there = known(job.note, on: job.site), there.status != .gone else { return }
-        throw SendStop.postedElsewhere(Landed(post: there.post, url: there.url, version: there.version, isDraft: there.status == .draft, slug: there.slug))
+        throw SendStop.postedElsewhere(Landed(post: there.post, url: there.url, version: there.version, status: there.status, slug: there.slug, mark: there.mark))
     }
 
     private func finish(_ job: PublishJob, _ landed: Landed, _ store: OutboxStore) {
@@ -421,10 +533,14 @@ public final class Publishing {
     /// What's known of the note's post now.
     private func publication(_ job: PublishJob, _ landed: Landed, sent: Bool) -> Publication {
         let last = known(job.note, on: job.site)
-        var p = last.flatMap { $0.post == landed.post ? $0 : nil } ?? Publication(site: job.site, post: landed.post, status: .draft, at: job.date)
-        p.status = landed.isDraft ? .draft : .published
+        // An update can give the post another address, which is its id on Micro.blog.
+        var p = last.flatMap { $0.post == landed.post || (job.post != nil && $0.status != .gone) ? $0 : nil } ?? Publication(site: job.site, post: landed.post, status: .draft, at: job.date)
+        p.post = landed.post
+        p.status = landed.status
         p.name = job.siteName
-        p.url = landed.isDraft ? nil : landed.url
+        p.url = landed.status == .published ? landed.url : nil
+        p.mark = landed.mark ?? (sent ? job.mark : p.mark)
+        if sent { p.isUnmarked = landed.isUnmarked }
         p.version = landed.version
         p.slug = landed.slug
         if sent, job.action == .post {
@@ -466,8 +582,10 @@ public final class Publishing {
             var job = job
             job.nextTry = now().addingTimeInterval(Self.waits[0])
             update(job)
-        case SendStop.changedThere:
-            stop(job, .changedThere, "This post was changed on \(name) since you last sent it from Bureau.")
+        case SendStop.changedThere(let there):
+            var job = job
+            job.post = there.post
+            stop(job, .changedThere, Self.words(there, job))
         case SendStop.postedElsewhere(let landed):
             // Known here from now on, so it can be updated.
             if known(job.note, on: job.site)?.post != landed.post {
@@ -475,36 +593,66 @@ public final class Publishing {
                 try? store.remember(post, note: job.note)
                 keep(post, job.note)
             }
+            let state = Self.state(landed.status)
+            stop(adopting(landed, job), .postedElsewhere, "This note is already on \(name)\(landed.status == .published ? "" : ", as \(state)"). Updating it puts this text there and leaves it \(state).")
+        case SendStop.looksPosted(let landed, let title):
             var job = job
-            (job.post, job.version) = (landed.post, landed.version)
-            stop(job, .postedElsewhere, "Another device already published this note to \(name).")
-        case GhostError.notFound where job.post != nil:
+            job.lookalike = landed.post
+            stop(job, .looksPosted, "\(name) already has a post called “\(title.prefix(80))”, which may be this note.")
+        case SendStop.gone:
             if var post = known(job.note, on: job.site), post.post == job.post {
                 (post.status, post.url, post.changed) = (.gone, nil, later(than: post))
                 try? store.remember(post, note: job.note)
                 keep(post, job.note)
             }
             // Nothing left to take back, and nothing to send again.
-            if job.action == .makeDraft, (try? store.cancel(job, followers: [])) != nil { return jobs.removeAll { $0.id == job.id } }
-            stop(job, .gone, "This post is no longer on \(name).")
+            if job.action == .makeDraft || job.isCancelled, (try? store.cancel(job, followers: [])) != nil { return jobs.removeAll { $0.id == job.id } }
+            stop(job, .gone, "This post couldn’t be found on \(name). It may have been deleted there.")
         case GhostError.unauthorized, GhostError.invalidKey:
             stop(job, .key, "\(name) didn’t accept its key. Put in a new one in Settings › Publishing.")
+        case GhostError.forbidden:
+            stop(job, .key, "\(name) knows the key, but doesn’t let it do this. Check what the key’s owner is allowed to do there.")
         case GhostError.conflict:
-            stop(job, .changedThere, "This post was changed on \(name) since you last sent it from Bureau.")
+            stop(job, .changedThere, "This post was changed on \(name) just now. Replacing it puts this text there.")
         case let error as GhostError where error.isTransient: wait(job, error)
         case GhostError.rejected(let why): stop(job, .other, "\(name) wouldn’t take it: \(why)")
         case GhostError.notFound: stop(job, .other, "\(name) wasn’t found at its address.")
         case GhostError.unexpectedResponse: stop(job, .other, "\(name) gave an answer Bureau doesn’t understand. Check its address, then try again.")
+        case Refusal.noteDeleted: stop(job, .noteDeleted, Refusal.noteDeleted.localizedDescription)
         case let error as Refusal: stop(job, .other, error.localizedDescription)
         default: stop(job, .other, "It couldn’t be sent to \(name).")
         }
+    }
+
+    /// The job as one about a post that turned out to be there: as public as it is, since nobody chose that for this one.
+    private func adopting(_ landed: Landed, _ job: PublishJob) -> PublishJob {
+        var job = job
+        (job.post, job.version, job.status, job.knownStatus, job.madeAt) = (landed.post, landed.version, job.action == .makeDraft ? .draft : nil, landed.status, nil)
+        job.mark = landed.mark ?? job.mark
+        return job
+    }
+
+    private static func state(_ status: Publication.Status) -> String {
+        switch status { case .draft: "a draft"; case .scheduled: "scheduled"; case .published, .gone: "public" }
+    }
+
+    /// What's different about a post that isn't as Bureau left it, and what replacing it does.
+    private static func words(_ there: Landed, _ job: PublishJob) -> String {
+        let name = job.siteName, isMoved = job.post.map { $0 != there.post } ?? true, state = state(there.status)
+        let what = if let known = job.knownStatus, known != there.status { "This post is \(state) on \(name) now, and may have been edited there." }
+            else if isMoved { "This post has another address on \(name) now, and may have been edited there." }
+            else { "This post was edited on \(name) since Bureau last sent it." }
+        if job.action == .makeDraft { return what + " Go on, and it becomes a draft as it is there." }
+        let after = job.status.map(Self.state)
+        return what + " Replacing it puts this text, title and tags there and " + (after == nil || after == state ? "leaves it \(state)." : "makes it \(after!).")
     }
 
     private func wait(_ job: PublishJob, _ error: GhostError) {
         var job = job, delay = Self.waits[min(job.failures, Self.waits.count - 1)]
         job.failures += 1
         if case .unreachable = error {
-            job.message = "Couldn’t reach \(job.siteName). It’s sent when that works again."
+            job.message = job.isCancelled ? "It may already be on \(job.siteName), which can’t be reached. Bureau looks when that works again."
+                : "Couldn’t reach \(job.siteName). It’s sent when that works again."
         } else {
             delay = max(delay, Self.settling)
             job.notBefore = now().addingTimeInterval(Self.settling)

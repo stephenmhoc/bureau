@@ -80,7 +80,7 @@ final class Device {
 
     func publish(_ note: UUID, to site: PublishSite = FakeSites.ghostSite, isDraft: Bool = false) throws {
         let n = library.snapshot.note(note)!, there = publishing.publication(of: n, on: site.id)
-        var job = PublishJob(note: note, site: site, title: n.title, body: n.body, isDraft: isDraft, date: time)
+        var job = PublishJob(note: note, site: site, title: n.title, body: n.body, status: isDraft ? .draft : there == nil ? .published : nil, date: time)
         (job.post, job.version) = (there?.post, there?.version)
         try publishing.publish([job])
     }
@@ -261,8 +261,13 @@ final class Device {
         try mac.publish(id)
         await mac.settle()
         phone.time += 60
-        try phone.publish(id)
+        // Its publish id reached the phone, and its entry didn't.
+        let n = phone.library.snapshot.note(id)!
+        var job = PublishJob(note: id, site: FakeSites.ghostSite, title: n.title, body: n.body, date: phone.time)
+        job.mark = try #require(mac.posts(id).first?.mark)
+        try phone.publishing.publish([job])
         await phone.settle()
+        #expect(phone.publishing.jobs.first?.problem == .postedElsewhere)
         let sent = try #require(mac.posts(id).first), found = try #require(phone.posts(id).first)
         #expect(found.digest == nil && Publication.merged([found], [sent]) == [sent] && Publication.merged([sent], [found]) == [sent])
     }
@@ -294,8 +299,9 @@ final class Device {
         try d.publish(id, to: site)
         await d.settle()
         #expect(d.publishing.cancel(d.publishing.jobs[0].id))
-        try d.library.store.editNote(RecordRef(.note, id), body: "Two.")
-        d.library.reload()
+        // And told not to look either.
+        #expect(d.publishing.cancel(d.publishing.jobs[0].id) && d.publishing.jobs.isEmpty)
+        d.edit(id, "Two.")
         d.launch()
         d.time += 60
         try d.publish(id, to: site)
@@ -314,11 +320,11 @@ final class Device {
         await phone.settle()
         #expect(sites.ghostPosts.count == 1)
         let job = try #require(phone.publishing.jobs.first)
-        #expect(job.problem == .postedElsewhere)
-        #expect(phone.posts(id).first?.post == mac.posts(id).first?.post, "it knows the post now")
-        phone.publishing.retry(job.id, replacing: true)
+        #expect(job.problem == .looksPosted && phone.posts(id).isEmpty, "only its title says so")
+        phone.publishing.updateLookalike(job.id)
         await phone.settle(2)
         #expect(sites.ghostPosts.count == 1 && phone.publishing.jobs.isEmpty)
+        #expect(phone.posts(id).first?.post == mac.posts(id).first?.post)
     }
 
     @Test func aSecondDeviceWithTheSameTextFindsTheFirstOnesMicroblogPost() async throws {
@@ -473,7 +479,7 @@ final class Device {
         let sheet = try #require(PublishDraft(id, publishing: d.publishing, library: d.library, defaults: UserDefaults(suiteName: UUID().uuidString)!))
         #expect(sheet.chosen == [FakeSites.ghostSite.id])
         sheet.toggle(FakeSites.microSite.id)
-        #expect(sheet.destinations.map(sheet.summary) == ["Public post", "Link and first paragraph"])
+        #expect(sheet.destinations.map(sheet.summary) == ["New public post", "New public post: link and first paragraph"])
         #expect(sheet.actionTitle == "Publish Now")
         // Ghost is slow to answer: the link waits for it.
         sites.failNext(.unreachable)
@@ -502,6 +508,352 @@ final class Device {
         #expect(d.publishing.jobs.map(\.problem) == [.other])
         await d.settle(2)
         #expect(sites.blogPosts.isEmpty && sites.ghostPosts.isEmpty)
+    }
+
+    // MARK: Cancelling what may have got through
+
+    private enum Doing: CaseIterable { case make, update, makeDraft }
+
+    @Test(arguments: both, [0, 1, 2]) func cancellingAfterALostReplyFindsOutWhatHappened(_ site: PublishSite, _ which: Int) async throws {
+        let doing = Doing.allCases[which], d = Device("mac", sites), id = d.note("Why", "One.")
+        if doing != .make {
+            try d.publish(id, to: site)
+            await d.settle()
+            d.edit(id, "Two.")
+            sites.failNext(.lostReply) { $0.method == "PUT" || $0.json["action"] is String }
+        } else { sites.failNext(.lostReply, \.isMake) }
+        if doing == .makeDraft { try d.publishing.makeDraft(d.posts(id)[0], of: d.library.snapshot.note(id)!) } else { try d.publish(id, to: site) }
+        await d.settle()
+        let job = try #require(d.publishing.jobs.first)
+        #expect(job.mayHaveLanded, "\(doing) is written down too")
+        // Offline, it says so and waits.
+        sites.failNext(.unreachable)
+        #expect(d.publishing.cancel(job.id))
+        d.launch()
+        d.time += 60
+        await d.settle()
+        #expect(d.publishing.jobs.first?.isCancelled == true && d.publishing.jobs.first?.message?.contains("may already be on") == true)
+        await d.settle(2)
+        #expect(d.publishing.jobs.isEmpty && made(site) == 1)
+        let p = try #require(d.posts(id).first), note = d.library.snapshot.note(id)!
+        switch doing {
+        case .make: #expect(p.status == .published && p.url != nil && !p.isBehind(note))
+        case .update: #expect(p.status == .published && !p.isBehind(note))
+        case .makeDraft: #expect(p.status == .draft && p.url == nil && p.isBehind(note))
+        }
+        // And the next update isn't taken for a change made there.
+        d.edit(id, "Three.")
+        try d.publish(id, to: site)
+        await d.settle(2)
+        #expect(d.publishing.jobs.isEmpty && made(site) == 1 && text(site).contains("Three."))
+    }
+
+    @Test(arguments: both) func cancellingWhatNeverArrivedLeavesNothing(_ site: PublishSite) async throws {
+        let d = Device("mac", sites), id = d.note()
+        sites.failNext(.unreachable, \.isMake)
+        try d.publish(id, to: site)
+        await d.settle()
+        #expect(d.publishing.jobs.first?.mayHaveLanded == false)
+        #expect(d.publishing.cancel(d.publishing.jobs[0].id) && d.publishing.jobs.isEmpty)
+        // An answer that isn't one, and nothing there: a server that gave up halfway.
+        sites.failNext(.status(502), \.isMake)
+        try d.publish(id, to: site)
+        await d.settle()
+        #expect(d.publishing.cancel(d.publishing.jobs[0].id) && d.publishing.jobs.count == 1)
+        await d.settle(2)
+        #expect(d.publishing.jobs.isEmpty && made(site) == 0 && d.posts(id).isEmpty)
+    }
+
+    // MARK: Who can see it
+
+    private func setStatus(_ site: PublishSite, _ status: String) { if site.kind == .ghost { sites.editGhost(0) { $0["status"] = status } } else { sites.setBlogStatus(0, status) } }
+    private func status(_ site: PublishSite) -> String? { site.kind == .ghost ? sites.ghostPosts.last?["status"] as? String : (sites.blogPosts.last?["post-status"] as? [String])?.first }
+
+    @Test func eachPostStaysAsPublicAsItIs() async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One.")
+        try d.publish(id, isDraft: true)
+        await d.settle()
+        try d.publish(id, to: FakeSites.microSite)
+        await d.settle()
+        d.edit(id, "Two.")
+        let s = try sheet(d, id, on: Self.both)
+        #expect(s.destinations.map(s.summary) == ["Updates the draft, which stays a draft", "Updates the public post"])
+        #expect(s.actionTitle == "Update Posts" && !s.canSendLink)
+        #expect(s.publish())
+        #expect(d.publishing.jobs.map(\.status) == [nil, nil])
+        await d.settle()
+        #expect(status(FakeSites.ghostSite) == "draft" && status(FakeSites.microSite) == "published")
+        #expect(text(FakeSites.ghostSite).contains("Two.") && text(FakeSites.microSite) == "Two.")
+
+        d.edit(id, "Three.")
+        let again = try sheet(d, id, on: Self.both), ghost = again.destinations[0], micro = again.destinations[1]
+        again.setStatus(.published, for: ghost)
+        #expect(again.summary(ghost) == "Makes the draft public" && again.actionTitle == "Publish Now")
+        #expect(again.canSendLink && again.summary(micro) == "Updates the public post", "the whole note, as it was")
+        again.sendsLink = true
+        #expect(again.summary(micro) == "Updates the public post, with only a link and the first paragraph")
+        again.setStatus(.draft, for: micro)
+        #expect(again.summary(micro) == "Takes the public post back to a draft, with only a link and the first paragraph")
+        again.setStatus(.draft, for: ghost)
+        #expect(!again.canSendLink && again.summary(ghost) == "Updates the draft, which stays a draft")
+    }
+
+    @Test(arguments: both) func replacingLeavesAnUnpublishedPostUnpublished(_ site: PublishSite) async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One.")
+        try d.publish(id, to: site)
+        await d.settle()
+        setStatus(site, "draft")
+        d.edit(id, "Two.")
+        #expect(try sheet(d, id, on: [site]).publish())
+        await d.settle()
+        let job = try #require(d.publishing.jobs.first)
+        #expect(job.problem == .changedThere && job.message?.contains("is a draft on") == true && job.message?.contains("leaves it a draft") == true)
+        d.publishing.retry(job.id, replacing: true)
+        await d.settle()
+        #expect(status(site) == "draft" && text(site).contains("Two.") && d.posts(id).first?.status == .draft && d.publishing.jobs.isEmpty)
+    }
+
+    @Test func aScheduledPostStaysScheduled() async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One.")
+        try d.publish(id, isDraft: true)
+        await d.settle()
+        setStatus(FakeSites.ghostSite, "scheduled")
+        d.edit(id, "Two.")
+        #expect(try sheet(d, id).publish())
+        await d.settle()
+        #expect(d.publishing.jobs.first?.message?.contains("is scheduled on") == true)
+        d.publishing.retry(d.publishing.jobs[0].id, replacing: true)
+        await d.settle()
+        let p = try #require(d.posts(id).first)
+        #expect(status(FakeSites.ghostSite) == "scheduled" && p.status == .scheduled && p.url == nil)
+        let s = try sheet(d, id)
+        #expect(s.summary(s.destinations[0]) == "Updates the scheduled post")
+        s.setStatus(.published, for: s.destinations[0])
+        #expect(s.summary(s.destinations[0]) == "Publishes the scheduled post now")
+    }
+
+    // MARK: What the sheet starts with
+
+    @Test func theNotesOwnTagsAreOnlyOffered() async throws {
+        let d = Device("mac", sites), id = d.note()
+        _ = try d.library.store.perform(.set(["tags": .array(["divorce", "life"])]), on: .init(.note, id))
+        d.library.reload()
+        let s = try sheet(d, id)
+        #expect(s.tags.isEmpty && s.suggestedTags == ["divorce", "life"])
+        s.addTag("life")
+        #expect(s.tags == "life" && s.suggestedTags == ["divorce"])
+        #expect(s.publish())
+        #expect(d.publishing.jobs.map(\.tags) == [["life"]])
+    }
+
+    @Test func postsWithDifferentTagsKeepTheirOwn() async throws {
+        let d = Device("mac", sites), id = d.note()
+        for (site, tags) in zip(Self.both, [["a"], ["b"]]) {
+            try d.publishing.publish([PublishJob(note: id, site: site, title: "Why", body: "One.", tags: tags, date: d.time)])
+            await d.settle()
+        }
+        let s = try sheet(d, id, on: Self.both)
+        #expect(s.tagsDiffer && s.tags.isEmpty)
+        #expect(s.publish())
+        #expect(d.publishing.jobs.map(\.tags) == [["a"], ["b"]])
+        for job in d.publishing.jobs { d.publishing.cancel(job.id) }
+        s.tags = "c"
+        #expect(s.publish() && d.publishing.jobs.map(\.tags) == [["c"], ["c"]])
+    }
+
+    @Test func actionTitlesSayWhatHappens() async throws {
+        let d = Device("mac", sites), id = d.note(), s = try sheet(d, id)
+        #expect(s.actionTitle == "Publish Now" && s.summary(s.destinations[1]) == "Not published there")
+        s.setStatus(.draft, for: s.destinations[0])
+        #expect(s.actionTitle == "Send as Draft" && s.summary(s.destinations[0]) == "New draft")
+        #expect(s.publish())
+        await d.settle()
+        #expect(try sheet(d, id).actionTitle == "Update Post")
+        #expect(try sheet(d, id, on: Self.both).actionTitle == "Publish Now", "one of them is new")
+    }
+
+    // MARK: HTML
+
+    @Test func scriptsWaitForMe() async throws {
+        let d = Device("mac", sites), id = d.note("Why", "Hi <b>there</b>."), defaults = UserDefaults(suiteName: UUID().uuidString)!
+        func open() throws -> PublishDraft { try #require(PublishDraft(id, publishing: d.publishing, library: d.library, defaults: defaults)) }
+        let plain = try #require(try open().checks.first { $0.id == "html" })
+        #expect(plain.result == .warning && plain.detail?.contains("<b>") == true)
+        #expect(try open().canPublish)
+
+        d.edit(id, "Hi.\n\n<script>x()</script>")
+        let s = try open()
+        #expect(s.checks.first { $0.id == "html" }?.remedy == .allow && !s.canPublish)
+        #expect(throws: Publishing.Refusal.activeHTML) { try d.publish(id) }
+        s.allowActiveHTML()
+        #expect(s.canPublish && s.checks.first { $0.id == "html" }?.result == .warning)
+        #expect(try open().canPublish, "remembered for this text")
+
+        // An agent adds to it: asked again, and said who.
+        var r = try #require(try d.library.store.record(RecordRef(.note, id)))
+        r.fields["body"] = "Hi.\n\n<script>x()</script>\n\n<script>y()</script>"
+        (r.seq, r.updatedBy) = (9, .agent(agent: "Claude Code", session: "s"))
+        try d.library.store.acknowledge(Dictionary(uniqueKeysWithValues: try d.library.store.pending().map { ($0.id, .applied(seq: 1)) }))
+        try d.library.store.apply(PullResponse(records: [r], cursor: 9, more: false))
+        d.library.reload()
+        let after = try open()
+        #expect(!after.canPublish && after.checks.first { $0.id == "html" }?.detail?.contains("Claude Code changed this text.") == true)
+    }
+
+    // MARK: Notes that are gone, sites that are lost
+
+    @Test(arguments: both) func aDeletedNoteIsntPostedUnasked(_ site: PublishSite) async throws {
+        let d = Device("mac", sites), id = d.note()
+        sites.failNext(.unreachable)
+        try d.publish(id, to: site)
+        await d.settle()
+        d.library.deleteNotes([id])
+        await d.settle(3)
+        let job = try #require(d.publishing.jobs.first)
+        #expect(made(site) == 0 && job.problem == .noteDeleted && job.message == "The note was deleted.")
+        d.launch()
+        await d.settle(2)
+        #expect(made(site) == 0)
+        d.publishing.retry(job.id, replacing: true)
+        await d.settle()
+        #expect(made(site) == 1 && d.publishing.jobs.isEmpty)
+    }
+
+    /// Deleted for good on another device: not even a tombstone's text is left here.
+    @Test func aPurgedNoteIsntPostedUnasked() async throws {
+        let d = Device("mac", sites), id = d.note()
+        sites.failNext(.unreachable)
+        try d.publish(id)
+        await d.settle()
+        var r = try #require(try d.library.store.record(RecordRef(.note, id)))
+        (r.fields, r.deleted, r.seq, r.clocks[Schema.purged]) = ([:], true, 9, HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: 0, node: "x"))
+        try d.library.store.acknowledge(Dictionary(uniqueKeysWithValues: try d.library.store.pending().map { ($0.id, .applied(seq: 1)) }))
+        try d.library.store.apply(PullResponse(records: [r], cursor: 9, more: false))
+        d.library.reload()
+        await d.settle(2)
+        #expect(sites.ghostPosts.isEmpty && d.publishing.jobs.first?.problem == .noteDeleted)
+        #expect(d.publishing.cancel(d.publishing.jobs[0].id) && d.publishing.jobs.isEmpty)
+    }
+
+    @Test(arguments: both) func aSiteThatFindsNothingHasntLostThePost(_ site: PublishSite) async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One.")
+        try d.publish(id, to: site)
+        await d.settle()
+        let before = d.posts(id)
+        sites.isLost = true
+        d.edit(id, "Two.")
+        try d.publish(id, to: site)
+        await d.settle()
+        #expect(d.publishing.jobs.first?.problem == .other && d.publishing.jobs.first?.message?.contains("at its address") == true)
+        #expect(d.posts(id) == before, "nothing is told to the other devices")
+        d.publishing.cancel(d.publishing.jobs[0].id)
+        try d.publishing.makeDraft(before[0], of: d.library.snapshot.note(id)!)
+        await d.settle()
+        #expect(d.publishing.jobs.count == 1, "it isn't said to be a draft")
+        sites.isLost = false
+        d.publishing.retry(d.publishing.jobs[0].id)
+        await d.settle()
+        #expect(d.publishing.jobs.isEmpty && status(site) == "draft")
+    }
+
+    /// Micro.blog gave the post another address.
+    @Test func publishingAgainNeverStandsBesideAMovedPost() async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One."), site = FakeSites.microSite
+        try d.publish(id, to: site)
+        await d.settle()
+        sites.moveBlog(0, to: "https://example.micro.blog/moved.html")
+        d.edit(id, "Two.")
+        try d.publish(id, to: site)
+        await d.settle()
+        #expect(made(site) == 1 && text(site) == "Two." && d.publishing.jobs.isEmpty, "only its address was new")
+        #expect(d.posts(id).first?.post == "https://example.micro.blog/moved.html")
+
+        sites.moveBlog(0, to: "https://example.micro.blog/again.html")
+        sites.editBlog(0, content: "Edited there.")
+        d.edit(id, "Three.")
+        try d.publish(id, to: site)
+        await d.settle()
+        #expect(d.publishing.jobs.first?.problem == .changedThere && text(site) == "Edited there.")
+        d.publishing.retry(d.publishing.jobs[0].id, replacing: true)
+        await d.settle()
+        #expect(made(site) == 1 && text(site) == "Three." && d.publishing.jobs.isEmpty)
+    }
+
+    @Test func aPostSaidToBeGoneIsLookedForAgainBeforeANewOne() async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One."), site = FakeSites.microSite
+        try d.publish(id, to: site)
+        await d.settle()
+        var p = try #require(d.posts(id).first)
+        (p.status, p.changed) = (.gone, Date(timeIntervalSinceNow: 7200))
+        try d.library.recordPublished([p], on: id)
+        sites.moveBlog(0, to: "https://example.micro.blog/moved.html")
+        #expect(d.posts(id).isEmpty)
+        #expect(try sheet(d, id, on: [site]).publish())
+        await d.settle(2)
+        #expect(made(site) == 1 && d.publishing.jobs.first?.problem == .changedThere)
+    }
+
+    // MARK: The marker
+
+    @Test func theMarkerSaysNothingAboutTheNote() async throws {
+        let d = Device("mac", sites), id = d.note()
+        try d.publish(id)
+        await d.settle()
+        let footer = try #require(sites.ghostPosts.first?["codeinjection_foot"] as? String)
+        #expect(!footer.lowercased().contains(id.uuidString.lowercased()))
+        let ids = footer.matches(of: /[0-9a-f]{8}-[0-9a-f]{4}-([0-9a-f])[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}/)
+        #expect(ids.map { String($0.output.1) } == ["4", "4"], "random ones, with no time in them")
+        #expect(d.posts(id).first?.mark?.uuidString.lowercased() == ids.first.map { String($0.output.0) })
+        let mark = d.posts(id).first?.mark
+        d.edit(id, "Two.")
+        try d.publish(id)
+        await d.settle()
+        #expect(d.posts(id).first?.mark == mark && mark != nil)
+    }
+
+    @Test func aSiteThatDropsTheFooterIsKnownByTitleAndDate() async throws {
+        sites.dropsFooters = true
+        let d = Device("mac", sites), id = d.note("Why", "One.")
+        sites.failNext(.lostReply, \.isMake)
+        try d.publish(id)
+        await d.settle()
+        await d.settle(2)
+        #expect(sites.ghostPosts.count == 1 && d.publishing.jobs.isEmpty)
+        let p = try #require(d.posts(id).first)
+        #expect(p.isUnmarked)
+        let s = try sheet(d, id, on: [])
+        #expect(s.summary(s.destinations[0]).contains("knows the post by its title and date"))
+        // Another note with the same title is asked about, then made.
+        let other = d.note("Why", "Something else.")
+        try d.publish(other)
+        await d.settle()
+        #expect(sites.ghostPosts.count == 2 && d.publishing.jobs.isEmpty, "that one is known to be the first note's")
+    }
+
+    @Test func aPostMadeByHandIsAskedAbout() async throws {
+        let d = Device("mac", sites), phone = Device("phone", sites), id = d.note("Why", "One."), hand = phone.note("Why", "By hand.")
+        try phone.publish(hand)
+        await phone.settle()
+        sites.editGhost(0) { $0["codeinjection_foot"] = nil }
+        try d.publish(id)
+        await d.settle()
+        let job = try #require(d.publishing.jobs.first)
+        #expect(sites.ghostPosts.count == 1 && job.problem == .looksPosted && job.message?.contains("“Why”, which may be") == true)
+        d.publishing.retry(job.id, replacing: true)
+        await d.settle(2)
+        #expect(sites.ghostPosts.count == 2 && d.publishing.jobs.isEmpty)
+    }
+
+    @Test func anUntitledPostKeepsItsFirstName() async throws {
+        let d = Device("mac", sites), id = d.note("", "One.")
+        try d.publish(id)
+        await d.settle()
+        let title = sites.ghostPosts[0]["title"] as? String
+        d.time += 3 * 86400
+        d.edit(id, "Two.")
+        try d.publish(id)
+        await d.settle()
+        #expect(sites.ghostPosts[0]["title"] as? String == title && title?.isEmpty == false && text(FakeSites.ghostSite).contains("Two."))
     }
 
     // MARK: Problems
@@ -539,6 +891,23 @@ final class Device {
         #expect(sites.ghostPosts.count == 1)
     }
 
+    @Test func aKeyThatMayNotSaysSo() async throws {
+        let d = Device("mac", sites), id = d.note()
+        sites.failNext(.status(403))
+        try d.publish(id)
+        await d.settle()
+        #expect(d.publishing.jobs.first?.problem == .key && d.publishing.jobs.first?.message?.contains("doesn’t let it") == true)
+    }
+
+    @Test func aRevertSaysThatsWhatItIs() async throws {
+        let d = Device("mac", sites), id = d.note()
+        try d.publish(id)
+        await d.settle()
+        sites.failNext(.unreachable)
+        try d.publishing.makeDraft(d.posts(id)[0], of: d.library.snapshot.note(id)!)
+        #expect(d.publishing.jobs[0].words(isSending: false) == "Waiting to be made a draft on My Site")
+    }
+
     @Test func removingASiteStopsItsPosts() async throws {
         let d = Device("mac", sites), id = d.note()
         sites.failNext(.unreachable)
@@ -554,7 +923,7 @@ final class Device {
         d.keeper.isLocked = true
         #expect(throws: (any Error).self) { try d.publishing.add(PublishSite(kind: .ghost, name: "New", address: URL(string: "https://new.example.com")!, key: "k")) }
         d.keeper.isLocked = false
-        #expect(try d.keeper.load().count == 2)
+        #expect(try d.keeper.load().sites.count == 2)
     }
 
     @Test func erasingTheCopyErasesTheOutbox() async throws {
@@ -566,6 +935,68 @@ final class Device {
         #expect(!FileManager.default.fileExists(atPath: d.url.path))
         d.launch()
         #expect(d.publishing.jobs.isEmpty)
+    }
+
+    @Test func theOutboxOfACopyThatNeverOpenedIsErasedToo() async throws {
+        let d = Device("mac", sites), id = d.note("Why", "Private words.")
+        sites.failNext(.unreachable)
+        try d.publish(id)
+        await d.settle()
+        d.publishing.detach(erase: false)
+        let fresh = Publishing(keeper: d.keeper, session: sites.session, watchesNetwork: false)
+        #expect(FileManager.default.fileExists(atPath: d.url.path))
+        fresh.erase(d.url)
+        #expect(!FileManager.default.fileExists(atPath: d.url.path))
+    }
+
+    @Test func erasingDuringARequestLeavesNothing() async throws {
+        let d = Device("mac", sites), id = d.note(), url = d.url
+        let started = DispatchSemaphore(value: 0), go = DispatchSemaphore(value: 0)
+        sites.failNext(.lostReply) { r in
+            guard r.isMake else { return false }
+            started.signal()
+            _ = go.wait(timeout: .now() + 5)
+            return true
+        }
+        try d.publish(id)
+        await withCheckedContinuation { c in DispatchQueue.global().async { started.wait(); c.resume() } }
+        d.publishing.detach(erase: true)
+        go.signal()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(d.publishing.jobs.isEmpty && d.publishing.sending == nil)
+        for suffix in ["", "-journal", "-wal", "-shm"] { #expect(!FileManager.default.fileExists(atPath: url.path + suffix)) }
+    }
+
+    /// One a newer Bureau wrote, say.
+    @Test func aBlogThatCantBeReadDoesntLockTheOthers() throws {
+        let good = try JSONSerialization.jsonObject(with: JSONEncoder().encode(FakeSites.ghostSite))
+        let data = try JSONSerialization.data(withJSONObject: [good, ["kind": "mastodon", "token": "t"], 7])
+        #expect(try SiteList(data: data) == SiteList([FakeSites.ghostSite], unreadable: 2))
+        let saved = try #require(try SiteList.data([FakeSites.ghostSite, FakeSites.microSite], replacing: data))
+        #expect(try SiteList(data: saved) == SiteList([FakeSites.ghostSite, FakeSites.microSite], unreadable: 2), "and isn't lost by saving")
+        #expect(try SiteList.data([], replacing: nil) == nil)
+        #expect(throws: SiteList.Failure.damaged) { try SiteList(data: Data("junk".utf8)) }
+    }
+
+    @Test func aDamagedListCanBeRemoved() throws {
+        final class Damaged: SiteKeeping, @unchecked Sendable {
+            var data: Data? = Data("junk".utf8)
+            func load() throws -> SiteList { try data.map(SiteList.init) ?? SiteList([]) }
+            func save(_ sites: [PublishSite]) throws { data = try SiteList.data(sites, replacing: data) }
+            func removeAll() throws { data = nil }
+        }
+        let keeper = Damaged(), p = Publishing(keeper: keeper, session: sites.session, watchesNetwork: false)
+        #expect(p.keepsBlogs && p.failure?.contains("Remove all blogs") == true)
+        #expect(throws: (any Error).self) { try p.add(FakeSites.ghostSite) }
+        try p.removeAllSites()
+        #expect(!p.keepsBlogs && p.failure == nil)
+        try p.add(FakeSites.ghostSite)
+        #expect(p.sites == [FakeSites.ghostSite])
+    }
+
+    @Test func anAddressNeverKeepsAPassword() throws {
+        let site = PublishSite(kind: .ghost, name: "x", address: URL(string: "https://me:secret@Blog.example.com")!, key: "k")
+        #expect(site.id == "ghost:https://blog.example.com")
     }
 
     // MARK: Images
@@ -775,6 +1206,20 @@ final class Device {
         #expect(PublishChecks.images([.ready, .loading]).map(\.result) == [.working])
         #expect(PublishChecks.images([.loading, .failed("Why.")]).map(\.detail) == ["Why."])
         #expect(PublishChecks.images([.ready, .ready]).map(\.title) == ["The images go with it"])
+    }
+
+    @Test func whatCanRunIsFound() {
+        for bad in ["<script>x</script>", "a <iframe src=x></iframe>", "<img src=x onerror=x()>", "<img src=x\nonerror=x()>", "<div>\n<img/onload=x() src=y>\n</div>", "<a title='>' onclick='x()'>b</a>", "[a](javascript:x)", "[a](JaVaScRiPt:x)",
+                    "<a href='java&#115;cript:x'>b</a>", "<a href='java&#x73;cript&colon;x'>b</a>", "<a href=\"jav\tascript:x\">b</a>", "![a](javascript:x)", "<javascript:x>", "[a][1]\n\n[1]: javascript:x",
+                    "<div srcdoc='x'></div>", "<SCRIPT SRC=//x></SCRIPT>", "<svg><script>x</script></svg>", "<object data=x></object>", "<div x=\"\n\nand <b title='\" onclick=x() '>b</b>", "<a href='data:text/html,x'>b</a>"] {
+            #expect(PublishText.activeHTML(in: bad) != nil, "\(bad)")
+            #expect(PublishChecks.html(bad, isAllowed: false, agent: nil).map(\.result) == [.blocked], "\(bad)")
+        }
+        for fine in ["`<script>`", "```\n<script>x</script>\n```", "on = off", "the javascript: scheme", "<b>on</b>", "<img src=\"a.png\" alt=\"one = two\">", "<p class=\"on\">a</p>"] {
+            #expect(PublishText.activeHTML(in: fine) == nil, "\(fine)")
+        }
+        #expect(PublishChecks.html("<b>x</b>", isAllowed: false, agent: "Claude Code").first?.detail == "“<b>” goes out as it is, not as words. Claude Code changed this text.")
+        #expect(PublishChecks.html("words", isAllowed: false, agent: "Claude Code").isEmpty)
     }
 
     @Test func agentEdits() {

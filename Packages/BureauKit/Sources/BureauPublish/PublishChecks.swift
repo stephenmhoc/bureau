@@ -7,7 +7,7 @@ import GhostKit
 public struct PublishCheck: Identifiable, Equatable, Sendable {
     public enum Result: Sendable { case passed, warning, blocked, working }
     /// What the sheet offers beside it.
-    public enum Remedy: Sendable { case showHistory, tryAgain }
+    public enum Remedy: Sendable { case showHistory, tryAgain, allow }
 
     public var id: String
     public var title: String
@@ -48,6 +48,18 @@ public enum PublishChecks {
                                     remedy: out.isEmpty ? .showHistory : nil))
         }
         return out
+    }
+
+    /// HTML goes to the site as it is. Scripts and the like only once I've allowed them. - Parameter agent: who changed the text, if an agent did.
+    public static func html(_ body: String, isAllowed: Bool, agent: String?) -> [PublishCheck] {
+        let who = agent.map { " \($0) changed this text." } ?? ""
+        if let active = PublishText.activeHTML(in: body) {
+            if isAllowed { return [PublishCheck(id: "html", title: "Code in it can run", detail: "You allowed “\(active)” in this text." + who, result: .warning)] }
+            return [PublishCheck(id: "html", title: "Code in it can run", detail: "“\(active)” can do things on your site, or to people who read it." + who, result: .blocked, remedy: .allow)]
+        }
+        guard let first = MarkdownOutline(body).html.first(where: { !$0.hasPrefix("<!--") }) ?? MarkdownOutline(body).html.first else { return [] }
+        let shown = first.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first.map { $0.count > 40 ? $0.prefix(40) + "…" : String($0) } ?? ""
+        return [PublishCheck(id: "html", title: "There’s HTML in it", detail: "“\(shown)” goes out as it is, not as words." + who, result: .warning)]
     }
 
     /// - Parameter states: the note's images that the chosen sites need.

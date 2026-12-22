@@ -1,6 +1,13 @@
 import CryptoKit
 import Foundation
 
+extension GhostCredentials: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// Without the secret, in case it's ever printed or logged.
+    public var description: String { "GhostCredentials" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
 /// A Ghost Admin API key or Staff Access Token. Both have the form `<id>:<hex secret>`.
 public struct GhostCredentials: Sendable, Equatable {
     public let id: String

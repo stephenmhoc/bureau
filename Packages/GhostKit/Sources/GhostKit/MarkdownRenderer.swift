@@ -2,7 +2,7 @@ import cmark_gfm
 import cmark_gfm_extensions
 
 /// CommonMark + GitHub extensions (tables, strikethrough, autolinks, task lists) → HTML.
-/// Raw HTML passes through (it's the author's own content) and quotes/dashes are smartened.
+/// Raw HTML passes through (it's the author's own content) and quotes and dashes stay as they were written.
 enum MarkdownRenderer {
     private static let extensions = ["table", "strikethrough", "autolink", "tasklist"]
 
@@ -22,7 +22,7 @@ enum MarkdownRenderer {
     /// Once, since cmark's own check for that isn't safe from two threads.
     private static let registered: Void = cmark_gfm_core_extensions_ensure_registered()
 
-    private static let options = CMARK_OPT_UNSAFE | CMARK_OPT_SMART | CMARK_OPT_FOOTNOTES
+    private static let options = CMARK_OPT_UNSAFE | CMARK_OPT_FOOTNOTES
 
     private static func parse(_ markdown: String, _ body: (UnsafeMutablePointer<cmark_node>, UnsafeMutablePointer<cmark_parser>) -> Void) {
         _ = registered

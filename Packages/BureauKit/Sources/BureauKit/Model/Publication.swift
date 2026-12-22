@@ -5,7 +5,7 @@ import Foundation
 /// A note's post on one site, from its `published` field. Every device sees it; only one that has the site's key can
 /// change the post.
 public struct Publication: Hashable, Sendable, Identifiable {
-    public enum Status: String, Sendable, Codable { case published, draft, gone }
+    public enum Status: String, Sendable, Codable { case published, draft, scheduled, gone }
 
     /// Everything the entry holds, including what a newer version of Bureau put there.
     private var fields: [String: Value]
@@ -54,6 +54,10 @@ public struct Publication: Hashable, Sendable, Identifiable {
     public var digest: String? { get { self["digest"] } set { self["digest"] = newValue } }
     public var slug: String? { get { self["slug"] } set { self["slug"] = newValue } }
     public var excerpt: String? { get { self["excerpt"] } set { self["excerpt"] = newValue } }
+    /// The random id the note's posts carry, so a device can find one whose answer it never got. It says nothing about the note.
+    public var mark: UUID? { get { self["mark"].flatMap(UUID.init(uuidString:)) } set { self["mark"] = newValue?.uuidString.lowercased() } }
+    /// The site drops that id from its posts.
+    public var isUnmarked: Bool { get { fields["unmarked"] == true } set { fields["unmarked"] = newValue ? true : nil } }
     /// The address it links to, when the post is only a link and the first paragraph.
     public var link: String? { get { self["link"] } set { self["link"] = newValue } }
     public var tags: [String] {

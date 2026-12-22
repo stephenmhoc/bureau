@@ -318,11 +318,13 @@ final class AppModel {
         NoteEditor.saveAll()
         #endif
         library?.saveNotes()
+        // Asked of the Keychain when the copy never opened, so it can still be erased.
+        let saved = connection ?? (try? keychain.load())
         do { try keychain.delete() } catch {
             Self.log.error("Couldn't remove the saved connection: \(String(describing: error), privacy: .private)")
             return false
         }
-        let old = engine, previous = engineHandoff, replica = eraseLocalData ? connection.map(Self.replicaURL) : nil, files = attachments
+        let old = engine, previous = engineHandoff, replica = eraseLocalData ? saved.map(Self.replicaURL) : nil, files = attachments
         attachments = nil
         engineHandoff = Task {
             await previous?.value
@@ -345,6 +347,7 @@ final class AppModel {
         state = .notConnected
         reminders.detach()
         publishing.detach(erase: eraseLocalData)
+        if eraseLocalData, let saved { publishing.erase(Self.outboxURL(saved)) }
         return true
     }
 

@@ -15,6 +15,8 @@ public struct MarkdownOutline: Sendable, Equatable {
     public private(set) var tables = 0
     /// Bits of text that look like a link that was never finished, such as "[here](https://example.com".
     public private(set) var brokenLinks: [String] = []
+    /// Bits of HTML, which go to the site as they are.
+    public private(set) var html: [String] = []
 
     public init(_ markdown: String) {
         MarkdownRenderer.parse(markdown) { document in
@@ -41,6 +43,9 @@ public struct MarkdownOutline: Sendable, Equatable {
                         brokenLinks += Self.unfinished(in: plain)
                         plain = ""
                     }
+                case "html_block", "html_inline":
+                    if let literal = cmark_node_get_literal(node) { html.append(String(cString: literal)) }
+                    plain += " "
                 case "code": plain += " "
                 default: break
                 }

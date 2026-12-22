@@ -10,7 +10,7 @@ final class FakeSites: @unchecked Sendable {
         case unreachable
         /// The site does what was asked, and the answer is lost on the way back.
         case lostReply
-        case status(Int)
+        case status(Int, String? = nil)
     }
 
     struct Request: Sendable {
@@ -33,6 +33,7 @@ final class FakeSites: @unchecked Sendable {
     private var taken: [Request] = []
     private var faults: [(match: (Request) -> Bool, fault: Fault)] = []
     private var clock = 0
+    private var drops = false, lost = false
 
     private let passingThrough: Bool
     let session: URLSession
@@ -66,6 +67,11 @@ final class FakeSites: @unchecked Sendable {
     func editGhost(_ i: Int, _ change: (inout [String: Any]) -> Void) { locked { change(&ghost[i]); ghost[i]["updated_at"] = stamp() } }
     func editBlog(_ i: Int, content: String) { locked { blog[i]["content"] = [content] } }
     func setBlogStatus(_ i: Int, _ status: String) { locked { blog[i]["post-status"] = [status] } }
+    func moveBlog(_ i: Int, to url: String) { locked { blog[i]["url"] = [url] } }
+    /// The site takes the footer and doesn't keep it.
+    var dropsFooters: Bool { get { locked { drops } } set { locked { drops = newValue } } }
+    /// Every request is answered "not found", as when a site has moved.
+    var isLost: Bool { get { locked { lost } } set { locked { lost = newValue } } }
     func deleteAll() { locked { ghost = []; blog = [] } }
 
     private func stamp() -> String {
@@ -78,11 +84,12 @@ final class FakeSites: @unchecked Sendable {
     func answer(_ r: Request) -> Answer {
         locked {
             log.append(r)
+            if lost { return .reply(404, Data("<html>Not here</html>".utf8), [:]) }
             var fault: Fault?
             if let i = faults.firstIndex(where: { $0.match(r) }) { fault = faults.remove(at: i).fault }
             switch fault {
             case .unreachable: return .failure(.notConnectedToInternet)
-            case .status(let code): return .reply(code, Data(#"{"errors":[{"message":"No."}]}"#.utf8), [:])
+            case .status(let code, let body): return .reply(code, Data((body ?? #"{"errors":[{"message":"No."}]}"#).utf8), [:])
             case .lostReply: _ = passingThrough ? pass(r) : handle(r); return .failure(.networkConnectionLost)
             case nil: return passingThrough ? pass(r) : handle(r)
             }
@@ -115,7 +122,9 @@ final class FakeSites: @unchecked Sendable {
         let sent = (r.json["posts"] as? [[String: Any]])?.first ?? [:]
         switch (r.method, path.first, path.count) {
         case ("GET", "site", _): return reply(["site": ["title": "My Site", "url": "https://blog.example.com"]])
-        case ("GET", "posts", 1): return reply(["posts": Array(ghost.reversed())])
+        case ("GET", "posts", 1): 
+            if let id = r.query["filter"].flatMap({ $0.wholeMatch(of: /id:'(.*)'/) })?.output.1 { return reply(["posts": ghost.filter { $0["id"] as? String == String(id) }]) }
+            return reply(["posts": Array(ghost.reversed())])
         case ("POST", "posts", 1):
             var p = sent
             p["id"] = "g\(ghost.count + 1)"
@@ -123,6 +132,7 @@ final class FakeSites: @unchecked Sendable {
             p["url"] = "https://blog.example.com/\(p["slug"]!)/"
             p["created_at"] = Date().ISO8601Format()
             p["updated_at"] = stamp()
+            if drops { p["codeinjection_foot"] = nil }
             ghost.append(p)
             return reply(["posts": [p]], 201)
         case (_, "posts", 2):
@@ -195,6 +205,7 @@ final class FakeKeeper: SiteKeeping, @unchecked Sendable {
     private let sites: OSAllocatedUnfairLock<[PublishSite]>
     var isLocked = false
     init(_ sites: [PublishSite]) { self.sites = .init(initialState: sites) }
-    func load() throws -> [PublishSite] { if isLocked { throw CocoaError(.fileReadNoPermission) }; return sites.withLock { $0 } }
+    func load() throws -> SiteList { if isLocked { throw CocoaError(.fileReadNoPermission) }; return SiteList(sites.withLock { $0 }) }
+    func removeAll() throws { try save([]) }
     func save(_ new: [PublishSite]) throws { sites.withLock { $0 = new } }
 }

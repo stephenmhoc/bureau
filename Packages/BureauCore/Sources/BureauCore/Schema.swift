@@ -219,7 +219,7 @@ public enum Schema {
     /// Checks a note's `published` list: one object for each site, with
     /// - `site`, which site it's on, the same on every device: `ghost:https://blog.example.com`;
     /// - `post`, the post's id there;
-    /// - `status`: `published`, `draft`, or `gone` once it's no longer there;
+    /// - `status`: `published`, `draft`, `scheduled`, or `gone` once it's no longer there;
     /// - `at` and `changed`, when it was first sent and when this entry last changed: the newer entry for a site wins;
     /// - optionally `images`, where the note's images are on the site: attachment ids and web addresses;
     /// - and optionally `url`, `name` and others, which are kept even when this version doesn't know them.
@@ -237,7 +237,7 @@ public enum Schema {
             guard let colon = site.firstIndex(of: ":"), let host = site[site.index(after: colon)...].wholeMatch(of: /https?:\/\/([^\/?#]+)[^?#]*/)?.output.1,
                   !host.contains("@") else { return "has a site that isn't an address" }
             guard sites.insert(site).inserted else { return "names a site twice" }
-            guard ["published", "draft", "gone"].contains(entry["status"]!.string!) else { return "has an unknown status" }
+            guard ["published", "draft", "scheduled", "gone"].contains(entry["status"]!.string!) else { return "has an unknown status" }
             guard isTimestamp(entry["at"]!.string!), isTimestamp(entry["changed"]!.string!) else { return "has a time that isn't ISO 8601" }
             // It's opened when clicked, on every device.
             if let url = entry["url"], url != .null {

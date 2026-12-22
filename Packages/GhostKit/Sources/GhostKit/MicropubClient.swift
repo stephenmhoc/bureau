@@ -18,6 +18,13 @@ public struct MicropubPost: Sendable, Equatable {
     }
 }
 
+extension MicropubClient: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    /// Without the token, in case it's ever printed or logged.
+    public var description: String { "MicropubClient" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
+
 /// Client for Micro.blog's Micropub API. Bearer token, Markdown in and out.
 public struct MicropubClient: Sendable {
     public struct Destination: Sendable, Equatable, Identifiable {
@@ -97,15 +104,15 @@ public struct MicropubClient: Sendable {
         return try await postURL(CreateOut(type: ["h-entry"], mpDestination: destination, properties: properties))
     }
 
-    /// Returns the post's URL, which an edit can change.
+    /// Returns the post's URL, which an edit can change. - Parameter status: nil leaves it as it is there.
     public func update(url: String, title: String, content: String, categories: [String],
-                       status: GhostPost.Status) async throws -> String {
-        let replace = [
+                       status: GhostPost.Status?) async throws -> String {
+        var replace = [
             "name": [title],
             "content": [content],
             "category": categories,
-            "post-status": [status == .draft ? "draft" : "published"],
         ]
+        if let status { replace["post-status"] = [status == .draft ? "draft" : "published"] }
         let response = try await postURL(UpdateOut(url: url, mpDestination: destination, replace: replace), fallback: url)
         return response
     }
@@ -195,12 +202,13 @@ public struct MicropubClient: Sendable {
     }
 
     static func error(status: Int, data: Data) -> GhostError {
-        let message = (try? JSONDecoder().decode(ErrorIn.self, from: data))?.errorDescription
-            ?? String(data: data, encoding: .utf8) ?? HTTPURLResponse.localizedString(forStatusCode: status)
+        // Anything else in the body may be a whole web page, or my own post sent back.
+        let said = (try? JSONDecoder().decode(ErrorIn.self, from: data))?.errorDescription, message = said.map(GhostError.capped) ?? "It gave no reason."
         switch status {
-        case 400 where message.localizedCaseInsensitiveContains("not found"): return .notFound
+        case 400 where (said ?? String(decoding: data.prefix(100), as: UTF8.self)).localizedCaseInsensitiveContains("not found"): return .notFound
         case 300..<400: return .rejected("Micro.blog redirected the request.")
-        case 401, 403: return .unauthorized(message)
+        case 401: return .unauthorized(message)
+        case 403: return .forbidden(message)
         case 404: return .notFound
         case 429: return .server(status: status, message: message)
         case 400..<500: return .rejected(message)

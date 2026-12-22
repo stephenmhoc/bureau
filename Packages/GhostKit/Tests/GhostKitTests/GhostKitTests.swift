@@ -90,6 +90,16 @@ private let sampleKey = "6ae4057d55c8400001a47b58:" + String(repeating: "ab", co
         #expect(html.contains("<blockquote>"))
     }
 
+    /// Not made curly or into longer dashes on the way.
+    @Test func punctuationGoesOutAsItWasWritten() {
+        #expect(EntryBuilder.html(fromMarkdown: #"He said "no" -- it's... fine"#) == "<p>He said &quot;no&quot; -- it's... fine</p>\n")
+    }
+
+    @Test func noticesHTMLButNotInCode() {
+        let o = MarkdownOutline("a <b onclick='x()'>b</b>\n\n<script>\nrun()\n</script>\n\n`<i>`\n\n    <u>")
+        #expect(o.html.count == 3 && o.html[0] == "<b onclick='x()'>" && o.html[2].hasPrefix("<script>"))
+    }
+
     @Test func gfmExtrasAndRawHTML() {
         let html = EntryBuilder.html(fromMarkdown: "| a | b |\n|---|---|\n| 1 | 2 |\n\n~~gone~~ https://example.com\n\n<aside>kept</aside>")
         #expect(html.contains("<table>"))
@@ -102,8 +112,62 @@ private let sampleKey = "6ae4057d55c8400001a47b58:" + String(repeating: "ab", co
         let body = Data(#"{"errors":[{"message":"Saving failed!","context":"Someone else is editing this post."}]}"#.utf8)
         #expect(GhostClient.error(status: 409, data: body) == .conflict("Saving failed! Someone else is editing this post."))
         #expect(GhostClient.error(status: 401, data: Data()) == .unauthorized("unauthorized"))
+        #expect(GhostClient.error(status: 403, data: Data()) == .forbidden("forbidden"))
         #expect(GhostClient.error(status: 503, data: Data()).isTransient)
         #expect(!GhostClient.error(status: 422, data: Data()).isTransient)
+    }
+}
+
+/// Where keys and writing may go.
+@Suite struct SafetyTests {
+    /// Answers with a redirect to another host, and notes who was asked.
+    private final class Redirecting: URLProtocol {
+        nonisolated(unsafe) static var hosts: [String] = []
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            Self.hosts.append(request.url?.host() ?? "")
+            var next = request
+            next.url = URL(string: "https://elsewhere.example.com/")
+            let response = HTTPURLResponse(url: request.url!, statusCode: 302, httpVersion: nil, headerFields: ["Location": next.url!.absoluteString])!
+            client?.urlProtocol(self, wasRedirectedTo: next, redirectResponse: response)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    @Test func redirectsAreRefused() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Redirecting.self]
+        let client = GhostClient(baseURL: URL(string: "https://blog.example.com")!, credentials: try GhostCredentials(apiKey: "a:" + String(repeating: "ab", count: 32)), session: GhostClient.session(config))
+        await #expect(throws: GhostError.rejected("The site redirected to another address. Use the final address instead.")) { try await client.site() }
+        #expect(Redirecting.hosts == ["blog.example.com"])
+    }
+
+    @Test func onlyEncryptedAddressesWithoutPasswords() throws {
+        #expect(throws: GhostError.invalidURL) { try GhostClient.normalizeSiteURL("http://blog.example.com") }
+        #expect(try GhostClient.normalizeSiteURL("https://me:secret@blog.example.com/").absoluteString == "https://blog.example.com")
+        #expect(try GhostClient.normalizeSiteURL("http://localhost:2368").absoluteString == "http://localhost:2368")
+    }
+
+    @Test func descriptionsHoldNoKeys() throws {
+        let secret = String(repeating: "ab", count: 32), credentials = try GhostCredentials(apiKey: "a:" + secret)
+        let ghost = GhostClient(baseURL: URL(string: "https://blog.example.com")!, credentials: credentials), micro = MicropubClient(token: "my-token")
+        var dumped = ""
+        dump(credentials, to: &dumped); dump(ghost, to: &dumped); dump(micro, to: &dumped)
+        for text in ["\(credentials)", "\(ghost)", "\(micro)", String(reflecting: ghost), String(reflecting: micro), dumped] {
+            #expect(!text.contains(secret) && !text.contains("my-token") && !text.contains("32 bytes"))
+        }
+    }
+
+    @Test func aMicroblogErrorSaysOnlyItsOwnDescription() {
+        let page = Data("<html>\(String(repeating: "secret words ", count: 50))</html>".utf8)
+        #expect(MicropubClient.error(status: 422, data: page) == .rejected("It gave no reason."))
+        #expect(MicropubClient.error(status: 400, data: Data(#"{"error_description":"Post not found."}"#.utf8)) == .notFound)
+        #expect(MicropubClient.error(status: 403, data: Data()) == .forbidden("It gave no reason."))
+        guard case .rejected(let said) = MicropubClient.error(status: 422, data: Data(#"{"error_description":"\#(String(repeating: "a", count: 900))"}"#.utf8)) else { Issue.record("not rejected"); return }
+        #expect(said.count == 201)
     }
 }
 

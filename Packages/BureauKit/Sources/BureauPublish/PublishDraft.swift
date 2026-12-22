@@ -27,9 +27,15 @@ public final class PublishDraft: Identifiable {
     @ObservationIgnored private var loading: Task<Void, Never>?
     /// `PublishSite.id`s.
     public private(set) var chosen: Set<String> = []
-    public var isDraft = false
-    /// Separated by commas.
+    /// Who I've said can see each post, by site. One I haven't touched stays as it is there, and a new one is public.
+    private var statuses: [String: Publication.Status] = [:]
+    /// Separated by commas. Left alone, each post that's there keeps its own.
     public var tags: String
+    private let startingTags: String
+    /// The posts there have different tags, so `tags` starts empty.
+    public let tagsDiffer: Bool
+    /// The digest of the text I've allowed scripts in.
+    private var allowed: String?
     public var slug: String
     public var excerpt: String
     /// Micro.blog gets a link to the Ghost post and the first paragraph, rather than the whole note again.
@@ -38,7 +44,7 @@ public final class PublishDraft: Identifiable {
 
     @ObservationIgnored private let publishing: Publishing
     @ObservationIgnored private let library: Library
-    private static let lastUsedKey = "publishLastUsed"
+    private static let lastUsedKey = "publishLastUsed", allowedKey = "publishAllowedHTML"
     @ObservationIgnored private let defaults: UserDefaults
 
     /// Nil when the note is gone.
@@ -56,12 +62,16 @@ public final class PublishDraft: Identifiable {
         // Opened again to see how it's going, it suggests nothing new.
         let start = isOnItsWay ? [] : !posts.isEmpty ? Set((behind.isEmpty ? posts : behind).map(\.site)) : used.isDisjoint(with: free) ? Set(free.prefix(1)) : used
         let chosen = start.intersection(free)
-        let first = posts.first { chosen.contains($0.site) }, ghost = posts.first { publishing.site($0.site)?.kind == .ghost }
+        let ghost = posts.first { publishing.site($0.site)?.kind == .ghost }
         self.chosen = chosen
-        tags = (first?.tags ?? n.tags).joined(separator: ", ")
+        let there = Set(posts.map(\.tags))
+        tagsDiffer = there.count > 1
+        // The note's own tags are for me, so they're offered rather than sent.
+        startingTags = tagsDiffer ? "" : (there.first ?? []).joined(separator: ", ")
+        tags = startingTags
         slug = ghost?.slug ?? ""
         excerpt = ghost?.excerpt ?? ""
-        isDraft = first?.status == .draft
+        allowed = (defaults.dictionary(forKey: Self.allowedKey) as? [String: String])?[note.uuidString]
         if let blog = posts.first(where: { publishing.site($0.site)?.kind == .microblog }) { sendsLink = blog.link != nil }
         check()
     }
@@ -120,7 +130,25 @@ public final class PublishDraft: Identifiable {
             case nil: nil
             }
         }
-        return PublishChecks.review(unreviewed: current?.unreviewed ?? 0, conflicts: current?.conflicts ?? 0) + textChecks + PublishChecks.images(states)
+        let note = current
+        return PublishChecks.review(unreviewed: note?.unreviewed ?? 0, conflicts: note?.conflicts ?? 0)
+            + PublishChecks.html(body, isAllowed: allowsActiveHTML, agent: agent) + textChecks + PublishChecks.images(states)
+    }
+
+    /// The agent whose changes are in the text, if one's are still to review or it wrote last.
+    private var agent: String? {
+        guard let current else { return nil }
+        return current.updatedBy.agentName ?? (current.unreviewed > 0 ? "An agent" : nil)
+    }
+
+    private var allowsActiveHTML: Bool { allowed == Publication.digest(title: "", body: body) }
+
+    /// Lets the scripts in this text out. A change to it, whoever makes it, asks again.
+    public func allowActiveHTML() {
+        allowed = Publication.digest(title: "", body: body)
+        var all = defaults.dictionary(forKey: Self.allowedKey) as? [String: String] ?? [:]
+        all[note.uuidString] = allowed
+        defaults.set(all, forKey: Self.allowedKey)
     }
 
     /// The note as it is now.
@@ -146,43 +174,81 @@ public final class PublishDraft: Identifiable {
         if chosen.remove(site) == nil { chosen.insert(site) }
     }
 
-    private var ready: [Destination] { destinations.filter { chosen.contains($0.id) && $0.job == nil } }
+    /// What Publish Now sends to, in the order shown.
+    public var ready: [Destination] { destinations.filter { chosen.contains($0.id) && $0.job == nil } }
 
     public var hasGhost: Bool { ready.contains { $0.site.kind == .ghost } }
 
-    /// Whether there's a public Ghost post, or will be, for a Micro.blog post to link to.
-    public var canSendLink: Bool {
-        guard !isDraft, ready.contains(where: { $0.site.kind == .microblog }) else { return false }
-        return hasGhost || linkTarget != nil
+    // MARK: Who can see it
+
+    /// What the post will be: as I've said, or else as it is there, or public when it's new.
+    public func status(_ d: Destination) -> Publication.Status { statuses[d.id] ?? d.existing?.status ?? .published }
+
+    public func setStatus(_ status: Publication.Status, for d: Destination) { statuses[d.id] = status == d.existing?.status ? nil : status }
+
+    // MARK: Tags
+
+    private static func list(_ tags: String) -> [String] { tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+
+    /// The note's own tags that aren't among these.
+    public var suggestedTags: [String] {
+        let have = Set(Self.list(tags).map { $0.lowercased() })
+        return (current?.tags ?? []).filter { !have.contains($0.lowercased()) }
     }
 
-    private var linkTarget: URL? { destinations.first { $0.site.kind == .ghost && $0.existing?.status == .published && $0.existing?.url != nil }?.existing?.url }
+    public func addTag(_ tag: String) { tags = (Self.list(tags) + [tag]).joined(separator: ", ") }
+
+    // MARK: A link or the whole post
+
+    /// Whether there's a public Ghost post, or will be, for a Micro.blog post to link to.
+    public var canSendLink: Bool { ready.contains { $0.site.kind == .microblog } && (sendsToPublicGhost || linkTarget != nil) }
+
+    private var sendsToPublicGhost: Bool { ready.contains { $0.site.kind == .ghost && status($0) == .published } }
+
+    /// A Ghost post that's public and stays so.
+    private var linkTarget: URL? {
+        destinations.first { d in d.site.kind == .ghost && d.existing?.status == .published && d.existing?.url != nil && !(chosen.contains(d.id) && status(d) != .published) }?.existing?.url
+    }
 
     public var canPublish: Bool { !ready.isEmpty && !checks.contains { $0.result == .blocked || $0.result == .working } }
 
-    /// What a site will get, or has, in a few words.
+    /// What a site will get, or has, in a few words. For a post that's there, always what changes about who can see it.
     public func summary(_ d: Destination) -> String {
-        if let job = d.job { return job.message ?? (publishing.sending == job.id ? "Sending…" : "Waiting to be sent") }
+        if let job = d.job { return job.message ?? job.words(isSending: publishing.sending == job.id) }
         guard chosen.contains(d.id) else {
-            guard let e = d.existing else { return d.site.kind == .ghost ? "Public post" : "Whole post" }
-            return (e.status == .draft ? "Draft from " : "Published ") + e.at.formatted(date: .abbreviated, time: .omitted)
+            guard let e = d.existing else { return "Not published there" }
+            let what = switch e.status { case .draft: "Draft from "; case .scheduled: "Scheduled, sent "; case .published, .gone: "Published " }
+            return what + e.at.formatted(date: .abbreviated, time: .omitted) + (e.isUnmarked ? ". This site drops Bureau’s marker, so Bureau knows the post by its title and date." : "")
         }
-        let what = d.site.kind == .microblog && canSendLink && sendsLink ? "Link and first paragraph" : isDraft ? "Draft" : d.site.kind == .ghost ? "Public post" : "Whole post"
-        guard let there = d.existing?.status, what != "Link and first paragraph" else { return what }
-        switch (there == .draft, isDraft) {
-        case (true, true): return "Updates the draft there"
-        case (true, false): return "Makes the draft public"
-        case (false, true): return "Updates the post and makes it a draft"
-        case (false, false): return "Updates the post there"
+        let isLink = d.site.kind == .microblog && canSendLink && sendsLink
+        guard let there = d.existing else {
+            let what = status(d) == .draft ? "New draft" : "New public post"
+            return isLink ? "\(what): link and first paragraph" : d.site.kind == .microblog ? "\(what): the whole note" : what
+        }
+        let after = status(d)
+        let what = switch (there.status, after) {
+        case (.draft, .published): "Makes the draft public"
+        case (.scheduled, .published): "Publishes the scheduled post now"
+        case (_, .draft) where there.status != .draft: "Takes the \(there.status == .scheduled ? "scheduled" : "public") post back to a draft"
+        case (.draft, _): "Updates the draft, which stays a draft"
+        case (.scheduled, _): "Updates the scheduled post"
+        default: "Updates the public post"
+        }
+        guard d.site.kind == .microblog else { return what }
+        switch (there.link != nil, isLink) {
+        case (true, true): return "\(what): link and first paragraph"
+        case (false, false): return what
+        case (false, true): return "\(what), with only a link and the first paragraph"
+        case (true, false): return "\(what), with the whole note in place of the link"
         }
     }
 
     public var actionTitle: String {
         let ready = ready, updates = ready.filter { $0.existing != nil }
-        if isDraft, updates.isEmpty { return "Send as Draft" }
+        if !ready.isEmpty, updates.isEmpty, ready.allSatisfy({ status($0) == .draft }) { return ready.count == 1 ? "Send as Draft" : "Send as Drafts" }
         guard !updates.isEmpty, updates.count == ready.count else { return "Publish Now" }
         // A draft becoming public is published, not updated.
-        if !isDraft, updates.contains(where: { $0.existing?.status == .draft }) { return "Publish Now" }
+        if updates.contains(where: { $0.existing?.status != .published && status($0) == .published }) { return "Publish Now" }
         return ready.count == 1 ? "Update Post" : "Update Posts"
     }
 
@@ -208,19 +274,22 @@ public final class PublishDraft: Identifiable {
     }
 
     private func makeJobs(date: Date) -> [PublishJob] {
-        let tags = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let typed = Self.list(tags), keepsTags = tags == startingTags
         let slug = slug.trimmingCharacters(in: .whitespaces), excerpt = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
         // Ghost's first, for the others to link to.
         var jobs: [PublishJob] = []
         for d in ready.sorted(by: { $0.site.kind == .ghost && $1.site.kind != .ghost }) {
-            var job = PublishJob(note: note, site: d.site, title: title, body: body, isDraft: isDraft, tags: tags, date: date)
+            // Nil for a post I haven't changed that about: it stays as it is there, even if that's news here.
+            var job = PublishJob(note: note, site: d.site, title: title, body: body, status: d.existing == nil ? status(d) : statuses[d.id],
+                                 tags: keepsTags ? d.existing?.tags ?? typed : typed, date: date)
             (job.post, job.version) = (d.existing?.post, d.existing?.version)
+            job.allowsActiveHTML = allowsActiveHTML
             if d.site.kind == .ghost {
                 // Left alone unless changed here: Ghost makes its own from the title and the first words.
                 if !slug.isEmpty, slug != d.existing?.slug { job.slug = slug }
                 if excerpt != d.existing?.excerpt ?? "" { job.excerpt = excerpt }
             } else if canSendLink, sendsLink {
-                if let ghost = jobs.first(where: { $0.site.hasPrefix(SiteKind.ghost.rawValue) }) { job.form = .linkAfter(ghost.id) }
+                if sendsToPublicGhost, let ghost = jobs.first(where: { job in ready.contains { $0.id == job.site && $0.site.kind == .ghost && status($0) == .published } }) { job.form = .linkAfter(ghost.id) }
                 else if let linkTarget { job.form = .link(linkTarget) }
             }
             jobs.append(job)
