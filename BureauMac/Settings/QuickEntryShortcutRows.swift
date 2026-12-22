@@ -54,7 +54,7 @@ struct QuickEntryShortcutRows: View {
                 reload()
             })
             .toggleStyle(.checkbox)
-            Text("Fills in the web page, email or file in front. macOS asks before Bureau can read from each app.")
+            Text("Fills in the web page, email or file in front. macOS asks before Bureau can read from each app. Bureau can’t tell Safari’s private windows apart, so it reads those too.")
         }
     }
 

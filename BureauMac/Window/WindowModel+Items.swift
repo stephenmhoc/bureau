@@ -19,7 +19,7 @@ extension WindowModel {
 
     /// Takes the targets out of their project or area. They keep their When, and stay out of the Inbox.
     func removeFromList() {
-        let todos = targets.compactMap(library.snapshot.todo).filter { $0.area != nil || $0.project != nil || $0.heading != nil }
+        let todos = commandTargets().compactMap(library.snapshot.todo).filter { $0.area != nil || $0.project != nil || $0.heading != nil }
         guard !todos.isEmpty else { return }
         groupUndo("Remove From Project") {
             for t in todos {
@@ -40,7 +40,7 @@ extension WindowModel {
     /// Convert to Project: a project with the to-do's title, notes, When, deadline and area (or its project's area);
     /// each checklist item becomes a to-do in it, done ones done. The to-do itself goes to the Trash. One undo step.
     func convertToProject() {
-        guard canConvertToProject, let t = targets.first.flatMap(library.snapshot.todo) else { return }
+        guard canConvertToProject, let t = commandTargets().first.flatMap(library.snapshot.todo) else { return }
         let s = library.snapshot
         let area = t.area ?? s.project(s.projectID(of: t))?.area
         var made: UUID?
@@ -68,14 +68,16 @@ extension WindowModel {
         }
     }
 
-    /// File › New Repeating To-Do: a new to-do in this list, open, with the Repeat popover showing.
+    /// File › New Repeating To-Do: a new to-do in this list, open, with the Repeat popover showing. Closed with nothing
+    /// typed or set, it goes again.
     func newRepeatingTodo() {
         guard let d = defaultPlacement else { return }
         if draft != nil { commitDraft() }
         var id: UUID?
-        groupUndo("New To-Do") { id = library.addTodo("New To-Do", at: d.placement, undo: undo) }
+        groupUndo("New To-Do") { id = library.addTodo("", at: d.placement, undo: undo) }
         guard let id else { return }
         open(id)
+        blankTodo = id
         popover = EditorPopover(kind: .repeatRule, anchor: id)
     }
 

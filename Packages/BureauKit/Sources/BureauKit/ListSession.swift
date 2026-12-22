@@ -325,6 +325,27 @@ public final class ListSession {
         return made
     }
 
+    /// Moves to-dos that exist already to a new to-do's `placement`, just below `after` in the list shown, or at the
+    /// end: Paste and Move Here.
+    public func place(_ ids: [UUID], at placement: TodoPlacement, after: UUID?) {
+        let kind = after.flatMap(section(of:))
+        // The neighbours that aren't moving themselves.
+        let shown = kind.map(rows(of:)) ?? []
+        let cut = after.flatMap(shown.firstIndex(of:)).map { $0 + 1 } ?? shown.count
+        let above = shown[..<cut].last { !ids.contains($0) }, below = shown[cut...].first { !ids.contains($0) }
+        group("Move") {
+            // A date inside a project is that project's, as in `add`.
+            if case .project(let p) = list {
+                switch placement {
+                case .someday, .day: library.move(ids, to: .project(p, heading: after.flatMap(library.snapshot.todo)?.heading), undo: undo)
+                default: break
+                }
+            }
+            library.move(ids, to: placementForExisting(placement), undo: undo)
+            if let kind, above != nil || below != nil { reorder(ids, after: above, before: below, in: kind) }
+        }
+    }
+
     // MARK: Changing to-dos
 
     /// ⌘K: completes (or cancels) to-dos, or reopens them when every one is already done.

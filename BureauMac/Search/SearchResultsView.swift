@@ -78,11 +78,11 @@ struct SearchGroup: Identifiable {
         let today = library.today
         func home(_ t: Todo) -> ListID {
             if t.isDone { return .logbook }
-            if let p = s.projectID(of: t) { return .project(p) }
-            if let a = t.area { return .area(a) }
+            if let p = s.project(s.projectID(of: t)) { return .project(p.id) }
+            if let a = s.area(t.area) { return .area(a.id) }
             if let w = t.when { return w <= today ? .today : .upcoming }
             if t.isSomeday { return .someday }
-            return .inbox
+            return t.inInbox ? .inbox : .anytime
         }
         var order: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday]
         order += s.projects.filter { $0.area == nil }.map { .project($0.id) }

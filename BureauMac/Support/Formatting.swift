@@ -3,9 +3,18 @@ import Foundation
 
 /// Short date words for badges and headers, matching the When picker's labels.
 enum DayText {
-    /// "Today", "Tomorrow", "Friday", "Fri 9 Jan".
-    static func when(_ day: Day, evening: Bool = false, today: Day, calendar: Calendar) -> String {
-        WhenParser.label(ParsedWhen(day, evening: evening), today: today, calendar: calendar)
+    /// "Today", "Tomorrow", "Friday", "Fri 9 Jan", and with a reminder "Today at 6pm".
+    static func when(_ day: Day, evening: Bool = false, reminder: Date? = nil, today: Day, calendar: Calendar) -> String {
+        WhenParser.label(ParsedWhen(day, evening: evening), today: today, calendar: calendar) + (reminder.map { " at " + time($0) } ?? "")
+    }
+
+    /// A typed When, with its time as the system writes times.
+    static func when(_ when: ParsedWhen, today: Day, calendar: Calendar) -> String {
+        guard let day = when.when.day else { return WhenParser.label(when, today: today, calendar: calendar) }
+        let reminder = when.reminder.flatMap {
+            calendar.date(bySettingHour: $0.hour, minute: $0.minute, second: 0, of: day.date(calendar: calendar))
+        }
+        return self.when(day, evening: when.evening, reminder: reminder, today: today, calendar: calendar)
     }
 
     /// A deadline badge, as in the mockups: "Today", "Tomorrow", "Yesterday", a weekday within the week ("Fri"),
@@ -58,11 +67,14 @@ enum DayText {
         return f.string(from: day.date(calendar: calendar))
     }
 
-    /// A reminder time as the mockups write it: "10:30am", "6pm".
-    static func time(_ date: Date) -> String {
+    /// A reminder time as the mockups write it: "10:30am", "6pm", or "18:00" when the system uses 24-hour time.
+    static func time(_ date: Date, locale: Locale = .current) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = Calendar.current.component(.minute, from: date) == 0 ? "ha" : "h:mma"
+        switch locale.hourCycle {
+        case .zeroToTwentyThree, .oneToTwentyFour: f.dateFormat = "HH:mm"
+        default: f.dateFormat = Calendar.current.component(.minute, from: date) == 0 ? "ha" : "h:mma"
+        }
         f.amSymbol = "am"
         f.pmSymbol = "pm"
         return f.string(from: date)

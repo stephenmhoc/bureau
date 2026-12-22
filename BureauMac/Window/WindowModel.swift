@@ -5,8 +5,8 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// A new to-do being typed, before it exists. It becomes a record only once it has a title, so an abandoned ⌘N leaves
-/// nothing behind to sync or undo.
+/// A new to-do being typed, before it exists. It becomes a record only once something is typed, so an abandoned ⌘N
+/// leaves nothing behind to sync or undo.
 struct TodoDraft: Equatable {
     var placement: TodoPlacement
     /// Shown just below this to-do; otherwise at the end of `section`.
@@ -14,6 +14,8 @@ struct TodoDraft: Equatable {
     var section: ListSection.Kind
     var title = ""
     var notes = ""
+
+    var hasText: Bool { !(title + notes).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 /// A popover about to-dos, anchored on one row (or its open card), acting on `WindowModel.targets`.
@@ -51,7 +53,7 @@ final class WindowModel {
         get { session.list }
         set {
             let old = session.list
-            if newValue != old, draft != nil { commitDraft() }
+            if newValue != old { saveEdits() }
             session.list = newValue
             if newValue != old { leaveList() }
         }
@@ -65,8 +67,11 @@ final class WindowModel {
     var groupsToday: Bool {
         get { session.groupsToday }
         set {
-            // A new to-do being typed belongs to a section that may not be there afterwards.
-            if newValue != session.groupsToday, list == .today, draft != nil { commitDraft() }
+            // A new to-do being typed, or an open card, belongs to a section that may not be there afterwards.
+            if newValue != session.groupsToday, list == .today {
+                if draft != nil { commitDraft() }
+                expanded = nil
+            }
             session.groupsToday = newValue
         }
     }
@@ -78,12 +83,18 @@ final class WindowModel {
     }
 
     var selection: Set<UUID> = []
-    /// The to-do open as a card. Opening and closing one animate, inside `withAnimation`, since the table only animates
-    /// rows changed inside one.
+    /// The to-do open as a card, always one the list shows: setting one it doesn't show opens nothing, and one deleted
+    /// elsewhere is closed. Closing saves what was typed. Opening and closing animate, inside `withAnimation`, since
+    /// the table only animates rows changed inside one.
     var expanded: UUID? {
-        get { openCard }
+        get { openCard.flatMap { openTodo($0) == nil ? nil : $0 } }
         set {
             guard newValue != openCard else { return }
+            let shown = session.content
+            let newValue = isSearching ? nil : newValue.flatMap { id in shown.allTodos.contains { $0.id == id } ? id : nil }
+            closeCardText()
+            cardSpot = newValue.flatMap { CardSpot(of: $0, in: shown) }
+            cardText = newValue.flatMap(openTodo).map { RecordText($0, library: library) { [weak self] in self?.undo } }
             let animation = Motion.card(reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             cardOpened = newValue.flatMap { id in
                 animation == nil ? nil : CardOpening(id: id, at: Date(), rowHeight: rowViews[id]?.view?.bounds.height ?? 44)
@@ -92,6 +103,13 @@ final class WindowModel {
         }
     }
     private var openCard: UUID?
+    private var cardSpot: CardSpot?
+    /// What's typed in the open card.
+    private(set) var cardText: RecordText?
+    /// What's typed in the header of the project or area shown.
+    private(set) var headerText: RecordText?
+    /// The to-do New Repeating To-Do made, until its card closes: left blank, it goes again.
+    @ObservationIgnored var blankTodo: UUID?
     /// The card opened last, for it to grow out of its row; nil with Reduce Motion.
     private(set) var cardOpened: CardOpening?
     var draft: TodoDraft?
@@ -102,7 +120,14 @@ final class WindowModel {
     /// The window, and the open card's view, for `WindowEvents`.
     @ObservationIgnored weak var window: NSWindow?
     @ObservationIgnored var cardView: WeakView?
-    var searchText = ""
+    var searchText = "" {
+        // Results have no cards or new to-dos in them.
+        didSet {
+            guard isSearching else { return }
+            if draft != nil { commitDraft() }
+            if openCard != nil { expanded = nil }
+        }
+    }
     var searchPresented = false
     var pasted: PastedLines?
     /// A project, area or heading whose title should take focus, just after it was made.
@@ -137,6 +162,55 @@ final class WindowModel {
         self.library = library
         session = ListSession(library: library)
         session.animating = { body in Self.animated(body) }
+        headerText = makeHeaderText()
+    }
+
+    // MARK: Text being typed
+
+    private func makeHeaderText() -> RecordText? {
+        let ref: RecordRef
+        switch list {
+        case .project(let id): ref = RecordRef(.project, id)
+        case .area(let id): ref = RecordRef(.area, id)
+        default: return nil
+        }
+        guard let content = RecordText.content(of: ref, in: library.snapshot) else { return nil }
+        return RecordText(ref, content, library: library) { [weak self] in self?.undo }
+    }
+
+    /// Saves what's typed in the open card and the header, so a command acts on the text on screen. Every command
+    /// that acts on `targets` goes through this, by `commandTargets()`.
+    func flushEdits() {
+        cardText?.finish()
+        headerText?.finish()
+    }
+
+    /// Saves everything being typed in this window, a new to-do too: for quitting, closing it or leaving the list.
+    func saveEdits() {
+        flushEdits()
+        if draft != nil { commitDraft() }
+    }
+
+    /// `targets`, with what's typed in them saved first.
+    func commandTargets() -> [UUID] {
+        flushEdits()
+        return targets
+    }
+
+    private func closeCardText() {
+        cardText?.finish()
+        cardText = nil
+        if let id = blankTodo, id == openCard {
+            blankTodo = nil
+            if let t = library.snapshot.todo(id), t.title.isEmpty, t.notes.isEmpty, t.checklist.isEmpty, t.isOpen, !t.isRepeating {
+                library.discard(t.ref)
+            }
+        }
+    }
+
+    /// The open card's to-do, wherever it belongs now. In the Trash it's only in the list itself.
+    private func openTodo(_ id: UUID) -> Todo? {
+        library.snapshot.todo(id) ?? (list == .trash ? session.content.allTodos.first { $0.id == id } : nil)
     }
 
     /// Runs a change that moves rows, adds them or takes them away inside an animation, so the list's table slides
@@ -149,7 +223,11 @@ final class WindowModel {
 
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    var content: ListContent { session.content }
+    /// The list as shown, with the open card where it was opened.
+    var content: ListContent {
+        guard let openCard, let cardSpot, let todo = openTodo(openCard) else { return session.content }
+        return cardSpot.placing(todo, in: session.content)
+    }
 
     /// The to-dos on screen, top to bottom.
     var visibleTodos: [Todo] {
@@ -185,13 +263,14 @@ final class WindowModel {
         selection = []
         expanded = nil
         popover = nil
+        headerText = makeHeaderText()
     }
 
     /// Shows a to-do in its own list, open, as search's Return does.
     func reveal(_ id: UUID) {
         guard let home = session.home(of: id) else { return }
         go(to: home)
-        open(id)
+        openCard(id)
     }
 
     /// Items › Show in Area (⌘L): the selected to-do's project or area, with it selected there, as in Things.
@@ -217,7 +296,13 @@ final class WindowModel {
 
     // MARK: Opening and closing cards
 
+    /// Opens a to-do's card. One this list has no card for (a search result, or a project's logged to-do) opens in its
+    /// own list.
     func open(_ id: UUID) {
+        if isSearching || !content.allTodos.contains(where: { $0.id == id }) { reveal(id) } else { openCard(id) }
+    }
+
+    private func openCard(_ id: UUID) {
         if draft != nil { commitDraft() }
         guard library.snapshot.todo(id)?.state != .suggested else { return }
         selection = []
@@ -229,7 +314,7 @@ final class WindowModel {
         let was = expanded
         expanded = nil
         popover = nil
-        if let was, library.snapshot.todo(was) != nil { selection = [was] }
+        if let was, visibleTodos.contains(where: { $0.id == was }) { selection = [was] }
         listFocusRequest += 1
     }
 
@@ -271,13 +356,13 @@ final class WindowModel {
         draft = TodoDraft(placement: p.placement, after: id, section: p.section)
     }
 
-    /// Saves the new to-do, if it has a title. Returns its id.
+    /// Saves the new to-do, if anything was typed. Returns its id.
     @discardableResult
     func commitDraft(keepOpen: Bool = false) -> UUID? {
         guard let d = draft else { return nil }
         draft = nil
+        guard d.hasText else { return nil }
         let title = d.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
         let notes = d.notes.trimmingCharacters(in: .whitespacesAndNewlines)
         return add([title], like: d, notes: notes, keepOpen: keepOpen).first
     }
@@ -334,22 +419,25 @@ final class WindowModel {
 
     /// ⌘K: completes, or reopens when everything targeted is already done.
     func complete(canceled: Bool = false) {
-        Self.animated { session.complete(targets, canceled: canceled) }
+        let ids = commandTargets()
+        Self.animated { session.complete(ids, canceled: canceled) }
     }
 
     /// A row's or card's checkbox.
     func toggleDone(_ id: UUID) {
+        flushEdits()
         Self.animated { session.toggleDone(id) }
     }
 
     func setWhen(_ choice: WhenChoice?) {
-        guard hasTargets else { return }
-        Self.animated { session.perform { library.setWhen(targets, choice, undo: undo) } }
+        let ids = commandTargets()
+        guard !ids.isEmpty else { return }
+        Self.animated { session.perform { library.setWhen(ids, choice, undo: undo) } }
     }
 
     /// ⌃] / ⌃[: the start date one day later or earlier.
     func shiftWhen(by days: Int) {
-        let todos = targets.compactMap(library.snapshot.todo)
+        let todos = commandTargets().compactMap(library.snapshot.todo)
         guard !todos.isEmpty else { return }
         Self.animated { group("Change When") {
             for t in todos {
@@ -362,7 +450,7 @@ final class WindowModel {
     }
 
     func delete() {
-        let ids = targets
+        let ids = commandTargets()
         guard !ids.isEmpty else { return }
         let next = neighbour(after: ids)
         Self.animated { session.delete(ids) }
@@ -378,7 +466,7 @@ final class WindowModel {
     }
 
     func duplicate() {
-        let ids = targets
+        let ids = commandTargets()
         guard !ids.isEmpty else { return }
         let made = Self.animated { session.duplicate(ids) }
         expanded = nil
@@ -399,7 +487,7 @@ final class WindowModel {
     }
 
     func applyTags(_ tags: [String], adding: Bool) {
-        let todos = targets.compactMap(library.snapshot.todo)
+        let todos = commandTargets().compactMap(library.snapshot.todo)
         group("Change Tags") {
             for t in todos {
                 var mine = t.tags
@@ -412,14 +500,14 @@ final class WindowModel {
     }
 
     func setDeadline(_ day: Day?) {
-        let ids = targets
+        let ids = commandTargets()
         group("Change Deadline") {
             for id in ids { library.setDeadline(id, day, undo: undo) }
         }
     }
 
     func move(to placement: TodoPlacement) {
-        let ids = targets
+        let ids = commandTargets()
         guard !ids.isEmpty else { return }
         Self.animated { session.perform { library.move(ids, to: placement, undo: undo) } }
     }
@@ -506,7 +594,7 @@ final class WindowModel {
     /// belonged to the old list if it did.
     private func followingSession(_ body: () -> Void) {
         let old = list
-        if draft != nil { commitDraft() }
+        saveEdits()
         body()
         if list != old {
             searchText = ""

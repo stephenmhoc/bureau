@@ -133,9 +133,13 @@ private struct MainWindowContent: View {
         .modifier(HistoryPresenter(model: model))
         .onAppear {
             app.reminders.openWindows += 1
+            app.windows.add(model)
             app.reminders.openMainWindow = { [openWindow] in openWindow(id: MainWindow.sceneID) }
         }
-        .onDisappear { app.reminders.openWindows -= 1 }
+        .onDisappear {
+            app.reminders.openWindows -= 1
+            model.saveEdits()
+        }
         .onChange(of: app.reminders.revealing, initial: true) { _, id in
             // A reminder was clicked: the first main window to see it shows that to-do, open, and comes forward.
             guard id != nil, let id = app.reminders.takeReveal() else { return }

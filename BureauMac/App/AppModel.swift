@@ -6,6 +6,15 @@ import Foundation
 import Observation
 import os
 
+/// Where the connection is kept: the Keychain, except in tests.
+protocol ConnectionKeeping {
+    func load() throws -> Connection?
+    func save(_ connection: Connection) throws
+    func delete() throws
+}
+
+extension ConnectionKeychain: ConnectionKeeping {}
+
 /// The app's one connection to a Bureau server: the pinned server key and device token from the Keychain, the local
 /// replica, its sync engine, and the library the windows show.
 @MainActor
@@ -41,14 +50,17 @@ final class AppModel {
     @ObservationIgnored private var engineHandoff: Task<Void, Never>?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
-    @ObservationIgnored private let keychain = ConnectionKeychain()
+    @ObservationIgnored private let keychain: any ConnectionKeeping
+    /// The open windows' models, to save what's being typed in them on quitting.
+    @ObservationIgnored let windows = NSHashTable<WindowModel>.weakObjects()
     /// Delivers the connected library's reminders.
     let reminders = Reminders()
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "app")
 
     var library: Library? { if case .ready(let l) = state { l } else { nil } }
 
-    init(library: Library? = nil) {
+    init(library: Library? = nil, keychain: any ConnectionKeeping = ConnectionKeychain()) {
+        self.keychain = keychain
         if let library {
             state = .ready(library)
             // The sample library is in memory and not real: it only notifies with `-BureauSampleNotify YES`.
@@ -180,14 +192,15 @@ final class AppModel {
     }
 
     /// Forgets the server and the token. The replica is deleted too when `eraseLocalData`, so another device name can
-    /// start clean; changes not yet sent are lost.
-    func disconnect(eraseLocalData: Bool) {
+    /// start clean; changes not yet sent are lost. Throws, and stays connected, when the token can't be deleted from
+    /// the Keychain, since it would connect this Mac again at the next launch.
+    func disconnect(eraseLocalData: Bool) throws {
+        try keychain.delete()
         let old = engine, previous = engineHandoff
         engineHandoff = Task { await previous?.value; await old?.stop() }
         engine = nil
         store = nil
         statusTask?.cancel()
-        try? keychain.delete()
         if eraseLocalData, let connection { try? FileManager.default.removeItem(at: Self.replicaURL(connection)) }
         connection = nil
         state = .notConnected

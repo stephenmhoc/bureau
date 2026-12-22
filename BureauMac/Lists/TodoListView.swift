@@ -140,21 +140,24 @@ struct TodoListView: View {
         .modifier(RowPopoverHost(model: model))
     }
 
-    /// The list as filtered here: Today by tag, a project without its later to-dos when they're hidden.
+    /// The list as filtered here: Today by tag, a project without its later to-dos when they're hidden. The open card
+    /// stays.
     private func shown(_ content: ListContent, tag: String?) -> ListContent {
         var c = content
         if let tag {
             c.sections = c.sections.map { s in
                 var s = s
-                s.todos = s.todos.filter { $0.tags.contains(tag) }
+                s.todos = s.todos.filter { $0.tags.contains(tag) || $0.id == model.expanded }
                 return s
             }
             c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty }
         }
         if hideLater, case .project = model.list {
             let today = library.today
-            c.sections.removeAll { $0.kind == ListSection.projectSomeday }
-            for i in c.sections.indices { c.sections[i].todos.removeAll { $0.isOpen && ($0.when.map { $0 > today } ?? false) } }
+            c.sections.removeAll { s in s.kind == ListSection.projectSomeday && !s.todos.contains { $0.id == model.expanded } }
+            for i in c.sections.indices {
+                c.sections[i].todos.removeAll { $0.isOpen && ($0.when.map { $0 > today } ?? false) && $0.id != model.expanded }
+            }
         }
         return c
     }
@@ -291,8 +294,8 @@ struct TodoRowContainer: View {
     let trail: CGFloat
 
     var body: some View {
-        if model.expanded == todo.id {
-            TodoCard(todo: todo, model: model)
+        if model.expanded == todo.id, let text = model.cardText {
+            TodoCard(todo: todo, text: text, model: model)
                 .padding(.top, 8).padding(.bottom, 10)
                 .modifier(GrowFromRow(opening: model.cardOpened?.id == todo.id ? model.cardOpened : nil))
                 .background(CardMarker())
@@ -453,19 +456,11 @@ private struct DragPreview: View {
 /// The page title: the list's icon and name. Projects and areas edit their name in place; projects show their pie,
 /// a menu, and their notes.
 ///
-/// The title and notes are written to the record they were loaded from, never to whichever list is shown when they're
-/// saved, and only when they were typed in: a change from another device updates a field I haven't touched, and never
-/// replaces one I'm typing in.
+/// `WindowModel.headerText` holds and saves what's typed.
 struct ListHeader: View {
     let model: WindowModel
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
-    /// The project or area the fields were loaded from.
-    @State private var loaded: RecordRef?
-    @State private var title = ""
-    @State private var notes = ""
-    @State private var titleEdited = false
-    @State private var notesEdited = false
     @FocusState private var titleFocused: Bool
     @FocusState private var notesFocused: Bool
 
@@ -473,13 +468,13 @@ struct ListHeader: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
                 icon
-                if editableRef != nil {
-                    TextField("Title", text: Binding(get: { title }, set: { title = $0; titleEdited = true }))
+                if let text = model.headerText {
+                    TextField("Title", text: Bindable(text).shown.title)
                         .textFieldStyle(.plain)
                         .font(.system(size: 26, weight: .bold))
                         .focused($titleFocused)
-                        .onSubmit { commitTitle(); model.listFocusRequest += 1 }
-                        .onChange(of: titleFocused) { _, focused in if !focused { commitTitle() } }
+                        .onSubmit { text.finish([.title]); model.listFocusRequest += 1 }
+                        .onChange(of: titleFocused) { _, focused in if !focused { text.finish([.title]) } }
                 } else {
                     Text(model.list.title(in: library.snapshot))
                         .font(.system(size: 26, weight: .bold))
@@ -494,32 +489,16 @@ struct ListHeader: View {
                         .disabled(!model.canEmptyTrash)
                 }
             }
-            if case .project = model.list {
-                TextField("Notes", text: Binding(get: { notes }, set: { notes = $0; notesEdited = true }), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1...12)
-                    .padding(.leading, 32)
+            if case .project = model.list, let text = model.headerText {
+                GrowingTextEditor(text: Bindable(text).shown.notes, placeholder: "Notes")
+                    .padding(.leading, 27)
                     .focused($notesFocused)
-                    .onSubmit(commitNotes)
-                    .onChange(of: notesFocused) { _, focused in if !focused { commitNotes() } }
+                    .onChange(of: notesFocused) { _, focused in if !focused { text.finish([.notes]) } }
             }
         }
-        .onAppear(perform: load)
-        .onDisappear { commitTitle(); commitNotes() }
-        .onChange(of: library.snapshot) { load() }
-        .onChange(of: model.list) { load() }
+        .onChange(of: library.snapshot) { model.headerText?.follow() }
         .onChange(of: model.renaming) { focusIfRenaming() }
         .task { focusIfRenaming() }
-    }
-
-    private var editableRef: RecordRef? {
-        switch model.list {
-        case .project(let id): RecordRef(.project, id)
-        case .area(let id): RecordRef(.area, id)
-        default: nil
-        }
     }
 
     @ViewBuilder private var icon: some View {
@@ -555,55 +534,10 @@ struct ListHeader: View {
         .help("Project Actions")
     }
 
-    /// Fills the fields I haven't typed in from the record. Showing another list saves what was typed for the one
-    /// before, then starts afresh.
-    private func load() {
-        if loaded != editableRef {
-            commitTitle()
-            commitNotes()
-            loaded = editableRef
-            titleEdited = false
-            notesEdited = false
-        }
-        guard let ref = loaded else { return }
-        let s = library.snapshot
-        switch ref.type {
-        case .project:
-            guard let p = s.project(ref.id) else { return }
-            if !titleEdited { title = p.title }
-            if !notesEdited { notes = p.notes }
-        case .area:
-            guard let a = s.area(ref.id) else { return }
-            if !titleEdited { title = a.title }
-        default: break
-        }
-    }
-
     private func focusIfRenaming() {
-        guard let r = model.renaming, r == editableRef else { return }
+        guard let r = model.renaming, r == model.headerText?.ref else { return }
         model.renaming = nil
         titleFocused = true
-    }
-
-    private func commitTitle() {
-        guard titleEdited, let ref = loaded else { return }
-        titleEdited = false
-        let s = library.snapshot
-        let current = ref.type == .project ? s.project(ref.id)?.title : s.area(ref.id)?.title
-        guard let current else { return }
-        let t = title.trimmingCharacters(in: .whitespaces)
-        if t.isEmpty {
-            if loaded == editableRef { title = current }
-            return
-        }
-        if t != current { library.rename(ref, t, undo: undoManager) }
-    }
-
-    private func commitNotes() {
-        guard notesEdited, let ref = loaded, ref.type == .project else { return }
-        notesEdited = false
-        guard let p = library.snapshot.project(ref.id), p.notes != notes else { return }
-        library.set(ref, ["notes": notes.isEmpty ? .null : .string(notes)], undo: undoManager, action: "Change Notes")
     }
 }
 

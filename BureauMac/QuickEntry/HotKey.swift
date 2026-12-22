@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 
 /// A system-wide shortcut, registered with `RegisterEventHotKey` so it works without Accessibility permission.
 final class HotKey {
@@ -29,6 +30,24 @@ final class HotKey {
             // A global shortcut needs a modifier other than Shift, or it would swallow typing everywhere.
             guard m & ~UInt32(shiftKey) != 0 else { return nil }
             self.init(keyCode: UInt32(event.keyCode), modifiers: m)
+        }
+
+        /// The same shortcut for a menu item. Nil for a key menus have no character for.
+        var menuShortcut: KeyboardShortcut? {
+            var m: SwiftUI.EventModifiers = []
+            if modifiers & UInt32(controlKey) != 0 { m.insert(.control) }
+            if modifiers & UInt32(optionKey) != 0 { m.insert(.option) }
+            if modifiers & UInt32(shiftKey) != 0 { m.insert(.shift) }
+            if modifiers & UInt32(cmdKey) != 0 { m.insert(.command) }
+            switch Int(keyCode) {
+            case kVK_Space: return KeyboardShortcut(.space, modifiers: m)
+            case kVK_Return: return KeyboardShortcut(.return, modifiers: m)
+            case kVK_Tab: return KeyboardShortcut(.tab, modifiers: m)
+            default:
+                let name = Self.keyName(keyCode).lowercased()
+                guard name.count == 1, let c = name.first, c.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
+                return KeyboardShortcut(KeyEquivalent(c), modifiers: m)
+            }
         }
 
         var display: String {

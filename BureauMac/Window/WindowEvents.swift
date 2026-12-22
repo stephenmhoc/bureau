@@ -51,7 +51,8 @@ extension WindowModel {
             guard let last = orderedSelection.last else { return false }
             newTodo(below: last)
             return true
-        case 36 where mods.isEmpty && !isEditing && tableHasFocus:   // Return
+        case 36 where mods.isEmpty && !isEditing && tableHasFocus,   // Return, or the keypad's Enter
+             76 where mods.isEmpty && !isEditing && tableHasFocus:
             guard orderedSelection.count == 1, let id = orderedSelection.first else { return false }
             if isSearching { reveal(id) } else { open(id) }
             return true

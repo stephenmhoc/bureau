@@ -83,6 +83,7 @@ private struct SyncSettings: View {
     @State private var name = AppModel.suggestedDeviceName()
     @State private var error: String?
     @State private var confirmDisconnect = false
+    @State private var disconnectFailed = false
 
     /// The pasted link has a setup code, so this Mac registers under a name and waits for approval.
     private var isInvitation: Bool {
@@ -140,9 +141,13 @@ private struct SyncSettings: View {
             }
         }
         .formStyle(.grouped)
+        .alert("Bureau Couldn't Disconnect", isPresented: $disconnectFailed) {
+        } message: {
+            Text("This Mac's token couldn't be deleted from the Keychain, so it's still connected. Try again.")
+        }
         .confirmationDialog("Disconnect this Mac from the server?", isPresented: $confirmDisconnect) {
-            Button("Disconnect and Erase This Mac's Copy", role: .destructive) { model.disconnect(eraseLocalData: true) }
-            Button("Disconnect, Keep the Copy") { model.disconnect(eraseLocalData: false) }
+            Button("Disconnect and Erase This Mac's Copy", role: .destructive) { disconnect(erase: true) }
+            Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
         } message: {
             if model.syncStatus.unconfirmed > 0 {
                 Text("\(model.syncStatus.unconfirmed) changes haven't reached the server yet. Erasing loses them.")
@@ -150,6 +155,10 @@ private struct SyncSettings: View {
                 Text("Everything is on the server. You can connect again with a new setup link.")
             }
         }
+    }
+
+    private func disconnect(erase: Bool) {
+        do { try model.disconnect(eraseLocalData: erase) } catch { disconnectFailed = true }
     }
 
     private func connect() {
