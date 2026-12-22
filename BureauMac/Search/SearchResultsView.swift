@@ -37,7 +37,7 @@ struct SearchResultsView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: inset + 8, bottom: 0, trailing: trail))
                         .plainRow()
                     ForEach(group.todos) { t in
-                        TodoRow(todo: t, list: group.list == .logbook ? .logbook : .today, model: model)
+                        TodoRow(todo: t, list: group.rowList, model: model)
                             .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                             .listRowSeparator(.hidden)
                     }
@@ -46,6 +46,9 @@ struct SearchResultsView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .scrollEdgeEffectStyle(.soft, for: .top)
+            .onCopyCommand { model.copyTodos(); return [] }
+            .onDeleteCommand { model.delete() }
+            .onExitCommand { model.searchText = "" }
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if ids.count == 1, let id = ids.first { Button("Show in List") { model.reveal(id) } }
             } primaryAction: { ids in
@@ -71,6 +74,8 @@ struct SearchGroup: Identifiable {
     var title: String
     var todos: [Todo]
     var id: ListID { list }
+    /// The list its rows look like they're in. Upcoming's rows leave out the date, which its headers have there.
+    var rowList: ListID { list == .upcoming ? .anytime : list }
 
     /// Groups results by where each to-do lives, in sidebar order, with the Logbook last.
     static func make(_ results: [Todo], library: Library) -> [SearchGroup] {
