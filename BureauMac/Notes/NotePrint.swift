@@ -27,8 +27,9 @@ enum NotePrint {
         view.isVerticallyResizable = true
         view.maxSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         view.isEditable = false
-        NoteStyler(size: size).style(storage, active: nil)
-        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: nil, size: size)
+        let styler = NoteStyler(size: size)
+        styler.style(storage, active: nil)
+        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: nil, styler: styler)
         if !note.title.isEmpty {
             var d = NSFont.systemFont(ofSize: 21, weight: .semibold).fontDescriptor
             d = d.withDesign(.serif) ?? d

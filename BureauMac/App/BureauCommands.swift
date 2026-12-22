@@ -47,7 +47,7 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Print…") { print() }
                 .keyboardShortcut("p")
-                .disabled(noteHost?.host.noteEditor == nil && (model == nil || model?.list.isNotes == true))
+                .disabled(noteHost?.host.noteEditor == nil && (model == nil || (model?.list.isNotes == true && model?.isSearching != true)))
         }
 
         // In the app menu after Settings, as Things has it. Holding Option, as in the Finder, it doesn't ask first.
@@ -85,7 +85,7 @@ struct BureauCommands: Commands {
 
         CommandGroup(after: .textEditing) {
             // While a note is being read or written, ⌘F looks in it.
-            if let editor = noteHost?.host.noteEditor, editor.isFocused {
+            if let editor = noteHost?.host.noteEditor, editor.isFocused || quickFind == nil {
                 Button("Find in Note…") { editor.showFind() }.keyboardShortcut("f")
                 Button("Find Next") { editor.page.find(.nextMatch) }.keyboardShortcut("g")
                 Button("Find Previous") { editor.page.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift])
@@ -175,7 +175,7 @@ struct BureauCommands: Commands {
                 .disabled(model?.showInListTarget == nil)
             Button("Log Completed") { model?.logCompleted() }
                 .keyboardShortcut("y", modifiers: [.command, .shift])
-                .disabled(model == nil || model?.list == .logbook || model?.list == .trash)
+                .disabled(model == nil || model?.list == .logbook || model?.list == .trash || model?.showsNotes == true)
             Divider()
             Button("Move Up") { model?.moveSelection(up: true) }
                 .keyboardShortcut(.upArrow)

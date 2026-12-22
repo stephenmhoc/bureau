@@ -85,7 +85,11 @@ final class NoteStyler {
         let s = storage.string as NSString, whole = NSRange(location: 0, length: s.length)
         // Opening or closing a code block changes every line after it.
         let (codeLines, count) = Self.codeLines(s)
-        var target = range.map { NSIntersectionRange($0, whole) } ?? whole
+        // Not `NSIntersectionRange`, which moves an empty range, such as a blank line's, to the start.
+        var target = range.map { r in
+            let from = min(max(0, r.location), s.length)
+            return NSRange(location: from, length: min(r.length, s.length - from))
+        } ?? whole
         if count != fences { target = whole }
         fences = count
         target = s.lineRange(for: target)
@@ -131,7 +135,9 @@ final class NoteStyler {
     private func styleLine(_ storage: NSTextStorage, _ s: NSString, _ l: NSRange, active: Bool, inCode: Bool) {
         guard l.length > 0 else { return }
         storage.setAttributes(base, range: l)
-        let text = s.substring(with: l).trimmingCharacters(in: .newlines), line = MarkdownLine(text)
+        var end = l.length
+        while end > 0, Self.isLineEnd(s.character(at: l.location + end - 1)) { end -= 1 }
+        let text = s.substring(with: NSRange(location: l.location, length: end)), line = MarkdownLine(text)
         let mark = NSRange(location: l.location, length: line.prefix)
         func hide(_ r: NSRange) {
             storage.addAttributes(active ? [.foregroundColor: Self.quiet] : [.font: fonts["none"]!, .foregroundColor: PlatformColor.clear], range: r)
@@ -197,6 +203,11 @@ final class NoteStyler {
                 if let m, !literal.contains(m.range.location) { body(m) }
             }
         }
+        /// Sets type on words, leaving any code among them as code.
+        func set(_ font: String, _ r: NSRange) {
+            guard let words = Range(r) else { return }
+            for part in IndexSet(integersIn: words).subtracting(literal).rangeView { storage.addAttribute(.font, value: fonts[font]!, range: moved(NSRange(part))) }
+        }
         func ends(_ m: NSTextCheckingResult, _ n: Int) {
             hide(moved(NSRange(location: m.range.location, length: n)))
             hide(moved(NSRange(location: NSMaxRange(m.range) - n, length: n)))
@@ -208,12 +219,12 @@ final class NoteStyler {
         }
         each(Self.strong) { m in
             bold.insert(integersIn: m.range.location..<NSMaxRange(m.range))
-            if !heading { storage.addAttribute(.font, value: fonts["bold"]!, range: moved(m.range(at: 2))) }
+            if !heading { set("bold", m.range(at: 2)) }
             ends(m, 2)
         }
         each(Self.emphasis) { m in
             let inner = m.range(at: 2).location == NSNotFound ? m.range(at: 4) : m.range(at: 2)
-            if !heading { storage.addAttribute(.font, value: fonts[bold.contains(inner.location) ? "both" : "italic"]!, range: moved(inner)) }
+            if !heading { set(bold.contains(inner.location) ? "both" : "italic", inner) }
             ends(m, 1)
         }
         each(Self.strike) { m in
@@ -223,6 +234,10 @@ final class NoteStyler {
         each(Self.words) { m in
             literal.insert(integersIn: m.range.location..<NSMaxRange(m.range))
             storage.addAttributes([.foregroundColor: Self.link, .noteLink: ns.substring(with: m.range(at: 2))], range: moved(m.range(at: 1)))
+            #if os(macOS)
+            // The words can say anything, so resting the pointer on them shows where they really go.
+            storage.addAttribute(.toolTip, value: ns.substring(with: m.range(at: 2)), range: moved(m.range(at: 1)))
+            #endif
             hide(moved(NSRange(location: m.range.location, length: 1)))
             hide(moved(NSRange(location: NSMaxRange(m.range(at: 1)), length: NSMaxRange(m.range) - NSMaxRange(m.range(at: 1)))))
         }

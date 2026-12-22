@@ -64,6 +64,7 @@ private struct NotesColumn: View {
 
     var body: some View {
         let sections = library.snapshot.noteSections(in: model.list, today: library.today, calendar: library.calendar)
+        let chosen = sections.flatMap(\.notes).map(\.id).filter(model.noteSelection.contains)
         ScrollViewReader { proxy in
             List(selection: $model.noteSelection) {
                 HStack(spacing: 8) {
@@ -90,7 +91,7 @@ private struct NotesColumn: View {
                             .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
-                            .noteDrag(model.noteSelection.contains(note.id) ? model.orderedNoteSelection : [note.id], model)
+                            .noteDrag(model.noteSelection.contains(note.id) ? chosen : [note.id], model)
                             .swipeActions(edge: .leading) {
                                 if note.kind != .journal {
                                     Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { library.setPinned([note.id], !note.pinned, undo: model.undo) }

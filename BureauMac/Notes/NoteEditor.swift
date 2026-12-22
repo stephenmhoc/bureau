@@ -70,7 +70,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         page.isEditable = isEditable
         page.title.isEditable = isEditable
         page.string = text
-        page.title.string = session.title
+        page.title.show(session.title)
         page.setSelectedRange(NSRange(location: 0, length: 0))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -110,10 +110,14 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         text = session.text
     }
 
+    /// Puts the page and the session in step, whichever has changed.
+    func takeIn() { if page.string != text { typed() } else { pull() } }
+
     /// The page's text changed here: typing, a paste, a correction, a command.
     private func typed() {
         let now = String(decoding: Array(page.string.utf16), as: UTF16.self)
-        guard let change = NoteHistory.Change(from: text, to: now) else { return }
+        // Nothing new after all, such as composing that was given up: what arrived meanwhile can go in now.
+        guard let change = NoteHistory.Change(from: text, to: now) else { return pull() }
         if Date().timeIntervalSince(lastTyped) > 4 { history.close() }
         lastTyped = Date()
         history.record([change], name: editName ?? NoteHistory.typing, before: selectionBefore, after: editSelection ?? page.selectedRange())
@@ -266,7 +270,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         defer { isApplying = false }
         for line in [old, new].compactMap({ $0 }) where line.location <= s.length {
             styler.style(storage, around: line, active: active)
-            NoteTables.style(storage, around: line, active: active, size: styler.size)
+            NoteTables.style(storage, around: line, active: active, styler: styler)
         }
         page.typingAttributes = styler.base
     }
@@ -285,7 +289,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         let from = max(0, range.location - 1)
         let around = NSRange(location: from, length: min(s.length, NSMaxRange(range) + 1) - from)
         styler.style(storage, around: around, active: active)
-        NoteTables.style(storage, around: around, active: active, size: styler.size)
+        NoteTables.style(storage, around: around, active: active, styler: styler)
+        if isNight { NightStyle.apply(to: storage, size: styler.size) }
         page.typingAttributes = styler.base
         page.marks.size = styler.size
     }
@@ -293,7 +298,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     func restyle() {
         guard let storage = page.textStorage else { return }
         styler.style(storage, active: active)
-        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, size: styler.size)
+        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, styler: styler)
         if isNight { NightStyle.apply(to: storage, size: styler.size) }
         page.marks.size = styler.size
         page.typingAttributes = styler.base
@@ -308,11 +313,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         let was = isApplying
         isApplying = true
         defer { isApplying = was }
-        storage.beginEditing()
-        styler.style(storage, active: active)
-        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, size: styler.size)
+        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: active, styler: styler)
         if isNight { NightStyle.apply(to: storage, size: styler.size) }
-        storage.endEditing()
     }
 
     /// View › Zoom In and Out.
@@ -455,6 +457,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// The banner's Keep Mine: my version of the text goes back, as a step Undo can take back.
     func keepMine() {
+        page.commitComposing()
+        if page.string != text { typed() }
         session.keepMine()
         let before = page.selectedRange(), edits = TextEdit.edits(from: text, to: session.text)
         var changes: [NoteHistory.Change] = []
@@ -475,7 +479,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// Where writing starts: the title of a new note, otherwise the text.
     func focus() {
         guard session.title.isEmpty, session.text.isEmpty, isEditable else { return focusText() }
-        if page.window != nil { page.title.focusAtEnd() } else { DispatchQueue.main.async { [weak self] in self?.page.title.focusAtEnd() } }
+        page.title.focusAtEnd()
     }
 
     func showFind() {

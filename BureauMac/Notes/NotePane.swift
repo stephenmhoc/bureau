@@ -8,12 +8,24 @@ struct NotePane: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        @Bindable var editor = editor
         NotePage(editor: editor)
             .id(ObjectIdentifier(editor))
             .ignoresSafeArea(.container, edges: .top)
             .background { (editor.isNight ? NightStyle.background : Palette.pane).ignoresSafeArea() }
             .overlay(alignment: .bottom) {
                 if editor.session.conflict != nil { ConflictBanner(editor: editor).transition(.opacity.combined(with: .offset(y: 8))) }
+            }
+            // From the top of the pane, since the note's own top may be scrolled out of sight.
+            .overlay(alignment: .top) {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isMoving, arrowEdge: .bottom) {
+                        NotePlacePicker(ids: [editor.id], library: editor.library, undo: editor.undoManager()) { editor.isMoving = false }
+                    }
+                    Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isLinking, arrowEdge: .bottom) {
+                        LinkPicker(from: editor.session.ref, to: .todo, library: editor.library, undo: editor.undoManager()) { editor.isLinking = false }
+                    }
+                }
             }
             .animation(Motion.popover(reduce: reduceMotion), value: editor.session.conflict != nil)
     }
@@ -101,7 +113,6 @@ struct NoteContextLine: View {
     @Environment(Library.self) private var library
 
     var body: some View {
-        @Bindable var editor = editor
         // A note deleted a moment ago has nothing to say.
         let note = library.snapshot.note(editor.id)
         HStack(spacing: 8) {
@@ -123,9 +134,6 @@ struct NoteContextLine: View {
         .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
         .lineLimit(1)
         .frame(height: 18)
-        .popover(isPresented: $editor.isMoving, arrowEdge: .bottom) {
-            NotePlacePicker(ids: [editor.id], library: library, undo: editor.undoManager()) { editor.isMoving = false }
-        }
     }
 }
 
@@ -135,7 +143,6 @@ struct NoteLinkedTodos: View {
     @Environment(Library.self) private var library
 
     var body: some View {
-        @Bindable var editor = editor
         let todos = library.snapshot.linkedTodos(of: editor.session.ref).filter { $0.state != .dismissed }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(todos) { t in
@@ -159,9 +166,6 @@ struct NoteLinkedTodos: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .popover(isPresented: $editor.isLinking, arrowEdge: .bottom) {
-            LinkPicker(from: editor.session.ref, to: .todo, library: library, undo: editor.undoManager()) { editor.isLinking = false }
-        }
     }
 }
 

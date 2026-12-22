@@ -222,10 +222,14 @@ public enum MarkdownEditing {
         var r = selection
         if r.length == 0 {
             let l = line(s, at: r.location).range
-            func isWord(_ i: Int) -> Bool { Character(Unicode.Scalar(s.character(at: i)) ?? "a").isLetter || Character(Unicode.Scalar(s.character(at: i)) ?? "a").isNumber }
+            // Whole characters, or a mark could land inside an accented letter or an emoji.
+            func word(_ i: Int) -> NSRange? {
+                let c = s.rangeOfComposedCharacterSequence(at: i)
+                return s.substring(with: c).first.map { $0.isLetter || $0.isNumber } == true ? c : nil
+            }
             var a = r.location, b = r.location
-            while a > l.location, isWord(a - 1) { a -= 1 }
-            while b < NSMaxRange(l), isWord(b) { b += 1 }
+            while a > l.location, let c = word(a - 1) { a = c.location }
+            while b < NSMaxRange(l), let c = word(b) { b = NSMaxRange(c) }
             r = NSRange(location: a, length: b - a)
         }
         // Spaces at the ends would stop Markdown seeing the marks.

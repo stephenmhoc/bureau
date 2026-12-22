@@ -11,14 +11,16 @@ struct NoteCommands: Commands {
     /// The note being written in, or nil.
     private var editor: NoteEditor? { host?.noteEditor.flatMap { $0.isEditable && $0.isFocused ? $0 : nil } }
 
+    private var showsNote: Bool { host?.noteEditor != nil && (host as? WindowModel)?.isSearching != true }
+
     var body: some Commands {
         CommandMenu("Format") {
             if let editor { NoteStyleItems(editor: editor, shortcuts: true) } else { NoteStyleItems(editor: nil, shortcuts: true).disabled(true) }
         }
         CommandGroup(before: .sidebar) {
-            Button("Zoom In") { NoteZoom.step(1) }.keyboardShortcut("+").disabled(host?.noteEditor == nil || !NoteZoom.canStep(1))
-            Button("Zoom Out") { NoteZoom.step(-1) }.keyboardShortcut("-").disabled(host?.noteEditor == nil || !NoteZoom.canStep(-1))
-            Button("Actual Size") { NoteZoom.set(NoteZoom.normal) }.keyboardShortcut("0").disabled(host?.noteEditor == nil)
+            Button("Zoom In") { NoteZoom.step(1) }.keyboardShortcut("+").disabled(!showsNote || !NoteZoom.canStep(1))
+            Button("Zoom Out") { NoteZoom.step(-1) }.keyboardShortcut("-").disabled(!showsNote || !NoteZoom.canStep(-1))
+            Button("Actual Size") { NoteZoom.set(NoteZoom.normal) }.keyboardShortcut("0").disabled(!showsNote)
             Divider()
         }
     }

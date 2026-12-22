@@ -64,6 +64,41 @@ struct NotesTests {
     }
 
     /// An input method was composing when the change arrived, so the editor's text is based on the one before it.
+    /// The usual case: written here already when the other change to the same line turns out to have got there first.
+    @Test(arguments: [true, false]) func aSavedLineThatLosesIsOfferedBackToo(sent: Bool) throws {
+        let id = try #require(library.addNote("Trip", body: "one\ntwo\n"))
+        try synced(id)
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "one, mine\ntwo\n")
+        session.save()
+        if sent {
+            let ops = try library.store.pending()
+            try library.store.acknowledge(Dictionary(uniqueKeysWithValues: ops.map { ($0.id, .merged(seq: 2, conflicts: 1)) }))
+            library.reload()
+        }
+        try arrive(id) { $0.fields["body"] = "one, theirs\ntwo\n"; $0.seq = 2 }
+        #expect(session.text == "one, theirs\ntwo\n")
+        #expect(session.conflict == "one, mine\ntwo\n")
+        session.edit(text: "one, theirs\ntwo\nthree\n")
+        session.keepMine()
+        // What was typed since stays.
+        #expect(session.text == "one, mine\ntwo\nthree\n")
+    }
+
+    /// Once the server has it, a later change to the same line is just a change.
+    @Test func aDeliveredLineChangedLaterIsNoConflict() throws {
+        let id = try #require(library.addNote("Trip", body: "one\ntwo\n"))
+        try synced(id)
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "one, mine\ntwo\n")
+        session.save()
+        let ops = try library.store.pending()
+        try library.store.acknowledge(Dictionary(uniqueKeysWithValues: ops.map { ($0.id, .applied(seq: 2)) }))
+        try arrive(id) { $0.fields["body"] = "one, mine\ntwo\n" }
+        try arrive(id) { $0.fields["body"] = "one, later\ntwo\n" }
+        #expect(session.text == "one, later\ntwo\n" && session.conflict == nil)
+    }
+
     @Test func anEditFromAnOlderTextIsMergedIntoWhatArrived() throws {
         let id = try #require(library.addNote("Trip", body: "one\ntwo\nthree\n"))
         try synced(id)
@@ -178,6 +213,12 @@ struct MarkdownEditingTests {
     @Test func ticking() {
         #expect(apply(MarkdownEditing.toggleCheck("x\n- [ ] é", at: 4), to: "x\n- [ ] é") == "x\n- [x] é")
         #expect(MarkdownEditing.toggleCheck("- a", at: 1) == nil)
+    }
+
+    @Test func wrappingKeepsWholeCharacters() {
+        #expect(apply(MarkdownEditing.wrap("**", "cafe\u{301}", at(5)), to: "cafe\u{301}") == "**cafe\u{301}**")
+        let family = "👨‍👩‍👧"
+        #expect(apply(MarkdownEditing.wrap("**", family, at(family.utf16.count)), to: family) == family + "****")
     }
 
     @Test func wrapping() throws {

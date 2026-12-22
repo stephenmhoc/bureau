@@ -82,6 +82,45 @@ struct NoteEditorTests {
         }
     }
 
+    @Test func givingUpComposingTakesInWhatArrived() async throws {
+        try await inWindow { model, _ in
+            let e = try editor("one\n", model)
+            e.page.setSelectedRange(NSRange(location: 3, length: 0))
+            e.page.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            try arrive(e.id) { $0.fields["body"] = "zero\none\n" }
+            try await settle()
+            e.page.setMarkedText("", selectedRange: NSRange(), replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await settle()
+            #expect(e.page.string == "zero\none\n")
+        }
+    }
+
+    @Test func searchingFromNotesActsOnToDos() async throws {
+        let todo = try #require(library.addTodo("Paint the fence", at: .inbox))
+        try await inWindow { model, _ in
+            _ = try editor("a", model)
+            #expect(model.targets.isEmpty)
+            model.searchText = "fence"
+            model.selection = [todo]
+            #expect(model.targets == [todo])
+        }
+    }
+
+    /// Setting a table in columns only changes how it looks, and it goes back to plain type when it stops being one.
+    @Test func tablesComeAndGo() async throws {
+        try await inWindow { model, _ in
+            let e = try editor("\n\nwords\n| a | b |\n| - | - |\n| c | d |\n", model), storage = try #require(e.page.textStorage)
+            try await settle(150)
+            let row = (e.page.string as NSString).range(of: "| c")
+            #expect(storage.attribute(.noteTable, at: row.location, effectiveRange: nil) != nil)
+            let divider = (e.page.string as NSString).range(of: "| - |")
+            e.apply(TextEdit(divider, "| x |"), name: "Typing")
+            #expect(storage.attribute(.noteTable, at: row.location, effectiveRange: nil) == nil)
+            e.page.undo(nil)
+            #expect(storage.attribute(.noteTable, at: row.location, effectiveRange: nil) != nil)
+        }
+    }
+
     @Test func commandsAndTicksUndoOneAtATime() async throws {
         try await inWindow { model, _ in
             let e = try editor("milk\neggs", model)

@@ -5,6 +5,8 @@ import SwiftUI
 extension NSAttributedString.Key {
     /// On a table row with a line under it: true for the headings' stronger one.
     static let noteTableLine = NSAttributedString.Key("bureau.noteTableLine")
+    /// On the rows of a table set in columns.
+    static let noteTable = NSAttributedString.Key("bureau.noteTable")
 }
 
 /// Sets Markdown tables in columns, over `NoteStyler`'s plain type. As everywhere, only attributes change. The pipes and
@@ -12,10 +14,12 @@ extension NSAttributedString.Key {
 @MainActor
 enum NoteTables {
     /// - Parameter range: where the text was just styled; every table it touches is set again, all of it.
-    static func style(_ storage: NSTextStorage, around range: NSRange, active: NSRange?, size: CGFloat) {
+    static func style(_ storage: NSTextStorage, around range: NSRange, active: NSRange?, styler: NoteStyler) {
         let s = storage.string as NSString
         guard s.length > 0 else { return }
-        var at = s.lineRange(for: NSIntersectionRange(range, NSRange(location: 0, length: s.length))).location
+        storage.beginEditing()
+        defer { storage.endEditing() }
+        var at = s.lineRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
         let end = min(s.length, NSMaxRange(range) + 1)
         while at < end {
             var line = s.lineRange(for: NSRange(location: at, length: 0))
@@ -32,8 +36,16 @@ enum NoteTables {
                 guard isRow(s, next) else { break }
                 rows.append(next)
             }
-            set(storage, s, rows, active: active, size: size)
-            at = NSMaxRange(rows[rows.count - 1])
+            let whole = NSRange(location: rows[0].location, length: NSMaxRange(rows[rows.count - 1]) - rows[0].location)
+            if set(storage, s, rows, active: active, size: styler.size) {
+                storage.addAttribute(.noteTable, value: true, range: whole)
+            } else {
+                // No longer a table, or too wide now: back to plain type, all of it.
+                var was = false
+                storage.enumerateAttribute(.noteTable, in: whole) { value, _, _ in if value != nil { was = true } }
+                if was { styler.style(storage, around: NSRange(location: whole.location, length: max(0, whole.length - 1)), active: active) }
+            }
+            at = NSMaxRange(whole)
         }
     }
 
@@ -49,8 +61,8 @@ enum NoteTables {
         return text.contains("-") && text.allSatisfy { "|-:".contains($0) || $0.isWhitespace }
     }
 
-    private static func set(_ storage: NSTextStorage, _ s: NSString, _ rows: [NSRange], active: NSRange?, size: CGFloat) {
-        guard rows.count >= 2, isDivider(s, rows[1]), !MarkdownEditing.isInCode(storage.string, at: rows[0].location) else { return }
+    private static func set(_ storage: NSTextStorage, _ s: NSString, _ rows: [NSRange], active: NSRange?, size: CGFloat) -> Bool {
+        guard rows.count >= 2, isDivider(s, rows[1]), !MarkdownEditing.isInCode(storage.string, at: rows[0].location) else { return false }
         let whole = NSRange(location: rows[0].location, length: NSMaxRange(rows[rows.count - 1]) - rows[0].location)
         let isActive = active.map { $0.location < NSMaxRange(whole) && NSMaxRange($0) >= whole.location || (NSMaxRange(whole) == s.length && $0.location == s.length && !endsLine(s)) } ?? false
         let cell = NSFont.systemFont(ofSize: size * 0.8), heading = NSFont.systemFont(ofSize: size * 0.8, weight: .semibold), none = NSFont.systemFont(ofSize: 0.01)
@@ -85,7 +97,7 @@ enum NoteTables {
         let gap = size * 1.6, page = NoteTextView.measure(size)
         // Too wide for a line, it's left as it was written: columns that wrap can't line up.
         let room = storage.layoutManagers.first?.textContainers.first?.size.width ?? 0, shown = room > 0 ? room : page, natural = columns.reduce(0, +) + gap * CGFloat(columns.count - 1)
-        guard natural <= shown, !columns.isEmpty else { return }
+        guard natural <= shown, !columns.isEmpty else { return false }
         // Room to spare goes between the columns, as far as is still easy to read across.
         let extra = columns.count > 1 ? min(size * 3, (shown - natural) / CGFloat(columns.count)) : 0
         let quiet = NSColor(Palette.checkBorder), ink = NSColor(Palette.ink), muted = NSColor(Palette.muted)
@@ -101,7 +113,7 @@ enum NoteTables {
                 continue
             }
             storage.addAttributes([.font: index == 0 ? heading : cell, .foregroundColor: index == 0 ? muted : ink, .paragraphStyle: paragraph], range: row)
-            if index < rows.count - 1 { storage.addAttribute(.noteTableLine, value: index == 0, range: row) }
+            if index < rows.count - 1 { storage.addAttribute(.noteTableLine, value: index == 0, range: row) } else { storage.removeAttribute(.noteTableLine, range: row) }
             for (column, piece) in pieces[n].enumerated() {
                 let end = NSMaxRange(piece)
                 if isActive {
@@ -122,6 +134,7 @@ enum NoteTables {
             }
             n += 1
         }
+        return true
     }
 
     private static func endsLine(_ s: NSString) -> Bool { s.length > 0 && [10, 13].contains(s.character(at: s.length - 1)) }

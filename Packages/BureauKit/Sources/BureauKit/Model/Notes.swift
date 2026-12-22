@@ -68,7 +68,8 @@ public struct Note: Hashable, Sendable, Identifiable {
     /// The first lines that say something, with Markdown's marks taken out.
     static func plainLines(_ body: String, limit: Int) -> [String] {
         var out: [String] = []
-        for line in body.split(whereSeparator: \.isNewline) where out.count < limit {
+        // Rows ask for this as they're drawn, and only ever need how a note starts.
+        for line in body.prefix(4000).split(whereSeparator: \.isNewline) where out.count < limit {
             var s = String(line.prefix(400))
             for (pattern, with) in [(#"^\s*(#{1,6} |> |[-+*] (\[[ xX]\] )?|\d+[.)] )"#, ""), (#"^\s*(```.*|[-*_]{3,}|\|?[-:| ]{3,})$"#, ""),
                                     (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\*\*|__|~~|`"#, ""),

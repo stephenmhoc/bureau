@@ -144,6 +144,8 @@ final class WindowModel {
         // Results have no cards or new to-dos in them, nor a note over the list.
         didSet {
             guard isSearching else { return }
+            // So the search finds what was just typed.
+            noteEditor?.flush()
             leaveNote()
             if draft != nil { commitDraft() }
             if openCard != nil { expanded = nil }
@@ -299,7 +301,7 @@ final class WindowModel {
     /// What a command acts on: the open card, otherwise the selection.
     var targets: [UUID] {
         // A note over the list hides its to-dos.
-        if list.isNotes || noteEditor != nil { return [] }
+        if !isSearching, list.isNotes || noteEditor != nil { return [] }
         if let expanded { return [expanded] }
         return orderedSelection
     }
@@ -668,7 +670,7 @@ final class WindowModel {
         renaming = RecordRef(.area, id)
     }
 
-    var canAddHeading: Bool { if case .project = list, !isSearching { true } else { false } }
+    var canAddHeading: Bool { if case .project = list, !isSearching, noteEditor == nil { true } else { false } }
 
     func newHeading() {
         guard case .project(let p) = list,

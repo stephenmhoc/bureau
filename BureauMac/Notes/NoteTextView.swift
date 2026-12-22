@@ -199,6 +199,25 @@ final class NoteTextView: NSTextView {
         return resigned
     }
 
+    /// Composing that's given up, or ends without a change, isn't reported as one, and text may be waiting to come in.
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if !hasMarkedText() { composingEnded() }
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        composingEnded()
+    }
+
+    private func composingEnded() {
+        // Once the input method has finished what it's doing.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !hasMarkedText() else { return }
+            editor?.takeIn()
+        }
+    }
+
     /// Keeps what an input method is composing as it stands, such as before saving on quitting.
     func commitComposing() {
         guard hasMarkedText() else { return }
@@ -501,6 +520,9 @@ enum NoteLinks {
 final class NoteTitleView: NSTextView, NSTextViewDelegate {
     weak var editor: NoteEditor?
     private let undo = UndoManager()
+    /// The title the note and this last agreed on.
+    private var shown = ""
+    private var wantsFocus = false
     private var font_ = NSFont.systemFont(ofSize: 28)
 
     init() {
@@ -546,7 +568,9 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
 
     /// Shows a title from elsewhere. Its own undo is of text that's gone.
     func show(_ title: String) {
-        guard string != title, !hasMarkedText() else { return }
+        guard !hasMarkedText() else { return }
+        shown = title
+        guard string != title else { return }
         let at = min(selectedRange().location, title.utf16.count)
         string = title
         setSelectedRange(NSRange(location: at, length: 0))
@@ -558,7 +582,9 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         needsDisplay = true
-        if !hasMarkedText() { editor?.titleChanged(string) }
+        guard !hasMarkedText() else { return }
+        // Composing that was given up changes nothing, and a title that arrived meanwhile can show.
+        if string == shown { editor?.pull() } else { shown = string; editor?.titleChanged(string) }
     }
 
     /// One line: pasted line breaks become spaces.
@@ -569,8 +595,36 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
     }
 
     func focusAtEnd() {
-        guard let window, window.makeFirstResponder(self) else { return }
+        guard let window else { wantsFocus = true; return }
+        guard window.makeFirstResponder(self) else { return }
         setSelectedRange(NSRange(location: (string as NSString).length, length: 0))
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, wantsFocus else { return }
+        wantsFocus = false
+        // After the view it's in has finished appearing.
+        DispatchQueue.main.async { [weak self] in self?.focusAtEnd() }
+    }
+
+    /// The title's own typing first, then the text's and the window's.
+    @objc func undo(_ sender: Any?) { if undo.canUndo { undo.undo() } else { editor?.page.undo(sender) } }
+    @objc func redo(_ sender: Any?) { if undo.canRedo { undo.redo() } else { editor?.page.redo(sender) } }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        let menuItem = item as? NSMenuItem
+        switch item.action {
+        case #selector(undo(_:)):
+            guard undo.canUndo else { return editor?.page.validateUserInterfaceItem(item) ?? false }
+            menuItem?.title = undo.undoMenuItemTitle
+            return true
+        case #selector(redo(_:)):
+            guard undo.canRedo else { return editor?.page.validateUserInterfaceItem(item) ?? false }
+            menuItem?.title = undo.redoMenuItemTitle
+            return true
+        default: return super.validateUserInterfaceItem(item)
+        }
     }
 
     override func resignFirstResponder() -> Bool {

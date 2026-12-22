@@ -112,7 +112,11 @@ extension WindowModel: NoteHost {
     func revealNote(_ id: UUID) {
         guard let note = library.snapshot.note(id) else { return }
         let home: ListID = note.kind == .journal ? .journal : .notes
-        if isSearching || !list.isNotes || !orderedNotes.contains(where: { $0.id == id }) { go(to: home) }
+        if isSearching || !list.isNotes || !orderedNotes.contains(where: { $0.id == id }) {
+            // Going there opens the last one read, which must be this one: opening a journal entry marks it read.
+            lastNotes[home] = id
+            go(to: home)
+        }
         noteSelection = [id]
     }
 
@@ -174,6 +178,7 @@ extension WindowModel: NoteHost {
 
     /// ⌘C in the column: the notes' text, for anywhere else.
     func copyNotes() {
+        noteEditor?.flush()
         let notes = noteTargets.compactMap { library.snapshot.note($0) }
         guard !notes.isEmpty else { return }
         NSPasteboard.general.clearContents()
