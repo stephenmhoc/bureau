@@ -31,6 +31,10 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     /// Main windows open now.
     @ObservationIgnored var openWindows = 0
 
+    /// Runs an action from a notification, keeping the app awake for what follows it. On iOS the app may have been
+    /// launched in the background just for this.
+    @ObservationIgnored var whileResponding: ((@escaping @MainActor () -> Void) async -> Void)?
+
     @ObservationIgnored private var library: Library?
     /// What's pending in the notification center, as last scheduled.
     @ObservationIgnored private var scheduled: [UUID: ReminderPlan.Item] = [:]
@@ -52,17 +56,30 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         static let complete = "complete"
         static let snoozeQuarterHour = "snooze-15m"
         static let snoozeTomorrow = "snooze-tomorrow"
+        static let snoozeHour = "snooze-1h"
+        static let snoozeTonight = "snooze-tonight"
+
+        #if os(macOS)
+        static let offered = [(complete, "Complete"), (snoozeQuarterHour, "Remind Me in 15 Minutes"), (snoozeTomorrow, "Remind Me Tomorrow")]
+        #else
+        static let offered = [(complete, "Complete"), (snoozeHour, "In an Hour"), (snoozeTonight, "Tonight")]
+        #endif
     }
+
+    /// iOS keeps a few of the system's 64 for the badge at midnight.
+    #if os(macOS)
+    private static let limit = ReminderPlan.systemLimit
+    #else
+    private static let limit = ReminderPlan.systemLimit - Badge.days
+    #endif
 
     override init() {
         super.init()
         // Set at launch, so a click that launched Bureau still arrives.
         center.delegate = self
-        center.setNotificationCategories([UNNotificationCategory(identifier: Action.category, actions: [
-            UNNotificationAction(identifier: Action.complete, title: "Complete"),
-            UNNotificationAction(identifier: Action.snoozeQuarterHour, title: "Remind Me in 15 Minutes"),
-            UNNotificationAction(identifier: Action.snoozeTomorrow, title: "Remind Me Tomorrow"),
-        ], intentIdentifiers: [])])
+        center.setNotificationCategories([UNNotificationCategory(identifier: Action.category, actions: Action.offered.map {
+            UNNotificationAction(identifier: $0.0, title: $0.1)
+        }, intentIdentifiers: [])])
         let reschedule: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated { self?.schedule() }
         }
@@ -100,7 +117,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         schedule()
     }
 
-    /// Stops, and takes back every pending reminder, as when disconnecting.
+    /// Stops, and takes back every reminder, pending or shown, as when disconnecting.
     func detach() {
         library = nil
         debounce?.cancel()
@@ -133,6 +150,13 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Reschedules now, and returns once it's done: iOS may suspend the app straight after.
+    func flush() async {
+        debounce?.cancel()
+        await reconcile()
+        while running { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
     private func reconcile() async {
         if running { runAgain = true; return }
         running = true
@@ -145,7 +169,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
 
     private func reconcileOnce() async {
         guard let library else { return }
-        let plan = library.reminderPlan()
+        let plan = library.reminderPlan(limit: Self.limit)
         if permission == .unknown { await readPermission() }
         if permission == .notAsked, !plan.isEmpty {
             do { _ = try await center.requestAuthorization(options: Self.authorizationOptions) } catch {
@@ -236,17 +260,22 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: Notifications arriving
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    // On the main actor, not nonisolated: UIKit's completion handler runs where these return, and aborts off the main thread.
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         // One fired: past the limit, the next can be scheduled now.
-        await schedule()
+        schedule()
         return [.banner, .list, .sound]
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let action = response.actionIdentifier
         guard let id = UUID(uuidString: response.notification.request.identifier) else { return }
-        await respond(action, to: id)
+        await answer(action, to: id)
+    }
+
+    private func answer(_ action: String, to id: UUID) async {
+        if let whileResponding { await whileResponding { self.respond(action, to: id) } } else { respond(action, to: id) }
     }
 
     private func respond(_ action: String, to id: UUID) {
@@ -255,6 +284,8 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         case Action.complete: library.complete(id)
         case Action.snoozeQuarterHour: library.snoozeReminder(id, .fifteenMinutes)
         case Action.snoozeTomorrow: library.snoozeReminder(id, .tomorrow)
+        case Action.snoozeHour: library.snoozeReminder(id, .hour)
+        case Action.snoozeTonight: library.snoozeReminder(id, .tonight)
         case UNNotificationDefaultActionIdentifier:
             guard library.snapshot.todo(id) != nil else { return }
             #if os(macOS)

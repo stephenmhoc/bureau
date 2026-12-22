@@ -43,7 +43,8 @@ Revision 2. It includes the fixes from the first architecture review, by Fable a
 | `Server/` | `bureau-server` on Hummingbird 2. One binary in a Docker image on `docker-server`. |
 | `CLI/` | `bureau`, built with swift-argument-parser, for macOS and Linux. It's also the **MCP server agents run locally**: `bureau mcp` speaks MCP over stdio and sealed requests to the server. |
 | `Bureau/` and `BureauMac/` | The iPhone and Mac app targets. As in Quill, the Mac is a native target with its own windows, editor and menus. |
-| `BureauWidgets/` and `BureauNotify/` | WidgetKit widgets and a Notification Service Extension. |
+| `BureauSystem/` | What the iOS app and its extensions share, mostly opening the replica in the App Group. |
+| `BureauWidgets/`, `BureauShare/` and `BureauNotify/` | WidgetKit widgets, the share sheet and a Notification Service Extension. |
 
 ### Why these choices
 
@@ -478,7 +479,7 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 - **Visible pushes (Needs you).**
   - The push carries only an item id and placeholder text.
   - The `BureauNotify` Notification Service Extension fetches the item through a sealed request and fills in the text, so Apple never sees it.
-  - The extension reads a small snapshot the app keeps in the App Group, never the live database.
+  - `BureauNotify` reads a small snapshot the app keeps in the App Group, never the live database.
   - If the fetch fails, the notification says "Something needs you".
 - **Silent pushes.** These are only a hint that there's new data, since iOS throttles them and doesn't deliver them to a force-quit app.
   - The server sends at most one per device per 15 minutes, and none while that device is in a live wait.
@@ -486,7 +487,11 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
   - The server tracks each device's APNs environment (sandbox or production) and removes tokens that return 410.
 - **Data protection.** The replica and the App Group use `NSFileProtectionCompleteUntilFirstUserAuthentication`, not Quill's `Complete`. That lets sync, Lock Screen actions and widgets work while the phone is locked after its first unlock.
 - **Lock Screen actions** run in the app process, launched in the background.
-- **Widgets.** Today and Needs you on the Lock Screen and Home Screen, read from the App Group snapshot.
+- **Widgets, the share extension and App Intents** open the replica itself, which lives in the App Group on iOS.
+  - The file is in WAL mode with a busy timeout, and opening it is coordinated between processes. The clock is read and advanced inside the write transaction, so processes that share the replica's node id never issue the same clock.
+  - An extension opens the file briefly, changes it only through `Library`, closes it, and tells the app with a Darwin notification. It may send the outbox, but only the app pulls.
+  - The app suspends its database before iOS suspends the app, since iOS kills one that keeps a lock on a shared file.
+  - A `bureau://` link is untrusted: `show` and `add` only navigate or fill in a draft, and `connect` and `invite` wait for the person to confirm in the app.
 - **Mac Quick Entry.**
   - Opens with ⌃⌥Space, which is configurable, registered with `RegisterEventHotKey`.
   - Shows a non-activating `NSPanel`.

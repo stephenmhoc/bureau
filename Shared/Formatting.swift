@@ -2,7 +2,7 @@ import BureauKit
 import Foundation
 
 /// Short date words for badges and headers, matching the When picker's labels.
-enum DayText {
+nonisolated enum DayText {
     /// "Today", "Tomorrow", "Friday", "Fri 9 Jan", and with a reminder "Today at 6pm".
     static func when(_ day: Day, evening: Bool = false, reminder: Date? = nil, today: Day, calendar: Calendar) -> String {
         WhenParser.label(ParsedWhen(day, evening: evening), today: today, calendar: calendar) + (reminder.map { " at " + time($0) } ?? "")

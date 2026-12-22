@@ -49,6 +49,8 @@ final class ScreenModel {
     /// The to-do open as a card in the list.
     private(set) var openTodo: UUID?
     private(set) var draft: TodoDraft?
+    /// The new to-do as a link filled it in, to tell it from one I've typed in since.
+    @ObservationIgnored var filledDraft: TodoDraft?
     private(set) var isSelecting = false
     var selection: Set<UUID> = []
     var editor: EditorRequest?
@@ -150,7 +152,7 @@ final class ScreenModel {
 
     func close() {
         withAnimation(cardAnimation) {
-            commitDraft()
+            commitDraft(confirmed: true)
             openTodo = nil
         }
     }
@@ -197,9 +199,13 @@ final class ScreenModel {
 
     /// Saves the new to-do if it has anything in it. Returns its id.
     @discardableResult
-    func commitDraft() -> UUID? {
+    func commitDraft(confirmed: Bool = false) -> UUID? {
         guard let d = draft else { return nil }
-        draft = nil
+        let filled = filledDraft
+        (draft, filledDraft) = (nil, nil)
+        // Any page can open a link that fills one in. Untouched, only finishing it here saves it, not going elsewhere,
+        // which another link can do too.
+        if !confirmed, let filled, d.title == filled.title, d.notes == filled.notes { return nil }
         let title = d.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = d.notes.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty || !notes.isEmpty else { return nil }

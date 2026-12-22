@@ -56,14 +56,15 @@ nonisolated extension Color {
                   blue: Double(hex & 0xFF) / 255, opacity: alpha)
     }
 
-    /// One colour in light mode and another in dark mode.
+    /// One colour in light mode and another in dark mode. SwiftUI asks for it off the main thread while it animates, so
+    /// the closures mustn't be isolated to the main actor.
     init(light: Color, dark: Color) {
         #if os(macOS)
-        self.init(nsColor: NSColor(name: nil) { appearance in
+        self.init(nsColor: NSColor(name: nil) { @Sendable appearance in
             NSColor(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light)
         })
         #else
-        self.init(uiColor: UIColor { traits in UIColor(traits.userInterfaceStyle == .dark ? dark : light) })
+        self.init(uiColor: UIColor { @Sendable traits in UIColor(traits.userInterfaceStyle == .dark ? dark : light) })
         #endif
     }
 }

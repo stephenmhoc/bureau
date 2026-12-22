@@ -39,9 +39,12 @@ public struct ReminderPlan: Equatable, Sendable {
 
     public var isEmpty: Bool { items.isEmpty }
 
-    /// Snoozing from a delivered reminder, as Things offers.
+    /// Snoozing from a delivered reminder: 15 minutes or tomorrow on the Mac, as Things offers, an hour or tonight on iOS.
     public enum Snooze: Sendable {
         case fifteenMinutes
+        case hour
+        /// 7pm today, or in an hour once that's close or past. The to-do moves to This Evening.
+        case tonight
         /// The same time tomorrow.
         case tomorrow
     }
@@ -52,6 +55,12 @@ public struct ReminderPlan: Equatable, Sendable {
         switch snooze {
         case .fifteenMinutes:
             return now.addingTimeInterval(15 * 60)
+        case .hour:
+            return now.addingTimeInterval(60 * 60)
+        case .tonight:
+            let hour = now.addingTimeInterval(60 * 60)
+            guard let evening = calendar.date(bySettingHour: 19, minute: 0, second: 0, of: now) else { return hour }
+            return max(evening, hour)
         case .tomorrow:
             let time = calendar.dateComponents([.hour, .minute], from: reminder ?? now)
             let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(86_400)
@@ -80,7 +89,8 @@ public extension Library {
 
     /// Snoozes a to-do's reminder from its notification.
     func snoozeReminder(_ id: UUID, _ snooze: ReminderPlan.Snooze, undo: UndoManager? = nil) {
-        guard let t = snapshot.todo(id) else { return }
+        guard let t = snapshot.todo(id), t.isOpen else { return }
+        if case .tonight = snooze, !t.evening || t.when != today { setWhen([id], .day(today, evening: true), undo: undo) }
         remind(id, at: ReminderPlan.snoozed(snooze, reminder: t.reminder, now: now(), calendar: calendar), undo: undo)
     }
 }

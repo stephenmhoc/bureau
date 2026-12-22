@@ -167,6 +167,25 @@ struct ReminderPlanTests {
         #expect(date == at(8, day: today.adding(days: 1, calendar: calendar)))
     }
 
+    @Test func snoozeAnHour() throws {
+        let id = try #require(library.addTodo("call", at: .today(evening: false)))
+        library.snoozeReminder(id, .hour)
+        #expect(library.snapshot.todo(id)?.reminder == at(13))
+    }
+
+    @Test func snoozeTonightMovesToThisEvening() throws {
+        let id = try #require(library.addTodo("call", at: .inbox))
+        library.snoozeReminder(id, .tonight)
+        let t = try #require(library.snapshot.todo(id))
+        #expect(t.reminder == at(19))
+        #expect(t.when == today && t.evening)
+    }
+
+    @Test func snoozeTonightLateInTheEveningIsAnHourAway() {
+        #expect(ReminderPlan.snoozed(.tonight, reminder: nil, now: at(18.5), calendar: calendar) == at(19.5))
+        #expect(ReminderPlan.snoozed(.tonight, reminder: nil, now: at(22), calendar: calendar) == at(23))
+    }
+
     @Test func snoozingADoneToDoDoesNothing() throws {
         let id = try #require(library.addTodo("call", at: .today(evening: false)))
         remind(id, at(11.5))

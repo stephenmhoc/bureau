@@ -13,17 +13,54 @@ public final class ReplicaStore: @unchecked Sendable {
 
     /// Several processes may open the same file at once (the app, `bureau` commands, `bureau mcp`). Each write waits
     /// up to `busyTimeout` for another's to finish, and reads the clock the others left before making a new one.
-    public init(path: String? = nil, actor: Actor, node: String, busyTimeout: TimeInterval = 5,
+    ///
+    /// `shared` is for a file in an iOS app group, which the app and its extensions open: it uses WAL, so a widget
+    /// reading never holds up the app, takes turns with other processes to set the database up, and stops taking locks
+    /// while suspended (`suspendAll()`), since iOS kills a process it suspends holding one (0xDEAD10CC).
+    public init(path: String? = nil, actor: Actor, node: String, busyTimeout: TimeInterval = 5, shared: Bool = false,
                 wallClock: @escaping @Sendable () -> UInt64 = HybridClock.systemMillis) throws {
         var configuration = Configuration()
         configuration.busyMode = .timeout(busyTimeout)
-        db = if let path { try DatabaseQueue(path: path, configuration: configuration) } else { try DatabaseQueue(configuration: configuration) }
+        if shared {
+            configuration.journalMode = .wal
+            configuration.observesSuspensionNotifications = true
+        }
+        func open() throws -> DatabaseQueue {
+            let db = if let path { try DatabaseQueue(path: path, configuration: configuration) } else { try DatabaseQueue(configuration: configuration) }
+            try Self.migrator.migrate(db)
+            return db
+        }
+        db = if shared, let path { try Self.coordinating(path, open) } else { try open() }
         self.actor = actor
-        try Self.migrator.migrate(db)
         let last = try db.read { try Self.storedClock($0) } ?? .zero
         clock = HybridClock(node: node, last: last, wallClock: wallClock)
         self.wallClock = wallClock
     }
+
+    /// Runs `open` while no other process is setting up the same file.
+    private static func coordinating(_ path: String, _ open: () throws -> DatabaseQueue) throws -> DatabaseQueue {
+        #if canImport(Darwin)
+        var failure: NSError?
+        var result: Result<DatabaseQueue, any Error>?
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: URL(filePath: path), options: .forMerging, error: &failure) { _ in
+            result = Result { try open() }
+        }
+        if let result { return try result.get() }
+        throw failure ?? CocoaError(.fileReadUnknown)
+        #else
+        return try open()
+        #endif
+    }
+
+    /// Before iOS suspends this process: rolls back what's under way and refuses new write locks on every `shared`
+    /// replica. Reading still works. Changes throw until `resumeAll()`.
+    public static func suspendAll() { NotificationCenter.default.post(name: Database.suspendNotification, object: nil) }
+
+    /// Call before using a `shared` replica again, on returning to the foreground or waking in the background.
+    public static func resumeAll() { NotificationCenter.default.post(name: Database.resumeNotification, object: nil) }
+
+    /// Closes the file, for a process that opens it only for a moment. The store can't be used afterwards.
+    public func close() throws { try db.close() }
 
     static var migrator: DatabaseMigrator {
         var m = DatabaseMigrator()

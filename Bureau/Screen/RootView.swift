@@ -53,6 +53,7 @@ struct MainView: View {
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
         .focusedSceneValue(\.screen, model)
+        .modifier(RouteHandler(model: model, isRestored: restored))
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
         .onAppear(perform: restore)
         .onChange(of: model.shown) { _, new in

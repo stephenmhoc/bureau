@@ -1,0 +1,309 @@
+import BureauCore
+import BureauEngine
+import BureauKit
+import Foundation
+import Testing
+import UserNotifications
+@testable import Bureau
+
+/// The app and an extension on one replica file, as they are in the app group.
+@MainActor
+struct SharedFileTests {
+    let path = FileManager.default.temporaryDirectory.appending(path: "app-\(UUID().uuidString).sqlite").path
+
+    private func open() throws -> ReplicaStore { try ReplicaStore(path: path, actor: .user(device: "phone"), node: "phone", shared: true) }
+
+    @Test func theAppSeesWhatAnExtensionDidAndClocksNeverRepeat() throws {
+        let app = Library(store: try open())
+        let first = try #require(app.addTodo("Renew passport", at: .today(evening: false)))
+
+        // An extension: opens, changes, closes.
+        let store = try open()
+        let theirs = Library(store: store, doneSince: .now)
+        theirs.complete(first)
+        let second = try NewTodo(title: "Shared", list: .today).add(to: theirs)
+        try store.close()
+
+        #expect(app.snapshot.todo(first)?.isOpen == true)
+        app.reload()
+        #expect(app.snapshot.todo(first)?.isDone == true)
+        #expect(app.list(.today).allTodos.map(\.id) == [second])
+
+        app.addTodo("After", at: .inbox)
+        let clocks = try app.store.pending().map(\.clock)
+        #expect(clocks.count == 4)
+        #expect(clocks == clocks.sorted() && Set(clocks).count == clocks.count)
+    }
+
+    @Test func bothAddingToTodayKeepTheOrderTheyWereMade() throws {
+        let app = Library(store: try open())
+        try NewTodo(title: "One", list: .today).addAll(to: app)
+        let store = try open()
+        try NewTodo(title: "Two", list: .today).addAll(to: Library(store: store))
+        try store.close()
+        app.reload()
+        try NewTodo(title: "Three", list: .today).addAll(to: app)
+        #expect(app.list(.today).allTodos.map(\.title) == ["One", "Two", "Three"])
+    }
+
+    @Test func withoutAConnectionThereIsNothingToOpen() async {
+        // Tests are unsigned, so they have no app group; the app itself still runs from its own container.
+        #expect(Replica.folder.lastPathComponent == "Bureau")
+        await #expect(throws: ReplicaFailure.self) { try await Replica.change { _ in } }
+    }
+}
+
+private extension NewTodo {
+    @MainActor func addAll(to library: Library) throws { _ = try add(to: library) }
+}
+
+/// Links from outside, which are never trusted.
+struct AppLinkTests {
+    private func link(_ s: String) -> AppLink? { URL(string: s).flatMap(AppLink.init) }
+
+    @Test func showTakesListsAndIds() {
+        let id = UUID()
+        #expect(link("bureau://show?id=today") == .route(.list(.today)))
+        #expect(link("bureau://show?id=\(id.uuidString)") == .route(.record(id)))
+        #expect(AppLink(AppLink.show(.project(id))) == .route(.list(.project(id))))
+        #expect(link("bureau://show?id=../../etc") == nil)
+        #expect(link("bureau://show") == nil)
+        #expect(link("https://show?id=today") == nil)
+        #expect(link("bureau://delete?id=\(id.uuidString)") == nil)
+    }
+
+    @Test func addIsCleanedAndCutShort() {
+        #expect(link("bureau://add?title=Buy%20milk") == .route(.add(title: "Buy milk", notes: "", list: nil)))
+        // A new line in the title, a control character, and marks that reverse the text after them.
+        #expect(link("bureau://add?title=a%0Ab%00%E2%80%AEc&notes=x%0Ay") == .route(.add(title: "a bc", notes: "x\ny", list: nil)))
+        #expect(link("bureau://add?title=%F0%9F%91%A8%E2%80%8D%F0%9F%91%A9%E2%80%8D%F0%9F%91%A7") == .route(.add(title: "👨‍👩‍👧", notes: "", list: nil)))
+        guard case .route(.add(let title, _, _)) = link("bureau://add?title=" + String(repeating: "a", count: 5000)) else { Issue.record("no route"); return }
+        #expect(title.count == AppLink.longestTitle)
+    }
+
+    @Test @MainActor func setupLinksOnlyWait() {
+        let app = AppModel(library: nil)
+        for s in ["bureau://connect?u=https://evil.example&k=a&t=bud_x&d=phone", "bureau://invite?c=ABCD"] {
+            app.open(URL(string: s)!)
+            #expect(app.pendingSetupLink == s)
+        }
+        #expect(app.connection == nil)
+        #expect(app.registration == nil)
+    }
+}
+
+@MainActor
+struct RouteTests {
+    let library: Library
+    let model: ScreenModel
+
+    init() throws {
+        library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+        model = ScreenModel(library: library)
+    }
+
+    @Test func aLinkFillsInANewToDoWithoutSavingIt() {
+        model.follow(.add(title: "From a page", notes: "https://example.com", list: .inbox))
+        #expect(model.shown == .inbox)
+        #expect(model.draft?.title == "From a page")
+        #expect(library.snapshot.todos.isEmpty)
+        // Another doesn't save the first behind my back.
+        model.follow(.add(title: "Again", notes: "", list: nil))
+        #expect(library.snapshot.todos.isEmpty)
+        // One I've changed is mine.
+        model.updateDraft { $0.title = "Mine now" }
+        model.follow(.add(title: "", notes: "", list: nil))
+        #expect(library.snapshot.todos.map(\.title) == ["Mine now"])
+    }
+
+    @Test func recordsAndMissingOnes() throws {
+        let project = try #require(library.addProject("Garden", area: nil))
+        let todo = try #require(library.addTodo("Dig", at: .project(project)))
+        model.follow(.record(project))
+        #expect(model.shown == .project(project))
+        model.follow(.list(.today))
+        model.follow(.record(todo))
+        #expect(model.shown == .project(project) && model.openTodo == todo)
+        model.follow(.list(.project(UUID())))
+        model.follow(.record(UUID()))
+        #expect(model.shown == .project(project))
+    }
+}
+
+@MainActor
+struct NewTodoTests {
+    let library: Library
+    let calendar: Calendar
+
+    init() throws {
+        library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+        calendar = library.calendar
+    }
+
+    private func add(_ line: String) throws -> Todo {
+        let id = try NewTodo(line: line, in: library.snapshot, today: library.today, calendar: calendar).add(to: library)
+        return try #require(library.snapshot.todo(id))
+    }
+
+    @Test func aLineIsReadAsInQuickEntry() throws {
+        let project = try #require(library.addProject("Offsite", area: nil))
+        let t = try add("Call Priya #Offsite @people !friday tomorrow 6pm")
+        let tomorrow = library.today.adding(days: 1)
+        #expect(t.title == "Call Priya")
+        #expect(t.project == project && t.tags == ["people"] && t.when == tomorrow)
+        #expect(t.deadline?.weekday() == 6)
+        #expect(t.reminder == tomorrow.date().addingTimeInterval(18 * 3600))
+    }
+
+    @Test func listsSetWhen() throws {
+        for (list, home) in [(ListID.inbox, ListID.inbox), (.today, .today), (.anytime, .anytime), (.someday, .someday)] {
+            let id = try NewTodo(title: "In \(list.token)", list: list).add(to: library)
+            #expect(library.list(home).allTodos.contains { $0.id == id })
+        }
+        // A When of its own says more than the list.
+        let id = try NewTodo(title: "Later", list: .today, when: .someday).add(to: library)
+        #expect(library.snapshot.todo(id)?.isSomeday == true)
+    }
+
+    @Test func aListThatIsGoneIsAnError() {
+        #expect(throws: ReplicaFailure.self) { try NewTodo(title: "x", list: .project(UUID())).add(to: library) }
+        #expect(library.snapshot.todos.isEmpty)
+    }
+}
+
+/// What the widgets show, and when it changes by itself.
+@MainActor
+struct ListGlanceTests {
+    let library: Library
+    let calendar = Calendar.current
+    let nine: Date
+
+    init() throws {
+        library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+        let nine = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: .now)!
+        self.nine = nine
+        library.now = { nine }
+    }
+
+    private func glance(_ list: ListID = .today, at date: Date, keeping: Date? = nil) -> ListGlance {
+        ListGlance(list, name: "Today", in: library.snapshot, at: date, keeping: keeping, calendar: calendar)
+    }
+
+    @Test func todayRollsOverAtMidnight() throws {
+        library.addTodo("today", at: .today(evening: false))
+        library.addTodo("tomorrow", at: .day(library.today.adding(days: 1)))
+        #expect(glance(at: nine).items.map(\.title) == ["today"])
+        let midnight = library.today.adding(days: 1).date()
+        #expect(ListGlance.changes(in: library.snapshot, after: nine).contains(midnight))
+        // What's left from today stays, as in the app.
+        #expect(Set(glance(at: midnight).items.map(\.title)) == ["today", "tomorrow"])
+    }
+
+    @Test func theNextReminderMovesOn() throws {
+        for (title, hour) in [("lunch", 12.5), ("review", 10.5)] {
+            library.addTodo(title, at: .today(evening: false), fields: ["reminder": .string(nine.addingTimeInterval((hour - 9) * 3600).ISO8601Format())])
+        }
+        #expect(glance(at: nine).next?.title == "review")
+        let changes = ListGlance.changes(in: library.snapshot, after: nine)
+        #expect(glance(at: changes[0]).next?.title == "lunch")
+        #expect(glance(at: changes[1]).next == nil)
+        #expect(changes.count == 4)
+    }
+
+    @Test func aCheckedToDoStaysForAMoment() throws {
+        let id = try #require(library.addTodo("done", at: .today(evening: false)))
+        library.complete(id)
+        let kept = glance(at: nine, keeping: nine.addingTimeInterval(-3))
+        #expect(kept.items.map(\.isDone) == [true])
+        #expect(kept.count == 0)
+        #expect(glance(at: nine.addingTimeInterval(3)).items.isEmpty)
+    }
+
+    @Test func theBadgeIsSetForTheNextMidnights() throws {
+        library.addTodo("today", at: .today(evening: false))
+        library.addTodo("inbox", at: .inbox)
+        library.addTodo("in two days", at: .day(library.today.adding(days: 2)))
+        func badges(_ c: BadgeCount) -> [Int?] {
+            Badge.requests(library.snapshot, c, today: library.today, calendar: calendar).map { $0.content.badge?.intValue }
+        }
+        #expect(badges(.today) == [1, 2, 2])
+        #expect(badges(.todayAndInbox) == [2, 3, 3])
+        #expect(badges(.none) == [0, 0, 0])
+        for r in Badge.requests(library.snapshot, .today, today: library.today, calendar: calendar) {
+            #expect(r.content.title.isEmpty && r.content.body.isEmpty && r.content.sound == nil)
+        }
+    }
+
+    @Test func spotlightHoldsOnlyWhatIsOpen() throws {
+        let open = try #require(library.addProject("Open", area: nil)), done = try #require(library.addProject("Done", area: nil))
+        let kept = try #require(library.addTodo("kept", at: .project(open)))
+        let finished = try #require(library.addTodo("finished", at: .inbox)), gone = try #require(library.addTodo("deleted", at: .inbox))
+        library.addTodo("in a done project", at: .project(done))
+        library.set(RecordRef(.project, done), ["status": "completed"])
+        library.complete(finished)
+        library.delete(RecordRef(.todo, gone))
+        let (todos, lists) = SpotlightIndex.contents(library.snapshot)
+        #expect(todos.map(\.id) == [kept])
+        #expect(lists.map(\.id) == [ListID.project(open).token])
+    }
+}
+
+struct SharedItemTests {
+    @Test func aPage() {
+        let item = SharedItem(title: "Offsite venues", url: URL(string: "https://example.com/venues"), text: nil)
+        #expect(item == .init(title: "Offsite venues", url: URL(string: "https://example.com/venues"), text: "https://example.com/venues"))
+        #expect(item.title == "Offsite venues" && item.notes == "https://example.com/venues")
+        #expect(SharedItem(title: "T", url: URL(string: "https://a.b"), text: "picked").notes == "https://a.b\n\npicked")
+    }
+
+    @Test func aLinkAlone() {
+        let item = SharedItem(title: nil, url: URL(string: "https://example.com/x"), text: nil)
+        #expect(item.title == "example.com" && item.notes == "https://example.com/x")
+    }
+
+    @Test func textAlone() {
+        let short = SharedItem(title: nil, url: nil, text: "Buy milk\nand eggs")
+        #expect(short.title == "Buy milk" && short.notes == "and eggs")
+        let long = String(repeating: "word ", count: 60)
+        let item = SharedItem(title: nil, url: nil, text: long)
+        #expect(item.title.hasSuffix("word…") && item.title.count <= 81)
+        #expect(item.notes == long.trimmingCharacters(in: .whitespaces))
+    }
+
+    @Test func linksThatRunOrReadFilesAreLeftOut() {
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x"] {
+            #expect(SharedItem(title: "T", url: URL(string: bad), text: nil).notes.isEmpty)
+        }
+    }
+}
+
+@MainActor
+struct LinkDraftTests {
+    let library = Library(store: try! ReplicaStore(path: ":memory:", actor: .user(device: "test"), node: "test"))
+
+    @Test func oneLinkCantSaveWhatAnotherFilledIn() {
+        let model = ScreenModel(library: library, list: .inbox)
+        model.follow(.add(title: "From a page", notes: "", list: nil))
+        #expect(model.draft?.title == "From a page")
+        model.follow(.list(.today))
+        model.follow(.add(title: "Another", notes: "", list: nil))
+        model.follow(.add(title: "And another", notes: "", list: nil))
+        #expect(library.snapshot.todos.isEmpty)
+    }
+
+    @Test func finishingOrChangingItSavesIt() {
+        let model = ScreenModel(library: library, list: .inbox)
+        model.follow(.add(title: "Kept", notes: "", list: nil))
+        model.close()
+        model.follow(.add(title: "Changed", notes: "", list: nil))
+        model.updateDraft { $0.title = "Changed by me" }
+        model.follow(.list(.today))
+        #expect(Set(library.snapshot.todos.map(\.title)) == ["Kept", "Changed by me"])
+    }
+
+    @Test func sharedLinksAreOnlyOnesToOpen() {
+        let bad = SharedItem(title: nil, url: URL(string: "file://evil.example/x"), text: nil)
+        #expect(bad.title.isEmpty && bad.notes.isEmpty)
+        #expect(SharedItem(title: nil, url: URL(string: "https://example.com/a"), text: nil).title == "example.com")
+    }
+}

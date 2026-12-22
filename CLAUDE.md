@@ -18,7 +18,8 @@ things fit together.
 | `Bureau/` | The iPhone and iPad app, one universal target. `ScreenModel` is each window's state. |
 | `Shared/` | What the Mac and iPhone/iPad apps both compile: `AppModel`, `Reminders`, `Palette`, `ListStyle`, badges, the checkbox, sample data. No AppKit or UIKit outside `#if`. |
 | `BureauMac/` | The native Mac app (not Catalyst), with its own windows and menus. |
-| `BureauWidgets/`, `BureauNotify/` | The iPhone widget and Notification Service extensions. |
+| `BureauSystem/` | What the iOS app and its extensions share: opening the replica in the App Group (`Replica`), `bureau://` links, widget intents. |
+| `BureauWidgets/`, `BureauShare/`, `BureauNotify/` | The widget, share sheet and Notification Service extensions. |
 | `BureauTests/`, `BureauMacTests/` | App unit tests. |
 | `agents/` | Agent prompts, such as Nightly's (M8). |
 | `testenv/`, `scripts/` | The end-to-end server environment, and the build and test scripts. |

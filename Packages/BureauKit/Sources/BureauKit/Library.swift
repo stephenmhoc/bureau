@@ -52,8 +52,14 @@ public final class Library {
     @ObservationIgnored private var decoded: [String: (json: String, state: RecordState)] = [:]
     @ObservationIgnored private var errorSinks: [@MainActor (String) -> Void] = []
 
-    public init(store: ReplicaStore) {
+    /// To-dos done before this are left out; nil reads them all.
+    @ObservationIgnored private let doneSince: Date?
+
+    /// With `doneSince`, to-dos completed or canceled before it are left out, so an app extension, which has little
+    /// memory, doesn't read a Logbook of thousands to change one to-do.
+    public init(store: ReplicaStore, doneSince: Date? = nil) {
         self.store = store
+        self.doneSince = doneSince
         reload()
         // One way in: every change to what the device shows, made here, by sync or by another process, ends in
         // `reload()`, which reads the replica as it is now. Changes made here reload at once, so the view never lags a
@@ -83,9 +89,7 @@ public final class Library {
                 // `total_changes` counts this connection's writes, `data_version` other processes' (the CLI's).
                 let version = "\(try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0)/\(try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0)"
                 guard version != known else { return (version, nil) }
-                let rows = try Row.fetchAll(db, sql: """
-                    SELECT type, id, state FROM view WHERE type IN ('area', 'project', 'heading', 'todo') AND deleted = 0
-                    """)
+                let rows = try LibrarySnapshot.rows(db, doneSince: doneSince)
                 return (version, rows)
             }
         } catch {
