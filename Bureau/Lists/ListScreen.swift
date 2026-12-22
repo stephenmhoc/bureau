@@ -102,7 +102,8 @@ struct ListScreen: View {
         .overlay { InsertionLine(model: model, inset: fillsWindow ? 16 : 40) }
         .overlay(alignment: .bottom) { bottomBar }
         .overlay(alignment: .bottomTrailing) {
-            let shows = !model.isSelecting && model.draft == nil && !(fillsWindow && model.openTodo != nil)
+            // Not in the Trash, the Logbook and such, where a new to-do can't be.
+            let shows = model.session.defaultPlacement != nil && !model.isSelecting && model.draft == nil && !(fillsWindow && model.openTodo != nil)
             AddButton(model: model)
                 .scaleEffect(shows ? 1 : 0.3)
                 .opacity(shows ? 1 : 0)
