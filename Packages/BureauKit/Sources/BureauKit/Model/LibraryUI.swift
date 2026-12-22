@@ -30,11 +30,11 @@ public extension Library {
     }
 
     /// Deleted records of one type that the Trash holds, newest deletion first (by the clock of the op that deleted
-    /// each), ties by id. Discarded records (undone creations, unused repeat copies) were never really there, and
-    /// purged ones are gone.
+    /// each), ties by id. Discarded records (undone creations, unused repeat copies) were never really there, unless
+    /// someone was writing in one, and purged ones are gone.
     internal func trashedStates(_ type: RecordType) -> [RecordState] {
         let states = (try? store.records(type, includeDeleted: true)) ?? []
-        return Self.newestDeletionFirst(states.filter { $0.deleted && !$0.purged && $0.fields[Schema.discarded] != true })
+        return Self.newestDeletionFirst(states.filter(\.isInTrash))
     }
 
     private static func newestDeletionFirst(_ states: [RecordState]) -> [RecordState] {

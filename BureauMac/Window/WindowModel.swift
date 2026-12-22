@@ -231,7 +231,7 @@ final class WindowModel {
         if let id = blankTodo, id == openCard {
             blankTodo = nil
             if let t = library.snapshot.todo(id), t.title.isEmpty, t.notes.isEmpty, t.checklist.isEmpty, t.isOpen, !t.isRepeating {
-                library.discard(t.ref)
+                library.discardBlank(t.ref)
             }
         }
     }

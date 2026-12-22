@@ -237,7 +237,7 @@ public final class Library {
         set(t.ref, ["state": "open", "completedAt": nil, "completedBy": nil], undo: undo)
         if t.isRepeating, let copy = nextCopyRef(of: t), let s = try? store.record(copy),
            !s.deleted, s.fields["state"]?.string == TodoState.open.rawValue, Self.untouched(s) {
-            discard(s.ref, undo: undo)
+            takeBack(s.ref, undo: undo)
         }
     }
 
@@ -456,6 +456,9 @@ public final class Library {
         for s in trash where ids.contains(s.ref.id) { add(s) }
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Put Back") }
+        // One that was taken away, and written in elsewhere since, is like any other from now on.
+        let taken = trash.filter { back[$0.ref] != nil && $0.fields[Schema.discarded] == true }.map(\.ref)
+        if !taken.isEmpty { _ = run { for ref in taken { try store.perform(.set([Schema.discarded: .null]), on: ref) } } }
         // In the order they were deleted, so undoing this deletes them in that order again.
         setDeleted(false, back.sorted { $0.value < $1.value }.map(\.key), undo: undo)
     }
@@ -498,10 +501,15 @@ public final class Library {
     public var trashCount: Int {
         _ = loadedVersion
         return (try? store.db.read { db in
-            try Int.fetchOne(db, sql: """
-                SELECT COUNT(*) FROM view WHERE deleted = 1 AND type IN ('todo', 'note', 'heading', 'project', 'area')
-                AND json_extract(state, '$.clocks._purged') IS NULL AND COALESCE(json_extract(state, '$.fields.discarded'), 0) != 1
+            let whole = "FROM view WHERE deleted = 1 AND type IN ('todo', 'note', 'heading', 'project', 'area') AND json_extract(state, '$.clocks._purged') IS NULL"
+            let kept = try Int.fetchOne(db, sql: "SELECT COUNT(*) \(whole) AND COALESCE(json_extract(state, '$.fields.discarded'), 0) != 1") ?? 0
+            // Of those taken away, only the few that may have something in them are read.
+            let taken = try String.fetchAll(db, sql: """
+                SELECT state \(whole) AND json_extract(state, '$.fields.discarded') = 1
+                AND (type = 'note' AND COALESCE(json_extract(state, '$.fields.title'), '') || COALESCE(json_extract(state, '$.fields.body'), '') != ''
+                     OR (SELECT COUNT(DISTINCT value) FROM json_each(state, '$.clocks') WHERE key NOT IN ('_deleted', 'discarded')) > 1)
                 """)
+            return try kept + taken.count { try JSONDecoder().decode(RecordState.self, from: Data($0.utf8)).isInTrash }
         }) ?? 0
     }
 
@@ -523,9 +531,34 @@ public final class Library {
         _ = run { for ref in inTrash { try store.perform(.purge, on: ref) } }
     }
 
-    /// Takes a record away without it reaching the Trash: an undone creation, or a repeat's unused next copy. The
-    /// server keeps a tombstone of every deletion, so the record is marked `discarded` first and the Trash skips it.
-    public func discard(_ ref: RecordRef, undo: UndoManager? = nil) {
+    /// Takes back something just made here, or a repeat's unused next copy, without it reaching the Trash. If someone else
+    /// has changed it since, it goes to the Trash like anything else.
+    public func takeBack(_ ref: RecordRef, undo: UndoManager? = nil) {
+        guard let s = try? store.record(ref) else { return }
+        if Self.untouched(s) || isOnlyMine(s) { discard(ref, undo: undo) } else { setDeleted(true, [ref], undo: undo) }
+    }
+
+    /// Takes away something blank that was made here, unless someone else has changed it since.
+    /// - Parameter unlessSent: and unless it was sent, when someone may be writing in it on a device that's offline.
+    public func discardBlank(_ ref: RecordRef, unlessSent: Bool = false) {
+        guard let s = try? store.record(ref), isOnlyMine(s), !unlessSent || isUnsent(ref) else { return }
+        discard(ref)
+    }
+
+    private func isOnlyMine(_ s: RecordState) -> Bool { s.createdBy == store.actor && Set(s.writers.map(\.node)).count <= 1 }
+
+    /// Whether the server can't have it yet, so nor can any other device.
+    private func isUnsent(_ ref: RecordRef) -> Bool {
+        let key: StatementArguments = [ref.type.rawValue, ref.id.uuidString]
+        return (try? store.db.read { db in
+            let known = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM snapshot WHERE type = ? AND id = ?)", arguments: key) ?? true
+            return try !known && !(Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM outbox WHERE type = ? AND id = ? AND (sent = 1 OR acked_seq IS NOT NULL))", arguments: key) ?? true)
+        }) ?? false
+    }
+
+    /// The server keeps a tombstone of every deletion, so the record is marked `discarded` first and the Trash skips it,
+    /// unless it turns out that someone was writing in it: see `RecordState.isInTrash`.
+    private func discard(_ ref: RecordRef, undo: UndoManager? = nil) {
         guard run({
             try store.perform(.set([Schema.discarded: true]), on: ref)
             try store.perform(.delete, on: ref)
@@ -538,7 +571,7 @@ public final class Library {
             try store.perform(.restore, on: ref)
             try store.perform(.set([Schema.discarded: .null]), on: ref)
         }) else { return }
-        undo?.registerUndo(withTarget: self) { lib in lib.discard(ref, undo: undo) }
+        undo?.registerUndo(withTarget: self) { lib in lib.takeBack(ref, undo: undo) }
     }
 
     /// Accepts an agent's suggested to-do onto my list, at the end, as the design says agents can't reorder my lists.
@@ -624,16 +657,16 @@ public final class Library {
     // MARK: Internals
 
     @discardableResult
-    func create(_ type: RecordType, _ fields: Fields, undo: UndoManager?, action: String) -> UUID? {
+    func create(_ type: RecordType, _ fields: Fields, undo: UndoManager?, action: String, sends: Bool = true) -> UUID? {
         let ref = RecordRef(type, .v7())
-        guard run({ _ = try store.perform(.create(fields), on: ref) }) else { return nil }
+        guard run(sends: sends, { _ = try store.perform(.create(fields), on: ref) }) else { return nil }
         registerCreation(ref, undo: undo, action: action)
         return ref.id
     }
 
-    /// Undoing a creation discards the record rather than sending it to the Trash.
+    /// Undoing a creation takes the record back rather than sending it to the Trash.
     private func registerCreation(_ ref: RecordRef, undo: UndoManager?, action: String) {
-        undo?.registerUndo(withTarget: self) { lib in lib.discard(ref, undo: undo) }
+        undo?.registerUndo(withTarget: self) { lib in lib.takeBack(ref, undo: undo) }
         undo?.setActionName(action)
     }
 
@@ -703,7 +736,7 @@ public final class Library {
     /// A record nobody has changed since it was made: every field was written by the one op that made it. Undoing and
     /// redoing that writes `discarded` again, which isn't a change to it.
     nonisolated static func untouched(_ s: RecordState) -> Bool {
-        Set(s.clocks.filter { $0.key != Schema.deleted && $0.key != Schema.discarded }.values).count <= 1
+        s.writers.count <= 1
     }
 
     /// Makes a repeating to-do's next copy, unless it exists already (made by another device, or kept after being
@@ -757,6 +790,21 @@ public final class Library {
         }
         if t.evening { f["evening"] = true }
         return f
+    }
+}
+
+extension RecordState {
+    /// The clocks that last wrote its fields, but for whether it's deleted or taken away.
+    var writers: Set<HLC> { Set(clocks.filter { $0.key != Schema.deleted && $0.key != Schema.discarded }.values) }
+
+    /// Whether the Trash shows it. Not when it was purged, nor when it was taken away unused; but one taken away on one device
+    /// while words or changes were on their way from another does, or they'd be nowhere.
+    var isInTrash: Bool {
+        guard deleted, !purged else { return false }
+        guard fields[Schema.discarded] == true else { return true }
+        if ref.type == .note, ["title", Schema.body].contains(where: { !(fields[$0]?.string ?? "").allSatisfy(\.isWhitespace) }) { return true }
+        let node = clocks[Schema.discarded]?.node
+        return writers.count > 1 && writers.contains { $0.node != node }
     }
 }
 

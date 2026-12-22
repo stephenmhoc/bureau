@@ -189,7 +189,8 @@ public extension Library {
         var f: Fields = ["title": .string(title), Schema.body: .string(body), "kind": .string(NoteKind.note.rawValue)]
         if let p = place.project { f["project"] = .ref(p) } else if let a = place.area { f["area"] = .ref(a) }
         f.merge(homeFields(for: .note, f)) { _, new in new }
-        return create(.note, f, undo: undo, action: "New Note")
+        // A blank one can wait to be sent until something is, so one left blank can go without anyone having seen it.
+        return create(.note, f, undo: undo, action: "New Note", sends: !(title + body).allSatisfy(\.isWhitespace))
     }
 
     /// The note's text, shared by every window showing it. Hold on to it while the note is on screen.
