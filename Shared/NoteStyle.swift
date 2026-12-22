@@ -81,7 +81,9 @@ final class NoteStyler {
     /// - Parameters:
     ///   - range: what changed, or nil for the whole note.
     ///   - active: the selection, whose lines show their marks. nil when the note isn't being edited.
-    func style(_ storage: NSTextStorage, around range: NSRange? = nil, active: NSRange?) {
+    /// - Returns: the lines it styled, which can be more than asked for.
+    @discardableResult
+    func style(_ storage: NSTextStorage, around range: NSRange? = nil, active: NSRange?) -> NSRange {
         let s = storage.string as NSString, whole = NSRange(location: 0, length: s.length)
         // Opening or closing a code block changes every line after it.
         let (codeLines, count) = Self.codeLines(s)
@@ -104,6 +106,7 @@ final class NoteStyler {
             styleLine(storage, s, l, active: isActive, inCode: codeLines.contains(l.location))
             at = end
         } while at < NSMaxRange(target)
+        return target
     }
 
     private static func isLineEnd(_ c: unichar) -> Bool { c == 10 || c == 13 || c == 0x2028 || c == 0x2029 || c == 0x85 }

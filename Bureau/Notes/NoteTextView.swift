@@ -28,6 +28,9 @@ final class NoteTextView: UITextView {
     var onOpen: (String) -> Void = { _ in }
     /// Backspace at the very start, which goes back to the title.
     var onDeleteAtStart: () -> Void = {}
+    /// How wide the text is, and when that changes.
+    private(set) var room: CGFloat = 0
+    var onWidth: () -> Void = {}
     var bodySize: CGFloat = 17 { didSet { setNeedsLayout() } }
 
     init() {
@@ -85,6 +88,10 @@ final class NoteTextView: UITextView {
             y += 16
             let insets = UIEdgeInsets(top: y, left: side, bottom: 24, right: side)
             if textContainerInset != insets { textContainerInset = insets }
+            if room != width {
+                room = width
+                onWidth()
+            }
             placeholder.frame = CGRect(x: side, y: y, width: width, height: placeholder.font.lineHeight)
         }
         super.layoutSubviews()
@@ -157,6 +164,15 @@ final class NoteTextView: UITextView {
             return out
         }
         set {}
+    }
+
+    /// A tap on a table's row that's drawn goes to the letter that shows there.
+    override func closestPosition(to point: CGPoint) -> UITextPosition? {
+        let p = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        guard let manager = textLayoutManager, let f = manager.textLayoutFragment(for: p) as? NoteFragment, let row = f.row,
+              f.layoutFragmentFrame.minY <= p.y, p.y < f.layoutFragmentFrame.maxY else { return super.closestPosition(to: point) }
+        let start = manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location)
+        return position(from: beginningOfDocument, offset: start + row.character(at: CGPoint(x: p.x, y: p.y - f.layoutFragmentFrame.minY)))
     }
 
     func textRange(_ r: NSRange) -> UITextRange? {

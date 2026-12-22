@@ -10,10 +10,17 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     /// The body's.
     fileprivate var font: UIFont?
 
+    /// A table's row, when it's drawn here rather than set as text.
+    fileprivate(set) var row: NoteTableRow?
+    /// The line under a table's row.
+    fileprivate var line: UIColor?
+    /// How far below its words' line that is: TextKit puts a row's spacing over the words, and this evens it out.
+    fileprivate var lineDrop: CGFloat = 0
+
     override var renderingSurfaceBounds: CGRect {
-        guard mark != nil else { return super.renderingSurfaceBounds }
+        guard mark != nil || row != nil || line != nil else { return super.renderingSurfaceBounds }
         let width = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
-        return super.renderingSurfaceBounds.union(CGRect(x: -layoutFragmentFrame.minX, y: 0, width: width, height: layoutFragmentFrame.height))
+        return super.renderingSurfaceBounds.union(CGRect(x: -layoutFragmentFrame.minX, y: 0, width: width, height: layoutFragmentFrame.height + lineDrop))
     }
 
     /// The first line's baseline and the mark's place on it, from the fragment's origin.
@@ -24,6 +31,7 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
 
     override func draw(at point: CGPoint, in context: CGContext) {
         super.draw(at: point, in: context)
+        drawRow(at: point, in: context)
         guard let mark, let at = markOrigin else { return }
         let left = point.x - layoutFragmentFrame.minX
         let font = font ?? .preferredFont(forTextStyle: .body)
@@ -54,15 +62,39 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     }
 }
 
+private nonisolated extension NoteFragment {
+    func drawRow(at point: CGPoint, in context: CGContext) {
+        guard row != nil || line != nil else { return }
+        UIGraphicsPushContext(context)
+        defer { UIGraphicsPopContext() }
+        let left = point.x - layoutFragmentFrame.minX
+        row?.draw(at: CGPoint(x: left, y: point.y))
+        if let line {
+            line.setFill()
+            let width = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
+            context.fill(CGRect(x: left, y: point.y + layoutFragmentFrame.height - 1 + lineDrop, width: width, height: 1))
+        }
+    }
+}
+
 /// Gives each paragraph of a note a fragment that knows its mark.
 nonisolated final class NoteFragments: NSObject, NSTextLayoutManagerDelegate {
-    private let ink: UIColor, quiet: UIColor
+    private let ink: UIColor, quiet: UIColor, headingLine: UIColor, rowLine: UIColor
 
-    @MainActor override init() { (ink, quiet) = (UIColor(Palette.ink), UIColor(Palette.checkBorder)) }
+    @MainActor override init() {
+        (ink, quiet) = (UIColor(Palette.ink), UIColor(Palette.checkBorder))
+        (headingLine, rowLine) = (UIColor(Palette.checkBorder.opacity(0.6)), UIColor(Palette.separator))
+    }
 
     func textLayoutManager(_ manager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation, in element: NSTextElement) -> NSTextLayoutFragment {
         let fragment = NoteFragment(textElement: element, range: element.elementRange)
         guard let text = (element as? NSTextParagraph)?.attributedString else { return fragment }
+        if text.length > 0, text.attribute(.noteTable, at: 0, effectiveRange: nil) != nil {
+            fragment.row = text.attribute(.noteTableRow, at: 0, effectiveRange: nil) as? NoteTableRow
+            fragment.line = (text.attribute(.noteTableLine, at: 0, effectiveRange: nil) as? Bool).map { $0 ? headingLine : rowLine }
+            if fragment.row == nil, let p = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle { fragment.lineDrop = p.lineSpacing * 0.45 }
+            return fragment
+        }
         // The mark is at the start, past the indent if there is one.
         var at = 0
         while at < text.length {
