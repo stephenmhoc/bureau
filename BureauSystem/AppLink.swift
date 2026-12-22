@@ -78,13 +78,17 @@ nonisolated extension ListID {
         case .allProjects: "all-projects"
         case .deadlines: "deadlines"
         case .repeating: "repeating"
+        case .notes: "notes"
+        case .handwritten: "handwritten"
+        case .journal: "journal"
         case .area(let id): "area:\(id.uuidString)"
         case .project(let id): "project:\(id.uuidString)"
         }
     }
 
     init?(token: String) {
-        let builtIn: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday, .logbook, .trash, .allProjects, .deadlines, .repeating]
+        let builtIn: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday, .logbook, .trash, .allProjects, .deadlines, .repeating,
+                                 .notes, .handwritten, .journal]
         if let list = builtIn.first(where: { $0.token == token.lowercased() }) { self = list; return }
         let parts = token.split(separator: ":", maxSplits: 1)
         guard parts.count == 2, let id = UUID(uuidString: String(parts[1])) else { return nil }

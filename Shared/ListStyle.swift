@@ -10,6 +10,11 @@ extension ListID {
     /// The built-in lists Things keeps out of the sidebar, in its View › Go To order.
     static let goToOnly: [ListID] = [.allProjects, .deadlines, .repeating]
 
+    /// The sidebar's Notes section. Handwritten and Journal show once they hold something.
+    static func noteLists(in s: LibrarySnapshot) -> [ListID] {
+        [.notes] + [.handwritten, .journal].filter { !s.notes(in: $0).isEmpty }
+    }
+
     func title(in snapshot: LibrarySnapshot) -> String {
         switch self {
         case .inbox: "Inbox"
@@ -22,6 +27,9 @@ extension ListID {
         case .allProjects: "All Projects"
         case .deadlines: "Deadlines"
         case .repeating: "Repeating"
+        case .notes: "All Notes"
+        case .handwritten: "Handwritten"
+        case .journal: "Agent Journal"
         case .area(let id): snapshot.area(id)?.title ?? "Area"
         case .project(let id): snapshot.project(id)?.title ?? "Project"
         }
@@ -40,6 +48,9 @@ extension ListID {
         case .allProjects: "circle.grid.2x1"
         case .deadlines: "flag.fill"
         case .repeating: "repeat"
+        case .notes: "note.text"
+        case .handwritten: "pencil"
+        case .journal: "moon"
         case .area: "square.stack"
         case .project: "circle"
         }
@@ -59,6 +70,9 @@ extension ListID {
         case .trash, .area: Palette.metaIcon
         case .project, .allProjects, .repeating: Palette.blue
         case .deadlines: Palette.due
+        case .notes: Palette.note
+        case .handwritten: Palette.metaIcon
+        case .journal: Palette.journal
         }
     }
 
@@ -66,7 +80,7 @@ extension ListID {
     var showsContext: Bool {
         switch self {
         case .today, .upcoming, .logbook, .trash, .inbox, .deadlines, .repeating: true
-        case .anytime, .someday, .area, .project, .allProjects: false
+        case .anytime, .someday, .area, .project, .allProjects, .notes, .handwritten, .journal: false
         }
     }
 

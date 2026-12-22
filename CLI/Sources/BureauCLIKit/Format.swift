@@ -254,6 +254,9 @@ public struct Printer {
             case .allProjects: "All Projects"
             case .deadlines: "Deadlines"
             case .repeating: "Repeating"
+            case .notes: "All Notes"
+            case .handwritten: "Handwritten"
+            case .journal: "Agent Journal"
             case .project(let p): snapshot.project(p)?.title ?? "Project"
             case .area(let a): snapshot.area(a)?.title ?? "Area"
             }
@@ -278,6 +281,9 @@ public struct Printer {
             case .allProjects: "all-projects"
             case .deadlines: "deadlines"
             case .repeating: "repeating"
+            case .notes: "notes"
+            case .handwritten: "handwritten"
+            case .journal: "journal"
             case .project: "project"
             case .area: "area"
             }

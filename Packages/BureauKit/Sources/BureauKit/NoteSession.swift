@@ -1,0 +1,141 @@
+import BureauCore
+import Foundation
+import Observation
+
+/// One open note: what's in the editor, kept in step with the replica in both directions.
+///
+/// Typing is written to the replica within a moment, and sent to the server at the first pause, so a paragraph is one
+/// revision rather than hundreds. A change that arrives meanwhile, from another device or an agent, is merged into the
+/// text by line; the editor applies the new `text` as small edits (`TextEdit.edits(from:to:)`), so the selection and undo survive.
+@MainActor
+@Observable
+public final class NoteSession: Identifiable {
+    public let id: UUID
+    public private(set) var title: String
+    /// What the editor shows. Changes by itself when another device's change arrives.
+    public private(set) var text: String
+    /// What I'd typed, whole, when the same lines were changed elsewhere and that version is the one showing.
+    /// `keepMine()` puts it back; `keepTheirs()` lets it go.
+    public private(set) var conflict: String?
+
+    @ObservationIgnored private let library: Library
+    /// The replica's text and title as this session last saw them: what typing since then is based on.
+    @ObservationIgnored private var seen: String
+    @ObservationIgnored private var seenTitle: String
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var sending: Task<Void, Never>?
+    @ObservationIgnored private var unsentSince: Date?
+    @ObservationIgnored private var isSaving = false
+
+    static let saveDelay: Duration = .milliseconds(500)
+    static let pause: Duration = .seconds(3)
+    static let longestUnsent: TimeInterval = 30
+
+    init(_ note: Note, in library: Library) {
+        id = note.id
+        self.library = library
+        (title, seenTitle, text, seen) = (note.title, note.title, note.body, note.body)
+    }
+
+    public var ref: RecordRef { RecordRef(.note, id) }
+    public var hasUnsavedChanges: Bool { text != seen || title != seenTitle }
+
+    public func edit(text new: String) {
+        guard new != text else { return }
+        text = new
+        saveSoon()
+    }
+
+    public func edit(title new: String) {
+        guard new != title else { return }
+        title = new
+        saveSoon()
+    }
+
+    private func saveSoon() {
+        guard saving == nil else { return }
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: Self.saveDelay)
+            guard !Task.isCancelled else { return }
+            self?.write()
+        }
+    }
+
+    /// Writes what's been typed now and sends it. Call when the note is closed.
+    public func save() {
+        write()
+        if unsentSince != nil { send() }
+    }
+
+    private func write() {
+        saving?.cancel()
+        saving = nil
+        guard !isSaving, hasUnsavedChanges else { return }
+        isSaving = true
+        defer { isSaving = false }
+        if title != seenTitle {
+            let new = title
+            if library.run(sends: false, { try library.store.perform(.set(["title": .string(new)]), on: ref) }) { seenTitle = new }
+        }
+        if text != seen {
+            let mine = text, base = seen
+            var conflicts = 0
+            let done = library.run(sends: false) {
+                let shown = try library.store.record(ref)?.fields[Schema.body]?.string ?? ""
+                if shown != base { conflicts = TextMerge.merge(base: base, current: shown, incoming: mine).conflicts }
+                try library.store.editNote(ref, body: mine, seen: base)
+            }
+            guard done else { return }
+            seen = (try? library.store.record(ref))??.fields[Schema.body]?.string ?? mine
+            text = seen
+            if conflicts > 0 { conflict = mine }
+        }
+        sendSoon()
+    }
+
+    /// Tells sync at the next pause in typing, or after a while without one.
+    private func sendSoon() {
+        let since = unsentSince ?? Date()
+        unsentSince = since
+        guard Date().timeIntervalSince(since) < Self.longestUnsent else { return send() }
+        sending?.cancel()
+        sending = Task { [weak self] in
+            try? await Task.sleep(for: Self.pause)
+            guard !Task.isCancelled else { return }
+            self?.send()
+        }
+    }
+
+    private func send() {
+        sending?.cancel()
+        (sending, unsentSince) = (nil, nil)
+        library.onLocalChange()
+    }
+
+    /// The library changed: takes in what's new, merging it with anything not written yet.
+    func refresh() {
+        guard !isSaving, let note = library.snapshot.note(id) else { return }
+        if title == seenTitle, title != note.title { title = note.title }
+        seenTitle = note.title
+        guard note.body != seen else { return }
+        if text == seen { (text, seen) = (note.body, note.body) } else { write() }
+    }
+
+    /// Puts back what I'd typed over the version that's showing.
+    public func keepMine() {
+        guard let mine = conflict else { return }
+        conflict = nil
+        edit(text: mine)
+        save()
+    }
+
+    public func keepTheirs() { conflict = nil }
+
+    /// Call when a note is left. One left blank is taken away rather than kept, as Apple Notes does.
+    public func close() {
+        save()
+        if let note = library.snapshot.note(id), note.isBlank, note.kind == .note, note.agentName == nil, library.snapshot.linkedTodos(of: ref).isEmpty {
+            library.discard(ref)
+        }
+    }
+}

@@ -45,6 +45,8 @@ enum Palette {
     static let anytime = Color(hex: 0x1E9E8E)
     static let someday = Color(hex: 0xA07A2C)
     static let logbook = Color(hex: 0x2E9E4B)
+    static let note = Color(hex: 0xC98F12)
+    static let journal = Color(hex: 0x4B47C9)
     static let syncGreen = Color(hex: 0x34C759)
 }
 

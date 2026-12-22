@@ -112,8 +112,10 @@ public enum Schema {
             FieldSpec("project", .ref(.project)),
             FieldSpec("pinned", .bool),
             FieldSpec("readAt", .timestamp),
+            FieldSpec("tags", .strings),
             FieldSpec("source", .string),
             FieldSpec("sortKey", .sortKey),
+            FieldSpec(discarded, .bool),
         ],
         .attachment: [
             FieldSpec("owner", .anyRef, required: true),

@@ -21,6 +21,8 @@ extension LibrarySnapshot {
     static func rows(_ db: Database, doneSince: Date?) throws -> [Row] {
         var sql = "SELECT type, id, state FROM view WHERE type IN ('area', 'project', 'heading', 'todo') AND deleted = 0"
         var arguments: StatementArguments = []
+        // An extension has little memory and no use for every note's text.
+        if doneSince == nil { sql = sql.replacingOccurrences(of: "'todo')", with: "'todo', 'note', 'link')") }
         if let doneSince {
             // julianday reads completedAt whichever way a client wrote it, with or without fractions of a second.
             sql += """

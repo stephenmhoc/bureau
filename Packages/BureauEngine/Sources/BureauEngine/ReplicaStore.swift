@@ -159,11 +159,23 @@ public final class ReplicaStore: @unchecked Sendable {
     /// text. Once a pull has merged other changes into what's shown, the next edit is sent separately, based on the
     /// screen; folding it into the earlier edit would make others' lines look like new insertions (and duplicate them),
     /// or drop the earlier edit's text if it had conflicted.
+    ///
+    /// `seen` is the text the editor last took from the replica, when it may be behind: a pull can land between two
+    /// keystrokes. The edit is then merged into what's shown now, against what was seen, so it can't undo the other
+    /// change.
     @discardableResult
-    public func editNote(_ ref: RecordRef, body: String) throws -> Op {
+    public func editNote(_ ref: RecordRef, body: String, seen: String? = nil) throws -> Op {
         try db.write { db in
             guard let shown = try viewState(ref, db) else { throw OpError.notFound }
             let shownBody = shown.fields[Schema.body]?.string ?? ""
+            if let seen, seen != shownBody {
+                let op = Op(actor: actor, record: ref, kind: .noteEdit(baseRevision: try snapshot(ref, db)?.revision ?? 0, body: body, baseBody: seen),
+                            clock: try tick(db))
+                try enqueue(op, db)
+                try rebuild(ref, db)
+                try resendRefused(changed: ref, db)
+                return op
+            }
             var base = (try snapshot(ref, db)?.revision ?? 0, shownBody)
             let last = try Row.fetchOne(db, sql: """
                 SELECT local, op, is_note_edit, sent, acked_seq FROM outbox WHERE type = ? AND id = ? ORDER BY local DESC LIMIT 1

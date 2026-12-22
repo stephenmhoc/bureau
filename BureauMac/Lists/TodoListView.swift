@@ -889,6 +889,7 @@ private extension ListID {
         case .allProjects: "circle.grid.2x1"
         case .deadlines: "flag"
         case .repeating: "repeat"
+        case .notes, .handwritten, .journal: "note.text"
         case .area: "square.stack"
         case .project: "circle.dashed"
         }
@@ -906,6 +907,7 @@ private extension ListID {
         case .allProjects: "No projects yet."
         case .deadlines: "No to-dos with deadlines."
         case .repeating: "No repeating to-dos."
+        case .notes, .handwritten, .journal: "No notes yet."
         case .area: "No to-dos or projects here yet."
         case .project: "No to-dos in this project yet."
         }

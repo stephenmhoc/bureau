@@ -13,6 +13,7 @@
 		02317B2D4064A772789F3EB0 /* Reminders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A99C62522D2DD7D8DB47672 /* Reminders.swift */; };
 		04C65CBCDE38E6B48698004F /* DraftCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B3E35704DF5AB8827BC938C /* DraftCard.swift */; };
 		04CD0A3327C07E2B66EF81FD /* NewTodo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24E67DF9F4898F50845055C /* NewTodo.swift */; };
+		04FF42B3C364DEA98F0D3F7E /* NoteStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3579D3273F885ECEA8FD2B /* NoteStyle.swift */; };
 		06A74637E3C1D209CAE3E2EA /* ListEntity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F29B9782EC5B9612BD4BDD /* ListEntity.swift */; };
 		0725E2C49B909C640F6A77FD /* ListEntity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F29B9782EC5B9612BD4BDD /* ListEntity.swift */; };
 		08DCBDCA7FAB0173DA5DEC3F /* QuickEntryShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A6BF835EBDC09D069E06B65 /* QuickEntryShortcuts.swift */; };
@@ -73,6 +74,7 @@
 		52709C48C5BE33B779FFEC0E /* TodoListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32AFABCB3C2D0DB7F406673 /* TodoListView.swift */; };
 		55621AC6B7ACEBD41C66F29E /* SearchResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DE7979B4788605A4C4EC985 /* SearchResultsView.swift */; };
 		55ACE34D9B2A38D6D36F51D9 /* MainWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0407EB823C907D90FC2321C /* MainWindow.swift */; };
+		572B66B8C852ED29675C7361 /* NoteStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3579D3273F885ECEA8FD2B /* NoteStyle.swift */; };
 		5742B4069A66994D0738D8D1 /* BureauMacTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E410CF8338B4E3DC2B5D458 /* BureauMacTests.swift */; };
 		583445A06C2E6E9FF6D8E899 /* SidebarOutline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8051D73F61F6CBF2BC868FFD /* SidebarOutline.swift */; };
 		5A1B9604471F2C48C1266C1E /* WindowModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F6E27A6D1DF9D5159C5B1BF /* WindowModel.swift */; };
@@ -379,6 +381,7 @@
 		D9568893E7578FC75A5A5457 /* SystemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemTests.swift; sourceTree = "<group>"; };
 		DBF548E6C63D1E280A94A0E7 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		DCDF42D4325D534F5C0E3795 /* EditingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditingTests.swift; sourceTree = "<group>"; };
+		DF3579D3273F885ECEA8FD2B /* NoteStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteStyle.swift; sourceTree = "<group>"; };
 		E049377C3CB713E491610329 /* Gestures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gestures.swift; sourceTree = "<group>"; };
 		E0742D7E0CB1D4916CACB246 /* ListGlance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListGlance.swift; sourceTree = "<group>"; };
 		E0C51ED2F252A0D929166D6B /* QuickEntryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickEntryPanel.swift; sourceTree = "<group>"; };
@@ -777,6 +780,7 @@
 				0CF0A5F81ED680C86901BB51 /* Formatting.swift */,
 				55DEDE0588876056E3B46F18 /* ListStyle.swift */,
 				34E8D6CB4F792D0A17080FBD /* Motion.swift */,
+				DF3579D3273F885ECEA8FD2B /* NoteStyle.swift */,
 				E3861D9C9EC47C6AE77CDE70 /* Palette.swift */,
 				10375271B2E477C2E1766DBA /* Preferences.swift */,
 				31AA80137F812113F511D286 /* ProgressPie.swift */,
@@ -1200,6 +1204,7 @@
 				1CE5749ED5C284E6769DC0E6 /* MonthGrid.swift in Sources */,
 				A0BA691563AF9063F9BAF610 /* Motion.swift in Sources */,
 				04CD0A3327C07E2B66EF81FD /* NewTodo.swift in Sources */,
+				572B66B8C852ED29675C7361 /* NoteStyle.swift in Sources */,
 				FBD82C43B99CBEAE304126CA /* OpenedSetupLink.swift in Sources */,
 				6E020D87708CB88F640BCDDE /* Palette.swift in Sources */,
 				88A5545BA4D7436B1CE91B52 /* PickerFrame.swift in Sources */,
@@ -1257,6 +1262,7 @@
 				55ACE34D9B2A38D6D36F51D9 /* MainWindow.swift in Sources */,
 				10F1A010E4E77B2F2911EB2D /* MonthGrid.swift in Sources */,
 				00752FBF4E7F2B962B68E665 /* Motion.swift in Sources */,
+				04FF42B3C364DEA98F0D3F7E /* NoteStyle.swift in Sources */,
 				198B4CBE4866E33AC0A1568C /* Palette.swift in Sources */,
 				6638DEDFA971D688E239716E /* Pickers.swift in Sources */,
 				5B43EEDD2A169DA0247A58E2 /* Preferences.swift in Sources */,

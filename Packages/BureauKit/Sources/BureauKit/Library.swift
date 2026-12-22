@@ -111,7 +111,11 @@ public final class Library {
         decoded = next
         let shown = LibrarySnapshot(next.values.map(\.state))
         if shown != snapshot { snapshot = shown }
+        for session in noteSessions.allObjects { session.refresh() }
     }
+
+    /// The notes open in any window, one session each, so two windows on a note edit the same text.
+    @ObservationIgnored let noteSessions = NSHashTable<NoteSession>.weakObjects()
 
     /// Bumped at midnight, on waking and in a new time zone, so Today, Upcoming and deadlines roll over while the app stays open.
     private var dayTick = 0
@@ -424,7 +428,7 @@ public final class Library {
     /// along with it, but not what had been deleted before it. A heading brings back its project, without which it
     /// would show nowhere. A to-do whose project is still in the Trash shows as in none until that's put back too.
     public func putBack(_ ids: [UUID], undo: UndoManager? = nil) {
-        let trash = [RecordType.area, .project, .heading, .todo].flatMap(trashedStates)
+        let trash = [RecordType.area, .project, .heading, .todo, .note].flatMap(trashedStates)
         var back: [RecordRef: HLC] = [:]
         func add(_ s: RecordState) {
             guard let deletion = s.clocks[Schema.deleted], back[s.ref] == nil else { return }
@@ -465,6 +469,7 @@ public final class Library {
             projects = Set(s.projects.filter { $0.area == ref.id }.map(\.id))
             refs += projects.map { RecordRef(.project, $0) }
             refs += s.todos.filter { $0.area == ref.id && s.projectID(of: $0) == nil }.map(\.ref)
+            refs += s.notes.filter { $0.area == ref.id && $0.project == nil }.map(\.ref)
         case .project:
             projects = [ref.id]
         default:
@@ -472,15 +477,16 @@ public final class Library {
         }
         refs += s.headings.filter { projects.contains($0.project) }.map(\.ref)
         refs += s.todos.filter { s.projectID(of: $0).map(projects.contains) ?? false }.map(\.ref)
+        refs += s.notes.filter { $0.project.map(projects.contains) ?? false }.map(\.ref)
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName(ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : "Delete") }
         setDeleted(true, refs, undo: undo)
     }
 
-    /// Deletes everything in the Trash for good: deleted to-dos, projects, areas and headings, on every device. It
+    /// Deletes everything in the Trash for good: deleted to-dos, notes, projects, areas and headings, on every device. It
     /// can't be undone, so it registers no undo; ask first.
     public func emptyTrash() {
-        let refs = [RecordType.todo, .heading, .project, .area].flatMap { trashedStates($0).map(\.ref) }
+        let refs = [RecordType.todo, .note, .heading, .project, .area].flatMap { trashedStates($0).map(\.ref) }
         deleteImmediately(refs)
     }
 
@@ -490,7 +496,7 @@ public final class Library {
         _ = loadedVersion
         return (try? store.db.read { db in
             try Int.fetchOne(db, sql: """
-                SELECT COUNT(*) FROM view WHERE deleted = 1 AND type IN ('todo', 'heading', 'project', 'area')
+                SELECT COUNT(*) FROM view WHERE deleted = 1 AND type IN ('todo', 'note', 'heading', 'project', 'area')
                 AND json_extract(state, '$.clocks._purged') IS NULL AND COALESCE(json_extract(state, '$.fields.discarded'), 0) != 1
                 """)
         }) ?? 0
@@ -499,7 +505,7 @@ public final class Library {
     /// Delete Immediately: deletes things in the Trash for good, given their ids. A project takes its headings along,
     /// which could show nowhere without it; its to-dos stay in the Trash.
     public func deleteImmediately(ids: [UUID]) {
-        let trash = [RecordType.todo, .heading, .project, .area].flatMap(trashedStates)
+        let trash = [RecordType.todo, .note, .heading, .project, .area].flatMap(trashedStates)
         let projects = trash.filter { $0.ref.type == .project && ids.contains($0.ref.id) }
         deleteImmediately(trash.filter { s in
             ids.contains(s.ref.id) || s.ref.type == .heading && projects.contains { s.refers(to: $0.ref) }
@@ -615,7 +621,7 @@ public final class Library {
     // MARK: Internals
 
     @discardableResult
-    private func create(_ type: RecordType, _ fields: Fields, undo: UndoManager?, action: String) -> UUID? {
+    func create(_ type: RecordType, _ fields: Fields, undo: UndoManager?, action: String) -> UUID? {
         let ref = RecordRef(type, .v7())
         guard run({ _ = try store.perform(.create(fields), on: ref) }) else { return nil }
         registerCreation(ref, undo: undo, action: action)
@@ -628,11 +634,12 @@ public final class Library {
         undo?.setActionName(action)
     }
 
-    private func run(_ body: () throws -> Void) -> Bool {
+    /// - Parameter sends: false leaves telling sync to the caller, as while typing in a note.
+    func run(sends: Bool = true, _ body: () throws -> Void) -> Bool {
         do {
             try body()
             reload()
-            onLocalChange()
+            if sends { onLocalChange() }
             return true
         } catch {
             reload()

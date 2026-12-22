@@ -108,6 +108,16 @@ enum SampleData {
             lib.set(RecordRef(.project, garden), ["when": .string(day(40).description)])
         }
 
+        // Notes
+        lib.addNote("Offsite", body: "Two days, twelve people, one goal: agree what we **won't** do this quarter.\n\n## Before we go\n\n- [x] Book the venue\n- [x] Ask about lunch\n- [ ] Send the agenda\n- [ ] Print the roadmap\n\n## Questions\n\n1. Who owns the website refresh?\n2. Do we need a *second* review?\n\n> Start with what worries people. The plan is easier after that.\n\nVenue details are on [their site](https://example.com/venue).\n", in: NotePlace(area: work))
+        lib.addNote("Reading list", body: "- The Design of Everyday Things\n- A Pattern Language\n  - chapters on light and windows first\n- Working in Public\n", in: NotePlace(area: personal))
+        lib.addNote("Bread", body: "500 g flour, 350 g water, 10 g salt, a spoon of starter.\n\nFold every half hour, `4` times. Leave it overnight.\n", in: NotePlace(area: personal))
+        let post = lib.addNote("Why I switched tools", body: "Every tool I loved was an island. My to-dos lived in one app, my notes in another, my posts in a third. None of them came with me to my work laptop, and my agents couldn't reach any of them.\n\n| App | Work Mac | Agents |\n|---|---|---|\n| To-dos | No | URL scheme only |\n| Notes | No | This Mac only |\n\nSo I'm building one place for all three.\n", in: NotePlace(project: blog))
+        if let post {
+            lib.setPinned([post], true)
+            if let todo = lib.snapshot.todos.first(where: { $0.title.hasPrefix("Finish the post") }) { lib.link(todo.ref, to: RecordRef(.note, post)) }
+        }
+
         // From agents, as a pull from the server would bring them.
         let agents: [(String, Fields)] = [
             ("Nightly", ["title": "Rotate the staging API token", "state": "open", "needsYou": true,
@@ -124,7 +134,17 @@ enum SampleData {
                                createdBy: .agent(agent: a.0, session: "sample-\(i)"), updatedBy: .agent(agent: a.0, session: "sample-\(i)"),
                                seq: Int64(i + 1))
         }
-        try? lib.store.apply(PullResponse(records: states, cursor: Int64(states.count), more: false))
+        let written: [(String, Fields)] = [
+            ("Claude Code", ["kind": "note", "title": "Page speed: what I tried", "project": .ref(website),
+                             "body": "The home page went from 2.8 s to 1.1 s.\n\n- Images are now sized for the screen\n- The font loads after the text\n\nThe footer script is still slow. It needs a decision from you.\n"]),
+            ("Nightly", ["kind": "journal", "title": "Sunday night",
+                         "body": "A quiet weekend, a busy Monday ahead. Two threads.\n\n## Your Monday is front-loaded\n\nRoadmap at 10:30, offsite at 1. Muse suggested an agenda; it's waiting in From agents.\n\n## Still following\n\nThe staging token, which expires this week.\n"]),
+        ]
+        let pulled = states + written.enumerated().map { i, w in
+            RecordState(ref: RecordRef(.note, .v7()), fields: w.1, clocks: [:], deleted: false, createdBy: .agent(agent: w.0, session: "sample-n\(i)"),
+                        updatedBy: .agent(agent: w.0, session: "sample-n\(i)"), seq: Int64(states.count + i + 1))
+        }
+        try? lib.store.apply(PullResponse(records: pulled, cursor: Int64(pulled.count), more: false))
         lib.reload()
     }
 }

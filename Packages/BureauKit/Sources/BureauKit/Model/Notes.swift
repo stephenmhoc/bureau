@@ -1,0 +1,254 @@
+import BureauCore
+import Foundation
+
+/// A note as the views read it. Its text is changed through a `NoteSession`; the rest through `Library`.
+public struct Note: Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var title: String
+    public var body: String
+    public var kind: NoteKind
+    public var area: UUID?
+    public var project: UUID?
+    public var pinned: Bool
+    /// When I read it, for journal entries.
+    public var readAt: Date?
+    public var tags: [String]
+    public var source: String?
+    public var sortKey: String
+    public var createdBy: Actor
+    public var updatedBy: Actor
+    public var createdAt: Date
+    /// When its title or text last changed. Pinning or moving it isn't an edit.
+    public var editedAt: Date
+
+    public var ref: RecordRef { RecordRef(.note, id) }
+    public var agentName: String? { createdBy.agentName }
+
+    public init?(_ s: RecordState) {
+        guard s.ref.type == .note, !s.deleted else { return nil }
+        let f = s.fields
+        id = s.ref.id
+        title = f["title"]?.string ?? ""
+        body = f[Schema.body]?.string ?? ""
+        kind = f["kind"]?.string.flatMap(NoteKind.init(rawValue:)) ?? .note
+        area = f["area"]?.string.flatMap(UUID.init(uuidString:))
+        project = f["project"]?.string.flatMap(UUID.init(uuidString:))
+        pinned = f["pinned"]?.bool ?? false
+        readAt = f["readAt"]?.string.flatMap(ISO.date)
+        tags = (f["tags"].flatMap { if case .array(let a) = $0 { a.compactMap(\.string) } else { nil } }) ?? []
+        source = f["source"]?.string
+        sortKey = f["sortKey"]?.string ?? ""
+        createdBy = s.createdBy
+        updatedBy = s.updatedBy
+        createdAt = s.ref.id.madeAt ?? .distantPast
+        let edited = [s.clocks["title"], s.clocks[Schema.body]].compactMap { $0?.millis }.max() ?? 0
+        editedAt = edited > 0 ? Date(timeIntervalSince1970: Double(edited) / 1000) : createdAt
+    }
+
+    /// What a list calls it: its title, or else its first words.
+    public var displayTitle: String {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { return t }
+        return Self.plainLines(body, limit: 1).first ?? "New Note"
+    }
+
+    /// The first words of its text, without Markdown, for a row in a list.
+    public var preview: String {
+        let titled = !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return Self.plainLines(body, limit: titled ? 3 : 4).dropFirst(titled ? 0 : 1).joined(separator: " ")
+    }
+
+    public var isBlank: Bool {
+        title.allSatisfy(\.isWhitespace) && body.allSatisfy(\.isWhitespace)
+    }
+
+    /// The first lines that say something, with Markdown's marks taken out.
+    static func plainLines(_ body: String, limit: Int) -> [String] {
+        var out: [String] = []
+        for line in body.split(whereSeparator: \.isNewline) where out.count < limit {
+            var s = String(line.prefix(400))
+            for (pattern, with) in [(#"^\s*(#{1,6} |> |[-+*] (\[[ xX]\] )?|\d+[.)] )"#, ""), (#"^\s*(```.*|[-*_]{3,}|\|?[-:| ]{3,})$"#, ""),
+                                    (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\*\*|__|~~|`"#, ""),
+                                    (#"(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)"#, ""), (#"\s*\|\s*"#, "  ")] {
+                s = s.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+            }
+            s = s.trimmingCharacters(in: .whitespaces)
+            if !s.isEmpty { out.append(s) }
+        }
+        return out
+    }
+}
+
+/// Two records that belong together, such as a to-do and the note about it.
+public struct Link: Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var from: RecordRef
+    public var to: RecordRef
+
+    public init?(_ s: RecordState) {
+        guard s.ref.type == .link, !s.deleted, let from = s.fields["from"]?.string.flatMap(Schema.parseRef),
+              let to = s.fields["to"]?.string.flatMap(Schema.parseRef) else { return nil }
+        id = s.ref.id
+        (self.from, self.to) = (from, to)
+    }
+
+    func other(than ref: RecordRef) -> RecordRef? { from == ref ? to : to == ref ? from : nil }
+}
+
+/// A run of notes under one title: Pinned, Today, Previous 7 Days, a month, a year.
+public struct NoteSection: Identifiable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var notes: [Note]
+}
+
+/// Where a new note goes, or an old one moves to. `nil` area and project is no list, which is fine for a note.
+public struct NotePlace: Hashable, Sendable {
+    public var area: UUID?
+    public var project: UUID?
+    public init(area: UUID? = nil, project: UUID? = nil) { (self.area, self.project) = (area, project) }
+
+    /// The place a list stands for: an area or project, or no list.
+    public init(_ list: ListID) {
+        switch list {
+        case .area(let id): self.init(area: id)
+        case .project(let id): self.init(project: id)
+        default: self.init()
+        }
+    }
+}
+
+public extension LibrarySnapshot {
+    /// The notes a list holds, most recently edited first. All Notes leaves out the journal, which is its own place.
+    func notes(in list: ListID) -> [Note] {
+        switch list {
+        case .notes: notes.filter { $0.kind == .note || $0.kind == .handwritten }
+        case .handwritten: notes.filter { $0.kind == .handwritten }
+        case .journal: notes.filter { $0.kind == .journal }.sorted { $0.createdAt > $1.createdAt }
+        case .area(let id): notes.filter { $0.area == id && $0.project == nil && $0.kind != .journal && $0.kind != .nightlyNote }
+        case .project(let id): notes.filter { $0.project == id && $0.kind != .journal && $0.kind != .nightlyNote }
+        default: []
+        }
+    }
+
+    /// Pinned notes, which Today shows too.
+    var pinnedNotes: [Note] { notes(in: .notes).filter(\.pinned).sorted { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) } }
+
+    /// Notes grouped by when they were edited, as Apple Notes does: Pinned first, then Today, Yesterday, and so on back.
+    func noteSections(in list: ListID, today: Day, calendar: Calendar = .current) -> [NoteSection] {
+        let all = notes(in: list)
+        let pinned = list == .journal ? [] : all.filter(\.pinned)
+        var out = pinned.isEmpty ? [] : [NoteSection(id: "pinned", title: "Pinned", notes: pinned)]
+        let month = DateFormatter()
+        month.calendar = calendar
+        month.timeZone = calendar.timeZone
+        month.dateFormat = "LLLL"
+        for note in all where list == .journal || !note.pinned {
+            let date = list == .journal ? note.createdAt : note.editedAt
+            let day = Day(date, calendar: calendar), ago = day.days(until: today, calendar: calendar)
+            let (id, title) = switch ago {
+            case ...0: ("today", "Today")
+            case 1: ("yesterday", "Yesterday")
+            case 2...7: ("week", "Previous 7 Days")
+            case 8...30: ("month", "Previous 30 Days")
+            case _ where day.year == today.year: ("\(day.year)-\(day.month)", month.string(from: date))
+            default: ("\(day.year)", "\(day.year)")
+            }
+            if let i = out.firstIndex(where: { $0.id == id }) { out[i].notes.append(note) } else {
+                out.append(NoteSection(id: id, title: title, notes: [note]))
+            }
+        }
+        return out
+    }
+
+    /// What's linked to a record, either way round, leaving out what's gone.
+    func linkedNotes(of ref: RecordRef) -> [Note] { linked(to: ref).compactMap { $0.type == .note ? note($0.id) : nil } }
+    func linkedTodos(of ref: RecordRef) -> [Todo] { linked(to: ref).compactMap { $0.type == .todo ? todo($0.id) : nil } }
+
+    private func linked(to ref: RecordRef) -> [RecordRef] {
+        var seen: Set<RecordRef> = []
+        return links.compactMap { $0.other(than: ref) }.filter { seen.insert($0).inserted }
+    }
+}
+
+public extension Library {
+    @discardableResult
+    func addNote(_ title: String = "", body: String = "", in place: NotePlace = NotePlace(), undo: UndoManager? = nil) -> UUID? {
+        var f: Fields = ["title": .string(title), Schema.body: .string(body), "kind": .string(NoteKind.note.rawValue)]
+        if let p = place.project { f["project"] = .ref(p) } else if let a = place.area { f["area"] = .ref(a) }
+        f.merge(homeFields(for: .note, f)) { _, new in new }
+        return create(.note, f, undo: undo, action: "New Note")
+    }
+
+    /// The note's text, shared by every window showing it. Hold on to it while the note is on screen.
+    func noteSession(_ id: UUID) -> NoteSession? {
+        if let open = noteSessions.allObjects.first(where: { $0.id == id }) { return open }
+        guard let note = snapshot.note(id) else { return nil }
+        let session = NoteSession(note, in: self)
+        noteSessions.add(session)
+        return session
+    }
+
+    /// Writes what's been typed in every open note. Call before the app quits, goes to the background or disconnects.
+    func saveNotes() { for session in noteSessions.allObjects { session.save() } }
+
+    func setPinned(_ ids: [UUID], _ pinned: Bool, undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName(pinned ? "Pin Note" : "Unpin Note") }
+        for id in ids { set(RecordRef(.note, id), ["pinned": pinned ? true : .null], undo: undo) }
+    }
+
+    func moveNotes(_ ids: [UUID], to place: NotePlace, undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName("Move Note") }
+        for id in ids {
+            set(RecordRef(.note, id), ["project": place.project.map { .ref($0) } ?? .null,
+                                       "area": place.project == nil ? place.area.map { .ref($0) } ?? .null : .null], undo: undo)
+        }
+    }
+
+    /// Deletes notes to the Trash, with what was last typed in them.
+    func deleteNotes(_ ids: [UUID], undo: UndoManager? = nil) {
+        for session in noteSessions.allObjects where ids.contains(session.id) { session.save() }
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName(ids.count == 1 ? "Delete Note" : "Delete Notes") }
+        for id in ids { delete(RecordRef(.note, id), undo: undo) }
+    }
+
+    /// Marks a journal entry read.
+    func markRead(_ id: UUID) {
+        guard let n = snapshot.note(id), n.kind == .journal, n.readAt == nil else { return }
+        set(n.ref, ["readAt": .string(ISO.string(now()))])
+    }
+
+    @discardableResult
+    func link(_ from: RecordRef, to: RecordRef, undo: UndoManager? = nil) -> UUID? {
+        if let old = snapshot.links.first(where: { $0.other(than: from) == to }) { return old.id }
+        let ref = RecordRef(.link, .v7())
+        guard run({ try store.perform(.create(["from": .string(from.description), "to": .string(to.description)]), on: ref) }) else { return nil }
+        undo?.registerUndo(withTarget: self) { $0.delete(ref, undo: undo) }
+        undo?.setActionName("Link")
+        return ref.id
+    }
+
+    func unlink(_ a: RecordRef, _ b: RecordRef, undo: UndoManager? = nil) {
+        for l in snapshot.links where l.other(than: a) == b { delete(RecordRef(.link, l.id), undo: undo) }
+        undo?.setActionName("Remove Link")
+    }
+
+    /// Notes matching every word as a prefix, best first. Works offline.
+    func searchNotes(_ query: String, limit: Int = 100) -> [Note] {
+        guard let refs = try? store.search(query, types: [.note], limit: limit) else { return [] }
+        return refs.compactMap { snapshot.note($0.id) }
+    }
+}
+
+extension UUID {
+    /// When a version 7 id was made, which is in its first 48 bits.
+    var madeAt: Date? {
+        let b = uuid
+        guard b.6 >> 4 == 7 else { return nil }
+        let ms = [b.0, b.1, b.2, b.3, b.4, b.5].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        return Date(timeIntervalSince1970: Double(ms) / 1000)
+    }
+}

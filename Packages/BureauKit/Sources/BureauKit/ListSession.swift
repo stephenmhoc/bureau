@@ -189,7 +189,7 @@ public final class ListSession {
         case .area(let a): (.area(a), .plain)
         case .project(let p): (.project(p), .plain)
         // Deadlines and Repeating gather to-dos by a field a new one wouldn't have; All Projects lists projects.
-        case .logbook, .trash, .allProjects, .deadlines, .repeating: nil
+        case .logbook, .trash, .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal: nil
         }
     }
 
@@ -535,7 +535,7 @@ public final class ListSession {
             case .trash: group("Delete") { for t in todos { library.delete(t.ref, undo: undo) } }
             case .area(let a): library.move(ids, to: .area(a), undo: undo)
             case .project(let p): library.move(ids, to: .project(p), undo: undo)
-            case .allProjects, .deadlines, .repeating: break
+            case .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal: break
             }
         }
         return true

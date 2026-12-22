@@ -8,6 +8,9 @@ public struct LibrarySnapshot: Sendable, Equatable {
     public var projects: [Project] = []
     public var headings: [Heading] = []
     public var todos: [Todo] = []
+    /// Most recently edited first.
+    public var notes: [Note] = []
+    public var links: [Link] = []
 
     public init() {}
 
@@ -18,6 +21,8 @@ public struct LibrarySnapshot: Sendable, Equatable {
             case .project: Project(s).map { projects.append($0) }
             case .heading: Heading(s).map { headings.append($0) }
             case .todo: Todo(s).map { todos.append($0) }
+            case .note: Note(s).map { notes.append($0) }
+            case .link: Link(s).map { links.append($0) }
             default: break
             }
         }
@@ -31,6 +36,13 @@ public struct LibrarySnapshot: Sendable, Equatable {
         for i in todos.indices { placeInWhatExists(&todos[i]) }
         todos.sort(by: byKey(\.sortKey, \.id))
         todosByID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for i in notes.indices {
+            if project(notes[i].project) == nil { notes[i].project = nil }
+            if area(notes[i].area) == nil { notes[i].area = nil }
+        }
+        notes.sort { $0.editedAt != $1.editedAt ? $0.editedAt > $1.editedAt : $0.id.uuidString < $1.id.uuidString }
+        notesByID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        links.sort { $0.id.uuidString < $1.id.uuidString }
     }
 
     /// Takes a to-do out of a project, heading or area that isn't there (deleted on another device while this one was
@@ -54,7 +66,10 @@ public struct LibrarySnapshot: Sendable, Equatable {
     public private(set) var areasByID: [UUID: Area] = [:]
     public private(set) var headingsByID: [UUID: Heading] = [:]
 
+    public private(set) var notesByID: [UUID: Note] = [:]
+
     public func todo(_ id: UUID) -> Todo? { todosByID[id] }
+    public func note(_ id: UUID?) -> Note? { id.flatMap { notesByID[$0] } }
     public func project(_ id: UUID?) -> Project? { id.flatMap { projectsByID[$0] } }
     public func area(_ id: UUID?) -> Area? { id.flatMap { areasByID[$0] } }
     public func heading(_ id: UUID?) -> Heading? { id.flatMap { headingsByID[$0] } }
@@ -77,6 +92,8 @@ public struct LibrarySnapshot: Sendable, Equatable {
 public enum ListID: Hashable, Sendable, Codable {
     case inbox, today, upcoming, anytime, someday, logbook, trash
     case allProjects, deadlines, repeating
+    /// Every note but the journal; handwritten pages; what agents write for me each night.
+    case notes, handwritten, journal
     case area(UUID)
     case project(UUID)
 }
@@ -203,7 +220,8 @@ public extension LibrarySnapshot {
             let sections = byDay.keys.sorted(by: >).map { ListSection(kind: .day($0), title: nil, todos: byDay[$0]!) }
             return ListContent(sections: sections, suggested: [], projects: [])
 
-        case .trash:
+        case .trash, .notes, .handwritten, .journal:
+            // Notes aren't to-dos: `notes(in:)`.
             return ListContent(sections: [], suggested: [], projects: [])
 
         case .deadlines:

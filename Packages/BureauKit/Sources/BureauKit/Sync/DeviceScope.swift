@@ -27,7 +27,7 @@ public extension Library {
         guard ["area", "project", "heading"].allSatisfy({ (fields[$0] ?? .null).isNull }) else { return [:] }
         switch unfiledHome {
         case .area(let id): return ["area": .ref(id)]
-        case .project(let id) where type == .todo: return ["project": .ref(id)]
+        case .project(let id) where type != .project: return ["project": .ref(id)]
         default: return [:]
         }
     }

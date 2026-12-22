@@ -59,13 +59,16 @@ extension ListID {
         case .allProjects: "all-projects"
         case .deadlines: "deadlines"
         case .repeating: "repeating"
+        case .notes: "notes"
+        case .handwritten: "handwritten"
+        case .journal: "journal"
         case .area(let id): "area:" + id.uuidString
         case .project(let id): "project:" + id.uuidString
         }
     }
 
     init?(storageKey key: String) {
-        if let id = (ListID.builtIn + ListID.goToOnly).first(where: { $0.storageKey == key }) { self = id; return }
+        if let id = (ListID.builtIn + ListID.goToOnly + [.notes, .handwritten, .journal]).first(where: { $0.storageKey == key }) { self = id; return }
         let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let id = UUID(uuidString: parts[1]) else { return nil }
         switch parts[0] {
