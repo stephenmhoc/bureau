@@ -52,7 +52,8 @@ public enum PublishChecks {
 
     /// The HTML in a text, which goes to the site as it is: scripts and the like only once I've allowed them.
     public struct HTML: Sendable {
-        private let active: String?, first: String?
+        let active: String?
+        private let first: String?
 
         public init(_ body: String) {
             active = PublishText.activeHTML(in: body)
@@ -63,15 +64,15 @@ public enum PublishChecks {
 
         /// - Parameters:
         ///   - agent: who changed the text, if an agent did.
-        ///   - raw: what Micro.blog could make of it, when it goes there.
-        func checks(isAllowed: Bool, agent: String?, raw: PublishText.Raw? = nil) -> [PublishCheck] {
+        ///   - raw: what Micro.blog could make of it, when it goes there. That's allowed apart, once what the note itself has is.
+        func checks(isAllowed: Bool, agent: String?, raw: PublishText.Raw? = nil, isRawAllowed: Bool = false) -> [PublishCheck] {
             let who = agent.map { " \($0) changed this text." } ?? ""
-            if let active {
+            if let active, !isAllowed || raw?.active == nil || isRawAllowed {
                 if isAllowed { return [PublishCheck(id: "html", title: "Code in it can run", detail: "You allowed “\(active)” in this text." + who, result: .warning)] }
                 return [PublishCheck(id: "html", title: "Code in it can run", detail: "“\(active)” can do things on your site, or to people who read it." + who, result: .blocked, remedy: .allow)]
             }
             if let active = raw?.active {
-                if isAllowed { return [PublishCheck(id: "html", title: "Code in it may run on Micro.blog", detail: "You allowed “\(active)” in this text." + who, result: .warning)] }
+                if isRawAllowed { return [PublishCheck(id: "html", title: "Code in it may run on Micro.blog", detail: "You allowed “\(active)” in this text." + who, result: .warning)] }
                 return [PublishCheck(id: "html", title: "Code in it may run on Micro.blog", detail: "Micro.blog makes the page itself, so “\(active)” may not stay words there, even in a code sample." + who, result: .blocked, remedy: .allow)]
             }
             return first.map { [PublishCheck(id: "html", title: "There’s HTML in it", detail: "“\($0)” goes out as it is, not as words." + who, result: .warning)] } ?? []
@@ -186,7 +187,7 @@ public enum PublishChecks {
             out.append(PublishCheck(id: "strays", title: "An image won’t show", detail: "It isn’t in this note or on the web.", result: .warning))
         }
         // Written as HTML, say, where the outline doesn't look.
-        if !out.contains(where: { $0.result == .blocked }), !outline.links.contains(where: { scheme($0.url) == "bureau" }), PublishText.leadsToBureau(PublishText.withoutOwnImages(body)) {
+        if !out.contains(where: { $0.result == .blocked }), !outline.links.contains(where: { scheme($0.url) == "bureau" && PublishText.attachments(in: $0.url).isEmpty }), PublishText.leadsToBureau(PublishText.withoutOwnImages(body)) {
             out.append(PublishCheck(id: "bureau", title: "Something in it opens your Bureau", detail: "Nobody else can go there. Take it out to publish the rest.", result: .blocked))
         }
         return out

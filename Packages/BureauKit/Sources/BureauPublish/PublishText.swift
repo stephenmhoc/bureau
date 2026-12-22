@@ -25,13 +25,14 @@ enum PublishText {
     static func leadsToBureau(_ markdown: String) -> Bool {
         let outline = MarkdownOutline(markdown)
         return (outline.links + outline.images).contains { squeezed($0.url).hasPrefix("bureau:") }
-            || leadsToBureau(tags(in: outline.html.joined())) || !attachments(in: markdown).isEmpty
+            || leadsToBureau(tags(in: EntryBuilder.html(fromMarkdown: markdown))) || !attachments(in: markdown).isEmpty
     }
 
     private static func leadsToBureau(_ tags: [Tag]) -> Bool {
         tags.contains { $0.attributes.contains { name, value in
             let value = squeezed(value)
-            return value.contains("bureau://") || (value.contains("bureau:") && !wordAttributes.contains(name))
+            // At its start, or that of a later one in a list or a style. "/wiki/Bureau:_a_history" is somewhere else.
+            return !wordAttributes.contains(name) && (value.contains("bureau://") || value.contains(/(?:^|[,;=("'])bureau:/))
         } }
     }
 
@@ -51,7 +52,7 @@ enum PublishText {
         init(_ markdown: String) {
             let tags = PublishText.tags(in: markdown)
             // Without the backslashes, which may be escapes.
-            let targets = squeezed(markdown.replacingOccurrences(of: "\\", with: "")).matches(of: /(?:\]\(|\]:|<|=)[<"']?((?:javascript|vbscript|data|bureau):[^)>"']*)/).map { String($0.output.1) }
+            let targets = squeezed(markdown.replacingOccurrences(of: "\\", with: "")).matches(of: /(?:\]\(|\]:|<)<?((?:javascript|vbscript|data|bureau):[^)>"']*)/).map { String($0.output.1) }
             // A shortcode, which can bring in a player or a page from elsewhere.
             let shortcode = markdown.firstMatch(of: /\{\{[<%]\s*[^\s>%]*/).map { String($0.output) + "…" }
             active = PublishText.active(tags) ?? targets.lazy.compactMap(PublishText.activeScheme).first ?? shortcode
@@ -65,8 +66,8 @@ enum PublishText {
     /// or a `javascript:` link. Nil when there's none.
     static func activeHTML(in markdown: String) -> String? {
         let outline = MarkdownOutline(markdown)
-        // Each bit alone, and all together, since a browser reads an attribute left open in one on into the next.
-        for html in outline.html + [outline.html.joined()] { if let found = active(tags(in: html)) { return found } }
+        // Each bit alone, and the whole page, since a browser reads an attribute left open in one on into the words after it.
+        for html in outline.html + [EntryBuilder.html(fromMarkdown: markdown)] { if let found = active(tags(in: html)) { return found } }
         return (outline.links + outline.images).lazy.compactMap { activeScheme(squeezed($0.url)) }.first
     }
 
@@ -74,7 +75,8 @@ enum PublishText {
         for tag in tags {
             if activeTags.contains(tag.name) { return "<\(tag.name)>" }
             for (name, value) in tag.attributes where !value.isEmpty {
-                if name.count > 2, name.hasPrefix("on") || name == "srcdoc" || name == "formaction" { return name + "=" }
+                if name.count > 2, name.hasPrefix("on") && !onWords.contains(name) || name == "srcdoc" || name == "formaction" { return name + "=" }
+                if wordAttributes.contains(name) { continue }
                 let value = squeezed(value)
                 if let scheme = schemes.first(where: value.contains) ?? activeData(value) { return scheme }
             }
@@ -82,34 +84,47 @@ enum PublishText {
         return nil
     }
 
+    /// Words that aren't the name of any event, in a text where "a <b" was never a tag: "only = 1".
+    private static let onWords: Set<String> = ["one", "ones", "once", "only", "onto", "online", "onward", "onwards", "ongoing", "onset", "onboard", "onboarding", "onsite", "onus"]
     private static let schemes = ["javascript:", "vbscript:"]
     private static func activeScheme(_ url: String) -> String? { schemes.first(where: url.hasPrefix) ?? activeData(url) }
     /// A `data:` address can hold a page. Only plain pictures can't do anything.
     private static func activeData(_ url: String) -> String? {
-        url.hasPrefix("data:") && !["png", "jpeg", "gif", "webp"].contains { url.hasPrefix("data:image/\($0)") } ? "data:" : nil
+        url.contains(/(?:^|,)data:(?!image\/(?:png|jpeg|gif|webp)[;,])/) ? "data:" : nil
     }
-    private static let activeTags: Set<String> = ["script", "iframe", "frame", "object", "embed", "applet", "base", "meta", "link", "form", "portal", "style", "svg", "math"]
+    private static let activeTags: Set<String> = ["script", "iframe", "frame", "fencedframe", "object", "embed", "applet", "base", "meta", "link", "form", "portal", "style", "svg", "math"]
 
     private typealias Tag = (name: String, attributes: [(String, String)])
 
     /// The tags in a bit of HTML with their attributes, as a browser would take them apart. One inside another's attribute counts too.
+    /// Where one runs on into what an earlier one had already, those attributes are only listed for the first, so a long text
+    /// with many a "<" and no end to them is still read once.
     private static func tags(in html: String) -> [Tag] {
         // Without control characters, which a browser may skip.
         let c = html.unicodeScalars.map { $0.value < 32 ? " " : $0 }
         func isSpace(_ i: Int) -> Bool { c[i] == " " }
+        // Where the word at each place ends, and the places an attribute has been read from.
+        var ends = Array(repeating: c.count, count: c.count + 1), isRead = Array(repeating: false, count: c.count + 1)
+        for i in c.indices.reversed() { ends[i] = isSpace(i) || c[i] == "/" || c[i] == ">" ? i : ends[i + 1] }
         var out: [Tag] = []
         for start in c.indices where c[start] == "<" && start + 1 < c.count && c[start + 1].properties.isAlphabetic {
-            var i = start + 1
+            // No name that matters is longer.
+            var i = start + 1, scalars = String.UnicodeScalarView()
+            scalars.append(contentsOf: c[i..<min(ends[i], i + 64)])
+            let name = String(scalars).lowercased()
+            i = ends[i]
+            // <https://example.com/a=b> is a link in anyone's Markdown.
+            if ["http:", "https:"].contains(name), i + 1 < c.count, c[i] == "/", c[i + 1] == "/" { continue }
             func take(until stop: (Int) -> Bool) -> String {
                 var s = String.UnicodeScalarView()
                 while i < c.count, !stop(i) { s.append(c[i]); i += 1 }
                 return String(s)
             }
-            let name = take { isSpace($0) || c[$0] == "/" || c[$0] == ">" }.lowercased()
             var attributes: [(String, String)] = []
             while true {
                 while i < c.count, isSpace(i) || c[i] == "/" { i += 1 }
-                guard i < c.count, c[i] != ">" else { break }
+                guard i < c.count, c[i] != ">", !isRead[i] else { break }
+                isRead[i] = true
                 let from = i, key = take { isSpace($0) || c[$0] == "/" || c[$0] == ">" || (c[$0] == "=" && $0 > from) }.lowercased()
                 while i < c.count, isSpace(i) { i += 1 }
                 var value = ""
@@ -157,8 +172,8 @@ enum PublishText {
     }
 
     static func link(to url: URL, title: String, body: String) -> String {
-        // Only ever words, never HTML.
-        let title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacing(/[\[\]\\]/) { "\\\($0.output)" }.replacingOccurrences(of: "<", with: "&lt;")
+        // Only ever words, never HTML or a shortcode.
+        let title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacing(/[\[\]\\]/) { "\\\($0.output)" }.replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: "{", with: "&#123;")
         let link = "[\(title.isEmpty ? url.host() ?? "Link" : title)](\(url.absoluteString))", first = firstParagraph(body)
         return first.isEmpty ? link : "\(link)\n\n\(first)"
     }

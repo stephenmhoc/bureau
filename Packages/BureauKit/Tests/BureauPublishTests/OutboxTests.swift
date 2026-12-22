@@ -831,10 +831,19 @@ final class Device {
             #expect(try !sheet(d, id, on: [micro]).canPublish, "\(bad)")
             #expect(throws: Publishing.Refusal.leadsToBureau, "\(bad)") { try d.publish(id, to: micro) }
         }
-        for fine in ["The app opens `bureau://note/1` itself.", "the javascript: scheme", "on = off", "`a < b` and <b>on</b>, once = twice", "`Array<Int>`", "[a](https://a.example/?q=javascript)"] {
+        for fine in ["The app opens `bureau://note/1` itself.", "the javascript: scheme", "on = off", "`a < b` and <b>on</b>, once = twice", "`Array<Int>`", "[a](https://a.example/?q=javascript)", "x<y, and one = 2, only = 1", "<https://a.example/online=1>",
+                     "<img src=\"https://a.example/1.png\" alt=\"JavaScript: The Good Parts\">", "title = \"Data: 2026\""] {
             d.edit(id, fine)
             #expect(try sheet(d, id, on: [micro]).canPublish, "\(fine)")
         }
+        // Allowing what Ghost gets doesn't allow what only Micro.blog may make something of.
+        d.edit(id, "<style>p{}</style>\n\n`<script>x()</script>`")
+        let first = try sheet(d, id)
+        first.allowActiveHTML()
+        #expect(first.canPublish)
+        first.toggle(micro.id)
+        first.sendsLink = false
+        #expect(!first.canPublish && first.checks.contains { $0.id == "html" && $0.remedy == .allow && $0.detail?.contains("<style>") == true })
         // A link takes only the first paragraph, so the rest is no matter.
         d.edit(id, "Words.\n\n```\n<script>x()</script>\n```")
         let both = try sheet(d, id, on: Self.both)
@@ -1349,10 +1358,20 @@ final class Device {
             if type == .png { #expect(pixels(image) == pixels(c.makeImage()!)) }
         }
         #expect(Data(ImageCleaning.withoutDisplay(profile)).range(of: Data("SERIAL".utf8)) == nil)
+        // One too long for one part of a JPEG, split where the number is.
+        let long = profile + [UInt8](repeating: 0, count: 70_000), cut = start + 10
+        var file = try #require(ImageCleaning.jpeg(picture(8, 8, .jpeg), orientation: 1))
+        for (n, part) in [long[..<cut], long[cut..<(cut + 65_000)], long[(cut + 65_000)...]].enumerated().reversed() {
+            let size = part.count + 16
+            file.insert(contentsOf: [0xFF, 0xE2, UInt8(size >> 8), UInt8(size & 255)] + Array("ICC_PROFILE\0".utf8) + [UInt8(n + 1), 3] + part, at: 2)
+        }
+        let clean = try #require(ImageCleaning.jpeg(file, orientation: 1))
+        #expect(clean.count > 70_000 && clean.range(of: Data("SER".utf8)) == nil && clean.range(of: Data("IAL".utf8)) == nil)
     }
 
     /// Cut short or scrambled, a file is drawn again or refused, and never brings the app down.
     @Test func oddFilesDontCrash() throws {
+        #expect(ImageCleaning.webP(Data("RIFF\0\0\0\0WEBP".utf8), orientation: 1) == nil)
         for type in [UTType.jpeg, .png, .gif, .webP] {
             let whole = try telling(type)
             for n in stride(from: 0, to: whole.count, by: max(1, whole.count / 150)) {
@@ -1469,7 +1488,8 @@ final class Device {
                      "[x][1]\n\n[1]: bureau://note/1", "<bureau://note/1>", "<a href='bureau://note/1'>x</a>", "<img src=\"\(gone)\">", "![](bureau://attachment/odd)",
                      "<a href='&#98;ureau://note/1'>x</a>", "[x](bureau&#58;//note/1)", "<img srcset='https://a.example/1.png 1x, bureau://note/1 2x'>",
                      "[x](bureau:note/1)", "<a href='bureau:note/1'>x</a>", "<a href=' Bureau&colon;note/1'>x</a>", "<img srcset='https://a.example/1.png 1x, bureau:note/1 2x'>",
-                     "[a](example.com) then [x](bureau://note/1)", "[half](https://a.example then [x](bureau://note/1)", "![](a.png) <a href='bureau:note/1'>x</a>"] {
+                     "[a](example.com) then [x](bureau://note/1)", "[half](https://a.example then [x](bureau://note/1)", "![](a.png) <a href='bureau:note/1'>x</a>",
+                     "<blockquote title='\n\n' cite='bureau://note/1'"] {
             d.edit(id, body)
             let s = try sheet(d, id)
             #expect(s.checks.contains { $0.result == .blocked } && !s.canPublish, "\(body)")
@@ -1479,7 +1499,12 @@ final class Device {
         d.edit(id, "The app opens `bureau://note/1` itself.")
         #expect(try sheet(d, id).canPublish, "words about an address are only words")
         d.edit(id, "<img src=\"https://a.example/1.png\" alt=\"The Bureau: a review\">")
-        #expect(try sheet(d, id).canPublish, "so is a description")
+        #expect(try sheet(d, id).canPublish && sheet(d, id, on: [FakeSites.microSite]).canPublish, "so is a description")
+        d.edit(id, "<a href=\"https://a.example/wiki/Bureau:_a_history\">x</a>")
+        #expect(try sheet(d, id).canPublish && sheet(d, id, on: [FakeSites.microSite]).canPublish, "that's somewhere else")
+        let photo = try await d.pictures.addImage(picture(8, 8, .png), to: id).attachment.id
+        d.edit(id, "[photo](\(AttachmentLink.url(photo))) <a href='bureau://note/1'>x</a>")
+        #expect(try sheet(d, id).checks.contains { $0.id == "bureau" && $0.result == .blocked }, "said, though another link is fine")
     }
 
     private func file(in upload: FakeSites.Request) throws -> Data {
@@ -1544,7 +1569,8 @@ final class Device {
                     "<a href='java&#115;cript:x'>b</a>", "<a href='java&#x73;cript&colon;x'>b</a>", "<a href=\"jav\tascript:x\">b</a>", "![a](javascript:x)", "<javascript:x>", "[a][1]\n\n[1]: javascript:x",
                     "<div srcdoc='x'></div>", "<SCRIPT SRC=//x></SCRIPT>", "<svg><script>x</script></svg>", "<object data=x></object>", "<div x=\"\n\nand <b title='\" onclick=x() '>b</b>", "<a href='data:text/html,x'>b</a>", "<a href='data:application/xhtml+xml,x'>b</a>",
                     "<style>p{}</style>", "<button formaction='https://x.example'>b</button>",
-                    "<svg><a xlink:href='https://x.example'>b</a></svg>", "a <math><mi>x</mi></math>"] {
+                    "<svg><a xlink:href='https://x.example'>b</a></svg>", "a <math><mi>x</mi></math>", "<details open title='\n\n' ontoggle='x()' x='a'",
+                    "<img srcset='https://a.example/1.png 1x, data:image/svg+xml,x 2x'>"] {
             #expect(PublishText.activeHTML(in: bad) != nil, "\(bad)")
             #expect(PublishChecks.HTML(bad).checks(isAllowed: false, agent: nil).map(\.result) == [.blocked], "\(bad)")
         }
@@ -1553,6 +1579,15 @@ final class Device {
         }
         #expect(PublishChecks.HTML("<b>x</b>").checks(isAllowed: false, agent: "Claude Code").first?.detail == "“<b>” goes out as it is, not as words. Claude Code changed this text.")
         #expect(PublishChecks.HTML("words").checks(isAllowed: false, agent: "Claude Code").isEmpty)
+    }
+
+    /// Every "<" could be a tag that runs to the end of the text.
+    @Test(.timeLimit(.minutes(1))) func longTextsAreReadOnce() {
+        for piece in ["if a <b then c, \n", "<a \"", "<a b='", "<a<a", "`Array<Int>` [a](https://a.example)\n\n"] {
+            let text = String(repeating: piece, count: 8000)
+            #expect(PublishText.Raw(text).active == nil && PublishText.activeHTML(in: text) == nil)
+            #expect(PublishText.Raw(text + "<b ' \" onclick=x() >").active != nil, "\(piece)")
+        }
     }
 
     @Test func agentEdits() {
@@ -1567,6 +1602,7 @@ final class Device {
         #expect(PublishText.firstParagraph("```\ncode\n```\nAfter") == "After")
         #expect(PublishText.firstParagraph("| a |\n|---|") == "")
         #expect(PublishText.link(to: URL(string: "https://a.example")!, title: "A [b]", body: "") == "[A \\[b\\]](https://a.example)")
+        #expect(PublishText.Raw(PublishText.link(to: URL(string: "https://a.example")!, title: "A {{% youtube x %}} {{< b >}}", body: "")).active == nil)
         #expect(PublishText.activeHTML(in: PublishText.link(to: URL(string: "https://a.example")!, title: "A\n\n<script>x</script>", body: "")) == nil)
     }
 }

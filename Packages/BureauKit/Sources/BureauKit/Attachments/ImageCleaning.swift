@@ -10,13 +10,13 @@ enum ImageCleaning {
     static func jpeg(_ data: Data, orientation: Int) -> Data? {
         let b = [UInt8](data)
         guard b.starts(with: [0xFF, 0xD8]) else { return nil }
-        var head: [UInt8] = [], rest: [UInt8] = [], i = 2, hasScan = false
+        var head: [UInt8] = [], rest: [UInt8] = [], i = 2, hasScan = false, hasEnd = false, profile: [Int: [UInt8]] = [:]
         while i + 1 < b.count {
             guard b[i] == 0xFF else { return nil }
             let marker = b[i + 1]
             // Any number of FFs may come before one.
             if marker == 0xFF { i += 1; continue }
-            if marker == 0xD9 { break }
+            if marker == 0xD9 { hasEnd = true; break }
             guard i + 3 < b.count else { return nil }
             let end = i + 2 + Int(b[i + 2]) << 8 + Int(b[i + 3])
             guard end >= i + 4, end <= b.count else { return nil }
@@ -25,10 +25,8 @@ enum ImageCleaning {
             case 0xE0:
                 // JFIF says how large it prints, and may end in a thumbnail.
                 if body.starts(with: Array("JFIF\0".utf8)), body.count >= 14 { head += [0xFF, 0xE0, 0, 16] + body.prefix(12) + [0, 0] }
-            case 0xE2: if body.starts(with: Array("ICC_PROFILE\0".utf8)) {
-                // Then which part of the profile it is, and of how many. A display's, the kind that says which one, fits in one.
-                rest += b[i..<min(i + 18, end)] + (body.count > 14 && body[body.startIndex + 13] == 1 ? withoutDisplay(Array(body.dropFirst(14))) : Array(body.dropFirst(14)))
-            }
+            // Then which part of the profile it is, and of how many.
+            case 0xE2: if body.starts(with: Array("ICC_PROFILE\0".utf8)), body.count > 14 { profile[Int(body[body.startIndex + 12])] = Array(body.dropFirst(14)) }
             // How its colours are stored.
             case 0xEE: if body.starts(with: Array("Adobe".utf8)), body.count >= 12 { rest += [0xFF, 0xEE, 0, 14] + body.prefix(12) }
             case 0xE1, 0xE3...0xED, 0xEF, 0xFE: break
@@ -44,10 +42,16 @@ enum ImageCleaning {
             while i < b.count, !(b[i] == 0xFF && i + 1 < b.count && b[i + 1] != 0 && b[i + 1] != 0xFF && !(0xD0...0xD7).contains(b[i + 1])) { i += 1 }
             rest += b[start..<i]
         }
-        guard hasScan else { return nil }
+        // Without an end, there's no telling the picture from what may come after it.
+        guard hasScan, hasEnd else { return nil }
         if orientation != 1 {
             let exif = Array("Exif\0\0".utf8) + turned(orientation)
             head += [0xFF, 0xE1, 0, UInt8(exif.count + 2)] + exif
+        }
+        let colours = withoutDisplay(profile.sorted { $0.key < $1.key }.flatMap(\.value)), parts = stride(from: 0, to: colours.count, by: 65_519).map { colours[$0..<min($0 + 65_519, colours.count)] }
+        guard parts.count < 256 else { return nil }
+        for (n, part) in parts.enumerated() {
+            head += [0xFF, 0xE2] + bigEndian(part.count + 16).suffix(2) + Array("ICC_PROFILE\0".utf8) + [UInt8(n + 1), UInt8(parts.count)] + part
         }
         return Data([0xFF, 0xD8] + head + rest + [0xFF, 0xD9])
     }
@@ -61,7 +65,11 @@ enum ImageCleaning {
             let length = b[i..<(i + 4)].reduce(0) { $0 << 8 + Int($1) }, end = i + 12 + length
             guard end <= b.count else { return nil }
             let name = String(decoding: b[(i + 4)..<(i + 8)], as: UTF8.self)
-            if name == "iCCP" { out += profile(Array(b[(i + 8)..<(end - 4)])) ?? Array(b[i..<end]) }
+            if name == "IEND", length > 0 { return nil }
+            if name == "iCCP" {
+                guard let profile = profile(Array(b[(i + 8)..<(end - 4)])) else { return nil }
+                out += profile
+            }
             else if kept.contains(name) { out += b[i..<end] }
             // It can't be shown without one that starts with a capital, so what's this?
             else if b[i + 4] & 0x20 == 0 { return nil }
@@ -89,19 +97,26 @@ enum ImageCleaning {
         guard i <= b.count else { return nil }
         var out = Array(b[..<i]), control: [UInt8] = [], hasImage = false
         while i < b.count, b[i] != 0x3B {
-            if b[i] == 0x2C {
+            // Some files have a stray empty block.
+            if b[i] == 0 { i += 1 }
+            else if b[i] == 0x2C {
                 guard i + 10 < b.count, let end = blocks(i + 10 + table(b[i + 9]) + 1) else { return nil }
                 out += control + b[i..<end]
                 (control, hasImage, i) = ([], true, end)
             } else if b[i] == 0x21, i + 2 < b.count, let end = blocks(i + 2) {
                 switch b[i + 1] {
                 // How the next image is shown, and for how long.
-                case 0xF9: control = Array(b[i..<end])
+                case 0xF9: control = b[i + 2] == 4 && i + 8 <= end ? b[i..<(i + 7)] + [0] : []
                 case 0xFF where b[i + 2] == 11 && i + 14 < b.count:
                     let name = String(decoding: b[(i + 3)..<(i + 14)], as: UTF8.self)
                     // How many times it plays, and its colour profile.
                     if ["NETSCAPE2.0", "ANIMEXTS1.0"].contains(name), i + 18 <= end, b[i + 14] == 3, b[i + 15] == 1 { out += b[i..<(i + 18)] + [0] }
-                    else if name == "ICCRGBG1012" { out += b[i..<end] }
+                    else if name == "ICCRGBG1012" {
+                        var profile: [UInt8] = [], at = i + 14
+                        while b[at] != 0 { profile += b[(at + 1)...(at + Int(b[at]))]; at += Int(b[at]) + 1 }
+                        profile = withoutDisplay(profile)
+                        out += b[i..<(i + 14)] + stride(from: 0, to: profile.count, by: 255).flatMap { [UInt8(min(255, profile.count - $0))] + profile[$0..<min($0 + 255, profile.count)] } + [0]
+                    }
                 // Words drawn over the picture, which no browser shows. The control before them is theirs.
                 case 0x01: control = []
                 default: break
@@ -133,9 +148,9 @@ enum ImageCleaning {
         }
         func chunk(_ name: String, _ body: [UInt8]) -> [UInt8] { Array(name.utf8) + bigEndian(body.count).reversed() + body + (body.count % 2 == 0 ? [] : [0]) }
         let size = b[4..<8].reversed().reduce(0) { $0 << 8 + Int($1) }
-        guard var parts = chunks(12..<min(b.count, size + 8), ["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF", "ICCP"]), !parts.isEmpty else { return nil }
+        guard size >= 4, var parts = chunks(12..<min(b.count, size + 8), ["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF", "ICCP"]), !parts.isEmpty,
+              parts.allSatisfy({ $0.name != "VP8X" || $0.body.count == 10 }), parts.allSatisfy({ $0.name != "ANIM" || $0.body.count == 6 }) else { return nil }
         if parts[0].name == "VP8X" {
-            guard parts[0].body.count >= 10 else { return nil }
             // It says which other parts there are: no EXIF (8) or XMP (4) now.
             parts[0].body[0] &= ~0x0C
             if orientation != 1 {
@@ -148,13 +163,14 @@ enum ImageCleaning {
     }
 
     /// A colour profile without the make, model and serial number of the display it's for, which a Mac's screenshots have.
+    /// Nothing, if it isn't one.
     static func withoutDisplay(_ profile: [UInt8]) -> [UInt8] {
         func number(_ i: Int) -> Int { profile[i..<(i + 4)].reduce(0) { $0 << 8 + Int($1) } }
-        guard profile.count >= 132 else { return profile }
+        guard profile.count >= 132, profile[36..<40].elementsEqual("acsp".utf8) else { return [] }
         var out = profile
         for tag in 0..<min(number(128), (profile.count - 132) / 12) {
             let i = 132 + tag * 12, start = number(i + 4), end = start + number(i + 8)
-            guard profile[i..<(i + 4)].elementsEqual("mmod".utf8), start + 8 <= end, end <= profile.count else { continue }
+            guard profile[i..<(i + 4)].elementsEqual("mmod".utf8), start >= 132, start + 8 <= end, end <= profile.count else { continue }
             out.replaceSubrange((start + 8)..<end, with: repeatElement(0, count: end - start - 8))
             // The profile's own checksum, which may be left out.
             out.replaceSubrange(84..<100, with: repeatElement(0, count: 16))
@@ -162,16 +178,16 @@ enum ImageCleaning {
         return out
     }
 
-    /// The same for a PNG's, which is compressed. Nil when there's nothing to take out.
+    /// The same for a PNG's, which is compressed. Nil if it can't be read. Its name, which can be a display's, isn't kept.
     private static func profile(_ body: [UInt8]) -> [UInt8]? {
         // A name, how it's compressed, and a zlib stream: two bytes, the data and a checksum.
         guard let name = body.firstIndex(of: 0), body.count > name + 8,
               let plain = try? NSData(data: Data(body[(name + 4)..<(body.count - 4)])).decompressed(using: .zlib) else { return nil }
-        let old = [UInt8](plain as Data), new = withoutDisplay(old)
-        guard new != old, let packed = try? NSData(data: Data(new)).compressed(using: .zlib) else { return nil }
+        let new = withoutDisplay([UInt8](plain as Data))
+        guard !new.isEmpty, let packed = try? NSData(data: Data(new)).compressed(using: .zlib) else { return nil }
         var (a, b) = (1, 0)
         for byte in new { a = (a + Int(byte)) % 65521; b = (b + a) % 65521 }
-        let chunk = Array("iCCP".utf8) + body[...(name + 1)] + [0x78, 0x9C] + [UInt8](packed as Data) + bigEndian(b << 16 | a)
+        let chunk = Array("iCCP".utf8) + Array("ICC\0\0".utf8) + [0x78, 0x9C] + [UInt8](packed as Data) + bigEndian(b << 16 | a)
         return bigEndian(chunk.count - 4) + chunk + bigEndian(Int(crc(chunk)))
     }
 
