@@ -241,6 +241,8 @@ public final class ReplicaStore: @unchecked Sendable {
         // Two devices that both complete a repeating to-do offline create its next copy with the same
         // derived id. The server keeps the first; the second create is a duplicate, not a lost change.
         if case .create = op.kind, reason.hasSuffix("that record already exists") { return try rebuild(op.record, db) }
+        // The snapshot was emptied when it was purged here, but the server still has the record: fetch it back.
+        if case .purge = op.kind { try startResync(db) }
         try keepRefused(op, code: code, reason: reason, db)
         if case .create = op.kind, try snapshot(op.record, db) == nil {
             // Later changes to it can't succeed either, but with them the create might: made in the Inbox, say, and then
@@ -342,15 +344,28 @@ public final class ReplicaStore: @unchecked Sendable {
         try db.read { db in try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'cursor'").flatMap { Int64($0) } ?? 0 }
     }
 
+    /// The next page to ask the server for.
+    public func nextPull(limit: Int = 500) throws -> PullRequest {
+        try db.read { db in
+            func meta(_ key: String) throws -> Int64? {
+                try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [key]).flatMap { Int64($0) }
+            }
+            return PullRequest(since: try meta("cursor") ?? 0, limit: limit, startedAt: try meta("started_at"))
+        }
+    }
+
     /// Starts again from zero after the server answered `resyncRequired`. The cursor goes back to zero, and the
     /// snapshot is replaced as the pages arrive: once the last page of the pull from zero is applied, any record it
     /// didn't bring back is dropped. Until then the device keeps showing what it had, so nothing flickers. The outbox
     /// is kept, so changes made here that the server hasn't seen are still sent.
     public func resetForResync() throws {
-        try db.write { db in
-            try db.execute(sql: "DELETE FROM resync_seen")
-            try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('cursor', '0'), ('resync', '1')")
-        }
+        try db.write { try startResync($0) }
+    }
+
+    private func startResync(_ db: Database) throws {
+        try db.execute(sql: "DELETE FROM resync_seen")
+        try db.execute(sql: "DELETE FROM meta WHERE key = 'started_at'")
+        try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('cursor', '0'), ('resync', '1')")
     }
 
     /// Whether a pull from zero after `resetForResync` is still under way.
@@ -384,6 +399,11 @@ public final class ReplicaStore: @unchecked Sendable {
                 if let type = RecordType(rawValue: row["type"]), let id = UUID(uuidString: row["id"]) { touched.insert(RecordRef(type, id)) }
             }
             try db.execute(sql: "DELETE FROM outbox WHERE \(delivered)")
+            // Deleted for good: changes waiting here to it go too, not to the list of refused ones.
+            for ref in pull.purged ?? [] {
+                try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
+                try forgetRejected(ref, db)
+            }
             for ref in pull.hidden {
                 try db.execute(sql: "DELETE FROM snapshot WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
                 // Changes made here that never reached the server are kept to show the person, not dropped.
@@ -409,6 +429,11 @@ public final class ReplicaStore: @unchecked Sendable {
                 }
                 try db.execute(sql: "DELETE FROM resync_seen")
                 try db.execute(sql: "DELETE FROM meta WHERE key = 'resync'")
+            }
+            if !pull.more {
+                try db.execute(sql: "DELETE FROM meta WHERE key = 'started_at'")
+            } else if let head = pull.head {
+                try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('started_at', ?)", arguments: [String(head)])
             }
             for ref in touched { try rebuild(ref, db) }
             // It may be allowed now what it was refused before.

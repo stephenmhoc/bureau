@@ -39,7 +39,7 @@ struct Device {
 
     func pull(from server: ServerStore, pageSize: Int = 50) throws {
         while true {
-            let page = try server.pull(PullRequest(since: store.cursor(), limit: pageSize), as: principal)
+            let page = try server.pull(store.nextPull(limit: pageSize), as: principal)
             try store.apply(page)
             if !page.more { break }
         }
@@ -260,7 +260,7 @@ struct Device {
         try workMac.store.perform(.create(["title": "Sneaky", "state": "open", "area": .ref(home)]), on: RecordRef(.todo, .v7()))
         try workMac.store.perform(.set(["area": .ref(home)]), on: workTodo)
         let results = try workMac.push(to: server)
-        #expect(results.values.allSatisfy { $0 == .rejected(code: "not_found", reason: "out of scope") })
+        #expect(results.values.allSatisfy { $0 == .rejected(code: "not_found", reason: "not found") })
         #expect(try workMac.store.rejected().count == 2)
         #expect(try workMac.store.record(workTodo)?.fields["area"] == .ref(work))
 

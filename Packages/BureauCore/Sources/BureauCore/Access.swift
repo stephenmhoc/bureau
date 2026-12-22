@@ -38,6 +38,11 @@ public struct Scope: Codable, Sendable, Hashable {
         public var area: UUID?
         public var project: UUID?
         public var isJournal: Bool
+        /// Filed under something that's gone or makes no sense, so there's no telling whose it was: only a scope with
+        /// everything has it.
+        public var isUnknown = false
+        public static let unknown: Placement = { var p = Placement(); p.isUnknown = true; return p }()
+
         public init(area: UUID? = nil, project: UUID? = nil, isJournal: Bool = false) {
             self.area = area
             self.project = project
@@ -47,6 +52,7 @@ public struct Scope: Codable, Sendable, Hashable {
 
     public func contains(_ p: Placement) -> Bool {
         if everything { return true }
+        if p.isUnknown { return false }
         if p.isJournal { return journal }
         if let project = p.project, projects.contains(project) { return true }
         if let area = p.area, areas.contains(area) { return true }
@@ -88,6 +94,9 @@ public enum AccessCheck {
     /// Agent-writable to-do fields on a to-do it made or was assigned.
     /// Completion time and attribution are stamped by the server, never claimed by an agent.
     static let agentTodoFields: Set<String> = ["title", "notes", "when", "deadline", "checklist", "tags", "state", "needsYou"]
+    /// Fields an agent may give a to-do or note it makes: those it may change later, and what makes it what it is.
+    static let agentNewTodoFields = agentTodoFields.union(["area", "project", "heading", "assignee"])
+    static let agentNewNoteFields = agentNoteFields.union(["kind", Schema.body])
     /// Note fields an agent may set on a note it wrote. Not `kind`: turning a note into a journal entry needs its own permission.
     static let agentNoteFields: Set<String> = ["title", "area", "project", "readAt"]
 
@@ -110,6 +119,7 @@ public enum AccessCheck {
             guard p.contains(.suggestTodos) || p.contains(.flagNeedsYou) else { throw .forbidden("can't add to-dos") }
             if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }
             if f["assignee"].map({ !$0.isNull }) ?? false { throw .forbidden("agents can't assign to-dos") }
+            for key in f.keys.sorted() where !agentNewTodoFields.contains(key) { throw .forbidden("agents can't set \(key)") }
             let needsYou = f["needsYou"]?.bool ?? false
             switch (f["state"]?.string, needsYou) {
             case ("suggested", false):
@@ -130,11 +140,15 @@ public enum AccessCheck {
             }
             if f["needsYou"]?.bool == true, !p.contains(.flagNeedsYou) { throw .forbidden("can't flag Needs you") }
 
+        case (.todo, .delete) where existing == nil, (.note, .set) where existing == nil, (.note, .delete) where existing == nil:
+            throw .notFound
+
         case (.todo, .delete):
             guard madeIt else { throw .forbidden("only to-dos it made") }
 
         case (.note, .create(let f)):
             if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }
+            for key in f.keys.sorted() where !agentNewNoteFields.contains(key) { throw .forbidden("agents can't set \(key)") }
             let kind = f["kind"]?.string
             if kind == NoteKind.journal.rawValue {
                 guard p.contains(.writeJournal) else { throw .forbidden("can't write the journal") }

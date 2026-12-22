@@ -24,13 +24,18 @@ enum Placing {
     /// Fields that decide placement. A change to one of these can move other records in or out of scope too.
     static let placementKeys: Set<String> = ["area", "project", "heading", "owner", "from", "to", "kind"]
 
-    /// - Parameter lookup: the current fields of another record, to follow headings, projects and owners.
+    /// - Parameter lookup: the current fields of another record, to follow headings, projects and owners. nil for one
+    ///   that's missing or was purged, which says nothing about where it was.
     static func placements(of ref: RecordRef, fields: Fields, lookup: (RecordRef) -> Fields?, depth: Int = 0) -> [Scope.Placement] {
-        guard depth < 4 else { return [.init(isJournal: true)] }   // a cycle: treat as hidden from scoped callers
+        guard depth < 4 else { return [.unknown] }   // a cycle
         func uuid(_ f: Fields, _ key: String) -> UUID? { f[key]?.string.flatMap(UUID.init(uuidString:)) }
         func follow(_ key: String) -> [Scope.Placement] {
-            guard let target = fields[key]?.string.flatMap(Schema.parseRef) else { return [.init(isJournal: true)] }
-            return placements(of: target, fields: lookup(target) ?? [:], lookup: lookup, depth: depth + 1)
+            guard let target = fields[key]?.string.flatMap(Schema.parseRef), let parent = lookup(target) else { return [.unknown] }
+            return placements(of: target, fields: parent, lookup: lookup, depth: depth + 1)
+        }
+        /// A project that's gone still has its id, which only a scope naming that project matches.
+        func inProject(_ id: UUID) -> Scope.Placement {
+            .init(area: uuid(lookup(RecordRef(.project, id)) ?? [:], "area"), project: id)
         }
 
         switch ref.type {
@@ -39,8 +44,7 @@ enum Placing {
         case .project:
             return [.init(area: uuid(fields, "area"), project: ref.id)]
         case .heading:
-            let project = uuid(fields, "project")
-            return [.init(area: project.flatMap { uuid(lookup(RecordRef(.project, $0)) ?? [:], "area") }, project: project)]
+            return [uuid(fields, "project").map(inProject) ?? .unknown]
         case .note where [NoteKind.journal.rawValue, NoteKind.nightlyNote.rawValue].contains(fields["kind"]?.string ?? ""):
             return [.init(isJournal: true)]
         case .attachment:
@@ -48,10 +52,16 @@ enum Placing {
         case .link:
             return follow("from") + follow("to")
         default:
-            let heading = uuid(fields, "heading")
-            let project = uuid(fields, "project") ?? heading.flatMap { uuid(lookup(RecordRef(.heading, $0)) ?? [:], "project") }
-            let area = uuid(fields, "area") ?? project.flatMap { uuid(lookup(RecordRef(.project, $0)) ?? [:], "area") }
-            return [.init(area: area, project: project)]
+            // Normally one of these at most, but nothing stops a record from having several: every one must be in scope.
+            var places = uuid(fields, "project").map { [inProject($0)] } ?? []
+            if fields["heading"]?.string != nil { places += follow(heading: uuid(fields, "heading")) }
+            if let area = uuid(fields, "area") { places.append(.init(area: area)) }
+            return places.isEmpty ? [.init()] : places
+        }
+
+        func follow(heading id: UUID?) -> [Scope.Placement] {
+            guard let id, let heading = lookup(RecordRef(.heading, id)) else { return [.unknown] }
+            return placements(of: RecordRef(.heading, id), fields: heading, lookup: lookup, depth: depth + 1)
         }
     }
 

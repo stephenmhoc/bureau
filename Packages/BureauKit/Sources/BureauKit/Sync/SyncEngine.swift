@@ -307,8 +307,8 @@ public actor SyncEngine {
     private func pullAll() async throws {
         var restarted = false
         while true {
-            let cursor = try store.cursor()
-            let page = try await transport.pull(PullRequest(since: cursor, limit: configuration.pullPage))
+            let request = try store.nextPull(limit: configuration.pullPage), cursor = request.since
+            let page = try await transport.pull(request)
             if page.resyncRequired {
                 guard cursor > 0, !restarted else { throw SyncFailure.resyncLoop }
                 log.notice("full resync required")

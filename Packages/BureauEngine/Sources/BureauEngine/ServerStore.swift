@@ -26,8 +26,9 @@ public enum Principal: Sendable {
 
     func owns(_ actor: Actor) -> Bool { self.actor == actor }
 
-    /// Whether the caller may see a record at all, before scope.
-    func mayRead(_ state: RecordState) -> Bool {
+    /// Whether the caller may see a record at all, before scope. An attachment or a link needs what it belongs to.
+    /// - Parameter lookup: another record as it is now, or nil if it's missing or purged.
+    func mayRead(_ state: RecordState, lookup: (RecordRef) -> RecordState?, depth: Int = 0) -> Bool {
         let wholeLibrary = Placing.wholeLibraryTypes.contains(state.ref.type)
         switch self {
         case .system:
@@ -41,10 +42,32 @@ public enum Principal: Sendable {
             case .area, .project, .heading, .todo:
                 return p.contains(.readTodos)
             case .note:
+                // Whether a purged note was in the journal is gone.
+                if state.purged { return p.contains(.readJournal) && p.contains(.readNotes) }
                 let journal = [NoteKind.journal.rawValue, NoteKind.nightlyNote.rawValue].contains(state.fields["kind"]?.string ?? "")
                 return p.contains(journal ? .readJournal : .readNotes)
             default:
-                return p.contains(.readNotes)
+                let keys = state.ref.type == .link ? ["from", "to"] : ["owner"]
+                return depth < 4 && keys.allSatisfy { key in
+                    state.fields[key]?.string.flatMap(Schema.parseRef).flatMap(lookup)
+                        .map { mayRead($0, lookup: lookup, depth: depth + 1) } ?? false
+                }
+            }
+        }
+    }
+
+    /// Whether the caller may ever have been sent a record of this type, and so could need to be told to drop one.
+    func mayHold(_ type: RecordType) -> Bool {
+        let wholeLibrary = Placing.wholeLibraryTypes.contains(type)
+        switch self {
+        case .system: return true
+        case .device(_, let scope): return !wholeLibrary || scope.everything
+        case .agent(let policy, _):
+            let p = policy.permissions, notes = p.contains(.readNotes) || p.contains(.readJournal)
+            switch type {
+            case .area, .project, .heading, .todo: return p.contains(.readTodos)
+            case .note: return notes
+            default: return !wholeLibrary && (notes || p.contains(.readTodos))
             }
         }
     }
@@ -162,7 +185,7 @@ public final class ServerStore: Sendable {
 
         let existing = try load(op.record, db)
         let scope = principal.scope
-        let lookup = { (ref: RecordRef) in try? self.load(ref, db)?.fields }
+        let lookup = { (ref: RecordRef) in self.current(ref, db)?.fields }
         func inScope(_ fields: Fields) -> Bool {
             Placing.placements(of: op.record, fields: fields, lookup: lookup).allSatisfy(scope.contains)
         }
@@ -175,7 +198,9 @@ public final class ServerStore: Sendable {
             throw OpError.forbidden("only a device with the whole library can change this")
         }
         if let existing {
-            guard principal.mayRead(existing), inScope(existing.fields) else { throw OpError.outOfScope }
+            // Nothing is left to say where a purged record was filed.
+            guard principal.mayRead(existing, lookup: { self.current($0, db) }), existing.purged ? scope.everything : inScope(existing.fields)
+            else { throw OpError.outOfScope }
         }
 
         // Where the record ends up must be in scope too, so nothing moves out of sight or in from elsewhere.
@@ -299,25 +324,37 @@ public final class ServerStore: Sendable {
                 rows += rest.filter { !page.contains("\($0["type"] as String)/\($0["id"] as String)") }
                 more = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM record WHERE seq > ?)", arguments: [last]) ?? false
             }
-            let lookup = { (ref: RecordRef) in try? self.load(ref, db)?.fields }
-            var visible: [RecordState] = [], hidden: [RecordRef] = []
+            let lookup = { (ref: RecordRef) in self.current(ref, db) }
+            var visible: [RecordState] = [], hidden: [RecordRef] = [], purged: [RecordRef] = []
             for row in rows {
                 let state = try Self.state(row)
-                let placed = Placing.placements(of: state.ref, fields: state.fields, lookup: lookup).allSatisfy(principal.scope.contains)
-                if placed && principal.mayRead(state) {
+                // Nothing is left to say where a purged record was filed, so a caller who doesn't see everything is only
+                // told to drop it.
+                let placed = state.purged ? principal.scope.everything
+                    : Placing.placements(of: state.ref, fields: state.fields, lookup: { lookup($0)?.fields }).allSatisfy(principal.scope.contains)
+                if placed && principal.mayRead(state, lookup: lookup) {
                     visible.append(state)
-                } else if request.since > 0 {
+                } else if request.since > 0, state.seq > (request.startedAt ?? 0), principal.mayHold(state.ref.type) {
                     // A device starting from nothing has nothing to drop, so it learns nothing about records it can't see.
                     hidden.append(state.ref)
+                    if state.purged { purged.append(state.ref) }
                 }
             }
+            let head = request.since == 0 ? try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM record") ?? 0 : nil
             let cursor = rows.last.map { $0["seq"] as Int64 } ?? request.since
             let scope: Scope? = if case .device(_, let scope) = principal { scope } else { nil }
-            return PullResponse(records: visible, hidden: hidden, cursor: cursor, more: more, scope: scope)
+            return PullResponse(records: visible, hidden: hidden, cursor: cursor, more: more, scope: scope, purged: purged, head: head)
         }
     }
 
     // MARK: Reading
+
+    /// A record as it is now, for working out where others are filed and who may see them. nil when it's missing, or
+    /// purged and so says nothing.
+    func current(_ ref: RecordRef, _ db: Database) -> RecordState? {
+        guard let state = try? load(ref, db), !state.purged else { return nil }
+        return state
+    }
 
     public func record(_ ref: RecordRef) throws -> RecordState? {
         try db.read { try load(ref, $0) }
