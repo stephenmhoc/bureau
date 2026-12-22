@@ -43,14 +43,15 @@ struct BureauCommands: Commands {
                 .disabled(model == nil)
         }
 
-        // In the app menu after Settings, as Things has them: one asks first, the other doesn't.
+        // In the app menu after Settings, as Things has it. Holding Option, as in the Finder, it doesn't ask first.
         CommandGroup(after: .appSettings) {
             Button("Empty Trash…") { run { $0.askToEmptyTrash() } }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
                 .disabled((app.library?.trashCount ?? 0) == 0)
-            Button("Empty Trash") { model?.emptyTrashWithoutAsking() }
-                .keyboardShortcut(.delete, modifiers: [.command, .option, .shift])
-                .disabled(!(model?.canEmptyTrash ?? false))
+                .modifierKeyAlternate(.option) {
+                    Button("Empty Trash") { model?.emptyTrashWithoutAsking() }
+                        .disabled(!(model?.canEmptyTrash ?? false))
+                }
         }
 
         CommandGroup(after: .pasteboard) {
