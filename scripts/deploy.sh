@@ -7,7 +7,8 @@
 #                                 backups are set up (--skip-backup doesn't), keeps the images it replaces for
 #                                 `rollback`, and fails if the server doesn't answer afterwards
 #   scripts/deploy.sh rollback    go back to the images and compose file before the last `up` (again: forward). The
-#                                 database stays as it is
+#                                 database stays as it is. New apps' changes may then be refused (docs/RELEASING.md);
+#                                 it says so and asks first, or --yes doesn't ask
 #   scripts/deploy.sh status      containers, the last backup's age and the public health check
 #   scripts/deploy.sh logs        recent logs from all containers
 #   scripts/deploy.sh backup-now  take one encrypted backup now (needs /opt/bureau/secrets/backup.env; docs/BACKUPS.md)
@@ -218,6 +219,13 @@ case "${1:-}" in
       echo "the server isn't answering. $0 logs says why; $0 rollback goes back to the version before" >&2; exit 1
     fi ;;
   rollback)
+    echo "Going back to an older server: it refuses what newer apps send that it doesn't know, such as new fields and
+images. Those changes stay on the device that made them, marked as refused, until the server goes forward again.
+See \"Going back to an older server\" in docs/RELEASING.md." >&2
+    if [[ ${2:-} != --yes && -t 0 ]]; then
+      read -r -p "Go back anyway? [y/N] " answer
+      [[ $answer == [yY]* ]] || { echo "nothing changed" >&2; exit 1; }
+    fi
     rollback
     if wait_healthy; then status; else status; echo "the server isn't answering; see: $0 logs" >&2; exit 1; fi ;;
   backup-now)
@@ -227,5 +235,5 @@ case "${1:-}" in
   new-token) shift; new_token "$@" ;;
   setup-code) ssh "$HOST" "docker exec bureau-server BureauServer admin issue-setup-code" ;;
   key-config) key_config ;;
-  *) sed -n '2,21p' "$0"; exit 1 ;;
+  *) sed -n '2,23p' "$0"; exit 1 ;;
 esac

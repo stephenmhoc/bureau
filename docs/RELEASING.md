@@ -162,6 +162,14 @@ scripts/release-mac.sh publish 0.2.0
 `publish` uploads to a draft and shows it only when every file is there, then downloads the feed and the DMG without
 signing in and checks they're the ones built. It makes the tag, too.
 
+### Going back to an older server
+
+`scripts/deploy.sh rollback` puts back the server before the last `up`. The database stays as it is, and an older
+server can use it. But once new apps are in use, going back has a cost: **the older server refuses what it doesn't
+know, such as new fields and image attachments.** The apps show those changes as refused, or keep them and say the
+server needs an update, and other devices don't get them. Nothing is lost on the device that made them, but some have to
+be sent again by hand after going forward. So roll back only if the new server doesn't work, and go forward again soon.
+
 Logs are in `build/release/` (`archive.log`, `export.log`, `cli.log`). A rejected notarization prints Apple's log.
 
 ## The Linux CLI

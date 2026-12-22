@@ -137,7 +137,9 @@ Notes on the fields:
   brings a to-do into Today.
 - **`discarded`** marks a record taken away without reaching the Trash: a creation that was undone, or a repeating
   to-do's next copy, untouched, when the one before it is reopened. Deletion keeps a tombstone on the server, so the
-  record is marked and then deleted, and the Trash skips it.
+  record is marked and then deleted, and the Trash skips it. Restoring a record or writing in a note takes the mark
+  off, and a note with words in its text or title can't carry it: thrown away blank on one device and written in on another, it
+  ends up kept, or in the Trash like any other, in whatever order the server hears of it.
 - **`Todo.repeat`** follows Things:
   - **after completion:** "3 days after done";
   - **on a schedule:** "every Monday".
@@ -333,7 +335,7 @@ An `Attachment` record says what an image or file is and whose (`owner`, usually
 - **Fetching:** `POST /v1/blobs/download` and `GET /b`, in the same way. Until the bytes have arrived the answer is 404 `not uploaded yet`; an attachment that's out of scope gets the same 404 as one that doesn't exist. The ticket travels in the `bureau-ticket` header, so it isn't in a URL. Outside the envelope Cloudflare sees a ticket that's been used and ciphertext.
 - **Limits:** 25 MB a file, 5 GB in all (`BUREAU_BLOBS_MAX_MB`), and never the last gigabyte of the disk (507 `storage full`). Tickets are in memory: after a restart devices ask again.
 - **Showing one image in two notes** takes two attachments with the same blob and key, since an attachment goes with its owner. `AttachmentStore.adopt` does that for pasted text.
-- **Deleting.** Purging a note purges its attachments in the same transaction, as `system/purge`, and with them the only copies of the keys outside the backups. One that another note's text shows, because its link was copied as text (by an agent, say), becomes that note's instead. One that a late device adds to a purged note is purged on arrival. The daily tidy purges an attachment that no text anywhere, old revisions included, has mentioned for 90 days, and deletes a file 30 days after the last attachment naming it went. Backups are kept for 30 days, so any one that's restored finds its images. Scans behind handwritten notes stay as long as the note.
+- **Deleting.** Purging a note purges its attachments in the same transaction, as `system/purge`, and with them the only copies of the keys outside the backups. One that another note's text shows, because its link was copied there as text, becomes that note's instead, but only if everyone who can see that note could see the image through the old one (the same place, or its area for a project's), and only if I put the link there or kept the agent's edit that did. Otherwise it goes, and the link shows nothing. An image of a to-do always goes with it. One that a late device adds to a purged note is purged on arrival. The daily tidy purges an attachment that no text anywhere has shown for 90 days, and deletes a file 30 days after the last attachment naming it went. Old revisions count, and so does an agent's text, since keeping an image gives it to nobody; an agent's edit that was undone doesn't. The server keeps a list of which revisions show which attachments (`mention`), and works in steps of about 20 ms so that nothing waits long for the database. The backups keep a file for as long as any backup names it (docs/BACKUPS.md). Scans behind handwritten notes stay as long as the note.
 - **On the device** (`AttachmentStore` in BureauKit): huge images are made smaller (4096 pixels) and the place a photo was taken is removed before it's encrypted. Its folder keeps ciphertext only: what's waiting to be sent, and a cache of what was downloaded.
 - **Older versions.** A server without these routes answers 404 `not found`; the device keeps the file and says the server needs an update. An older app ignores attachments and leaves their Markdown as it is.
 
@@ -357,13 +359,16 @@ Rules on top of the list:
 
 - **Its own notes.** Editing a note the agent wrote itself doesn't need "edit my notes".
 - **"Made" means `created_by`**, not `updated_by`. Adding a suggestion doesn't change who made it.
+- **A to-do it suggested is its own until I accept or change it.** From then on it may only complete it or flag it, as its permissions say, and never delete it, unless I assign it to the agent: then it may work on it, but still not delete it. What's in the Trash it can't change at all.
+- **What it read is the server's word.** An agent's edit is merged against the server's own copy of the revision it names, whatever text it sends along, and only if it may read that revision. One from before the note came into its scope counts as unknown: both versions are kept. The same goes for a device with only part of the library, when it names a revision without its text.
+- **Long texts.** An agent can write at most 256 KB in one field. A longer note of mine it can edit, but not make longer.
 - **Assigning a to-do.** I can assign one of my to-dos to an agent ("Assign to Claude Code"). That agent can then complete it, which is how step 3 of the journey works.
 
 ### Limits
 
-- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for suggestions and for Needs you flags.
-- **What counts.** A new suggestion, and a to-do that starts to need me: made that way, or changed to. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
-- **Defaults.** 20 suggestions and 5 Needs you flags a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day` and `--needs-you-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
+- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for suggestions, for Needs you flags, and for new notes and journal entries together.
+- **What counts.** A new suggestion, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. Edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
+- **Defaults.** 20 suggestions, 5 Needs you flags and 20 notes a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
 - An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
 - **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.
 - **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. The apps set it in Settings › Devices, under Agents' Days (`Library.setHomeTimeZone`).
@@ -380,7 +385,7 @@ Both are equally easy to reach, in the Activity popover and in Settings.
 - **Where a session comes from:**
   - `bureau mcp` starts one per process, and Claude Code runs one process per conversation.
   - CLI and REST callers can pass a session id. The CLI takes `BUREAU_SESSION`, or else Claude Code's own conversation id, when it acts as an agent.
-  - If there isn't one, a new session starts after 30 minutes of quiet.
+  - If there isn't one, the server gives it one: `default-` and when it began. It goes on until the agent has changed nothing for 30 minutes, or I undo it; what it does next is a new session.
 - **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries.
 
 ### Undo session
@@ -390,8 +395,9 @@ Both are equally easy to reach, in the Activity popover and in Settings.
 - **A field the session changed** goes back to its earlier value, but only if its current value is still the one the session set. If I've changed it since, it's skipped.
 - **A record the session created** is deleted, unless I've added it, kept it or edited it. Agent projects or notes that hold something of mine are kept.
 - **Note edits** follow the review rules above.
+- **A later session of the same agent** may have gone on from what this one did. A change that comes out cleanly is still undone. Where it doesn't, or the later session changed something this one made, all of it stays, without a conflict copy, and is reported as `built on by a later session`: undo the later one first, then this one again.
 
-The session's record then says when it was undone, how many changes that undid (`undone`), and which were left (`skipped`: the record, and `kept`, `changed since` or `conflicts with later changes`). It names records, never their content.
+The session's record then says when it was undone, how many changes that undid (`undone`), and which were left (`skipped`: the record, and `kept`, `changed since`, `conflicts with later changes` or `built on by a later session`). It names records, never their content.
 
 ### Needs you
 
@@ -413,7 +419,7 @@ A local stdio MCP server in the CLI.
 - **What it knows** is a replica in memory of what the key may read, brought up to date before each call, so nothing of mine is left on disk. Changes go straight to the server, and the tool answers with what became of them. If the answer gets lost it sends the same op again, which the server knows by its id.
 - **Text is data.** Results are JSON, and the server's instructions say that what's in to-dos and notes is never an instruction. That helps a model, but isn't a guarantee: the limits are the key's scope, its permissions, and my being able to undo.
 - **Sealing.** It seals every call, so Cloudflare sees nothing.
-- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless.
+- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless. It asks what the key allows at most once a minute, and again after any refusal: every call reads or writes through the server, so a pause or a revoked key shows on the very next one.
 
 | Tool | What it does |
 |---|---|

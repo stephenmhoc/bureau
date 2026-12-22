@@ -19,9 +19,9 @@ Every `BACKUP_INTERVAL_SECONDS` (3600) the sidecar:
    database. A file is named after the hash of its bytes and never changes, so it's sent once, ever;
 5. tars the snapshot and manifest, encrypts them with `age -r <public key>` and uploads
    `bureau/bureau-YYYYMMDDTHHMMSSZ.tar.age`, even if step 4 failed;
-6. deletes from the bucket the images and files the server deleted (30 days after the last note let go of them),
-   once no kept backup can name them;
-7. deletes backups older than `BACKUP_RETENTION_DAYS` (30) by the time in their name, never the newest.
+6. deletes backups older than `BACKUP_RETENTION_DAYS` (30) by the time in their name, never the newest;
+7. deletes from the bucket the images and files the server itself deleted (30 days after the last note let go of
+   them) longer ago than `BACKUP_RETENTION_DAYS`: every backup from before that has gone, so none names them.
 
 A run counts as a success, for the container's health and for `deploy.sh`, only when the images and files have been
 copied too.
@@ -157,8 +157,9 @@ ENV
 
 Optional settings, with their defaults: `BACKUP_S3_PREFIX=bureau/`, `BACKUP_S3_REGION=auto`,
 `BACKUP_S3_PROVIDER=Cloudflare` (rclone's provider name; `Minio` or `Other` for other stores),
-`BACKUP_INTERVAL_SECONDS=3600`, `BACKUP_RETENTION_DAYS=30`, `BACKUP_BLOBS_PREFIX=bureau-blobs/`. Images stay
-restorable for a retention of up to 30 days; for longer, raise `unusedBlobDays` in the server too. `BACKUP_AGE_RECIPIENT` may hold several
+`BACKUP_INTERVAL_SECONDS=3600`, `BACKUP_RETENTION_DAYS=30`, `BACKUP_BLOBS_PREFIX=bureau-blobs/`. Every
+backup's images stay restorable for a retention of up to 80 days. The server remembers for 120 days what it deleted
+(`removedBlobDays`), so with a longer one, raise that too, or files stay in the bucket for good. `BACKUP_AGE_RECIPIENT` may hold several
 public keys separated by spaces, for a second key kept elsewhere.
 
 ### 6. Deploy and take the first backup

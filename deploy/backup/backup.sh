@@ -12,9 +12,9 @@
 # integrity, write manifest.json (time, record counts by type, the last oplog sequence, oplog and revision row
 # counts), tar both, encrypt with age to BACKUP_AGE_RECIPIENT and upload as <prefix>bureau-<UTC time>.tar.age.
 # Before the upload, copy the images and files the bucket doesn't have yet to <blobs prefix><id>, as they are: devices encrypted them,
-# and their keys are only in the database. One that's in the bucket is never sent again; one the server deleted, a
-# month after the last note let go of it, goes from the bucket too.
-# Then delete backups older than BACKUP_RETENTION_DAYS (default 30) by the time in their name, never the newest.
+# and their keys are only in the database. One that's in the bucket is never sent again.
+# Then delete backups older than BACKUP_RETENTION_DAYS (default 30) by the time in their name, never the newest; and
+# images and files the server deleted longer ago than that, which no backup left can name.
 # Plaintext stays in this container's /tmp (a tmpfs) and is deleted after each run.
 #
 # Settings (environment only):
@@ -136,8 +136,9 @@ backup_once() {
   for r in $BACKUP_AGE_RECIPIENT; do set -- "$@" -r "$r"; done
   tar -C "$work" -cf - bureau.sqlite manifest.json | age "$@" -o "$work/$name"
   total=$(sqlite3 "$work/bureau.sqlite" 'SELECT count(*) FROM record')
+  # By when the server deleted it, not by when it fell out of use: until then every backup names it as there.
   blob_rows "$work/bureau.sqlite" "SELECT substr(id, 1, 2) || '/' || id FROM blob WHERE removed_at IS NOT NULL
-      AND unused_since < $(( (started - RETENTION_DAYS * 86400) * 1000 ))" > "$work/removed-blobs"
+      AND removed_at < $(( (started - RETENTION_DAYS * 86400) * 1000 ))" > "$work/removed-blobs"
   rm -f "$work/bureau.sqlite" "$work/manifest.json"
   # After the snapshot and before its upload, so the newest backup only names what's in the bucket. If this fails the
   # database still goes, and the run counts as failed.
@@ -146,10 +147,10 @@ backup_once() {
   rclone copyto --retries 3 "$work/$name" "$REMOTE$name"
   log "uploaded $name: $(size_of "$work/$name") bytes encrypted, $total records, $(( $(date -u +%s) - started ))s"
   [ "$blobs_ok" = 1 ] || return 1
-  delete_blobs "$work/removed-blobs"
   date -u +%s > "$LAST"
 
-  prune
+  # The backups that named them go first. If one won't, the files wait too.
+  if prune; then delete_blobs "$work/removed-blobs"; fi
 }
 
 # Says how old the last backup is. Fails when two runs in a row have been missed.
@@ -162,19 +163,20 @@ health() {
   [ "$age" -le $((2 * INTERVAL + 900)) ]
 }
 
-# Deletes backups whose name is older than the retention period, but never the newest one.
+# Deletes backups whose name is older than the retention period, but never the newest one. Fails if one is still there.
 prune() {
   cutoff=$(date -u -d "@$(( $(date -u +%s) - RETENTION_DAYS * 86400 ))" +%Y%m%d%H%M%S)
-  all=$(list_backups)
+  all=$(list_backups) && [ -n "$all" ] || return 1
   newest=$(printf '%s\n' "$all" | tail -1)
-  deleted=0
+  deleted=0 stuck=0
   for b in $all; do
     [ "$b" = "$newest" ] && continue
     if [ "$(stamp_digits "$b")" -lt "$cutoff" ]; then
-      rclone deletefile "$REMOTE$b" && deleted=$((deleted + 1))
+      if rclone deletefile "$REMOTE$b"; then deleted=$((deleted + 1)); else stuck=$((stuck + 1)); fi
     fi
   done
-  log "retention: $(printf '%s\n' "$all" | grep -c . || true) backups, $deleted older than $RETENTION_DAYS days deleted"
+  log "retention: $(printf '%s\n' "$all" | grep -c . || true) backups, $deleted older than $RETENTION_DAYS days deleted, $stuck that couldn't be"
+  [ "$stuck" = 0 ]
 }
 
 # The restore drill's half: settings and the age identity arrive on stdin and stay in this container's tmpfs.

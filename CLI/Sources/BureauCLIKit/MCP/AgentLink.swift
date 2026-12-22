@@ -71,6 +71,10 @@ public final class AgentLink {
     public private(set) var me: AgentSelf?
     public private(set) var library: Library
     private var clock = HybridClock(node: Connection.newNodeID())
+    /// Until when `me` is good enough. What the key allows can change at any time, but the server checks every request
+    /// itself: this only decides what's offered.
+    private var knownUntil: ContinuousClock.Instant?
+    var identityLife = Duration.seconds(60)
 
     public init(transport: any AgentTransport, session: String) throws {
         #if os(Linux)
@@ -103,10 +107,26 @@ public final class AgentLink {
     @discardableResult
     public func identify() async throws -> AgentSelf {
         let now = try await reaching { try await self.transport.agentSelf() }
-        me = now
+        (me, knownUntil) = (now, .now + identityLife)
         // Its owner's day, wherever this runs, or UTC's if nobody has said, which is what the server goes by then.
         library.calendar.timeZone = now.timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
         return now
+    }
+
+    /// The same, asked at most once a minute. A refusal, or the owner's midnight, makes it ask again.
+    public func identity() async throws -> AgentSelf {
+        guard let me, let knownUntil, .now < knownUntil,
+              me.today.map({ $0.day == LocalDay.of(library.now(), in: library.calendar.timeZone) }) ?? true else { return try await identify() }
+        return me
+    }
+
+    /// Something this agent did today, for telling it how many it has left without asking.
+    func count(_ kind: AgentLimits.Kind) {
+        switch kind {
+        case .suggestions: me?.today?.suggestions += 1
+        case .needsYou: me?.today?.needsYou += 1
+        case .notes: me?.today?.notes += 1
+        }
     }
 
     public func refresh() async throws {
@@ -141,13 +161,20 @@ public final class AgentLink {
         let response: PushResponse
         do { response = try await transport.push(request) } catch is URLError {
             response = try await reaching { try await self.transport.push(request) }
-        } catch { throw Self.failure(error) }
+        } catch { throw refusal(error) }
         guard let result = response.results[op.id] else { throw ToolFailure("The server didn't say what became of the change. Read it again before retrying.") }
+        if case .rejected(let code, _) = result, ["agent_paused", "forbidden", "limit_reached"].contains(code) { knownUntil = nil }
         return result
     }
 
+    /// A key that was refused may have been paused, replaced or revoked: whatever was known of it is asked again.
+    private func refusal(_ error: any Error) -> any Error {
+        if case SealedClient.Failure.server(let status, _) = error, [401, 403, 423].contains(status) { knownUntil = nil }
+        return Self.failure(error)
+    }
+
     public func reaching<T: Sendable>(_ body: () async throws -> T) async throws -> T {
-        do { return try await body() } catch { throw Self.failure(error) }
+        do { return try await body() } catch { throw refusal(error) }
     }
 
     /// In fixed words: never content, and nothing about the server beyond what helps.

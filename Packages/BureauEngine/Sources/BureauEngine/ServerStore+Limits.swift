@@ -22,6 +22,7 @@ extension ServerStore {
             switch AgentLimits.Kind(rawValue: row["kind"]) {
             case .suggestions: (out.suggestions, out.blockedSuggestions) = (row["used"], row["blocked"])
             case .needsYou: (out.needsYou, out.blockedNeedsYou) = (row["used"], row["blocked"])
+            case .notes: (out.notes, out.blockedNotes) = (row["used"], row["blocked"])
             case nil: break
             }
         }

@@ -95,9 +95,10 @@ public struct InnerRouter: Sendable {
         }
 
         do {
-            // Sync requests change nothing the second time, and their replies are sealed to whoever sent them first.
+            // Sync requests change nothing the second time, and their replies are sealed to whoever sent them first: a
+            // blob's ticket too, so writing each of these down would only keep everyone waiting for the disk.
             if ![Wire.Route.push, Wire.Route.pull, Wire.Route.wait, Wire.Route.history, Wire.Route.revisions, Wire.Route.revision,
-                 Wire.Route.agentSelf].contains(request.path) {
+                 Wire.Route.agentSelf, Wire.Route.uploadTicket, Wire.Route.downloadTicket].contains(request.path) {
                 let keep = 2 * replay.window
                 guard try await blocking({ try auth.isFirstUse(ofRequest: requestID, keep: keep) }) else { return Self.error(409, "replayed") }
             }

@@ -402,7 +402,7 @@ struct Status: ParsableCommand, Runnable {
             out("Server:    \(c.serverURL.host() ?? c.serverURL.absoluteString)")
             out("Agent:     \(me.name)")
             out("May:       \(me.permissions.map(\.rawValue).sorted().joined(separator: ", "))")
-            if let l = me.limits, let t = me.today { out("Today:     \(t.suggestions) of \(l.suggestions) suggestions, \(t.needsYou) of \(l.needsYou) Needs you flags") }
+            if let l = me.limits, let t = me.today { out("Today:     \(t.suggestions) of \(l.suggestions) suggestions, \(t.needsYou) of \(l.needsYou) Needs you flags, \(t.notes) of \(l.notes) new notes") }
             return
         }
         #if canImport(Security)

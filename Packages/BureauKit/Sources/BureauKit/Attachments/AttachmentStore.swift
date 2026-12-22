@@ -11,6 +11,15 @@ import Observation
 public protocol AttachmentTransport: Sendable {
     func upload(_ ciphertext: Data, for attachment: UUID) async throws
     func download(attachment: UUID) async throws -> Data
+    /// Whether the server has an attachment's bytes, without fetching them.
+    func isStored(_ attachment: UUID) async throws -> Bool
+}
+
+public extension AttachmentTransport {
+    func isStored(_ attachment: UUID) async throws -> Bool {
+        do { _ = try await download(attachment: attachment) } catch SealedClient.Failure.server(404, BlobTicketRequest.notUploaded) { return false }
+        return true
+    }
 }
 
 extension SealedClient: AttachmentTransport {}
@@ -66,6 +75,8 @@ public final class AttachmentStore {
         /// Between tries, while something waits.
         public var firstRetry = Duration.seconds(2)
         public var lastRetry = Duration.seconds(60)
+        /// Before trying again what an older server couldn't take: it may be updated while the app runs.
+        public var serverUpdateRetry = Duration.seconds(900)
         public init() {}
     }
 
@@ -79,6 +90,8 @@ public final class AttachmentStore {
     /// The pause between tries, which `kick()` cuts short.
     @ObservationIgnored private var pausing: Task<Void, any Error>?
     @ObservationIgnored private var kicked = false
+    /// What an older server couldn't take, until it's tried again.
+    @ObservationIgnored private var retrying: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var fetching: [UUID: Task<Data, any Error>] = [:]
     @ObservationIgnored private let thumbnails = NSCache<NSString, CGImage>()
 
@@ -241,6 +254,7 @@ public final class AttachmentStore {
     /// Tries again something that failed.
     public func retry(_ id: UUID) {
         guard case .failed = state(of: id) else { return }
+        retrying.removeValue(forKey: id)?.cancel()
         states[id] = .waiting
         kick()
     }
@@ -249,6 +263,8 @@ public final class AttachmentStore {
     public func stop() async {
         sending?.cancel()
         await sending?.value
+        for (id, timer) in retrying { timer.cancel(); states[id] = .waiting }
+        retrying = [:]
     }
 
     private func sendAll() async {
@@ -272,26 +288,50 @@ public final class AttachmentStore {
 
     private func send(_ id: UUID) async {
         guard let transport, states[id] == .waiting else { return }
-        guard let a = attachment(id) else { return forget(id) }
+        // Gone, or what it belongs to was deleted for good before it was sent. If they can't be read now, it waits.
+        let a: Attachment, owner: RecordState?
+        do {
+            guard let found = try library.store.record(RecordRef(.attachment, id)).flatMap(Attachment.init) else { return forget(id) }
+            (a, owner) = (found, try library.store.record(found.owner))
+        } catch { return }
+        guard let owner, !owner.purged else { return forget(id) }
         states[id] = .uploading
         do {
             let files = files
             guard let ciphertext = try? await Self.offMain({ try files.read(a.blob) }) else {
-                // An image from another note that isn't kept here: the server should have it already.
-                _ = try await transport.download(attachment: id)
-                return forget(id)
+                // An image from another note that isn't kept here. The server has it, or will once the device it was
+                // added on has sent it, or this one has fetched it: until then it waits.
+                if try await transport.isStored(id) { return forget(id) }
+                guard states[id] == .uploading else { return }
+                let others = (try? library.store.records(.attachment)) ?? []
+                let isCopy = others.contains { $0.ref.id != id && !$0.purged && $0.fields["blob"]?.string == a.blob }
+                states[id] = isCopy ? .waiting : .failed("This isn't on this device any more, and the server doesn't have it yet.")
+                return
             }
             try await transport.upload(ciphertext, for: id)
             forget(id)
         } catch {
             guard states[id] == .uploading else { return }
-            states[id] = Self.state(after: error)
+            let next = Self.state(after: error)
+            states[id] = next
+            if next == .failed(Failure.serverNeedsUpdate.description) { retryLater(id) }
+        }
+    }
+
+    /// The server may have been updated by then.
+    private func retryLater(_ id: UUID) {
+        let pause = configuration.serverUpdateRetry
+        retrying[id]?.cancel()
+        retrying[id] = Task { [weak self] in
+            guard (try? await Task.sleep(for: pause)) != nil else { return }
+            self?.retry(id)
         }
     }
 
     /// It needs nothing more sent.
     private func forget(_ id: UUID) {
         states[id] = nil
+        retrying.removeValue(forKey: id)?.cancel()
         try? files.setWaiting(id, false)
     }
 
@@ -300,8 +340,6 @@ public final class AttachmentStore {
         case SealedClient.Failure.server(404, HistoryRequest.noRecord):
             // Its record hasn't synced yet.
             return .waiting
-        case SealedClient.Failure.server(404, BlobTicketRequest.notUploaded):
-            return .failed("This isn't on this device any more, and the server doesn't have it yet.")
         case SealedClient.Failure.server(404, _):
             return .failed(Failure.serverNeedsUpdate.description)
         case SealedClient.Failure.server(507, _):

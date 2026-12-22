@@ -61,6 +61,8 @@ public enum Blob {
 /// How a note's text refers to an attachment: `![alt](bureau://attachment/<id>)`, or without the `!` for a file.
 public enum AttachmentLink {
     public static let prefix = "bureau://attachment/"
+    private static let prefixBytes = Array(prefix.utf8)
+    private static func lowercase(_ byte: UInt8) -> UInt8 { (0x41...0x5A).contains(byte) ? byte | 0x20 : byte }
 
     public static func url(_ id: UUID) -> String { prefix + id.uuidString.lowercased() }
 
@@ -72,10 +74,16 @@ public enum AttachmentLink {
 
     /// The attachments a text refers to, in order, each once.
     public static func ids(in text: String) -> [UUID] {
-        var out: [UUID] = [], rest = text[...]
-        while let r = rest.range(of: prefix, options: .caseInsensitive) {
-            rest = rest[r.upperBound...]
-            if let id = UUID(uuidString: String(rest.prefix(36))), !out.contains(id) { out.append(id) }
+        // Every version of every note goes through here, so it looks at bytes: a search by Foundation takes longer than
+        // saving the note.
+        var out: [UUID] = [], text = text
+        text.withUTF8 { bytes in
+            var i = 0
+            while i + prefixBytes.count + 36 <= bytes.count {
+                guard bytes[i] | 0x20 == prefixBytes[0], prefixBytes.indices.allSatisfy({ lowercase(bytes[i + $0]) == prefixBytes[$0] }) else { i += 1; continue }
+                i += prefixBytes.count
+                if let id = UUID(uuidString: String(decoding: bytes[i..<i + 36], as: UTF8.self)), !out.contains(id) { out.append(id) }
+            }
         }
         return out
     }

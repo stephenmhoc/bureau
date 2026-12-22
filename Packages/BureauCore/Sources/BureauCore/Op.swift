@@ -18,7 +18,8 @@ public struct Op: Codable, Sendable, Hashable, Identifiable {
         case purge
         /// The note's whole new body and what it was edited from. The server merges it into the current text.
         /// Devices send `baseBody`, the exact text the person started from, which may include their own edits the
-        /// server has but the device hasn't pulled yet. Agents send only the revision.
+        /// server has but the device hasn't pulled yet. From an agent the server ignores it and uses its own copy of the
+        /// revision, if the agent may read that.
         case noteEdit(baseRevision: Int64, body: String, baseBody: String? = nil)
         case review(revision: Int64, decision: ReviewDecision)
         case undoSession(String)
@@ -56,6 +57,17 @@ public extension Op {
         default: self.kind
         }
         return Op(id: id, actor: actor, record: record, kind: kind, clock: clock, protocolVersion: protocolVersion)
+    }
+
+    /// The same op under another actor.
+    func signed(by actor: Actor) -> Op {
+        actor == self.actor ? self : Op(id: id, actor: actor, record: record, kind: kind, clock: clock, protocolVersion: protocolVersion)
+    }
+
+    /// A note edit without the sender's word for the text it was made on.
+    var withoutBaseBody: Op {
+        guard case .noteEdit(let base, let body, .some) = kind else { return self }
+        return Op(id: id, actor: actor, record: record, kind: .noteEdit(baseRevision: base, body: body), clock: clock, protocolVersion: protocolVersion)
     }
 
     /// Whether it carries content (titles, notes, bodies, any field's value) rather than only deleting or restoring.

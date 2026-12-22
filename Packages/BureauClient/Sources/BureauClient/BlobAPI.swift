@@ -18,6 +18,15 @@ extension SealedClient {
         _ = try await blob(request, expecting: 201)
     }
 
+    /// Whether the server has an attachment's bytes. Asks to fetch them, and doesn't: asking to send them would take the
+    /// ticket of the device that really is sending them.
+    public func isStored(_ attachment: UUID) async throws -> Bool {
+        do {
+            let _: BlobTicketResponse = try await call(Wire.Route.downloadTicket, BlobTicketRequest(attachment: attachment), timeout: 20)
+            return true
+        } catch Failure.server(404, BlobTicketRequest.notUploaded) { return false }
+    }
+
     /// Fetches an attachment's ciphertext, checked against its id. Until the device that added it has sent it, throws
     /// `Failure.server(404, BlobTicketRequest.notUploaded)`.
     public func download(attachment: UUID) async throws -> Data {

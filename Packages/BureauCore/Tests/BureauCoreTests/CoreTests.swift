@@ -321,3 +321,13 @@ import Testing
         }
     }
 }
+
+@Suite struct AttachmentLinks {
+    @Test func areFoundWhereverTheyAre() {
+        let a = UUID(), b = UUID()
+        let text = "é ![](\(AttachmentLink.url(a))) [x](BUREAU://Attachment/\(b.uuidString)) again \(AttachmentLink.url(a))\nbureau://attachment/nonsense bbureau://attachment/"
+        #expect(AttachmentLink.ids(in: text) == [a, b])
+        #expect(AttachmentLink.ids(in: "bureau://attachment/\(a.uuidString.dropLast())").isEmpty && AttachmentLink.ids(in: "").isEmpty)
+        #expect(AttachmentLink.ids(in: AttachmentLink.url(b)) == [b])
+    }
+}

@@ -79,7 +79,7 @@ struct Device {
             let trashed = try d.store.records().filter { $0.deleted && !$0.purged }.map(\.ref)
             n += 1
 
-            switch Int.random(in: 0..<22, using: &rng) {
+            switch Int.random(in: 0..<24, using: &rng) {
             case 0:
                 try d.store.perform(.create(["title": .string("t\(n)"), "state": "open"]), on: RecordRef(.todo, .v7()))
             case 1 where !todos.isEmpty:
@@ -156,6 +156,16 @@ struct Device {
             case 21:
                 // As if weeks had passed.
                 try server.compactRevisions(now: Date().addingTimeInterval(Double.random(in: 1...60, using: &rng) * 86_400))
+            case 22:
+                // A new note, still blank, which another device may write in before or after this one throws it away.
+                try d.store.perform(.create(["kind": "note", "body": ""]), on: RecordRef(.note, .v7()))
+            case 23:
+                guard let ref = try d.store.records(.note).filter({ !$0.purged && !$0.deleted && $0.fields["body"]?.string?.allSatisfy(\.isWhitespace) != false })
+                    .randomElement(using: &rng)?.ref else { break }
+                try d.store.perform(.set([Schema.discarded: true]), on: ref)
+                if Bool.random(using: &rng) { try d.push(to: server) }
+                try d.store.perform(.delete, on: ref)
+                if Int.random(in: 0..<4, using: &rng) == 0 { try d.store.perform(.restore, on: ref) }
             case 11:
                 // The server applies a push but the reply is lost; the device keeps typing and sends again later.
                 _ = try server.push(d.store.pending(), as: d.principal)
@@ -177,6 +187,11 @@ struct Device {
                 #expect(view[s.ref]?.fields == s.fields, "\(d.name) differs on \(s.ref)")
                 #expect(view[s.ref]?.deleted == s.deleted)
             }
+        }
+
+        // Words are never where not even the Trash shows them.
+        for s in truth where s.ref.type == .note && s.fields[Schema.discarded] == true {
+            #expect(s.fields["body"]?.string?.allSatisfy(\.isWhitespace) != false, "seed \(seed): \(s.ref) is hidden with words in it")
         }
 
         // A purged record keeps nothing anywhere: not on the server, its op log or revisions, nor on any device or

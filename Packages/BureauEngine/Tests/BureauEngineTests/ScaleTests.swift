@@ -66,4 +66,67 @@ struct Scale {
         try time("compact revisions") { _ = try store.compactRevisions(now: Date().addingTimeInterval(90 * 86_400)) }
         try time("sweep blobs") { _ = try store.sweepBlobs(files: { [:] }, now: Date()) { _ in } }
     }
+
+    /// The daily jobs with 10,000 notes, 50,000 revisions and 2,000 images: how long anything else has to wait for the
+    /// database meanwhile.
+    @Test func dailyJobsLetOthersIn() async throws {
+        let store = try ServerStore(path: FileManager.default.temporaryDirectory.appendingPathComponent("jobs-\(UUID().uuidString).sqlite").path)
+        let me = Principal.device(name: "mac", scope: .all), start = Date(timeIntervalSince1970: 1_790_000_000), day = 86_400.0
+        var hlc = HybridClock(node: "mac", wallClock: { UInt64(1_790_000_000_000) })
+        func push(_ ops: [Op], at: Date) throws { for i in stride(from: 0, to: ops.count, by: 500) { _ = try store.push(Array(ops[i..<min(i + 500, ops.count)]), as: me, now: at) } }
+        func op(_ kind: Op.Kind, _ ref: RecordRef) -> Op { Op(actor: .user(device: "mac"), record: ref, kind: kind, clock: hlc.now()) }
+        let notes = (0..<10_000).map { _ in RecordRef(.note, .v7()) }, images = (0..<2_000).map { _ in RecordRef(.attachment, .v7()) }
+        func blob(_ i: Int) -> String { String(repeating: "0", count: 58) + String(format: "%06x", i) }
+        func body(_ i: Int, _ rev: Int) -> String {
+            (0..<40).map { "a line of ordinary words, number \($0) of note \(i)" }.joined(separator: "\n") + "\nversion \(rev)\n" + (i < 2_000 && rev < 4 ? "![](\(AttachmentLink.url(images[i].id)))\n" : "")
+        }
+        try push(notes.enumerated().map { op(.create(["kind": "note", "body": .string(body($0, 0))]), $1) }, at: start)
+        try push(images.enumerated().map { op(.create(["owner": .string(notes[$0].description), "blob": .string(blob($0)), "key": testKey, "size": 3, "mime": "image/png"]), $1) }, at: start)
+        for rev in 1...4 {
+            try push(notes.enumerated().map { op(.noteEdit(baseRevision: Int64(rev - 1), body: body($0, rev), baseBody: body($0, rev - 1)), $1) }, at: start.addingTimeInterval(Double(rev) * 60))
+        }
+        let files = Dictionary(uniqueKeysWithValues: (0..<2_000).map { (blob($0), 64) })
+        @Sendable func readOnce() throws -> Duration { try ContinuousClock().measure { _ = try store.currentSeq() } }
+        /// Runs a job while something else reads over and over, and says how long the job took and the longest wait.
+        func measure(_ what: String, _ job: @escaping @Sendable () throws -> Void) async throws {
+            let running: Task<Duration, any Error> = Task.detached {
+                let clock = ContinuousClock(), start = clock.now
+                try job()
+                return clock.now - start
+            }
+            let isDone = Flag()
+            let waits = Task.detached { () -> Duration in
+                var longest = Duration.zero
+                while !isDone.value { longest = max(longest, try readOnce()); try await Task.sleep(for: .milliseconds(1)) }
+                return longest
+            }
+            let took = try await running.result.get()
+            isDone.value = true
+            let longest = try await waits.value
+            print("SCALE \(what): took \(took), longest wait \(longest)")
+        }
+        let deleting = notes[0..<200].map { op(.delete, $0) }, purging = notes[0..<200].map { op(.purge, $0) }
+        try await measure("first sweep") { _ = try store.sweepBlobs(files: { files }, now: start.addingTimeInterval(day)) { _ in } }
+        try await measure("an ordinary sweep") { _ = try store.sweepBlobs(files: { files }, now: start.addingTimeInterval(2 * day)) { _ in } }
+        try await measure("compacting 50,000 revisions") { _ = try store.compactRevisions(now: start.addingTimeInterval(3 * day)) }
+        try await measure("compacting again") { _ = try store.compactRevisions(now: start.addingTimeInterval(4 * day)) }
+        try push(deleting, at: start.addingTimeInterval(4 * day))
+        try await measure("emptying the Trash of 200 notes with images") { _ = try store.push(purging, as: me, now: start.addingTimeInterval(4 * day)) }
+        try await measure("the sweep after") { _ = try store.sweepBlobs(files: { files }, now: start.addingTimeInterval(5 * day)) { _ in } }
+        try await measure("deleting 200 blobs") { _ = try store.sweepBlobs(files: { files }, now: start.addingTimeInterval(40 * day)) { _ in } }
+        // One note with many versions, as when it's been typed in for a month.
+        let long = RecordRef(.note, .v7()), text = String(repeating: "a line of words\n", count: 3_000)
+        try push([op(.create(["kind": "note", "body": .string(text)]), long)], at: start)
+        for rev in 1...300 { try push([op(.noteEdit(baseRevision: Int64(rev - 1), body: text + "\(rev)\n", baseBody: text + (rev == 1 ? "" : "\(rev - 1)\n")), long)], at: start.addingTimeInterval(Double(rev * 10))) }
+        let next = (0..<50).map { op(.noteEdit(baseRevision: Int64(300 + $0), body: text + "\(301 + $0)\n", baseBody: text + "\(300 + $0)\n"), long) }
+        let times = try next.map { edit in try ContinuousClock().measure { _ = try store.push([edit], as: me, now: start.addingTimeInterval(4000)) } }.sorted()
+        print("SCALE an edit of a 48 KB note with 300 versions: median \(times[25]), slowest \(times[49])")
+        try await measure("compacting that") { _ = try store.compactRevisions(now: start.addingTimeInterval(3 * day)) }
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    var value: Bool { get { lock.withLock { on } } set { lock.withLock { on = newValue } } }
 }
