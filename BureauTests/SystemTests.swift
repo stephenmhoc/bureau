@@ -90,6 +90,20 @@ struct AppLinkTests {
         #expect(app.registration == nil)
     }
 
+    /// Files opened from notes are decrypted into a temporary folder.
+    @Test @MainActor func disconnectingLeavesNoDecryptedFiles() throws {
+        final class Kept: ConnectionKeeping {
+            func load() throws -> Connection? { nil }
+            func save(_ c: Connection) throws {}
+            func delete() throws {}
+        }
+        let place = FileManager.default.temporaryDirectory.appending(path: "NoteFiles/one", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        try Data("secret".utf8).write(to: place.appending(path: "a.txt"))
+        AppModel(keychain: Kept()).disconnect(eraseLocalData: false)
+        #expect(!FileManager.default.fileExists(atPath: place.path))
+    }
+
     @Test @MainActor func aNewTokenKeepsThePinnedKey() throws {
         final class Kept: ConnectionKeeping {
             var saved: Connection?
