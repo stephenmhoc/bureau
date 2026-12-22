@@ -472,7 +472,7 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 - **Widgets, the share extension and App Intents** open the replica itself, which lives in the App Group on iOS.
   - The file is in WAL mode with a busy timeout, and opening it is coordinated between processes. The clock is read and advanced inside the write transaction, so processes that share the replica's node id never issue the same clock.
   - An extension opens the file briefly, changes it only through `Library`, closes it, and tells the app with a Darwin notification. It may send the outbox, but only the app pulls.
-  - Nothing holds the database open in a suspended process, since iOS kills an app that keeps a lock on a shared file.
+  - The app suspends its database before iOS suspends the app, since iOS kills one that keeps a lock on a shared file.
   - A `bureau://` link is untrusted: `show` and `add` only navigate or fill in a draft, and `connect` and `invite` wait for the person to confirm in the app.
 - **Mac Quick Entry.**
   - Opens with ⌃⌥Space, which is configurable, registered with `RegisterEventHotKey`.
