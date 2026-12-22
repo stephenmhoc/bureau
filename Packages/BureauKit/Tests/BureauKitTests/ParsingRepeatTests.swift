@@ -216,4 +216,22 @@ struct ParsingRepeatTests {
     func parseRejects(_ text: String) {
         #expect(RepeatRule.parse(text) == nil, "\(text)")
     }
+
+    @Test func aSeriesReturnsToItsDayAfterAShortMonth() throws {
+        func series(_ phrase: String, from start: String, count: Int) throws -> [String] {
+            var rule = try #require(RepeatRule.parse(phrase)), day = d(start), out: [String] = []
+            for _ in 0..<count {
+                let n = try #require(rule.next(completedOn: day, previousWhen: day, calendar: cal))
+                (rule, day) = (n.rule, n.when)
+                out.append(day.description)
+            }
+            return out
+        }
+        #expect(try series("every month", from: "2027-01-31", count: 4) == ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"])
+        #expect(try series("every year", from: "2028-02-29", count: 5)
+                == ["2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29", "2033-02-28"])
+        #expect(try series("every year", from: "2027-02-28", count: 2) == ["2028-02-28", "2029-02-28"])
+        // No short month, no day pinned: moving an instance still moves the series.
+        #expect(RepeatRule.parse("every month")?.next(completedOn: d("2027-01-21"), previousWhen: d("2027-01-21"), calendar: cal)?.rule.monthDay == nil)
+    }
 }

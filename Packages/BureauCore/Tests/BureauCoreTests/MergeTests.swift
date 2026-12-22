@@ -42,6 +42,13 @@ import Testing
         #expect(r.text == base + "From the phone\nFrom the agent\n")
     }
 
+    @Test func windowsLineEndings() {
+        let r = TextMerge.merge(base: "a\r\n", current: "a\r\nb\n", incoming: "a\r\nc\r\n")
+        #expect(r.isClean && r.text == "a\r\nb\nc\r\n")
+        let cut = TextMerge.merge(base: "a\r\nb\r\n", current: "a!\r\nb\r\n", incoming: "a\r\nb\r\nc")
+        #expect(cut.isClean && cut.text == "a!\r\nb\r\nc")
+    }
+
     @Test func textWithoutFinalNewline() {
         let r = TextMerge.merge(base: "a\nb", current: "a!\nb", incoming: "a\nb!")
         #expect(r.isClean && r.text == "a!\nb!")

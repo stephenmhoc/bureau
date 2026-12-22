@@ -332,4 +332,73 @@ extension LibraryTests {
         library.addTodo("x", at: .inbox, fields: ["when": "tomorrow"])
         #expect(library.lastError != nil)
     }
+
+    @Test func reorderingBetweenRowsWithTheSameKey() throws {
+        // Two devices appending while apart give the same key; an agent's to-dos have none.
+        for key: Value in ["V", .null] {
+            let l = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+            for title in ["a", "b", "c"] {
+                try l.store.perform(.create(["title": .string(title), "state": "open", "sortKey": key].filter { !$0.value.isNull }), on: RecordRef(.todo, .v7()))
+            }
+            l.reload()
+            l.addTodo("after", at: .inbox)
+            let moved = try #require(l.addTodo("moved", at: .inbox))
+            let before = l.list(.inbox).allTodos.filter { $0.id != moved }
+            for i in 0...before.count {
+                l.reorder([moved], after: i > 0 ? before[i - 1].id : nil, before: i < before.count ? before[i].id : nil, today: false)
+                var expected = before.map(\.id)
+                expected.insert(moved, at: i)
+                #expect(l.list(.inbox).allTodos.map(\.id) == expected)
+            }
+        }
+    }
+
+    @Test func reorderingProjectsWithTheSameKey() throws {
+        for key: Value in ["V", .null] {
+            let l = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+            for title in ["a", "b"] {
+                try l.store.perform(.create(["title": .string(title), "sortKey": key].filter { !$0.value.isNull }), on: RecordRef(.project, .v7()))
+            }
+            l.reload()
+            let others = l.snapshot.projects, moved = try #require(l.addProject("moved", area: nil))
+            for slot in 0...2 {
+                l.reorderRecord(RecordRef(.project, moved), to: slot, among: l.snapshot.projects.filter { $0.id != moved }.map { ($0.ref, $0.sortKey) })
+                var expected = others.map(\.id)
+                expected.insert(moved, at: slot)
+                #expect(l.snapshot.projects.map(\.id) == expected)
+            }
+        }
+    }
+
+    @Test func undoAndRedoLeaveARepeatsCopyUntouched() throws {
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        let id = try weekly()
+        undo.beginUndoGrouping()
+        library.complete(id, undo: undo)
+        undo.endUndoGrouping()
+        undo.undo()
+        undo.redo()
+        library.reopen(id)
+        #expect(openCopies().map(\.id) == [id])
+    }
+
+    @Test func aNewToDoGoesBelowTodaysOthersWithoutAKey() throws {
+        library.addTodo("keyed", at: .today(evening: false))
+        library.addTodo("u1", at: .day(today))
+        library.addTodo("u2", at: .day(today))
+        library.addTodo("new", at: .today(evening: false))
+        let moved = try #require(library.addTodo("moved", at: .inbox))
+        library.setWhen([moved], .day(today))
+        #expect(titles(.today) == ["keyed", "u1", "u2", "new", "moved"])
+    }
+
+    @Test func aNewTimeZoneTurnsTheDay() async throws {
+        #expect(Library(store: library.store).calendar == .autoupdatingCurrent)
+        let changed = Flag()
+        withObservationTracking { _ = library.today } onChange: { changed.set() }
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        for _ in 0..<50 where !changed.isSet { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(changed.isSet)
+    }
 }

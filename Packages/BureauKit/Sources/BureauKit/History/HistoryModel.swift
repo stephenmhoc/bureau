@@ -128,7 +128,7 @@ public final class HistoryModel {
         let known = Set(entries.map(\.id))
         let unsent = (try? store.unsent(for: record)) ?? []
         waiting = unsent.map(\.id)
-        items = unsent.filter { !known.contains($0.id) }.map(text.item(unsent:)) + entries.map { text.item($0, type: record.type, purged: purged) }
+        items = unsent.filter { !known.contains($0.id) }.map(text.item(unsent:)) + entries.map { text.item($0, of: record, purged: purged) }
     }
 
     private static func isCancellation(_ error: Error) -> Bool {

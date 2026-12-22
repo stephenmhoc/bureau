@@ -139,7 +139,7 @@ extension WindowModel {
             switch request {
             case .everything: library.reportingErrors(to: { self.lastError = $0 }) { library.emptyTrash() }
             case .todos(let ids):
-                library.reportingErrors(to: { self.lastError = $0 }) { library.deleteImmediately(ids.map { RecordRef(.todo, $0) }) }
+                library.reportingErrors(to: { self.lastError = $0 }) { library.deleteImmediately(ids: ids) }
             }
         }
         selection = []

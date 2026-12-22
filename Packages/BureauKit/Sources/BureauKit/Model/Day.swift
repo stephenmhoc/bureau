@@ -1,3 +1,4 @@
+import BureauCore
 import Foundation
 
 /// A calendar day with no time or zone, as stored in `when` and `deadline`: `YYYY-MM-DD`.
@@ -13,10 +14,9 @@ public struct Day: Hashable, Comparable, Sendable, CustomStringConvertible, Coda
     }
 
     public init?(_ string: String) {
-        let parts = string.split(separator: "-")
-        guard string.count == 10, parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
-              (1...12).contains(m), (1...31).contains(d) else { return nil }
-        self.init(year: y, month: m, day: d)
+        guard Schema.isDay(string) else { return nil }
+        let parts = string.split(separator: "-").map { Int($0)! }
+        self.init(year: parts[0], month: parts[1], day: parts[2])
     }
 
     public init(_ date: Date, calendar: Calendar = .current) {
@@ -46,7 +46,10 @@ public struct Day: Hashable, Comparable, Sendable, CustomStringConvertible, Coda
 
     /// Whole days from this day to `other`; negative when `other` is earlier.
     public func days(until other: Day, calendar: Calendar = .current) -> Int {
-        calendar.dateComponents([.day], from: date(calendar: calendar), to: other.date(calendar: calendar)).day!
+        // Without a time zone's clock changes: where midnight itself is skipped, the days either side are 23 hours apart.
+        var calendar = calendar
+        calendar.timeZone = .gmt
+        return calendar.dateComponents([.day], from: date(calendar: calendar), to: other.date(calendar: calendar)).day!
     }
 
     public static func < (a: Day, b: Day) -> Bool { (a.year, a.month, a.day) < (b.year, b.month, b.day) }

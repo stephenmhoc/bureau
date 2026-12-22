@@ -19,9 +19,11 @@ public enum TextMerge {
 
         // Give every last line a newline so a line added after it can't be glued on. Put the final newline back the way
         // whichever side changed it left it.
-        func terminated(_ s: String) -> String { s.isEmpty || s.hasSuffix("\n") ? s : s + "\n" }
+        // By bytes: "\r\n" is one Character, so `hasSuffix("\n")` is false for it.
+        func endsLine(_ s: String) -> Bool { s.utf8.last == UInt8(ascii: "\n") }
+        func terminated(_ s: String) -> String { s.isEmpty || endsLine(s) ? s : s + "\n" }
         // Empty text says nothing about how the last line should end.
-        func ending(_ s: String) -> Bool? { s.isEmpty ? nil : s.hasSuffix("\n") }
+        func ending(_ s: String) -> Bool? { s.isEmpty ? nil : endsLine(s) }
         let endsO = ending(base), endsA = ending(current), endsB = ending(incoming)
         let finalNewline = if let endsB, let endsO, endsB != endsO { endsB } else { endsA ?? endsB ?? true }
         let o = lines(terminated(base)), a = lines(terminated(current)), b = lines(terminated(incoming))
@@ -75,7 +77,7 @@ public enum TextMerge {
         }
         out.append(contentsOf: o[oPos...])
         var text = out.joined()
-        if !finalNewline, text.hasSuffix("\n") { text.removeLast() }
+        if !finalNewline, endsLine(text) { text.removeLast() }
         return Result(text: text, conflicts: conflicts)
     }
 

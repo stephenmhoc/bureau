@@ -66,16 +66,13 @@ extension Library {
         case .area(let id, let slot):
             guard let a = s.area(id) else { return }
             let others = s.areas.filter { $0.id != id }
-            reorderRecord(a.ref, after: slot > 0 ? others[slot - 1].sortKey : nil,
-                          before: slot < others.count ? others[slot].sortKey : nil, undo: undo)
+            reorderRecord(a.ref, to: slot, among: others.map { ($0.ref, $0.sortKey) }, undo: undo)
         case .project(let id, let area, let slot):
             guard let p = s.project(id) else { return }
             let others = s.projects.filter { $0.isOpen && $0.id != id && $0.area.flatMap { s.area($0)?.id } == area }
-            let i = slot ?? others.count
             undo?.beginUndoGrouping()
             if p.area != area { set(p.ref, ["area": area.map { .ref($0) } ?? nil], undo: undo) }
-            reorderRecord(p.ref, after: i > 0 ? others[i - 1].sortKey : nil,
-                          before: i < others.count ? others[i].sortKey : nil, undo: undo)
+            reorderRecord(p.ref, to: slot ?? others.count, among: others.map { ($0.ref, $0.sortKey) }, undo: undo)
             undo?.endUndoGrouping()
             undo?.setActionName("Move Project")
         }

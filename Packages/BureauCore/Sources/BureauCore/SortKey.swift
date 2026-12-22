@@ -1,5 +1,8 @@
 /// Fractional sort keys: strings that sort between their neighbours, so reordering changes one record.
 ///
+/// A key at the end counts up instead of halving the space left, so a list that only grows keeps short keys: `V`, `V1`,
+/// `V2` … `Vz`, `W1` … `z`, `z01`, about 1,900 at two digits and 3,800 more for each digit after that.
+///
 /// Two devices inserting into the same gap at the same time produce the same key. That's allowed:
 /// lists order by `(sortKey, id)`, so ties still sort the same way everywhere.
 public enum SortKey {
@@ -14,6 +17,7 @@ public enum SortKey {
         if let a { try validate(a) }
         if let b { try validate(b) }
         if let b, lo >= b { throw Failure.notOrdered }
+        if let a, b == nil { return increment(Array(a)) }
         return midpoint(Array(lo), b.map(Array.init))
     }
 
@@ -35,6 +39,14 @@ public enum SortKey {
         guard !key.isEmpty, key.last != "0", key.allSatisfy({ index[$0] != nil }) else {
             throw Failure.invalidKey(key)
         }
+    }
+
+    /// A short key after `a`: adds one to the two digits that follow its leading `z`s, and drops the rest.
+    private static func increment(_ a: [Character]) -> String {
+        let full = a.prefix { $0 == digits.last }
+        let rest = a.dropFirst(full.count).prefix(2).map { index[$0]! } + [0, 0]
+        let next = rest[1] + 1 < digits.count ? [rest[0], rest[1] + 1] : [rest[0] + 1, 1]   // no key ends in 0
+        return String(full) + String(next.map { digits[$0] })
     }
 
     private static func midpoint(_ a: [Character], _ b: [Character]?) -> String {

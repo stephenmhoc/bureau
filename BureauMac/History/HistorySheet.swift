@@ -12,6 +12,10 @@ struct HistoryTarget: Identifiable, Equatable {
 extension WindowModel {
     /// What Items › History… is about: the one open or selected to-do; with nothing selected, the project or area shown.
     var historyRecord: RecordRef? {
+        if list == .trash, !isSearching {
+            guard selection.count == 1, let id = selection.first else { return nil }
+            return library.trashedLists().first { $0.id == id }?.ref ?? RecordRef(.todo, id)
+        }
         if targets.count == 1, let id = targets.first { return RecordRef(.todo, id) }
         guard targets.isEmpty, draft == nil, !isSearching else { return nil }
         switch list {

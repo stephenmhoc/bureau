@@ -76,10 +76,9 @@ struct WhenPicker: View {
                     .frame(maxWidth: .infinity)
                     .onChange(of: date) { _, d in if ready { choose(ParsedWhen(Day(d, calendar: library.calendar))) } }
                 PickerRow(title: "Someday", symbol: "archivebox.fill", tint: .brown) { choose(.someday) }
-                if hasWhen {
-                    Divider()
-                    PickerRow(title: "Clear", symbol: "xmark.circle") { clear() }
-                }
+                if hasWhen || hasReminder { Divider() }
+                if hasReminder { PickerRow(title: "Remove Reminder", symbol: "bell.slash") { removeReminder() } }
+                if hasWhen { PickerRow(title: "Clear", symbol: "xmark.circle") { clear() } }
             } else if options.isEmpty {
                 Text("No date matches “\(query)”")
                     .foregroundStyle(.secondary)
@@ -107,6 +106,8 @@ struct WhenPicker: View {
         model.targets.compactMap(library.snapshot.todo).contains { $0.when != nil || $0.isSomeday }
     }
 
+    private var hasReminder: Bool { model.targets.compactMap(library.snapshot.todo).contains { $0.reminder != nil } }
+
     private func symbol(_ p: ParsedWhen) -> String {
         switch p.when {
         case .someday: "archivebox.fill"
@@ -128,34 +129,23 @@ struct WhenPicker: View {
     }
 
     private func choose(_ p: ParsedWhen) {
-        let ids = model.targets
-        model.undo?.beginUndoGrouping()
         switch p.when {
         case .someday: model.setWhen(.someday)
-        case .day(let d): model.setWhen(.day(d, evening: p.evening))
+        case .day(let d): model.setWhen(.day(d, evening: p.evening), at: p.reminder)
         }
-        for id in ids {
-            guard let t = library.snapshot.todo(id) else { continue }
-            var reminder: Value = nil
-            if let time = p.reminder, case .day(let d) = p.when,
-               let at = library.calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: d.date(calendar: library.calendar)) {
-                reminder = .string(ISO8601DateFormatter().string(from: at))
-            }
-            if reminder != nil || t.reminder != nil { library.set(t.ref, ["reminder": reminder], undo: model.undo) }
-        }
-        model.undo?.endUndoGrouping()
-        model.undo?.setActionName("Change When")
         model.popover = nil
     }
 
     private func clear() {
-        model.undo?.beginUndoGrouping()
         model.setWhen(nil)
-        for t in model.targets.compactMap(library.snapshot.todo) where t.reminder != nil {
-            library.set(t.ref, ["reminder": nil], undo: model.undo)
-        }
+        model.popover = nil
+    }
+
+    private func removeReminder() {
+        model.undo?.beginUndoGrouping()
+        for id in model.targets { library.set(RecordRef(.todo, id), ["reminder": nil], undo: model.undo) }
         model.undo?.endUndoGrouping()
-        model.undo?.setActionName("Change When")
+        model.undo?.setActionName("Remove Reminder")
         model.popover = nil
     }
 }

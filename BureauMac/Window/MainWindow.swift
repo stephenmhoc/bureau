@@ -183,8 +183,8 @@ private struct MainWindowContent: View {
     /// Things' wording for emptying the Trash, and Finder's for deleting some of it.
     private var purgeTitle: String {
         switch model.purging {
-        case .todos(let ids) where ids.count == 1: "Are you sure you want to delete this to-do immediately?"
-        case .todos(let ids): "Are you sure you want to delete these \(ids.count) to-dos immediately?"
+        case .todos(let ids) where ids.count == 1: "Are you sure you want to delete this item immediately?"
+        case .todos(let ids): "Are you sure you want to delete these \(ids.count) items immediately?"
         default: "Are you sure you want to remove all items in the Trash permanently?"
         }
     }

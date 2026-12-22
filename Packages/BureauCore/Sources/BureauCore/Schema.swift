@@ -198,10 +198,13 @@ public enum Schema {
         return RecordRef(type, id)
     }
 
-    static func isDay(_ s: String) -> Bool {
-        let parts = s.split(separator: "-")
-        guard s.count == 10, parts.count == 3, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]) else { return false }
-        return y > 1900 && (1...12).contains(m) && (1...31).contains(d)
+    /// Whether this is a day that exists, written `YYYY-MM-DD`.
+    public static func isDay(_ s: String) -> Bool {
+        let parts = s.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.map(\.utf8.count) == [4, 2, 2], parts.joined().utf8.allSatisfy({ (48...57).contains($0) }),
+              let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]), y > 1900, (1...12).contains(m) else { return false }
+        let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+        return (1...[31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]).contains(d)
     }
 
     static func isTimestamp(_ s: String) -> Bool {

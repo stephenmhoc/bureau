@@ -62,9 +62,9 @@ public struct HistoryText {
 
     // MARK: Entries
 
-    /// - Parameter type: the record's type, since a to-do and a project say some things differently.
-    public func item(_ e: HistoryEntry, type: RecordType, purged: Bool = false) -> HistoryItem {
-        item(id: e.id, actor: e.actor, made: e.made, lines: lines(e, type: type, purged: purged),
+    /// - Parameter record: whose history it is, since a to-do and a project say some things differently.
+    public func item(_ e: HistoryEntry, of record: RecordRef, purged: Bool = false) -> HistoryItem {
+        item(id: e.id, actor: e.actor, made: e.made, lines: lines(e, of: record, purged: purged),
              synced: e.received.timeIntervalSince(e.made) > Self.lateAfter ? "Synced \(time(e.received))" : nil)
     }
 
@@ -81,7 +81,7 @@ public struct HistoryText {
         case .noteEdit, .review, .undoSession: (kind, changes) = (.set, [])
         }
         let e = HistoryEntry(id: op.id, seq: 0, actor: op.actor, kind: kind, made: op.clock.date, received: op.clock.date, changes: changes)
-        var item = item(id: e.id, actor: e.actor, made: e.made, lines: lines(e, type: op.record.type, purged: false), synced: nil)
+        var item = item(id: e.id, actor: e.actor, made: e.made, lines: lines(e, of: op.record, purged: false), synced: nil)
         item.notSynced = true
         return item
     }
@@ -118,10 +118,10 @@ public struct HistoryText {
 
     /// What took effect first, then what lost to a newer change. Fields that already had their value are left out,
     /// unless that's all there was.
-    private func lines(_ e: HistoryEntry, type: RecordType, purged: Bool) -> [HistoryItem.Line] {
+    private func lines(_ e: HistoryEntry, of record: RecordRef, purged: Bool) -> [HistoryItem.Line] {
         func describe(_ fields: Set<String>, among outcomes: Set<HistoryChange.Outcome>, lost: Bool = false) -> [String] {
             let changes = e.changes.filter { outcomes.contains($0.outcome) }
-            return Words(text: self, entry: e, type: type, purged: purged, lost: lost,
+            return Words(text: self, entry: e, record: record, purged: purged, lost: lost,
                          changes: Dictionary(changes.map { ($0.field, $0) }) { a, _ in a }, fields: fields).all()
         }
         func fields(_ outcome: HistoryChange.Outcome) -> Set<String> { Set(e.changes.filter { $0.outcome == outcome }.map(\.field)) }
@@ -167,7 +167,8 @@ public struct HistoryText {
 private struct Words {
     let text: HistoryText
     let entry: HistoryEntry
-    let type: RecordType
+    let record: RecordRef
+    var type: RecordType { record.type }
     let purged: Bool
     /// These changes lost, so what they would have replaced isn't known.
     let lost: Bool
@@ -331,9 +332,9 @@ private struct Words {
     }
 
     private func checklist() -> [String] {
-        let new = ChecklistItem.list(to("checklist"), of: entry.id)
+        let new = ChecklistItem.list(to("checklist"), of: record.id)
         guard let before = from("checklist") else { return ["Changed the checklist"] }
-        let old = ChecklistItem.list(before, of: entry.id)
+        let old = ChecklistItem.list(before, of: record.id)
         if old.isEmpty { return ["Added a checklist: " + new.map { quoted(.string($0.title)) }.formatted(.list(type: .and).locale(text.locale))] }
         if new.isEmpty { return ["Removed the checklist"] }
         let was = Dictionary(old.map { ($0.id, $0) }) { a, _ in a }, isNow = Set(new.map(\.id))

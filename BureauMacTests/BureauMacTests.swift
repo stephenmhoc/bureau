@@ -245,6 +245,17 @@ struct WindowModelTests {
         #expect(model.purging == nil, "nothing to ask about")
     }
 
+    @Test func aDeletedProjectCanBeDeletedForGoodFromTheTrash() throws {
+        let p = try #require(library.addProject("P", area: nil))
+        library.addTodo("a", at: .project(p))
+        library.deleteList(RecordRef(.project, p))
+        model.go(to: .trash)
+        model.askToDeleteImmediately([p])
+        model.finishPurging()
+        #expect(library.trashedLists().isEmpty)
+        #expect(model.content.allTodos.map(\.title) == ["a"], "its to-dos stay, to put back")
+    }
+
     @Test func newToDoInAnytimeStaysInAnytime() throws {
         model.go(to: .anytime)
         model.newTodo()

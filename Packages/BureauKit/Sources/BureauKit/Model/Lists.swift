@@ -22,13 +22,31 @@ public struct LibrarySnapshot: Sendable, Equatable {
             }
         }
         areas.sort(by: byKey(\.sortKey, \.id))
+        areasByID = Dictionary(uniqueKeysWithValues: areas.map { ($0.id, $0) })
+        for i in projects.indices where area(projects[i].area) == nil { projects[i].area = nil }
         projects.sort(by: byKey(\.sortKey, \.id))
+        projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
         headings.sort(by: byKey(\.sortKey, \.id))
+        headingsByID = Dictionary(uniqueKeysWithValues: headings.map { ($0.id, $0) })
+        for i in todos.indices { placeInWhatExists(&todos[i]) }
         todos.sort(by: byKey(\.sortKey, \.id))
         todosByID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
-        areasByID = Dictionary(uniqueKeysWithValues: areas.map { ($0.id, $0) })
-        headingsByID = Dictionary(uniqueKeysWithValues: headings.map { ($0.id, $0) })
+    }
+
+    /// Takes a to-do out of a project, heading or area that isn't there (deleted on another device while this one was
+    /// added to it, or still in the Trash after the to-do was put back) or a heading that was archived, so every to-do
+    /// shows in some list. One left with no list and no date is in Anytime: it had been sorted, so it isn't in the
+    /// Inbox. Only what's shown changes; the stored record still names its old list, and goes back there if that does.
+    private func placeInWhatExists(_ t: inout Todo) {
+        guard t.heading != nil || t.project != nil || t.area != nil else { return }
+        if let id = t.heading {
+            let h = heading(id)
+            if t.project == nil { t.project = h?.project }
+            if h.map({ $0.archived || $0.project != t.project }) ?? true { t.heading = nil }
+        }
+        if project(t.project) == nil { (t.project, t.heading) = (nil, nil) }
+        if area(t.area) == nil { t.area = nil }
+        if t.inInbox { t.isAnytime = true }
     }
 
     public private(set) var todosByID: [UUID: Todo] = [:]

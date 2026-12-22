@@ -56,7 +56,7 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 - [ ] Anytime: items that are also in Today are marked with a star — not yet compared
 - [ ] Someday: items deferred indefinitely, grouped by area/project; hidden from Anytime — not yet compared
 - [ ] Logbook: completed and cancelled items grouped by completion date, newest first — not yet compared
-- [ ] Trash: deleted items, newest deletion first, restorable with Put Back; an "Empty Trash" button in its header — built (Mac), not yet compared side by side
+- [ ] Trash: deleted items, newest deletion first, restorable with Put Back (deleted projects, areas and headings are rows above the to-dos; a project or area comes back with what was deleted along with it); an "Empty Trash" button in its header — built (Mac), not yet compared side by side
 - [ ] Sidebar count shows number of items in Today (red if deadlines due) (verify) — not yet compared
 - [ ] ⌘1–⌘6 jump to Inbox / Today / Upcoming / Anytime / Someday / Logbook (verify) — not yet compared
 - [ ] All Projects (View › Go To only, not in the sidebar): projects grouped under their area, then those in no area; each row with its pie, a notes glyph and the open count in a grey box; "Show N later projects" (scheduled or Someday) and "Show logged projects" per group; clicking opens the project — built (Mac, BureauKit `projectGroups`), not yet compared side by side. The menu icon is the SF Symbol `circle.grid.2x1`, as no symbol has Things' two overlapping circles

@@ -61,6 +61,9 @@ public final class ListSession {
     /// Things' "Group to-dos in the Today list by project or area" setting. It changes only how Today is shown: the
     /// order underneath is the same `todayKey` either way, so turning it off brings back the order from before.
     public var groupsToday = false
+    /// Which of the list's to-dos the window shows, when it filters them (Today by tag, a project's later ones hidden).
+    /// Dropping and moving count only these.
+    @ObservationIgnored public var shows: (Todo) -> Bool = { _ in true }
     /// Done to-dos completed at or after this stay where they were. Moves on as rows are logged.
     public private(set) var completedSince: Date
     /// The last change made here that couldn't be made, for this window's alert. Never contains content.
@@ -99,9 +102,11 @@ public final class ListSession {
         logTask?.cancel()
         logTask = nil
         keptRows = []
-        // completedAt has whole seconds. Start after every completion so far, and from the next whole second.
+        // completedAt has whole seconds. Start after every completion so far, and from the next whole second. One ahead
+        // of the time here, from a device with a fast clock, waits: starting after it would log what's checked next.
         var since = Date(timeIntervalSince1970: (library.now().timeIntervalSince1970).rounded(.down))
-        if let latest = library.snapshot.todos.compactMap({ $0.isDone ? $0.completedAt : nil }).max(), latest >= since {
+        let now = library.now()
+        if let latest = library.snapshot.todos.compactMap({ $0.isDone ? $0.completedAt : nil }).filter({ $0 <= now }).max(), latest >= since {
             since = latest.addingTimeInterval(1)
         }
         completedSince = since
@@ -264,13 +269,14 @@ public final class ListSession {
                     s.todos.firstIndex { $0.id == a }.flatMap { i in i + 1 < s.todos.count ? s.todos[i + 1].id : nil }
                 }
             }
-            // A date inside a project keeps the project, as in Things.
+            // A date inside a project keeps the project, as in Things, and the heading of the to-do above.
             var place = placement
             var extra: Fields = notes.isEmpty ? [:] : ["notes": .string(notes)]
             if case .project(let p) = list {
+                let heading = after.flatMap(library.snapshot.todo)?.heading
                 switch placement {
-                case .someday: place = .project(p); extra["when"] = "someday"
-                case .day(let d): place = .project(p); extra["when"] = .string(d.description)
+                case .someday: place = .project(p, heading: heading); extra["when"] = "someday"
+                case .day(let d): place = .project(p, heading: heading); extra["when"] = .string(d.description)
                 default: break
                 }
             }
@@ -303,6 +309,7 @@ public final class ListSession {
         group("Duplicate") {
             for t in todos {
                 let copy = UUID.v7()
+                let kind = section(of: t.id), below = next(after: t.id)
                 var f: Fields = ["when": t.whenValue]
                 if !t.notes.isEmpty { f["notes"] = .string(t.notes) }
                 if !t.tags.isEmpty { f["tags"] = .array(t.tags.map { .string($0) }) }
@@ -312,12 +319,13 @@ public final class ListSession {
                     })
                 }
                 if t.evening { f["evening"] = true }
+                if let r = t.reminder { f["reminder"] = .string(ISO.string(r)) }
                 if let d = t.deadline { f["deadline"] = .string(d.description) }
                 if let r = t.repeatRule { f["repeat"] = r }
                 if let k = t.todayKey { f["todayKey"] = .string(k) }
                 guard let id = library.addTodo(t.title, at: library.placement(of: t), after: t.id, fields: f, undo: undo) else { continue }
-                if list.ordersByDay, let kind = section(of: t.id) {
-                    reorder([id], after: t.id, before: next(after: t.id), in: kind)
+                if list.ordersByDay, let kind {
+                    reorder([id], after: t.id, before: below, in: kind)
                 }
                 made.append(id)
             }
@@ -327,14 +335,17 @@ public final class ListSession {
 
     // MARK: Changing to-dos
 
-    /// ⌘K: completes (or cancels) to-dos, or reopens them when every one is already done.
+    /// ⌘K completes to-dos, or reopens them when every one is already done. ⌥⌘K cancels them, completed ones too, or
+    /// reopens them when every one is already canceled.
     public func complete(_ ids: [UUID], canceled: Bool = false) {
         let todos = ids.compactMap(library.snapshot.todo)
         guard !todos.isEmpty else { return }
-        let reopen = todos.allSatisfy(\.isDone)
-        group(canceled ? "Cancel" : reopen ? "Reopen" : "Complete") {
+        let reopen = todos.allSatisfy { canceled ? $0.state == .canceled : $0.isDone }
+        group(reopen ? "Reopen" : canceled ? "Cancel" : "Complete") {
             for t in todos {
                 if reopen { library.reopen(t.id, undo: undo) }
+                // Still done when it was, and a repeating one has made its next copy.
+                else if canceled, t.state == .completed { library.set(t.ref, ["state": "canceled"], undo: undo) }
                 else if !t.isDone { library.complete(t.id, canceled: canceled, undo: undo) }
             }
         }
@@ -352,16 +363,17 @@ public final class ListSession {
 
     /// Moves to-dos one place up or down within their section (⌘↑, ⌘↓).
     public func move(_ ids: [UUID], up: Bool) {
+        let ids = ids.filter { library.snapshot.todo($0).map(shows) ?? false }
         guard !ids.isEmpty, canReorder, let kind = section(of: ids[0]),
               let s = content.sections.first(where: { $0.kind == kind }) else { return }
-        let others = s.todos.map(\.id).filter { !ids.contains($0) }
-        guard let first = s.todos.firstIndex(where: { $0.id == ids[0] }) else { return }
+        let rows = s.todos.filter(shows)
+        guard let first = rows.firstIndex(where: { $0.id == ids[0] }) else { return }
+        let others = rows.filter { !ids.contains($0.id) }
         // Where the block sits among the others now.
-        let slot = s.todos[..<first].filter { !ids.contains($0.id) }.count
+        let slot = rows[..<first].filter { !ids.contains($0.id) }.count
         let target = up ? slot - 1 : slot + 1
         guard target >= 0, target <= others.count else { return }
-        let before = target < others.count ? others[target] : nil
-        let after = target > 0 ? others[target - 1] : nil
+        let (after, before) = neighbours(at: target, among: others, in: s, moving: ids)
         let moving = ids.filter { id in s.todos.contains { $0.id == id } }
         group("Reorder") {
             regroup(moving.compactMap(library.snapshot.todo), into: kind, after: after, before: before)
@@ -398,20 +410,28 @@ public final class ListSession {
             arriving = moving.filter { s.todayGroup(of: $0) != kind && !shown.contains($0.id) }
             moving = moving.filter { s.todayGroup(of: $0) == kind }
             // Dropped back where they were: write nothing, since the ungrouped order could change.
-            let was = section.todos.map(\.id), mine = moving.map(\.id)
+            let was = section.todos.filter(shows).map(\.id), mine = moving.map(\.id)
             let cut = min(index ?? was.count, was.count)
             if was[..<cut].filter({ !mine.contains($0) }) + mine + was[cut...].filter({ !mine.contains($0) }) == was { moving = [] }
         }
         guard !moving.isEmpty || !arriving.isEmpty else { return false }
-        let rows = section.todos
-        let i = min(index ?? rows.count, rows.count)
-        let before = rows[i...].first { !ids.contains($0.id) }?.id
-        let after = rows[..<i].last { !ids.contains($0.id) }?.id
+        let rows = section.todos.filter(shows)
+        let above = rows.prefix(index ?? rows.count).filter { !ids.contains($0.id) }.count
+        let (after, before) = neighbours(at: above, among: rows.filter { !ids.contains($0.id) }, in: section, moving: ids)
         group("Move") {
             regroup(moving + arriving, into: kind, after: after, before: before)
             if !moving.isEmpty { reorder(moving.map(\.id), after: after, before: before, in: kind) }
         }
         return true
+    }
+
+    /// The section's rows on either side of a place among the shown ones: just below the shown row above it, or just
+    /// above the first shown row, whatever is hidden there.
+    private func neighbours(at place: Int, among shown: [Todo], in section: ListSection, moving: [UUID]) -> (after: UUID?, before: UUID?) {
+        let all = section.todos.map(\.id).filter { !moving.contains($0) }
+        let i = if place > 0 { all.firstIndex(of: shown[place - 1].id)! + 1 }
+            else { shown.first.flatMap { all.firstIndex(of: $0.id) } ?? all.count }
+        return (i > 0 ? all[i - 1] : nil, i < all.count ? all[i] : nil)
     }
 
     /// Changes what has to change for to-dos to belong in a section of this list.

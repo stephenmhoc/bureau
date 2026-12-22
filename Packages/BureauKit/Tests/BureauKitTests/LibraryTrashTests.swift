@@ -1,6 +1,8 @@
 import BureauCore
 import BureauEngine
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import BureauKit
 
@@ -95,4 +97,37 @@ extension LibraryTests {
         try sync(with: server)
         #expect(try server.record(next.ref)?.fields["title"] == "weekly")
     }
+
+    @Test func emptyingTheTrashTellsWhatShowsIt() throws {
+        let a = try #require(library.addTodo("a", at: .inbox))
+        library.delete(RecordRef(.todo, a))
+        let list = Flag(), count = Flag()
+        withObservationTracking { _ = library.trash() } onChange: { list.set() }
+        withObservationTracking { _ = library.trashCount } onChange: { count.set() }
+        library.emptyTrash()
+        #expect(list.isSet && count.isSet)
+    }
+
+    @Test func reopeningTakesBackTheCopyMadeAfterAPurge() throws {
+        let id = try weekly()
+        library.complete(id)
+        let copy = try #require(openCopies().first)
+        library.delete(copy.ref)
+        // As once synced: a tombstone is left.
+        let server = try ServerStore()
+        try sync(with: server)
+        library.emptyTrash()
+        library.reopen(id)
+        library.complete(id)
+        #expect(openCopies().map(\.id) == [UUID.derived(from: copy.id, "after-purge")])
+        library.reopen(id)
+        #expect(openCopies().map(\.id) == [id])
+    }
+}
+
+/// Set when an observed change arrives.
+final class Flag: Sendable {
+    private let value = Mutex(false)
+    var isSet: Bool { value.withLock { $0 } }
+    func set() { value.withLock { $0 = true } }
 }

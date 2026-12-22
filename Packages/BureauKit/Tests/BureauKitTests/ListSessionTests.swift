@@ -285,4 +285,79 @@ struct ListSessionTests {
         #expect(s.list == .today)
         #expect(library.snapshot.projects.isEmpty)
     }
+
+    @Test func droppingAndMovingInAFilteredListGoByTheRowsShown() throws {
+        func make() throws -> (ListSession, [UUID]) {
+            let l = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+            let ids = ["x1", "t1", "x2", "t2", "x3", "t3", "x4"].map {
+                l.addTodo($0, at: .today(evening: false), fields: $0.hasPrefix("t") ? ["tags": .array(["w"])] : [:])!
+            }
+            let s = ListSession(library: l, list: .today)
+            s.shows = { $0.tags.contains("w") }
+            return (s, ids)
+        }
+        let (s, ids) = try make()
+        s.drop([ids[5]], into: .plain, at: 1)
+        #expect(titles(s) == ["x1", "t1", "t3", "x2", "t2", "x3", "x4"])
+        s.drop([ids[3]], into: .plain, at: 0)
+        #expect(titles(s) == ["x1", "t2", "t1", "t3", "x2", "x3", "x4"])
+        s.drop([ids[3]], into: .plain, at: 3)
+        #expect(titles(s) == ["x1", "t1", "t3", "t2", "x2", "x3", "x4"])
+
+        let (m, moved) = try make()
+        m.move([moved[5]], up: true)
+        #expect(titles(m) == ["x1", "t1", "t3", "x2", "t2", "x3", "x4"])
+        m.move([moved[0], moved[5]], up: false)   // x1 was selected before it was hidden
+        #expect(titles(m) == ["x1", "t1", "x2", "t2", "t3", "x3", "x4"])
+    }
+
+    @Test func aCopyKeepsTheReminder() throws {
+        let id = try #require(library.addTodo("r", at: .today(evening: false), fields: ["reminder": "2099-01-01T18:00:00Z"]))
+        let copy = try #require(ListSession(library: library).duplicate([id]).first)
+        #expect(library.snapshot.todo(copy)?.reminder == ISO.date("2099-01-01T18:00:00Z"))
+    }
+
+    @Test func cancelingCompletedToDos() throws {
+        let s = ListSession(library: library, list: .inbox)
+        let done = try #require(library.addTodo("done", at: .inbox)), open = try #require(library.addTodo("open", at: .inbox))
+        s.complete([done])
+        let at = library.snapshot.todo(done)?.completedAt
+        s.complete([done], canceled: true)
+        #expect(library.snapshot.todo(done)?.state == .canceled && library.snapshot.todo(done)?.completedAt == at)
+        s.complete([done, open], canceled: true)
+        #expect(library.snapshot.todos.allSatisfy { $0.state == .canceled })
+        s.complete([done, open], canceled: true)
+        #expect(library.snapshot.todos.allSatisfy { $0.isOpen })
+    }
+
+    @Test func aCopyInTodayGoesJustBelow() throws {
+        let ids = ["a", "b", "c"].map { library.addTodo($0, at: .inbox)! }
+        library.setWhen([ids[1], ids[0], ids[2]], .day(today))   // Today's order isn't the list's
+        let s = ListSession(library: library, list: .today)
+        s.duplicate([ids[1]])
+        #expect(titles(s) == ["b", "b", "a", "c"])
+    }
+
+    @Test func aToDoCompletedOnAFastClockDoesntLogTheNextCheck() throws {
+        let s = ListSession(library: library, list: .inbox)
+        let theirs = try #require(library.addTodo("theirs", at: .inbox)), mine = try #require(library.addTodo("mine", at: .inbox))
+        library.set(RecordRef(.todo, theirs), ["state": "completed", "completedAt": .string(ISO.string(Date().addingTimeInterval(120)))])
+        s.logCompleted()
+        let logged = try #require(library.loggedThrough)
+        #expect(logged < Date().addingTimeInterval(2))
+        library.now = { Date().addingTimeInterval(2) }
+        s.toggleDone(mine)
+        #expect(titles(s).contains("mine"))
+    }
+
+    @Test func aNewToDoBesideALaterOneStaysUnderItsHeading() throws {
+        let p = try #require(library.addProject("P", area: nil))
+        let h = try #require(library.addHeading("H", project: p))
+        let later = try #require(library.addTodo("later", at: .project(p, heading: h)))
+        library.setWhen([later], .day(today.adding(days: 3)))
+        let s = ListSession(library: library, list: .project(p))
+        let place = s.placement(beside: try #require(library.snapshot.todo(later)))
+        s.add(["new"], at: place.placement, after: later, section: place.section)
+        #expect(s.content.sections.first { $0.kind == .heading(h) }?.todos.map(\.title) == ["later", "new"])
+    }
 }
