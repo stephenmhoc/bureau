@@ -247,7 +247,7 @@ public final class Publishing {
                 }
             }
             if let there = known(job.note, on: job.site) {
-                if job.post == there.post { (job.knownStatus, job.madeAt) = (there.status, there.at) }
+                if job.post == there.post { (job.knownStatus, job.knownTags, job.madeAt) = (there.status, there.tags, there.at) }
                 // Not found before, it's looked for once more under another address, rather than made beside itself.
                 else if job.post == nil, there.status == .gone { (job.version, job.madeAt) = (there.version, there.at) }
                 job.mark = there.mark ?? job.mark
@@ -285,9 +285,12 @@ public final class Publishing {
             switch job.problem {
             case .gone:
                 job.post = nil
-                job.status = job.status ?? (job.knownStatus == .draft ? .draft : .published)
+                job.status = job.status ?? statusAgain(job)
+                job.tags = job.tags ?? job.knownTags
             case .looksPosted: job.isNewAnyway = true
             case .noteDeleted: job.goesWithoutNote = true
+            // It's named now, with its version: changed since, that's to be asked about.
+            case .postedElsewhere: break
             default: job.replaces = true
             }
         }
@@ -296,10 +299,14 @@ public final class Publishing {
         flush()
     }
 
+    /// What a post that wasn't public is made again as: not public.
+    private func statusAgain(_ job: PublishJob) -> Publication.Status { [nil, .published].contains(job.knownStatus) ? .published : .draft }
+
     /// For a job that stopped at a post that may be this note's: it is, so that one is updated, and stays as public as it is.
     public func updateLookalike(_ id: UUID) {
         guard sending != id, var job = jobs.first(where: { $0.id == id }), job.problem == .looksPosted, let post = job.lookalike else { return }
         (job.post, job.version, job.status, job.replaces) = (post, nil, nil, true)
+        if job.tags?.isEmpty == true { job.tags = nil }
         update(job)
         retry(id)
     }
@@ -310,22 +317,36 @@ public final class Publishing {
     @discardableResult
     public func cancel(_ id: UUID) -> Bool {
         guard sending != id, let store, var job = jobs.first(where: { $0.id == id }) else { return false }
-        let followers = followers(of: job) { $0.problem = .other; $0.message = "The post it links to wasn’t published." }
         // These stopped after looking.
         let hasLooked = [.changedThere, .postedElsewhere, .looksPosted, .gone].contains(job.problem)
         if job.mayHaveLanded, !job.isCancelled, !hasLooked {
             job.isCancelled = true
             (job.problem, job.message, job.nextTry, job.failures) = (nil, nil, nil, 0)
-            do { try store.save([job] + followers) } catch { return false }
+            // What waits to link to it waits to hear what became of it.
+            do { try store.save([job]) } catch { return false }
             replace(job)
-            for f in followers { replace(f) }
             flush()
             return true
         }
-        do { try store.cancel(job, followers: followers) } catch { return false }
-        jobs.removeAll { $0.id == id }
+        return remove(job, remembering: true, store)
+    }
+
+    /// Takes a job out, and stops those that were to link to its post.
+    private func remove(_ job: PublishJob, remembering: Bool, _ store: OutboxStore) -> Bool {
+        let followers = followers(of: job) { $0.problem = .other; $0.message = "The post it links to wasn’t published." }
+        do { try store.cancel(job, remembering: remembering, followers: followers) } catch { return false }
+        jobs.removeAll { $0.id == job.id }
         for f in followers { replace(f) }
         return true
+    }
+
+    /// The same once the site has been looked at, when there's nothing left to remember.
+    private func drop(_ job: PublishJob, _ store: OutboxStore) {
+        if remove(job, remembering: false, store) { return }
+        // Not at once, or it would ask the site over and over.
+        var job = job
+        job.nextTry = now().addingTimeInterval(Self.waits.last!)
+        replace(job)
     }
 
     private func followers(of job: PublishJob, _ change: (inout PublishJob) -> Void) -> [PublishJob] {
@@ -426,7 +447,7 @@ public final class Publishing {
             if job.post == nil, !job.mayHaveLanded { try checkNotPosted(job) }
             try await sendImages(of: &job, backend, store)
             let id = job.id
-            let landed = try await backend.send(job, context) { try await self.attempting(id, store) }
+            let landed = try await backend.send(job, context) { try await self.attempting(id, $0, store) }
             guard self.store === store else { return }
             finish(self.current(job), landed, store)
         } catch {
@@ -455,18 +476,20 @@ public final class Publishing {
 
     /// What became of a cancelled job, now that the site has been looked at.
     private func settle(_ job: PublishJob, _ found: Found?, _ store: OutboxStore) {
-        guard let found else {
-            if (try? store.cancel(job, followers: [])) != nil { jobs.removeAll { $0.id == job.id } }
-            return
-        }
+        guard let found else { return drop(job, store) }
         if found.isMine { return finish(job, found.landed, store) }
         // It never got there. Whether the post is public is still worth knowing; that it changed is for the next update to notice.
         if var post = known(job.note, on: job.site), post.status != found.landed.status {
             (post.status, post.url, post.changed) = (found.landed.status, found.landed.status == .published ? found.landed.url : nil, later(than: post))
             try? store.remember(post, note: job.note)
             keep(post, job.note)
+        } else if known(job.note, on: job.site)?.status ?? .gone == .gone {
+            // From an earlier job, which nobody had looked for.
+            let post = publication(job, found.landed, sent: false)
+            try? store.remember(post, note: job.note)
+            keep(post, job.note)
         }
-        if (try? store.cancel(job, followers: [])) != nil { jobs.removeAll { $0.id == job.id } }
+        drop(job, store)
     }
 
     /// The job as it's kept now: what was noted while it was being sent is only there.
@@ -477,10 +500,13 @@ public final class Publishing {
 
     /// Writes down that something is about to be changed on the site. Throws, and so nothing is sent, if that can't be saved,
     /// or if a sync brought word since Publish was tapped that the note is deleted or another device made the post.
-    private func attempting(_ id: UUID, _ store: OutboxStore) throws {
+    /// - Parameter found: the post it turns out to be about, which the job names from now on.
+    private func attempting(_ id: UUID, _ found: Landed?, _ store: OutboxStore) throws {
         guard self.store === store, var job = jobs.first(where: { $0.id == id }) else { throw CancellationError() }
         try checkNoteIsThere(job)
-        if job.post == nil { try checkNotPosted(job) }
+        if let found {
+            (job.post, job.version, job.madeAt) = (found.post, found.version, found.madeAt ?? job.madeAt)
+        } else if job.post == nil { try checkNotPosted(job) }
         let (title, content) = job.content(), kind: PublishJob.Attempt.Kind = job.action == .makeDraft ? .makeDraft : job.post == nil ? .make : .update
         // On disk with the attempt, so a crash now waits like a lost answer does.
         job.notBefore = now().addingTimeInterval(Self.settling)
@@ -534,7 +560,7 @@ public final class Publishing {
     private func publication(_ job: PublishJob, _ landed: Landed, sent: Bool) -> Publication {
         let last = known(job.note, on: job.site)
         // An update can give the post another address, which is its id on Micro.blog.
-        var p = last.flatMap { $0.post == landed.post || (job.post != nil && $0.status != .gone) ? $0 : nil } ?? Publication(site: job.site, post: landed.post, status: .draft, at: job.date)
+        var p = last.flatMap { $0.post == landed.post || (job.post != nil && $0.status != .gone) ? $0 : nil } ?? Publication(site: job.site, post: landed.post, status: .draft, at: landed.madeAt ?? job.madeAt ?? job.date)
         p.post = landed.post
         p.status = landed.status
         p.name = job.siteName
@@ -544,7 +570,7 @@ public final class Publishing {
         p.version = landed.version
         p.slug = landed.slug
         if sent, job.action == .post {
-            p.tags = job.tags
+            p.tags = job.tags ?? landed.tags ?? p.tags
             p.images = job.uploaded.filter { job.images.contains($0.key) }
             if let excerpt = job.excerpt { p.excerpt = excerpt }
             if case .link(let url) = job.form {
@@ -555,7 +581,7 @@ public final class Publishing {
             }
         }
         // Only found there, it gives way to what the device that sent it says.
-        p.changed = sent ? later(than: last) : Date(timeIntervalSince1970: 0)
+        p.changed = sent || last?.status == .gone ? later(than: last) : Date(timeIntervalSince1970: 0)
         return p
     }
 
@@ -583,9 +609,10 @@ public final class Publishing {
             job.nextTry = now().addingTimeInterval(Self.waits[0])
             update(job)
         case SendStop.changedThere(let there):
+            let words = Self.words(there, job)
             var job = job
             job.post = there.post
-            stop(job, .changedThere, Self.words(there, job))
+            stop(job, .changedThere, words)
         case SendStop.postedElsewhere(let landed):
             // Known here from now on, so it can be updated.
             if known(job.note, on: job.site)?.post != landed.post {
@@ -606,8 +633,8 @@ public final class Publishing {
                 keep(post, job.note)
             }
             // Nothing left to take back, and nothing to send again.
-            if job.action == .makeDraft || job.isCancelled, (try? store.cancel(job, followers: [])) != nil { return jobs.removeAll { $0.id == job.id } }
-            stop(job, .gone, "This post couldn’t be found on \(name). It may have been deleted there.")
+            if job.action == .makeDraft || job.isCancelled { return drop(job, store) }
+            stop(job, .gone, "This post couldn’t be found on \(name). It may have been deleted there." + ((job.status ?? statusAgain(job)) == .draft ? " Publishing it again makes a new draft." : ""))
         case GhostError.unauthorized, GhostError.invalidKey:
             stop(job, .key, "\(name) didn’t accept its key. Put in a new one in Settings › Publishing.")
         case GhostError.forbidden:
@@ -629,6 +656,8 @@ public final class Publishing {
         var job = job
         (job.post, job.version, job.status, job.knownStatus, job.madeAt) = (landed.post, landed.version, job.action == .makeDraft ? .draft : nil, landed.status, nil)
         job.mark = landed.mark ?? job.mark
+        // None were chosen for a post that's there.
+        if job.tags?.isEmpty == true { job.tags = nil }
         return job
     }
 

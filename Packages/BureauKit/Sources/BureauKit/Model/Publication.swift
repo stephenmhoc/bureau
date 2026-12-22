@@ -46,7 +46,8 @@ public struct Publication: Hashable, Sendable, Identifiable {
     public var name: String? { get { self["name"] } set { self["name"] = newValue } }
     public var url: URL? {
         get { self["url"].flatMap(URL.init(string:)).flatMap { ["http", "https"].contains($0.scheme?.lowercased()) ? $0 : nil } }
-        set { self["url"] = newValue?.absoluteString }
+        // The schema takes no other, so one would keep the whole list from syncing.
+        set { self["url"] = newValue.flatMap { ["http", "https"].contains($0.scheme?.lowercased()) ? $0.absoluteString : nil } }
     }
     /// The site's own mark of which version of the post this is, to notice changes made there.
     public var version: String? { get { self["version"] } set { self["version"] = newValue } }

@@ -564,6 +564,101 @@ final class Device {
         #expect(d.publishing.jobs.isEmpty && made(site) == 0 && d.posts(id).isEmpty)
     }
 
+    /// Published, not looked for, changed and published again, and then the answer to that is lost too.
+    @Test(arguments: both, [false, true]) func aFoundPostIsRememberedBeforeItsUpdated(_ site: PublishSite, _ drops: Bool) async throws {
+        sites.dropsFooters = drops
+        let d = Device("mac", sites), id = d.note("", "One.")
+        sites.failNext(.lostReply, \.isMake)
+        try d.publish(id, to: site)
+        await d.settle()
+        d.publishing.cancel(d.publishing.jobs[0].id)
+        d.publishing.cancel(d.publishing.jobs[0].id)
+        d.time += 180
+        d.edit(id, "Two.")
+        sites.failNext(.lostReply) { $0.method == "PUT" || $0.json["action"] is String }
+        try d.publish(id, to: site)
+        await d.settle()
+        #expect(text(site).contains("Two.") && d.publishing.jobs.count == 1)
+        d.publishing.cancel(d.publishing.jobs[0].id)
+        await d.settle(2)
+        #expect(d.publishing.jobs.isEmpty && d.posts(id).count == 1)
+        d.time += 180
+        d.edit(id, "Three.")
+        try d.publish(id, to: site)
+        await d.settle(2)
+        if d.publishing.jobs.first?.problem == .changedThere {
+            #expect(drops && site.kind == .ghost, "without a footer Bureau can't tell its own update")
+            d.publishing.retry(d.publishing.jobs[0].id, replacing: true)
+            await d.settle()
+        }
+        #expect(made(site) == 1 && text(site).contains("Three.") && d.publishing.jobs.isEmpty)
+    }
+
+    /// An earlier job's post is there, and this one's text isn't.
+    @Test(arguments: both) func anUpdateThatNeverArrivedIsntSaidToHave(_ site: PublishSite) async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One.")
+        sites.failNext(.lostReply, \.isMake)
+        try d.publish(id, to: site)
+        await d.settle()
+        d.publishing.cancel(d.publishing.jobs[0].id)
+        d.publishing.cancel(d.publishing.jobs[0].id)
+        d.time += 180
+        d.edit(id, "Two.")
+        sites.failNext(.status(502)) { $0.method == "PUT" || $0.json["action"] is String }
+        try d.publish(id, to: site)
+        await d.settle()
+        d.publishing.cancel(d.publishing.jobs[0].id)
+        await d.settle(2)
+        #expect(text(site).contains("One.") && d.publishing.jobs.isEmpty)
+        let p = try #require(d.posts(id).first)
+        #expect(p.digest != Publication.digest(title: "Why", body: "Two."))
+        #expect(try d.outboxCount("attempt") == 0, "nothing left to look for")
+    }
+
+    /// The link waits to hear what became of the post it's to.
+    @Test(arguments: [true, false]) func aLinkFollowsACancelledPostThatArrived(_ arrived: Bool) async throws {
+        let d = Device("mac", sites), id = d.note(), s = try sheet(d, id, on: Self.both)
+        sites.failNext(arrived ? .lostReply : .status(502), \.isMake)
+        #expect(s.publish())
+        await d.settle()
+        d.publishing.cancel(d.publishing.jobs[0].id)
+        await d.settle(3)
+        if arrived {
+            #expect(d.publishing.jobs.isEmpty && sites.ghostPosts.count == 1 && text(FakeSites.microSite).contains("https://blog.example.com/post-1/"))
+        } else {
+            #expect(sites.blogPosts.isEmpty && d.publishing.jobs.map(\.message) == ["The post it links to wasn’t published."])
+        }
+    }
+
+    @Test func updatingAPostFromElsewhereKeepsItsTagsAndLaterEdits() async throws {
+        let mac = Device("mac", sites), phone = Device("phone", sites), id = mac.note()
+        try phone.pull(id, from: mac)
+        try mac.publishing.publish([PublishJob(note: id, site: FakeSites.ghostSite, title: "Why", body: "One.", tags: ["essays"], date: mac.time)])
+        await mac.settle()
+        try phone.publish(id)
+        await phone.settle()
+        phone.publishing.updateLookalike(phone.publishing.jobs[0].id)
+        await phone.settle(2)
+        #expect((sites.ghostPosts[0]["tags"] as? [[String: String]])?.compactMap { $0["name"] } == ["essays"] && phone.posts(id).first?.tags == ["essays"])
+
+        // A publish id it knows, and an edit there between the question and the answer.
+        let tablet = Device("tablet", sites)
+        try tablet.pull(id, from: mac)
+        var post = PublishJob(note: id, site: FakeSites.ghostSite, title: "Why", body: "Tablet.", date: tablet.time)
+        post.mark = try #require(phone.posts(id).first?.mark)
+        var n = try #require(try tablet.library.store.record(RecordRef(.note, id)))
+        (n.fields["published"], n.seq) = (nil, n.seq + 1)
+        try tablet.library.store.apply(PullResponse(records: [n], cursor: n.seq, more: false))
+        tablet.library.reload()
+        try tablet.publishing.publish([post])
+        await tablet.settle()
+        #expect(tablet.publishing.jobs.first?.problem == .postedElsewhere)
+        sites.editGhost(0) { $0["html"] = "<p>Edited there.</p>" }
+        tablet.publishing.retry(tablet.publishing.jobs[0].id, replacing: true)
+        await tablet.settle()
+        #expect(tablet.publishing.jobs.first?.problem == .changedThere && text(FakeSites.ghostSite).contains("Edited there."))
+    }
+
     // MARK: Who can see it
 
     private func setStatus(_ site: PublishSite, _ status: String) { if site.kind == .ghost { sites.editGhost(0) { $0["status"] = status } } else { sites.setBlogStatus(0, status) } }
@@ -632,6 +727,22 @@ final class Device {
         #expect(s.summary(s.destinations[0]) == "Publishes the scheduled post now")
     }
 
+    @Test func aScheduledPostThatsGoneIsNeverMadePublic() async throws {
+        let d = Device("mac", sites), id = d.note("Why", "One.")
+        try d.publish(id, isDraft: true)
+        await d.settle()
+        var p = try #require(d.posts(id).first)
+        (p.status, p.changed) = (.scheduled, Date(timeIntervalSinceNow: 7200))
+        try d.library.recordPublished([p], on: id)
+        sites.deleteAll()
+        #expect(try sheet(d, id).publish())
+        await d.settle()
+        #expect(d.publishing.jobs.first?.message?.contains("makes a new draft") == true)
+        d.publishing.retry(d.publishing.jobs[0].id, replacing: true)
+        await d.settle(2)
+        #expect(status(FakeSites.ghostSite) == "draft" && d.posts(id).first?.status == .draft)
+    }
+
     // MARK: What the sheet starts with
 
     @Test func theNotesOwnTagsAreOnlyOffered() async throws {
@@ -655,7 +766,7 @@ final class Device {
         let s = try sheet(d, id, on: Self.both)
         #expect(s.tagsDiffer && s.tags.isEmpty)
         #expect(s.publish())
-        #expect(d.publishing.jobs.map(\.tags) == [["a"], ["b"]])
+        #expect(d.publishing.jobs.map(\.tags) == [nil, nil])
         for job in d.publishing.jobs { d.publishing.cancel(job.id) }
         s.tags = "c"
         #expect(s.publish() && d.publishing.jobs.map(\.tags) == [["c"], ["c"]])
@@ -1126,6 +1237,19 @@ final class Device {
         #expect(!s.canPublish)
     }
 
+    @Test func aBlogAddedWhileTheSheetIsOpenGetsThePicture() async throws {
+        let d = Device("mac", sites, blogs: []), id = d.note("Cat", "")
+        let image = try await d.pictures.addImage(picture(80, 40, .jpeg), to: id, alt: "A cat").attachment.id
+        d.edit(id, "![A cat](\(AttachmentLink.url(image)))")
+        let s = try sheet(d, id, on: [])
+        try d.publishing.add(FakeSites.ghostSite)
+        s.toggle(FakeSites.ghostSite.id)
+        try await ready(s)
+        #expect(s.publish())
+        await d.settle()
+        #expect(sites.uploads.count == 1 && sites.ghostPosts.count == 1)
+    }
+
     @Test func aLinkTakesOnlyTheFirstParagraphsPictures() async throws {
         let (d, id, _) = try await deviceWithPicture()
         let s = try sheet(d, id, on: Self.both)
@@ -1141,7 +1265,8 @@ final class Device {
         let file = try await d.pictures.addFile(Data("hello".utf8), name: "plan.pdf", mime: "application/pdf", to: id).attachment.id
         let gone = AttachmentLink.url(UUID())
         for body in ["[plan.pdf](\(AttachmentLink.url(file)))", "[P](\(AttachmentLink.url(file).uppercased()))", "![](\(gone))", "[x](bureau://note/1)", "[x](BUREAU://note/1)",
-                     "[x][1]\n\n[1]: bureau://note/1", "<bureau://note/1>", "<a href='bureau://note/1'>x</a>", "<img src=\"\(gone)\">", "![](bureau://attachment/odd)"] {
+                     "[x][1]\n\n[1]: bureau://note/1", "<bureau://note/1>", "<a href='bureau://note/1'>x</a>", "<img src=\"\(gone)\">", "![](bureau://attachment/odd)",
+                     "<a href='&#98;ureau://note/1'>x</a>", "[x](bureau&#58;//note/1)", "<img srcset='https://a.example/1.png 1x, bureau://note/1 2x'>"] {
             d.edit(id, body)
             let s = try sheet(d, id)
             #expect(s.checks.contains { $0.result == .blocked } && !s.canPublish, "\(body)")
@@ -1211,15 +1336,16 @@ final class Device {
     @Test func whatCanRunIsFound() {
         for bad in ["<script>x</script>", "a <iframe src=x></iframe>", "<img src=x onerror=x()>", "<img src=x\nonerror=x()>", "<div>\n<img/onload=x() src=y>\n</div>", "<a title='>' onclick='x()'>b</a>", "[a](javascript:x)", "[a](JaVaScRiPt:x)",
                     "<a href='java&#115;cript:x'>b</a>", "<a href='java&#x73;cript&colon;x'>b</a>", "<a href=\"jav\tascript:x\">b</a>", "![a](javascript:x)", "<javascript:x>", "[a][1]\n\n[1]: javascript:x",
-                    "<div srcdoc='x'></div>", "<SCRIPT SRC=//x></SCRIPT>", "<svg><script>x</script></svg>", "<object data=x></object>", "<div x=\"\n\nand <b title='\" onclick=x() '>b</b>", "<a href='data:text/html,x'>b</a>"] {
+                    "<div srcdoc='x'></div>", "<SCRIPT SRC=//x></SCRIPT>", "<svg><script>x</script></svg>", "<object data=x></object>", "<div x=\"\n\nand <b title='\" onclick=x() '>b</b>", "<a href='data:text/html,x'>b</a>", "<a href='data:application/xhtml+xml,x'>b</a>",
+                    "<style>p{}</style>", "<button formaction='https://x.example'>b</button>"] {
             #expect(PublishText.activeHTML(in: bad) != nil, "\(bad)")
-            #expect(PublishChecks.html(bad, isAllowed: false, agent: nil).map(\.result) == [.blocked], "\(bad)")
+            #expect(PublishChecks.HTML(bad).checks(isAllowed: false, agent: nil).map(\.result) == [.blocked], "\(bad)")
         }
-        for fine in ["`<script>`", "```\n<script>x</script>\n```", "on = off", "the javascript: scheme", "<b>on</b>", "<img src=\"a.png\" alt=\"one = two\">", "<p class=\"on\">a</p>"] {
+        for fine in ["`<script>`", "```\n<script>x</script>\n```", "on = off", "the javascript: scheme", "<b>on</b>", "<img src=\"a.png\" alt=\"one = two\">", "<p class=\"on\">a</p>", "![a](data:image/png;base64,AA)"] {
             #expect(PublishText.activeHTML(in: fine) == nil, "\(fine)")
         }
-        #expect(PublishChecks.html("<b>x</b>", isAllowed: false, agent: "Claude Code").first?.detail == "“<b>” goes out as it is, not as words. Claude Code changed this text.")
-        #expect(PublishChecks.html("words", isAllowed: false, agent: "Claude Code").isEmpty)
+        #expect(PublishChecks.HTML("<b>x</b>").checks(isAllowed: false, agent: "Claude Code").first?.detail == "“<b>” goes out as it is, not as words. Claude Code changed this text.")
+        #expect(PublishChecks.HTML("words").checks(isAllowed: false, agent: "Claude Code").isEmpty)
     }
 
     @Test func agentEdits() {
@@ -1234,5 +1360,6 @@ final class Device {
         #expect(PublishText.firstParagraph("```\ncode\n```\nAfter") == "After")
         #expect(PublishText.firstParagraph("| a |\n|---|") == "")
         #expect(PublishText.link(to: URL(string: "https://a.example")!, title: "A [b]", body: "") == "[A \\[b\\]](https://a.example)")
+        #expect(PublishText.activeHTML(in: PublishText.link(to: URL(string: "https://a.example")!, title: "A\n\n<script>x</script>", body: "")) == nil)
     }
 }

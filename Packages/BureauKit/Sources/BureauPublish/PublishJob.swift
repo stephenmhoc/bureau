@@ -64,7 +64,10 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     public var body: String
     /// What the post is to be. Nil leaves one that's there as it is there: public, a draft or scheduled.
     public var status: Publication.Status?
-    public var tags: [String]
+    /// Nil leaves those of a post that's there alone.
+    public var tags: [String]?
+    /// Those it had when last heard of.
+    public var knownTags: [String]?
     public var slug: String?
     public var excerpt: String?
     public var form = Form.whole
@@ -124,7 +127,7 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
         return isSending ? "Sending to \(siteName)…" : "Waiting to go to \(siteName)"
     }
 
-    public init(note: UUID, site: PublishSite, title: String, body: String, status: Publication.Status? = .published, tags: [String] = [], date: Date = .now) {
+    public init(note: UUID, site: PublishSite, title: String, body: String, status: Publication.Status? = .published, tags: [String]? = [], date: Date = .now) {
         self.note = note
         self.site = site.id
         siteName = site.name
@@ -161,4 +164,7 @@ struct Landed: Sendable, Equatable {
     var mark: UUID?
     /// It should carry one, and doesn't.
     var isUnmarked = false
+    /// The date the post has on the site, and its tags, when that's known.
+    var madeAt: Date?
+    var tags: [String]?
 }

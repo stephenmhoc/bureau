@@ -80,6 +80,8 @@ struct PublishSheet: View {
             .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 18)
         }
         .frame(width: 460)
+        // Deleted on another device meanwhile.
+        .onChange(of: draft.current == nil) { _, gone in if gone { dismiss() } }
         .background(Palette.tray)
     }
 }

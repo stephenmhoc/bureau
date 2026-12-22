@@ -15,7 +15,14 @@ final class OutboxStore: Sendable {
         self.url = url
         if let url {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            db = try DatabaseQueue(path: url.path)
+            var config = Configuration()
+            // What's sent or cancelled holds words and pictures from notes, so it's wiped rather than only let go.
+            config.prepareDatabase { try $0.execute(sql: "PRAGMA secure_delete = ON") }
+            db = try DatabaseQueue(path: url.path, configuration: config)
+            // Restored from a backup, it would send what went out long ago.
+            var folder = url.deletingLastPathComponent(), values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? folder.setResourceValues(values)
         } else {
             db = try DatabaseQueue()
         }
@@ -102,11 +109,13 @@ final class OutboxStore: Sendable {
         }
     }
 
-    /// Takes a job out, remembering tries that may have reached the site for the next one to look for.
-    func cancel(_ job: PublishJob, followers: [PublishJob]) throws {
+    /// Takes a job out. - Parameter remembering: keeps its tries that may have reached the site, for the next one to look for.
+    func cancel(_ job: PublishJob, remembering: Bool = true, followers: [PublishJob]) throws {
         try db.write { db in
             try Self.remove(job, db)
-            if !job.attempts.isEmpty {
+            if !remembering {
+                try db.execute(sql: "DELETE FROM attempt WHERE note = ? AND site = ?", arguments: [job.note.uuidString, job.site])
+            } else if !job.attempts.isEmpty {
                 try db.execute(sql: "INSERT OR REPLACE INTO attempt (note, site, json) VALUES (?, ?, ?)", arguments: [job.note.uuidString, job.site, try Self.json(job.attempts)])
             }
             for f in followers { try Self.save(f, db) }

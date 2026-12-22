@@ -29,12 +29,14 @@ struct Found: Sendable {
     var isMine: Bool
 }
 
+/// Called just before a request that changes something, so the attempt is on disk first. If it throws, nothing is sent.
+/// - Parameter found: the post it's about to update, when that isn't the one the job names.
+typealias Attempting = @Sendable (_ found: Landed?) async throws -> Void
+
 /// What a kind of site has to do. Each `send` must be safe to repeat: it looks for what an earlier try left before it
 /// makes anything, so an answer that was lost never leads to a second post.
 protocol PublishBackend: Sendable {
-    /// - Parameter attempting: called just before a request that changes something, so the attempt is on disk first. If it
-    ///   throws, nothing is sent.
-    func send(_ job: PublishJob, _ context: SendContext, attempting: @Sendable () async throws -> Void) async throws -> Landed
+    func send(_ job: PublishJob, _ context: SendContext, attempting: Attempting) async throws -> Landed
     /// Looks for what a job left, and changes nothing. Nil when there's nothing.
     func look(for job: PublishJob, _ context: SendContext) async throws -> Found?
     func upload(_ data: Data, filename: String, mimeType: String) async throws -> URL
@@ -120,7 +122,7 @@ struct GhostBackend: PublishBackend {
         }
     }
 
-    func send(_ job: PublishJob, _ context: SendContext, attempting: @Sendable () async throws -> Void) async throws -> Landed {
+    func send(_ job: PublishJob, _ context: SendContext, attempting: Attempting) async throws -> Landed {
         if let id = job.post { return try await update(try await existing(id), with: job, checking: !job.replaces, attempting) }
         switch try await find(job, context) {
         case .mine(let there, let by):
@@ -131,7 +133,7 @@ struct GhostBackend: PublishBackend {
         case .alike(let there): if !job.isNewAnyway { throw SendStop.looksPosted(landed(there), title: there.title) }
         case nil: break
         }
-        try await attempting()
+        try await attempting(nil)
         var post = outgoing(job, over: nil)
         if job.status != .draft { post.publishedAt = job.date }
         post.footer = Marker(job).comment
@@ -143,16 +145,16 @@ struct GhostBackend: PublishBackend {
             let there = try await existing(id)
             return Found(landed: landed(there), isMine: Marker(in: there.codeinjectionFoot)?.job == job.id)
         }
-        guard case .mine(let there, _) = try await find(job, context) else { return nil }
-        return Found(landed: landed(there), isMine: true)
+        guard case .mine(let there, let by) = try await find(job, context) else { return nil }
+        return Found(landed: landed(there), isMine: by == job.id)
     }
 
-    private func update(_ there: GhostPost, with job: PublishJob, checking: Bool, _ attempting: @Sendable () async throws -> Void) async throws -> Landed {
+    private func update(_ there: GhostPost, with job: PublishJob, checking: Bool, _ attempting: Attempting) async throws -> Landed {
         // This very job got through before, and the answer was lost.
         if Marker(in: there.codeinjectionFoot)?.job == job.id { return landed(there) }
         if checking, let version = job.version, version != there.updatedAt { throw SendStop.changedThere(landed(there)) }
         let footer = Marker(job).placed(in: there.codeinjectionFoot)
-        try await attempting()
+        try await attempting(there.id == job.post ? nil : landed(there))
         if job.action == .makeDraft {
             return landed(try await client.setStatus(id: there.id, updatedAt: there.updatedAt, .draft, footer: footer))
         }
@@ -172,7 +174,7 @@ struct GhostBackend: PublishBackend {
     private func outgoing(_ job: PublishJob, over there: GhostPost?) -> OutgoingPost {
         let (title, markdown) = job.content()
         let status: GhostPost.Status = switch job.status { case .draft: .draft; case nil: there?.status ?? .published; default: .published }
-        var post = EntryBuilder.post(title: title, markdown: markdown, tags: job.tags, status: status, date: there == nil ? job.date : job.madeAt ?? job.date)
+        var post = EntryBuilder.post(title: title, markdown: markdown, tags: job.tags ?? there?.tags?.map(\.name) ?? [], status: status, date: there == nil ? job.date : job.madeAt ?? job.date)
         // A post named after its date keeps that name, whatever this device's clock and language are.
         if title.isEmpty, let there, there.tags?.contains(where: { $0.name == EntryBuilder.untitledTag }) == true { post.title = there.title }
         post.slug = job.slug
@@ -183,7 +185,8 @@ struct GhostBackend: PublishBackend {
     private func landed(_ post: GhostPost) -> Landed {
         let status: Publication.Status = switch post.status { case .draft: .draft; case .scheduled: .scheduled; case .published, .sent: .published }
         let marker = Marker(in: post.codeinjectionFoot)
-        return Landed(post: post.id, url: post.url, version: post.updatedAt, status: status, slug: post.slug, mark: marker?.mark, isUnmarked: marker == nil)
+        return Landed(post: post.id, url: post.url, version: post.updatedAt, status: status, slug: post.slug, mark: marker?.mark, isUnmarked: marker == nil,
+                      madeAt: post.publishedAt, tags: post.tags?.map(\.name).filter { $0 != EntryBuilder.untitledTag })
     }
 
     func upload(_ data: Data, filename: String, mimeType: String) async throws -> URL {
@@ -198,21 +201,21 @@ struct GhostBackend: PublishBackend {
 struct MicroblogBackend: PublishBackend {
     let client: MicropubClient
 
-    func send(_ job: PublishJob, _ context: SendContext, attempting: @Sendable () async throws -> Void) async throws -> Landed {
+    func send(_ job: PublishJob, _ context: SendContext, attempting: Attempting) async throws -> Landed {
         let (title, markdown) = job.content()
-        if let url = job.post { return try await update(url, with: job, checking: !job.replaces, attempting) }
+        if let url = job.post { return try await update(url, with: job, context, checking: !job.replaces, attempting) }
         // One that couldn't be found may only have another address: never beside it.
-        if let moved = try await moved(job) { throw SendStop.changedThere(landed(moved, url: moved.url)) }
+        if let moved = try await moved(job, context) { throw SendStop.changedThere(landed(moved, url: moved.url)) }
         let recent = try await client.posts(limit: 100, offset: 0)
         // Updating it finds nothing to do when it already says this.
-        if let mine = recent.first(where: { isFrom(job.attempts, $0) }) { return try await update(mine.url, with: job, checking: false, attempting) }
+        if let mine = recent.first(where: { isFrom(job.attempts, $0) }) { return try await update(mine.url, with: job, context, checking: false, attempting) }
         if let there = recent.first(where: { same($0, title: title, content: markdown, since: context.since) }), !context.others.contains(there.url) {
             // Another device's, or the one I made by hand. It's mine to leave as it is, but not to change without asking.
             guard isDone(there, job) else { throw SendStop.postedElsewhere(landed(there, url: there.url)) }
             return landed(there, url: there.url)
         }
-        try await attempting()
-        let url = try await client.create(title: title, content: markdown, categories: EntryBuilder.normalizedTags(job.tags),
+        try await attempting(nil)
+        let url = try await client.create(title: title, content: markdown, categories: EntryBuilder.normalizedTags(job.tags ?? []),
                                           status: job.status == .draft ? .draft : .published, published: job.date)
         return await read(url, job)
     }
@@ -221,56 +224,58 @@ struct MicroblogBackend: PublishBackend {
         if let url = job.post {
             let there: MicropubPost
             do { there = try await client.post(url: url) } catch GhostError.notFound {
-                guard let moved = try await moved(job) else { throw SendStop.gone }
+                guard let moved = try await moved(job, context) else { throw SendStop.gone }
                 there = moved
             }
             return Found(landed: landed(there, url: there.url.isEmpty ? url : there.url), isMine: isDone(there, job))
         }
         let recent = try await client.posts(limit: 100, offset: 0)
-        return recent.first { isFrom(job.attempts, $0) }.map { Found(landed: landed($0, url: $0.url), isMine: true) }
+        guard let there = recent.first(where: { isFrom(job.attempts, $0) }) else { return nil }
+        return Found(landed: landed(there, url: there.url), isMine: isFrom(job.attempts.filter { $0.job == job.id }, there))
     }
 
     /// The post Bureau made, when its address no longer finds it: an edit on the site can give it another. Known by its
     /// date, to the second, or by being word for word the version last sent. The list answering at all is also what shows
     /// that a "not found" was about the post.
-    private func moved(_ job: PublishJob) async throws -> MicropubPost? {
+    private func moved(_ job: PublishJob, _ context: SendContext) async throws -> MicropubPost? {
         guard job.version != nil || job.madeAt != nil else { return nil }
         var offset = 0, seen: Set<String> = []
         while true {
-            let page = try await client.posts(limit: 100, offset: offset)
+            let all = try await client.posts(limit: 100, offset: offset)
             // Over, or a page again.
-            guard page.contains(where: { seen.insert($0.url).inserted }) else { return nil }
+            guard all.contains(where: { seen.insert($0.url).inserted }) else { return nil }
+            let page = all.filter { !context.others.contains($0.url) }
             if let same = page.first(where: { $0.version == job.version }) { return same }
             if let madeAt = job.madeAt {
                 if let dated = page.first(where: { $0.published.map { abs($0.timeIntervalSince(madeAt)) < 1 } ?? false }) { return dated }
             }
-            offset += page.count
+            offset += all.count
             // They come newest first.
-            let isPast = page.last?.published.map { $0 < (job.madeAt ?? .distantPast).addingTimeInterval(-86400) } ?? false
+            let isPast = all.last?.published.map { $0 < (job.madeAt ?? .distantPast).addingTimeInterval(-86400) } ?? false
             if isPast { return nil }
         }
     }
 
-    private func update(_ url: String, with job: PublishJob, checking: Bool, _ attempting: @Sendable () async throws -> Void) async throws -> Landed {
+    private func update(_ url: String, with job: PublishJob, _ context: SendContext, checking: Bool, _ attempting: Attempting) async throws -> Landed {
         // Nothing on their side refuses an edit to an older version, so it's compared first.
         var url = url, there: MicropubPost
         do { there = try await client.post(url: url) } catch GhostError.notFound {
-            guard let moved = try await moved(job) else { throw SendStop.gone }
+            guard let moved = try await moved(job, context) else { throw SendStop.gone }
             (there, url) = (moved, moved.url)
-            // Only its address is new, or else it's for me to say.
-            guard moved.version == job.version else { throw SendStop.changedThere(landed(moved, url: url)) }
+            // Only its address is new, or this job got through before, or else it's for me to say.
+            guard moved.version == job.version || isDone(moved, job) else { throw SendStop.changedThere(landed(moved, url: url)) }
         }
-        let (title, markdown) = job.content()
+        let (title, markdown) = job.content(), found = url == job.post ? nil : landed(there, url: url)
         if job.action == .makeDraft {
             if there.status == .draft { return landed(there, url: url) }
             if checking, let version = job.version, version != there.version { throw SendStop.changedThere(landed(there, url: url)) }
-            try await attempting()
+            try await attempting(found)
             return await read(try await client.setStatus(url: url, .draft), job, was: there.status)
         }
-        let tags = EntryBuilder.normalizedTags(job.tags)
+        let tags = job.tags.map(EntryBuilder.normalizedTags) ?? there.categories
         if isDone(there, job) { return landed(there, url: url) }
         if checking, let version = job.version, version != there.version { throw SendStop.changedThere(landed(there, url: url)) }
-        try await attempting()
+        try await attempting(found)
         let status: GhostPost.Status? = switch job.status { case .draft: .draft; case .published: .published; default: nil }
         return await read(try await client.update(url: url, title: title, content: markdown, categories: tags, status: status), job, was: there.status)
     }
@@ -280,7 +285,7 @@ struct MicroblogBackend: PublishBackend {
         if job.action == .makeDraft { return post.status == .draft }
         let (title, markdown) = job.content()
         return Self.plain(post.content) == Self.plain(markdown) && Self.plain(post.title) == Self.plain(title)
-            && (job.status == nil || (post.status == .draft) == (job.status == .draft)) && Set(post.categories) == Set(EntryBuilder.normalizedTags(job.tags))
+            && (job.status == nil || (post.status == .draft) == (job.status == .draft)) && job.tags.map { Set(post.categories) == Set(EntryBuilder.normalizedTags($0)) } != false
     }
 
     /// The post is there whatever happens now, so failing to read it back isn't a failure to send it. Without its version,
@@ -292,7 +297,7 @@ struct MicroblogBackend: PublishBackend {
     }
 
     private func landed(_ post: MicropubPost, url: String) -> Landed {
-        Landed(post: url, url: URL(string: url), version: post.version, status: post.status == .draft ? .draft : .published, slug: nil)
+        Landed(post: url, url: URL(string: url), version: post.version, status: post.status == .draft ? .draft : .published, slug: nil, madeAt: post.published, tags: post.categories)
     }
 
     /// Pictures count by their descriptions, since each device puts its own copies on the site.

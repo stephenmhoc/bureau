@@ -139,7 +139,7 @@ public struct MicropubClient: Sendable {
         body.append(data)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         let (_, response) = try await exchange(Self.mediaEndpoint, method: "POST", body: body,
-                                               contentType: "multipart/form-data; boundary=\(boundary)")
+                                               contentType: "multipart/form-data; boundary=\(boundary)", timeout: GhostClient.uploadTimeout)
         guard let location = response.value(forHTTPHeaderField: "Location"), let url = URL(string: location) else {
             throw GhostError.unexpectedResponse("No image URL returned.")
         }
@@ -179,8 +179,8 @@ public struct MicropubClient: Sendable {
         try await exchange(url, method: method, body: body, contentType: contentType).0
     }
 
-    private func exchange(_ url: URL, method: String, body: Data?, contentType: String?) async throws -> (Data, HTTPURLResponse) {
-        var request = URLRequest(url: url, timeoutInterval: 30)
+    private func exchange(_ url: URL, method: String, body: Data?, contentType: String?, timeout: TimeInterval = 30) async throws -> (Data, HTTPURLResponse) {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         request.httpBody = body
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

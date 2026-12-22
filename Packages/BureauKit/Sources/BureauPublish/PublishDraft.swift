@@ -21,6 +21,8 @@ public final class PublishDraft: Identifiable {
     public private(set) var title: String
     public private(set) var body: String
     private var textChecks: [PublishCheck] = []
+    private var html = PublishChecks.HTML("")
+    private var digest = ""
     /// The note's images, copied as soon as the sheet opens, so a picture that can't be had is known before anything is sent.
     private enum Picture { case loading, ready(WebImage), failed(String) }
     private var pictures: [UUID: Picture] = [:]
@@ -79,6 +81,8 @@ public final class PublishDraft: Identifiable {
     private func check() {
         let images = publishing.images
         textChecks = PublishChecks.run(title: title, body: body) { images?.kind(of: $0) ?? .missing }
+        html = PublishChecks.HTML(body)
+        digest = Publication.digest(title: "", body: body)
         loadPictures()
     }
 
@@ -87,7 +91,7 @@ public final class PublishDraft: Identifiable {
         loading?.cancel()
         guard let images = publishing.images else { return }
         let sites = publishing.sites.map { publishing.uploads(of: note, to: $0.id) }
-        let wanted = PublishText.attachments(in: body).filter { id in images.kind(of: id) == .image && sites.contains { $0[id] == nil } }
+        let wanted = PublishText.attachments(in: body).filter { id in images.kind(of: id) == .image && (sites.isEmpty || sites.contains { $0[id] == nil }) }
         pictures = pictures.filter { if case .ready = $0.value { wanted.contains($0.key) } else { false } }
         let missing = wanted.filter { pictures[$0] == nil }
         for id in missing { pictures[id] = .loading }
@@ -127,12 +131,12 @@ public final class PublishDraft: Identifiable {
             case .ready: .ready
             case .failed(let why): .failed(why)
             // Not an image, or gone: the text's own checks say so.
-            case nil: nil
+            case nil: publishing.images?.kind(of: $0) == .image ? .loading : nil
             }
         }
         let note = current
         return PublishChecks.review(unreviewed: note?.unreviewed ?? 0, conflicts: note?.conflicts ?? 0)
-            + PublishChecks.html(body, isAllowed: allowsActiveHTML, agent: agent) + textChecks + PublishChecks.images(states)
+            + html.checks(isAllowed: allowsActiveHTML, agent: agent) + textChecks + PublishChecks.images(states)
     }
 
     /// The agent whose changes are in the text, if one's are still to review or it wrote last.
@@ -141,11 +145,11 @@ public final class PublishDraft: Identifiable {
         return current.updatedBy.agentName ?? (current.unreviewed > 0 ? "An agent" : nil)
     }
 
-    private var allowsActiveHTML: Bool { allowed == Publication.digest(title: "", body: body) }
+    private var allowsActiveHTML: Bool { allowed == digest }
 
     /// Lets the scripts in this text out. A change to it, whoever makes it, asks again.
     public func allowActiveHTML() {
-        allowed = Publication.digest(title: "", body: body)
+        allowed = digest
         var all = defaults.dictionary(forKey: Self.allowedKey) as? [String: String] ?? [:]
         all[note.uuidString] = allowed
         defaults.set(all, forKey: Self.allowedKey)
@@ -172,6 +176,8 @@ public final class PublishDraft: Identifiable {
     public func toggle(_ site: String) {
         guard publishing.job(for: note, on: site) == nil else { return }
         if chosen.remove(site) == nil { chosen.insert(site) }
+        // It may be one added since.
+        loadPictures()
     }
 
     /// What Publish Now sends to, in the order shown.
@@ -210,7 +216,7 @@ public final class PublishDraft: Identifiable {
         destinations.first { d in d.site.kind == .ghost && d.existing?.status == .published && d.existing?.url != nil && !(chosen.contains(d.id) && status(d) != .published) }?.existing?.url
     }
 
-    public var canPublish: Bool { !ready.isEmpty && !checks.contains { $0.result == .blocked || $0.result == .working } }
+    public var canPublish: Bool { current != nil && !ready.isEmpty && !checks.contains { $0.result == .blocked || $0.result == .working } }
 
     /// What a site will get, or has, in a few words. For a post that's there, always what changes about who can see it.
     public func summary(_ d: Destination) -> String {
@@ -281,7 +287,7 @@ public final class PublishDraft: Identifiable {
         for d in ready.sorted(by: { $0.site.kind == .ghost && $1.site.kind != .ghost }) {
             // Nil for a post I haven't changed that about: it stays as it is there, even if that's news here.
             var job = PublishJob(note: note, site: d.site, title: title, body: body, status: d.existing == nil ? status(d) : statuses[d.id],
-                                 tags: keepsTags ? d.existing?.tags ?? typed : typed, date: date)
+                                 tags: keepsTags && d.existing != nil ? nil : typed, date: date)
             (job.post, job.version) = (d.existing?.post, d.existing?.version)
             job.allowsActiveHTML = allowsActiveHTML
             if d.site.kind == .ghost {

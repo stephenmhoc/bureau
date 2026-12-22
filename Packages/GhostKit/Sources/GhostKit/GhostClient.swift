@@ -170,6 +170,9 @@ public struct GhostClient: Sendable {
         return try decode(TagsEnvelope.self, from: data).tags
     }
 
+    /// For a picture on a slow connection. Given up on too soon, it's sent again, and the site may keep both.
+    static let uploadTimeout: TimeInterval = 180
+
     /// For a multipart header, which a quote or a new line would end.
     static func headerSafe(_ s: String) -> String { s.filter { $0 != "\"" && !$0.isNewline } }
 
@@ -190,7 +193,7 @@ public struct GhostClient: Sendable {
         line("image")
         line("--\(boundary)--")
         let response = try await send("POST", "images/upload/", rawBody: body,
-                                      contentType: "multipart/form-data; boundary=\(boundary)")
+                                      contentType: "multipart/form-data; boundary=\(boundary)", timeout: Self.uploadTimeout)
         guard let url = try decode(ImagesEnvelope.self, from: response).images.first?.url else {
             throw GhostError.unexpectedResponse("No image URL returned.")
         }
@@ -206,10 +209,10 @@ public struct GhostClient: Sendable {
     }
 
     private func send(_ method: String, _ path: String, query: [URLQueryItem] = [],
-                      rawBody: Data? = nil, contentType: String? = nil) async throws -> Data {
+                      rawBody: Data? = nil, contentType: String? = nil, timeout: TimeInterval = 30) async throws -> Data {
         var components = URLComponents(url: baseURL.appending(path: "ghost/api/admin/" + path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = query }
-        var request = URLRequest(url: components.url!, timeoutInterval: 30)
+        var request = URLRequest(url: components.url!, timeoutInterval: timeout)
         request.httpMethod = method
         request.httpBody = rawBody
         request.setValue("Ghost \(credentials.token())", forHTTPHeaderField: "Authorization")

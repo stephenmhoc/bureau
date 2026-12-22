@@ -40,7 +40,7 @@ struct PublishSheetTests {
         #expect(try #require(Self.element("Publish Now", in: window)).accessibilityActivate())
         let jobs = publishing.jobs
         #expect(jobs.map(\.site) == [ghost.id, micro.id] && jobs.map(\.post) == ["1", nil] && jobs.map(\.status) == [nil, .published])
-        #expect(jobs.allSatisfy { $0.title == "Why" && $0.body == "Words." && $0.tags.isEmpty && $0.form == .whole })
+        #expect(jobs.allSatisfy { $0.title == "Why" && $0.body == "Words." && $0.form == .whole } && jobs.map(\.tags) == [nil, []])
     }
 
     /// SwiftUI only says what's on screen while something is asking, as UI tests do through this switch.

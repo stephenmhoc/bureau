@@ -78,6 +78,9 @@ enum ImagePreparation {
         for i in 0..<CGImageSourceGetCount(source) {
             if let p = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as NSDictionary?,
                let gps = p[kCGImagePropertyGPSDictionary] as? NSDictionary, gps.count > 0 { return true }
+            if let p = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as NSDictionary?, let words = p[kCGImagePropertyIPTCDictionary] as? NSDictionary,
+               [kCGImagePropertyIPTCCity, kCGImagePropertyIPTCSubLocation, kCGImagePropertyIPTCProvinceState, kCGImagePropertyIPTCCountryPrimaryLocationName,
+                kCGImagePropertyIPTCCountryPrimaryLocationCode, kCGImagePropertyIPTCContentLocationName].contains(where: { words[$0] != nil }) { return true }
             guard let metadata = CGImageSourceCopyMetadataAtIndex(source, i, nil) else { continue }
             var found = false
             CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, [kCGImageMetadataEnumerateRecursively: true] as CFDictionary) { path, _ in

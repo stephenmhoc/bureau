@@ -18,10 +18,9 @@ enum PublishText {
 
     /// Whether anything in it still leads to somewhere in Bureau. Words about such an address are only words.
     static func leadsToBureau(_ markdown: String) -> Bool {
-        guard markdown.range(of: "bureau:", options: .caseInsensitive) != nil else { return false }
         let outline = MarkdownOutline(markdown)
         return (outline.links + outline.images).contains { $0.url.lowercased().hasPrefix("bureau:") }
-            || markdown.firstMatch(of: /(?:src|srcset|href)\s*=\s*["']?\s*bureau:/.ignoresCase()) != nil
+            || tags(in: outline.html.joined()).contains { $0.attributes.contains { decoded($0.1).filter { !$0.isWhitespace }.lowercased().contains("bureau://") } }
             || !attachments(in: markdown).isEmpty
     }
 
@@ -34,21 +33,25 @@ enum PublishText {
             for tag in tags(in: html) {
                 if activeTags.contains(tag.name) { return "<\(tag.name)>" }
                 for (name, value) in tag.attributes {
-                    if name.count > 2, name.hasPrefix("on") || name == "srcdoc" { return name + "=" }
+                    if name.count > 2, name.hasPrefix("on") || name == "srcdoc" || name == "formaction" { return name + "=" }
                     let value = decoded(value).filter { !$0.isWhitespace }.lowercased()
-                    if let scheme = schemes.first(where: value.contains) { return scheme }
+                    if let scheme = schemes.first(where: value.contains) ?? activeData(value) { return scheme }
                 }
             }
         }
         for link in outline.links + outline.images {
             let url = decoded(link.url).filter { !$0.isWhitespace }.lowercased()
-            if let scheme = schemes.first(where: url.hasPrefix) { return scheme }
+            if let scheme = schemes.first(where: url.hasPrefix) ?? activeData(url) { return scheme }
         }
         return nil
     }
 
-    private static let schemes = ["javascript:", "vbscript:", "data:text/html"]
-    private static let activeTags: Set<String> = ["script", "iframe", "frame", "object", "embed", "applet", "base", "meta", "link", "form", "portal"]
+    private static let schemes = ["javascript:", "vbscript:"]
+    /// A `data:` address can hold a page. Only plain pictures can't do anything.
+    private static func activeData(_ url: String) -> String? {
+        url.hasPrefix("data:") && !["png", "jpeg", "gif", "webp"].contains { url.hasPrefix("data:image/\($0)") } ? "data:" : nil
+    }
+    private static let activeTags: Set<String> = ["script", "iframe", "frame", "object", "embed", "applet", "base", "meta", "link", "form", "portal", "style"]
 
     /// The tags in a bit of HTML with their attributes, as a browser would take them apart. One inside another's attribute counts too.
     private static func tags(in html: String) -> [(name: String, attributes: [(String, String)])] {
@@ -112,7 +115,8 @@ enum PublishText {
     }
 
     static func link(to url: URL, title: String, body: String) -> String {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines).replacing(/[\[\]\\]/) { "\\\($0.output)" }
+        // Only ever words, never HTML.
+        let title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacing(/[\[\]\\]/) { "\\\($0.output)" }.replacingOccurrences(of: "<", with: "&lt;")
         let link = "[\(title.isEmpty ? url.host() ?? "Link" : title)](\(url.absoluteString))", first = firstParagraph(body)
         return first.isEmpty ? link : "\(link)\n\n\(first)"
     }

@@ -50,16 +50,26 @@ public enum PublishChecks {
         return out
     }
 
-    /// HTML goes to the site as it is. Scripts and the like only once I've allowed them. - Parameter agent: who changed the text, if an agent did.
-    public static func html(_ body: String, isAllowed: Bool, agent: String?) -> [PublishCheck] {
-        let who = agent.map { " \($0) changed this text." } ?? ""
-        if let active = PublishText.activeHTML(in: body) {
-            if isAllowed { return [PublishCheck(id: "html", title: "Code in it can run", detail: "You allowed “\(active)” in this text." + who, result: .warning)] }
-            return [PublishCheck(id: "html", title: "Code in it can run", detail: "“\(active)” can do things on your site, or to people who read it." + who, result: .blocked, remedy: .allow)]
+    /// The HTML in a text, which goes to the site as it is: scripts and the like only once I've allowed them.
+    public struct HTML: Sendable {
+        private let active: String?, first: String?
+
+        public init(_ body: String) {
+            active = PublishText.activeHTML(in: body)
+            let all = MarkdownOutline(body).html
+            first = (all.first { !$0.hasPrefix("<!--") } ?? all.first)?.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first
+                .map { $0.count > 40 ? $0.prefix(40) + "…" : String($0) }
         }
-        guard let first = MarkdownOutline(body).html.first(where: { !$0.hasPrefix("<!--") }) ?? MarkdownOutline(body).html.first else { return [] }
-        let shown = first.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first.map { $0.count > 40 ? $0.prefix(40) + "…" : String($0) } ?? ""
-        return [PublishCheck(id: "html", title: "There’s HTML in it", detail: "“\(shown)” goes out as it is, not as words." + who, result: .warning)]
+
+        /// - Parameter agent: who changed the text, if an agent did.
+        public func checks(isAllowed: Bool, agent: String?) -> [PublishCheck] {
+            let who = agent.map { " \($0) changed this text." } ?? ""
+            if let active {
+                if isAllowed { return [PublishCheck(id: "html", title: "Code in it can run", detail: "You allowed “\(active)” in this text." + who, result: .warning)] }
+                return [PublishCheck(id: "html", title: "Code in it can run", detail: "“\(active)” can do things on your site, or to people who read it." + who, result: .blocked, remedy: .allow)]
+            }
+            return first.map { [PublishCheck(id: "html", title: "There’s HTML in it", detail: "“\($0)” goes out as it is, not as words." + who, result: .warning)] } ?? []
+        }
     }
 
     /// - Parameter states: the note's images that the chosen sites need.
