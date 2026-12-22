@@ -1,9 +1,13 @@
-import AppKit
 import BureauKit
 import Foundation
 import Observation
 import UserNotifications
 import os
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Delivers to-do reminders as local notifications. What to schedule is BureauKit's `ReminderPlan`; this keeps the
 /// notification center in step with it as the library changes (here or through sync), when the day changes and when
@@ -67,17 +71,26 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         observers = [
             NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main, using: reschedule),
             NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main, using: reschedule),
-            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: reschedule),
             // Back from System Settings, notifications may have been turned on or off.
-            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            NotificationCenter.default.addObserver(forName: Self.becameActive, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     Task { await self.readPermission(); self.schedule() }
                 }
             },
         ]
+        #if os(macOS)
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                                           queue: .main, using: reschedule))
+        #endif
         Task { await readPermission() }
     }
+
+    #if os(macOS)
+    private static let becameActive = NSApplication.didBecomeActiveNotification
+    #else
+    private static let becameActive = UIApplication.didBecomeActiveNotification
+    #endif
 
     // MARK: Following the library
 
@@ -203,12 +216,16 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         if p != permission { permission = p }
     }
 
-    /// System Settings › Notifications, at Bureau.
+    /// Settings › Notifications, at Bureau.
     func openNotificationSettings() {
+        #if os(macOS)
         let id = Bundle.main.bundleIdentifier ?? ""
         if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") {
             NSWorkspace.shared.open(url)
         }
+        #else
+        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+        #endif
     }
 
     // MARK: Notifications arriving
@@ -234,7 +251,9 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         case Action.snoozeTomorrow: library.snoozeReminder(id, .tomorrow)
         case UNNotificationDefaultActionIdentifier:
             guard library.snapshot.todo(id) != nil else { return }
+            #if os(macOS)
             NSApp.activate()
+            #endif
             revealing = id
             if openWindows == 0 { openMainWindow?() }
         default: break

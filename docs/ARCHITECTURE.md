@@ -15,7 +15,7 @@ Revision 2. It includes the fixes from the first architecture review, by Fable a
   - XcodeGen.
   - A native Mac target, not Catalyst.
   - End-to-end tests against real services on `docker-server`.
-- **Liquid Glass**, so macOS 26 and iOS 26 at minimum. Mac and iPhone only; iPad is out of scope.
+- **Liquid Glass**, so macOS 26 and iOS 26 at minimum. Mac, and one universal app for iPhone and iPad.
 - **Just for me, never in the App Store.**
   - The iPhone app ships through TestFlight internal testing.
   - The Mac app ships as a Developer ID-signed, notarized DMG that updates itself with Sparkle, like Quill.
@@ -601,5 +601,4 @@ These changed after the first review, by Fable and Gemini Neon, on 2026-12-20:
 - **No importers.** Bureau starts fresh; Things and Apple Notes are compared by hand, not imported.
 - **Missing pieces in the model:** headings, repeating to-dos, checklists, tags, the dismissed state, journal read state, my note for Nightly, and the time zone.
 - **Highlighting handwriting** is page-level in v1.
-- **iPad** is out of scope.
 - **OpenAPI** is cut.

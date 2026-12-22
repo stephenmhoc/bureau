@@ -15,7 +15,8 @@ things fit together.
 | `Packages/BureauClient` | The sealed-request client, and `BureauWire`, the routes and headers shared with the server. |
 | `Server/` | `bureau-server` on Hummingbird, one Docker image on `docker-server` (`Server/Dockerfile`). |
 | `CLI/` | `bureau` and `bureau mcp` (M1, M3). |
-| `Bureau/` | The iPhone app. `Bureau/Models` is shared with the Mac. |
+| `Bureau/` | The iPhone and iPad app, one universal target. `ScreenModel` is each window's state. |
+| `Shared/` | What the Mac and iPhone/iPad apps both compile: `AppModel`, `Reminders`, `Palette`, `ListStyle`, badges, the checkbox, sample data. No AppKit or UIKit outside `#if`. |
 | `BureauMac/` | The native Mac app (not Catalyst), with its own windows and menus. |
 | `BureauWidgets/`, `BureauNotify/` | The iPhone widget and Notification Service extensions. |
 | `BureauTests/`, `BureauMacTests/` | App unit tests. |

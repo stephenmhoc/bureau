@@ -94,7 +94,9 @@ The first slice that goes from the server all the way to the Mac.
 
 > Scope set by the user on 2026-12-21: best-in-class iPhone and iPad apps, as one universal app. To-dos only at first;
 > notes follow on every device together. The iPad must be excellent both by keyboard (menu bar, the Mac's shortcuts,
-> several windows) and by touch and Pencil. Mockups with three open choices: `design/mockups/mobile-choices.html`.
+> several windows) and by touch and Pencil. Mockups, approved 2026-12-21: `design/mockups/mobile-choices.html`: a to-do
+> opens in the list, the add button sits in the bottom corner and can be dragged to the exact spot, and the Pencil
+> writes in any empty space to add a to-do and strikes one through to complete it.
 > Added to the deliverables below: iPad layouts in both orientations and resizable windows, widgets, Lock Screen, Siri
 > and Shortcuts, and the share sheet.
 

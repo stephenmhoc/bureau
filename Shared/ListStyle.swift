@@ -91,23 +91,18 @@ enum AgentStyle {
         return others[sum % others.count]
     }
 
-    static func color(_ name: String) -> Color { Color(nsColor: NSColor(hex: pair(name).0)) }
+    static func color(_ name: String) -> Color { Color(hex: pair(name).0) }
 
     /// The badge's background: the pale tint in light mode, the colour faintly in dark mode.
     static func tint(_ name: String) -> Color {
         let (strong, pale) = pair(name)
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(hex: strong, alpha: 0.28) : NSColor(hex: pale)
-        })
+        return Color(light: Color(hex: pale), dark: Color(hex: strong, alpha: 0.28))
     }
 
     /// The name on the badge: the strong colour, lightened in dark mode to stay readable.
     static func text(_ name: String) -> Color {
-        let strong = pair(name).0
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                ? (NSColor(hex: strong).blended(withFraction: 0.55, of: .white) ?? .white) : NSColor(hex: strong)
-        })
+        let strong = Color(hex: pair(name).0)
+        return Color(light: strong, dark: strong.mix(with: .white, by: 0.55, in: .device))
     }
 
     static func initial(_ name: String) -> String { name.first.map { String($0).uppercased() } ?? "?" }

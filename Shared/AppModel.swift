@@ -1,10 +1,14 @@
-import AppKit
 import BureauCore
 import BureauEngine
 import BureauKit
 import Foundation
 import Observation
 import os
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// The app's one connection to a Bureau server: the pinned server key and device token from the Keychain, the local
 /// replica, its sync engine, and the library the windows show.
@@ -61,7 +65,12 @@ final class AppModel {
             Self.log.error("Couldn't read the saved connection: \(String(describing: error), privacy: .private)")
             state = .failed("Bureau couldn't read its saved connection from the Keychain.")
         }
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        #if os(macOS)
+        let center = NSWorkspace.shared.notificationCenter, wake = NSWorkspace.didWakeNotification
+        #else
+        let center = NotificationCenter.default, wake = UIApplication.willEnterForegroundNotification
+        #endif
+        wakeObserver = center.addObserver(forName: wake, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.library?.refreshDay()
                 if let engine = self?.engine { Task { await engine.kick() } }
@@ -110,7 +119,7 @@ final class AppModel {
         registration = .registering
         registrationTask = Task { [weak self] in
             do {
-                let pending = try await DeviceRegistration.register(invitation, name: name, platform: .mac)
+                let pending = try await DeviceRegistration.register(invitation, name: name, platform: Self.platform)
                 self?.registration = .waiting(verification: pending.verification, name: name)
                 let connection = try await DeviceRegistration.waitForApproval(pending)
                 guard let self, !Task.isCancelled else { return }
@@ -141,15 +150,30 @@ final class AppModel {
 
     /// A name for this Mac the server will accept, from its own name: "Stephen's MacBook Pro" → "stephens-macbook-pro".
     static func suggestedDeviceName() -> String {
-        let raw = (Host.current().localizedName ?? "mac").lowercased()
+        let raw = deviceName.lowercased()
         var out = ""
         for scalar in raw.unicodeScalars {
             if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) { out.unicodeScalars.append(scalar) }
             else if scalar == " " || scalar == "-" || scalar == "_" || scalar == "." { if !out.hasSuffix("-") { out += "-" } }
         }
         let trimmed = String(out.trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(40))
-        return trimmed.isEmpty ? "mac" : trimmed
+        return trimmed.isEmpty ? "device" : trimmed
     }
+
+    private static var deviceName: String {
+        #if os(macOS)
+        Host.current().localizedName ?? "mac"
+        #else
+        UIDevice.current.name
+        #endif
+    }
+
+    /// What this device registers as.
+    #if os(macOS)
+    private static let platform = DevicePlatform.mac
+    #else
+    private static let platform = DevicePlatform.iphone
+    #endif
 
     /// A client with this Mac's token, for the Devices pane.
     func adminClient() throws -> SealedClient {
@@ -173,8 +197,8 @@ final class AppModel {
         var errorDescription: String? {
             switch self {
             case .alreadyConnected: "Disconnect from the current server first."
-            case .badName: "Use lowercase letters, digits and dashes for this Mac's name."
-            case .notConnected: "This Mac isn't connected."
+            case .badName: "Use lowercase letters, digits and dashes for this device's name."
+            case .notConnected: "This device isn't connected."
             }
         }
     }
@@ -271,7 +295,12 @@ final class AppModel {
 
     /// One database per server and device name, in the app's container.
     static func replicaURL(_ c: Connection) -> URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        var support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if os(iOS)
+        // Shared with the widgets and the share extension.
+        if let group = Bundle.main.object(forInfoDictionaryKey: "BureauAppGroup") as? String,
+           let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) { support = shared }
+        #endif
         let host = c.serverURL.host() ?? "server"
         return support.appending(path: "Bureau/\(host)-\(c.deviceName).sqlite")
     }

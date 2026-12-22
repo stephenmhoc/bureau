@@ -1,13 +1,9 @@
-import AppKit
 import SwiftUI
 
 /// The mockups' colours (design/mockups/glass.css and build.py), with dark-mode equivalents.
 enum Palette {
-    private static func dynamic(_ light: UInt32, _ dark: UInt32, alpha: CGFloat = 1, darkAlpha: CGFloat? = nil) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return NSColor(hex: isDark ? dark : light, alpha: isDark ? (darkAlpha ?? alpha) : alpha)
-        })
+    private static func dynamic(_ light: UInt32, _ dark: UInt32, alpha: Double = 1, darkAlpha: Double? = nil) -> Color {
+        Color(light: Color(hex: light, alpha: alpha), dark: Color(hex: dark, alpha: darkAlpha ?? alpha))
     }
 
     /// The opaque content pane (.pane).
@@ -37,18 +33,29 @@ enum Palette {
     static let separator = dynamic(0xE5E2DC, 0x3A3836)
 
     // The lists' icon colours.
-    static let blue = Color(nsColor: NSColor(hex: 0x007AFF))
-    static let star = Color(nsColor: NSColor(hex: 0xE8A317))
-    static let upcoming = Color(nsColor: NSColor(hex: 0xE5352B))
-    static let anytime = Color(nsColor: NSColor(hex: 0x1E9E8E))
-    static let someday = Color(nsColor: NSColor(hex: 0xA07A2C))
-    static let logbook = Color(nsColor: NSColor(hex: 0x2E9E4B))
-    static let syncGreen = Color(nsColor: NSColor(hex: 0x34C759))
+    static let blue = Color(hex: 0x007AFF)
+    static let star = Color(hex: 0xE8A317)
+    static let upcoming = Color(hex: 0xE5352B)
+    static let anytime = Color(hex: 0x1E9E8E)
+    static let someday = Color(hex: 0xA07A2C)
+    static let logbook = Color(hex: 0x2E9E4B)
+    static let syncGreen = Color(hex: 0x34C759)
 }
 
-extension NSColor {
-    convenience init(hex: UInt32, alpha: CGFloat = 1) {
-        self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-                  blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+extension Color {
+    init(hex: UInt32, alpha: Double = 1) {
+        self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255, opacity: alpha)
+    }
+
+    /// One colour in light mode and another in dark mode.
+    init(light: Color, dark: Color) {
+        #if os(macOS)
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            NSColor(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light)
+        })
+        #else
+        self.init(uiColor: UIColor { traits in UIColor(traits.userInterfaceStyle == .dark ? dark : light) })
+        #endif
     }
 }

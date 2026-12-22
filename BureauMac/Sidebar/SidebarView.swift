@@ -42,7 +42,7 @@ struct SidebarView: View {
             Section {
                 ForEach(outline.rows, id: \.self) { r in outlineRow(r, in: s) }
                     .onMove { from, to in
-                        if let i = from.first, let move = outline.move(from: i, to: to) { apply(move) }
+                        if let i = from.first, let move = outline.move(from: i, to: to) { library.apply(move, undo: undoManager) }
                     }
             }
         }
@@ -218,33 +218,6 @@ struct SidebarView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
-
-    // MARK: Reordering
-
-    private func apply(_ move: SidebarOutline.Move) {
-        let s = library.snapshot
-        switch move {
-        case .area(let id, let slot):
-            guard let a = s.area(id) else { return }
-            let others = s.areas.filter { $0.id != id }
-            library.reorderRecord(a.ref, after: slot > 0 ? others[slot - 1].sortKey : nil,
-                                  before: slot < others.count ? others[slot].sortKey : nil, undo: undoManager)
-        case .project(let id, let area, let slot):
-            guard let p = s.project(id) else { return }
-            let others = s.projects.filter { $0.isOpen && $0.id != id && $0.area.flatMap { s.area($0)?.id } == area }
-            place(p, at: slot ?? others.count, among: others, area: area)
-        }
-    }
-
-    private func place(_ p: Project, at slot: Int, among others: [Project], area: UUID?) {
-        let prev = slot > 0 ? others[slot - 1] : nil
-        let next = slot < others.count ? others[slot] : nil
-        undoManager?.beginUndoGrouping()
-        if p.area != area { library.set(p.ref, ["area": area.map { .ref($0) } ?? nil], undo: undoManager) }
-        library.reorderRecord(p.ref, after: prev?.sortKey, before: next?.sortKey, undo: undoManager)
-        undoManager?.endUndoGrouping()
-        undoManager?.setActionName("Move Project")
-    }
 }
 
 /// A sidebar item: the system draws the row and its selection; this lays out icon, title and counts.
@@ -324,40 +297,6 @@ private struct SidebarDrop: ViewModifier {
             .overlay {
                 if targeted { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.22)) }
             }
-    }
-}
-
-/// A project's progress, as Things draws it: a ring with a filling wedge.
-struct ProgressPie: View {
-    let done: Int
-    let total: Int
-    var tint: Color = Palette.blue
-    var lineWidth: CGFloat = 1.5
-
-    var body: some View {
-        let fraction = total == 0 ? 0 : Double(done) / Double(total)
-        ZStack {
-            Circle().strokeBorder(tint, lineWidth: lineWidth)
-            PieWedge(fraction: fraction)
-                .fill(tint)
-                .padding(lineWidth * 2)
-        }
-        .accessibilityLabel("\(done) of \(total) done")
-    }
-}
-
-private nonisolated struct PieWedge: Shape {
-    var fraction: Double
-
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        guard fraction > 0 else { return p }
-        let c = CGPoint(x: rect.midX, y: rect.midY)
-        p.move(to: c)
-        p.addArc(center: c, radius: min(rect.width, rect.height) / 2, startAngle: .degrees(-90),
-                 endAngle: .degrees(-90 + 360 * min(fraction, 1)), clockwise: false)
-        p.closeSubpath()
-        return p
     }
 }
 

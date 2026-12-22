@@ -1,0 +1,44 @@
+import BureauKit
+import SwiftUI
+
+/// Quick Find: lists, projects and to-dos by name.
+struct SearchView: View {
+    let model: ScreenModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var searching = true
+
+    var body: some View {
+        let library = model.library, q = query.trimmingCharacters(in: .whitespaces)
+        let s = library.snapshot
+        let lists = (ListID.builtIn + ListID.goToOnly + s.areas.map { .area($0.id) } + s.projects.filter(\.isOpen).map { .project($0.id) })
+            .filter { q.isEmpty ? ListID.builtIn.contains($0) || ListID.goToOnly.contains($0) : $0.title(in: s).localizedCaseInsensitiveContains(q) }
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(lists, id: \.self) { list in
+                        Button { model.go(to: list) } label: {
+                            Label { Text(list.title(in: s)).foregroundStyle(Palette.ink) } icon: { Image(systemName: list.symbol).foregroundStyle(list.tint) }
+                        }
+                    }
+                }
+                if !q.isEmpty {
+                    Section {
+                        ForEach(library.search(q)) { t in
+                            Button { model.isSearching = false; model.reveal(t.id) } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(t.title).foregroundStyle(t.isDone ? Palette.muted : Palette.ink)
+                                    TodoMeta(todo: t, list: .inbox)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query, isPresented: $searching, prompt: "Quick Find")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
+            .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
+        }
+        .environment(library)
+    }
+}

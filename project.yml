@@ -41,12 +41,13 @@ settings:
     BUREAU_APP_GROUP: group.com.merimerimeri.bureau
 
 targets:
-  # iPhone only; iPad is out of scope.
+  # iPhone and iPad, one app.
   Bureau:
     type: application
     platform: iOS
     sources:
       - Bureau
+      - Shared
     dependencies:
       - package: BureauCore
       - package: BureauEngine
@@ -71,13 +72,25 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # A window per list on the iPad.
         UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
+          UIApplicationSupportsMultipleScenes: true
+        # To-dos dragged inside Bureau, as on the Mac.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.merimerimeri.bureau.todo-ids
+            UTTypeDescription: Bureau To-Dos
+            UTTypeConformsTo:
+              - public.data
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
         ENABLE_PREVIEWS: YES
@@ -108,7 +121,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.widgets
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
 
   # Fills in Needs you notifications: the push carries only an item id, and this fetches the text
@@ -139,7 +152,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.notify
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
 
   # Native, not Catalyst. Shares models with the iPhone app, with its own windows and menus.
@@ -149,7 +162,7 @@ targets:
     platform: macOS
     sources:
       - BureauMac
-      - Bureau/Models
+      - Shared
     dependencies:
       - package: BureauCore
       - package: BureauEngine
@@ -236,7 +249,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.tests
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
 
   BureauMacTests:
