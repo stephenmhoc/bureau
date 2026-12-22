@@ -14,6 +14,7 @@ public struct ServerParts: Sendable {
     public let auth: AuthStore
     public let notifier: SeqNotifier
     public let limiters: Limiters
+    public let blobs: BlobService?
     public let inner: InnerRouter
 
     public init(config: ServerConfig, logger: Logger = Logger(label: "bureau")) throws {
@@ -26,7 +27,10 @@ public struct ServerParts: Sendable {
         }
         notifier = SeqNotifier(seq: try store.currentSeq())
         limiters = Limiters(config.rateLimits)
-        inner = InnerRouter(store: store, auth: auth, notifier: notifier, limiters: limiters,
+        blobs = if let directory = config.blobsDirectory {
+            BlobService(files: try BlobFiles(directory: directory), store: store, notifier: notifier, maxBytes: config.maxBlobBytes)
+        } else { nil }
+        inner = InnerRouter(store: store, auth: auth, notifier: notifier, blobs: blobs, limiters: limiters,
                             replay: ReplayGuard(window: config.replayWindow), waitTimeout: config.waitTimeout, logger: logger)
     }
 }
@@ -42,8 +46,9 @@ public struct BureauRequestContext: RequestContext, RemoteAddressRequestContext 
     }
 }
 
-/// The outer HTTP surface. Only four things are reachable without the envelope: the public key config, the sealed
-/// endpoint itself, a health check that says nothing, and the Mac app's public update files under `/mac/`.
+/// The outer HTTP surface. Only five things are reachable without the envelope: the public key config, the sealed
+/// endpoint itself, a health check that says nothing, encrypted blobs for whoever holds a ticket from a sealed
+/// request, and the Mac app's public update files under `/mac/`.
 public func buildRouter(_ parts: ServerParts) -> Router<BureauRequestContext> {
     let router = Router(context: BureauRequestContext.self)
     let keys = parts.config.keys
@@ -63,6 +68,8 @@ public func buildRouter(_ parts: ServerParts) -> Router<BureauRequestContext> {
     if let directory = parts.config.releasesDirectory {
         Releases(directory: directory).register(on: router, limiter: limiters.perIP, proxies: proxies)
     }
+
+    parts.blobs?.register(on: router, limiter: limiters.perIP, proxies: proxies)
 
     router.post(RouterPath(stringLiteral: Wire.Outer.sealed)) { request, context -> Response in
         let cfIP = request.headers[cfConnectingIP]

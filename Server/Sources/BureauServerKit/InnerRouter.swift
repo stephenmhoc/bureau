@@ -9,6 +9,7 @@ public struct InnerRouter: Sendable {
     let store: ServerStore
     let auth: AuthStore
     let notifier: SeqNotifier
+    let blobs: BlobService?
     let limiters: Limiters
     let replay: ReplayGuard
     /// For the routes without a token, apart, so filling it can't shut out devices that have one.
@@ -16,11 +17,12 @@ public struct InnerRouter: Sendable {
     let waitTimeout: Duration
     let logger: Logger
 
-    public init(store: ServerStore, auth: AuthStore, notifier: SeqNotifier, limiters: Limiters, replay: ReplayGuard,
+    public init(store: ServerStore, auth: AuthStore, notifier: SeqNotifier, blobs: BlobService? = nil, limiters: Limiters, replay: ReplayGuard,
                 waitTimeout: Duration, logger: Logger) {
         self.store = store
         self.auth = auth
         self.notifier = notifier
+        self.blobs = blobs
         self.limiters = limiters
         self.replay = replay
         openReplay = ReplayGuard(window: replay.window, limit: 10_000)
@@ -94,7 +96,8 @@ public struct InnerRouter: Sendable {
 
         do {
             // Sync requests change nothing the second time, and their replies are sealed to whoever sent them first.
-            if ![Wire.Route.push, Wire.Route.pull, Wire.Route.wait, Wire.Route.history].contains(request.path) {
+            if ![Wire.Route.push, Wire.Route.pull, Wire.Route.wait, Wire.Route.history, Wire.Route.revisions, Wire.Route.revision,
+                 Wire.Route.agentSelf].contains(request.path) {
                 let keep = 2 * replay.window
                 guard try await blocking({ try auth.isFirstUse(ofRequest: requestID, keep: keep) }) else { return Self.error(409, "replayed") }
             }
@@ -128,6 +131,23 @@ public struct InnerRouter: Sendable {
                 let body = try JSONDecoder().decode(HistoryRequest.self, from: request.body)
                 let store = self.store
                 return try Self.json(try await blocking { try store.history(body, as: principal) })
+            case Wire.Route.revisions:
+                let body = try JSONDecoder().decode(RevisionsRequest.self, from: request.body)
+                let store = self.store
+                return try Self.json(try await blocking { try store.revisions(body, as: principal) })
+            case Wire.Route.revision:
+                let body = try JSONDecoder().decode(RevisionRequest.self, from: request.body)
+                let store = self.store
+                return try Self.json(try await blocking { try store.revision(body, as: principal) })
+            case Wire.Route.agentSelf:
+                guard case .agent(let policy, _) = principal else { return Self.error(403, "only for an agent's key") }
+                if policy.revoked { throw PullError.revoked }
+                if policy.paused { throw PullError.agentPaused }
+                return try Self.json(AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope))
+            case Wire.Route.uploadTicket, Wire.Route.downloadTicket:
+                guard let blobs else { return Self.error(404, "not found") }
+                let body = try JSONDecoder().decode(BlobTicketRequest.self, from: request.body)
+                return try Self.json(try await blobs.ticket(for: body.attachment, as: principal, uploading: request.path == Wire.Route.uploadTicket))
             default:
                 return try await routeAdmin(request, caller: caller)
             }
@@ -135,10 +155,16 @@ public struct InnerRouter: Sendable {
             return Self.error(403, "revoked")
         } catch PullError.agentPaused {
             return Self.error(423, "paused")
-        } catch OpError.outOfScope where request.path == Wire.Route.history {
-            return Self.error(404, HistoryRequest.noRecord)
         } catch OpError.invalid where request.path == Wire.Route.history {
             return Self.error(400, "bad request body")
+        } catch OpError.outOfScope {
+            return Self.error(404, HistoryRequest.noRecord)
+        } catch OpError.forbidden {
+            return Self.error(403, "forbidden")
+        } catch BlobError.notUploaded {
+            return Self.error(404, BlobTicketRequest.notUploaded)
+        } catch BlobError.full {
+            return Self.error(507, BlobTicketRequest.storageFull)
         } catch let error as AuthError {
             if error == .badCode || (error == .notFound && request.path == Wire.Route.claim) { failed(ip) }
             return Self.error(error.status, error.message)

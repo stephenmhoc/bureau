@@ -6,7 +6,7 @@ import UIKit
 /// `-BureauSampleList inbox|today|…|lists|project:Q1 Roadmap`, `-BureauSampleOpen 2` (open the second row),
 /// `-BureauSampleSelect 2,3`, `-BureauSampleNew YES`, `-BureauSampleType "Call Mom sat"` (into the new one), `-BureauSampleSearch YES`, `-BureauSampleEditor when`,
 /// `-BureauSampleLandscape YES` (iPad). Notes: `-BureauSampleNote Offsite` opens one, with `-BureauSampleTyping YES` for the
-/// keyboard and `-BureauSampleScroll 300`; `-BureauSampleLong 100` makes it that many KB, `-BureauSampleNewNote YES`,
+/// keyboard and `-BureauSampleScroll 300`; `-BureauSampleBody One/nTwo_words` gives it that text, `-BureauSampleLong 100` makes it that many KB, `-BureauSampleNewNote YES`,
 /// `-BureauSampleConflict YES`, `-BureauSampleGone YES` (deleted elsewhere), `-BureauSampleNoNotes YES` and
 /// `-BureauSamplePublish YES` (its publish sheet; the blogs are `SamplePublishing`'s).
 @MainActor
@@ -51,6 +51,10 @@ enum SampleLaunchOptions {
         if d.bool(forKey: "BureauSampleNoNotes") { library.deleteNotes(library.snapshot.notes.map(\.id)) }
         if d.bool(forKey: "BureauSampleNewNote") { model.newNote() }
         guard let title = d.string(forKey: "BureauSampleNote")?.replacingOccurrences(of: "_", with: " "), let note = library.snapshot.notes.first(where: { $0.title == title }) else { return }
+        if let body = d.string(forKey: "BureauSampleBody"), let session = library.noteSession(note.id) {
+            session.edit(text: body.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "/n", with: "\n"))
+            session.save()
+        }
         let kilobytes = d.integer(forKey: "BureauSampleLong")
         if kilobytes > 0, let session = library.noteSession(note.id) {
             session.edit(text: String(repeating: note.body + "\n", count: kilobytes * 1024 / max(1, note.body.utf8.count)))

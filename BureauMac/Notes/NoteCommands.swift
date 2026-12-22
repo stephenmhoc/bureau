@@ -20,7 +20,10 @@ struct NoteCommands: Commands {
         CommandMenu("Format") {
             if let editor { NoteStyleItems(editor: editor, shortcuts: true) } else { NoteStyleItems(editor: nil, shortcuts: true).disabled(true) }
         }
+        // After Import and Export's place in the File menu.
         CommandGroup(after: .importExport) {
+            Button("Insert Image…") { host?.noteEditor?.choose(images: true) }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
+            Button("Insert File…") { host?.noteEditor?.choose(images: false) }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
             Button("Publish…") { host?.noteEditor?.publish() }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
         }
         CommandGroup(before: .sidebar) {

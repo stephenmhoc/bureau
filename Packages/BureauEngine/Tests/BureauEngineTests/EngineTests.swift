@@ -1,7 +1,11 @@
 import BureauCore
 import Foundation
+import GRDB
 import Testing
 @testable import BureauEngine
+
+/// Well-formed, naming nothing.
+let testBlob = Value.string(String(repeating: "ab", count: 32)), testKey = Value.string(Data(repeating: 7, count: 32).base64EncodedString())
 
 struct Rng: RandomNumberGenerator {
     var state: UInt64
@@ -57,6 +61,14 @@ struct Device {
         /// another device's edit brought the note back on the server first, so they may be gone.
         var givenUp: Set<String> = []
         var n = 0
+        // An agent, which edits notes from what it read some time ago, suggests to-dos and changes them.
+        let scout = AgentPolicy(name: "scout", permissions: Set(Permission.allCases), scope: .all)
+        var agentClock = HybridClock(node: "agent", wallClock: { 1_700_000_000_000 })
+        var read: [(note: RecordRef, revision: Int64, body: String)] = [], agentLines: [(line: String, note: RecordRef)] = [], agentTodos: [RecordRef] = []
+        func act(_ kind: Op.Kind, on ref: RecordRef, _ session: String) throws {
+            for s in try server.allRecords() { for c in s.clocks.values { agentClock.observe(c) } }
+            _ = try server.push([Op(actor: .agent(agent: "scout", session: session), record: ref, kind: kind, clock: agentClock.now())], as: .agent(scout, session: session))
+        }
 
         let trace = ProcessInfo.processInfo.environment["BUREAU_TRACE"] != nil
         for step in 0..<steps {
@@ -67,7 +79,7 @@ struct Device {
             let trashed = try d.store.records().filter { $0.deleted && !$0.purged }.map(\.ref)
             n += 1
 
-            switch Int.random(in: 0..<15, using: &rng) {
+            switch Int.random(in: 0..<22, using: &rng) {
             case 0:
                 try d.store.perform(.create(["title": .string("t\(n)"), "state": "open"]), on: RecordRef(.todo, .v7()))
             case 1 where !todos.isEmpty:
@@ -110,6 +122,40 @@ struct Device {
                 let ref = trashed.randomElement(using: &rng)!
                 try d.store.perform(.purge, on: ref)
                 for (token, note) in tokens where note == ref && token.hasPrefix("line \(d.name) ") { givenUp.insert(token) }
+            case 15:
+                // It reads a note now, and edits it later from that, or straight away.
+                if let s = try server.allRecords().filter({ $0.ref.type == .note && !$0.deleted }).randomElement(using: &rng) {
+                    read.append((s.ref, s.revision, s.fields["body"]?.string ?? ""))
+                }
+            case 16, 17:
+                guard let r = read.randomElement(using: &rng) else { break }
+                let line = "agent line \(n)"
+                agentLines.append((line, r.note))
+                var lines = TextMerge.lines(r.body).map { $0.hasPrefix("first line") && n % 3 == 0 ? "first line, by an agent \(n)\n" : String($0) }
+                lines.insert(line + "\n", at: min(Int.random(in: 0...20, using: &rng), lines.count))
+                try act(.noteEdit(baseRevision: r.revision, body: lines.joined()), on: r.note, "s\(n % 3)")
+            case 18:
+                if let ref = agentTodos.randomElement(using: &rng), Bool.random(using: &rng) {
+                    try act(.set(["title": .string("agent t\(n)")]), on: ref, "s\(n % 3)")
+                } else {
+                    agentTodos.append(RecordRef(.todo, .v7()))
+                    try act(.create(["title": .string("agent t\(n)"), "state": "suggested"]), on: agentTodos.last!, "s\(n % 3)")
+                }
+            case 19 where !notes.isEmpty:
+                // Reviewing what the server had at some point, which may have changed or gone since.
+                let ref = notes.randomElement(using: &rng)!
+                guard let r = try? server.revisions(RevisionsRequest(note: ref.id), as: d.principal).revisions.filter({ $0.review != nil }).randomElement(using: &rng) else { break }
+                try d.store.perform(.review(revision: r.id, decision: r.kind == .edit && Bool.random(using: &rng) ? .undo : .keep), on: ref)
+            case 20:
+                if let session = try d.store.records(.session).randomElement(using: &rng), Int.random(in: 0..<3, using: &rng) == 0 {
+                    try d.store.perform(.undoSession(session.fields["session"]!.string!), on: session.ref)
+                } else if !notes.isEmpty {
+                    try d.store.perform(.create(["owner": .string(notes.randomElement(using: &rng)!.description), "blob": testBlob, "key": testKey,
+                                                 "size": 3, "mime": "image/png"]), on: RecordRef(.attachment, .v7()))
+                }
+            case 21:
+                // As if weeks had passed.
+                try server.compactRevisions(now: Date().addingTimeInterval(Double.random(in: 1...60, using: &rng) * 86_400))
             case 11:
                 // The server applies a push but the reply is lost; the device keeps typing and sends again later.
                 _ = try server.push(d.store.pending(), as: d.principal)
@@ -149,6 +195,24 @@ struct Device {
             for (token, note) in tokens where purged.contains(note) {
                 #expect(try !d.store.search(token).contains(note), "\(d.name) still finds a purged line")
             }
+        }
+
+        // An attachment goes with its note, whichever reached the server first.
+        for s in truth where s.ref.type == .attachment {
+            if s.purged { #expect(try server.beforeImages(of: s.ref).allSatisfy { $0["key"].map(\.isNull) ?? true }) } else {
+                #expect(!purged.contains(try #require(s.fields["owner"]?.string.flatMap(Schema.parseRef))), "seed \(seed): an attachment outlived its note")
+            }
+        }
+        // What an agent wrote is in some revision, undone or not, and what waits for me is counted right.
+        for s in truth where s.ref.type == .note && !s.purged {
+            let bodies = try server.db.read { try String.fetchAll($0, sql: "SELECT body FROM revision WHERE note_id = ?", arguments: [s.ref.id.uuidString]) }.joined()
+            for (line, note) in agentLines where note == s.ref {
+                let sent = ops.contains { if case .noteEdit(_, let b, _) = $0.kind { $0.record == note && b.contains(line + "\n") } else { false } }
+                #expect(!sent || bodies.contains(line + "\n"), "seed \(seed): lost \(line)")
+            }
+            let all = try server.revisions(RevisionsRequest(note: s.ref.id, limit: 200), as: .system(job: "test")).revisions
+            #expect(Int64(all.count { $0.kind == .edit && $0.review == .unreviewed }) == s.fields[Schema.unreviewed]?.int ?? 0)
+            #expect(Int64(all.count { $0.kind == .conflict && $0.review == .unreviewed }) == s.fields[Schema.conflicts]?.int ?? 0)
         }
 
         // Every to-do field holds the value of the write with the highest clock.
@@ -203,7 +267,7 @@ struct Device {
 
     @Test(arguments: [UInt64(11), 12, 13, 14])
     func randomHistoriesConverge(seed: UInt64) throws {
-        try run(seed: seed &* 0x9E37_79B9_7F4A_7C15, devices: 3, steps: 300)
+        try run(seed: seed &* 0x9E37_79B9_7F4A_7C15, devices: 3, steps: 450)
     }
 
     /// The long soak: `BUREAU_CONVERGENCE_RUNS=10000 swift test --filter soak`.
@@ -378,7 +442,7 @@ struct Device {
         workMac.principal = .device(name: "work-mac", scope: Scope(areas: [work], unfiled: true))
         let note = RecordRef(.note, .v7()), att = RecordRef(.attachment, .v7())
         try phone.store.perform(.create(["kind": "handwritten", "area": .ref(home), "body": "private\n"]), on: note)
-        try phone.store.perform(.create(["owner": .string(note.description), "blob": "b1", "key": "secret-key", "mime": "image/png"]), on: att)
+        try phone.store.perform(.create(["owner": .string(note.description), "blob": testBlob, "key": testKey, "size": 3, "mime": "image/png"]), on: att)
         try phone.push(to: server)
         try workMac.pull(from: server)
         #expect(try workMac.store.records().isEmpty)

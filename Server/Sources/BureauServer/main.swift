@@ -64,6 +64,8 @@ do {
         logger.info("starting", metadata: [
             "port": "\(config.port)", "devices": "\(config.devices.count)", "fingerprint": "\(config.keys.config.fingerprint)",
         ])
+        let tidying = Task { await parts.tidyDaily(logger: logger) }
+        defer { tidying.cancel() }
         try await buildApplication(parts, logger: logger).runService()
     case "keygen":
         guard args.count >= 2 else { usage() }

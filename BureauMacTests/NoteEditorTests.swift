@@ -139,6 +139,20 @@ struct NoteEditorTests {
         }
     }
 
+    /// Opening a code block restyles the whole note; tables above it keep their columns.
+    @Test func aCodeFenceLeavesOtherTablesInColumns() async throws {
+        try await inWindow { model, _ in
+            let e = try editor("| A | B |\n|---|---|\n| one | two |\n\nwords\n\n", model)
+            try await settle()
+            let storage = try #require(e.page.textStorage)
+            #expect(storage.attribute(.noteTable, at: 0, effectiveRange: nil) != nil)
+            e.page.setSelectedRange(NSRange(location: storage.length, length: 0))
+            type("```", in: e)
+            try await settle()
+            #expect(storage.attribute(.noteTable, at: 0, effectiveRange: nil) != nil)
+        }
+    }
+
     @Test func commandsAndTicksUndoOneAtATime() async throws {
         try await inWindow { model, _ in
             let e = try editor("milk\neggs", model)
@@ -319,5 +333,34 @@ struct NoteEditorTests {
             print("100 KB note, per key: median \(times[times.count / 2]), slowest \(times.last!)")
             #expect(times[times.count / 2] < .milliseconds(50))
         }
+    }
+
+    /// Words start and wrap at the same place however an item is indented, and a long number doesn't touch its words.
+    @Test func listsHangTheSameWithTabsAsWithSpaces() {
+        let styler = NoteStyler(size: 17)
+        func starts(_ line: String, word: String) -> (first: CGFloat, wrapped: CGFloat) {
+            let storage = NSTextStorage(string: line), layout = NSLayoutManager()
+            let box = NSTextContainer(size: NSSize(width: 260, height: 1000))
+            box.lineFragmentPadding = 0
+            storage.addLayoutManager(layout)
+            layout.addTextContainer(box)
+            styler.style(storage, active: nil)
+            layout.ensureLayout(for: box)
+            func x(_ i: Int) -> CGFloat {
+                let g = layout.glyphIndexForCharacter(at: i)
+                return layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minX + layout.location(forGlyphAt: g).x
+            }
+            var second = NSRange()
+            _ = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: &second)
+            return (x((line as NSString).range(of: word).location), x(layout.characterIndexForGlyph(at: NSMaxRange(second))))
+        }
+        let words = "enough words here to go on to a second line of text"
+        for indent in ["", "  ", "\t", "    ", "\t\t"] {
+            let (first, wrapped) = starts("\(indent)- \(words)", word: "enough")
+            #expect(abs(first - wrapped) < 1, "\(indent.debugDescription): \(first) and \(wrapped)")
+        }
+        #expect(abs(starts("\t- \(words)", word: "enough").first - starts("  - \(words)", word: "enough").first) < 1)
+        let long = starts("1000. \(words)", word: "enough")
+        #expect(abs(long.first - long.wrapped) < 1 && long.first > 30)
     }
 }

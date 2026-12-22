@@ -11,6 +11,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../Packages/BureauCore"),
+        .package(path: "../Packages/BureauClient"),
         .package(path: "../Packages/BureauEngine"),
         .package(path: "../Packages/BureauKit"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
@@ -21,6 +22,7 @@ let package = Package(
         .target(
             name: "BureauCLIKit",
             dependencies: [
+                .product(name: "BureauClient", package: "BureauClient"),
                 .product(name: "BureauCore", package: "BureauCore"),
                 .product(name: "BureauEngine", package: "BureauEngine"),
                 .product(name: "BureauKit", package: "BureauKit"),
@@ -30,6 +32,7 @@ let package = Package(
             name: "bureau",
             dependencies: [
                 "BureauCLIKit",
+                .product(name: "BureauClient", package: "BureauClient"),
                 .product(name: "BureauCore", package: "BureauCore"),
                 .product(name: "BureauKit", package: "BureauKit"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
@@ -39,6 +42,7 @@ let package = Package(
             name: "BureauCLIKitTests",
             dependencies: [
                 "BureauCLIKit",
+                .product(name: "BureauClient", package: "BureauClient"),
                 .product(name: "BureauCore", package: "BureauCore"),
                 .product(name: "BureauEngine", package: "BureauEngine"),
                 .product(name: "BureauKit", package: "BureauKit"),

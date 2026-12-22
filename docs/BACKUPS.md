@@ -14,9 +14,17 @@ Every `BACKUP_INTERVAL_SECONDS` (3600) the sidecar:
 2. runs `PRAGMA integrity_check` on the snapshot and stops if it isn't `ok`;
 3. writes `manifest.json`: the time, record counts by type, the last oplog sequence, and the row
    counts of `oplog` and `revision`;
-4. tars the snapshot and manifest, encrypts them with `age -r <public key>` and uploads
-   `bureau/bureau-YYYYMMDDTHHMMSSZ.tar.age`;
-5. deletes backups older than `BACKUP_RETENTION_DAYS` (30) by the time in their name, never the newest.
+4. copies images and files the bucket doesn't have yet from `/opt/bureau/data/blobs` to
+   `bureau-blobs/<first two digits>/<id>`, as they are: devices encrypted them, and their keys are only in the
+   database. A file is named after the hash of its bytes and never changes, so it's sent once, ever;
+5. tars the snapshot and manifest, encrypts them with `age -r <public key>` and uploads
+   `bureau/bureau-YYYYMMDDTHHMMSSZ.tar.age`, even if step 4 failed;
+6. deletes from the bucket the images and files the server deleted (30 days after the last note let go of them),
+   once no kept backup can name them;
+7. deletes backups older than `BACKUP_RETENTION_DAYS` (30) by the time in their name, never the newest.
+
+A run counts as a success, for the container's health and for `deploy.sh`, only when the images and files have been
+copied too.
 
 Plaintext exists only in the container's tmpfs during a run. Logs carry times, sizes, counts and errors,
 never contents or keys. Without `secrets/backup.env` the sidecar logs that backups aren't configured and
@@ -86,6 +94,25 @@ cf r2 buckets locks get bureau-backups
   so never keep one on docker-server.
 - To empty or delete the bucket, remove the rule first (`replace` with `--rules '[]'`).
 
+### 2c. A lock for images and files
+
+They live under `bureau-blobs/`, which neither rule above covers, on purpose:
+
+- **No lifecycle rule.** An image is uploaded once and may be shown for years, so nothing may delete it by age. The rule
+  in step 2 names the prefix `bureau/`, which `bureau-blobs/` doesn't begin with. Check that no rule covers the whole bucket.
+- **A lock of 29 days** is worth adding, for the same reason as 2b. `replace` replaces every rule, so give both:
+
+```sh
+cf r2 buckets locks replace bureau-backups --force --rules '[
+  {"id": "keep-backups", "enabled": true, "prefix": "bureau/", "condition": {"type": "Age", "maxAgeSeconds": 2505600}},
+  {"id": "keep-blobs", "enabled": true, "prefix": "bureau-blobs/", "condition": {"type": "Age", "maxAgeSeconds": 2505600}}
+]'
+```
+
+It protects each file for 29 days from its upload. After that someone who took over docker-server could delete it; an
+`Indefinite` condition would stop that too, but then nothing deleted in Bureau would ever leave the bucket (it couldn't
+be read: its key goes with the note).
+
 ### 3. An API token for that bucket only
 
 Dashboard: **R2 Object Storage → Manage API tokens → Create API token**:
@@ -130,7 +157,8 @@ ENV
 
 Optional settings, with their defaults: `BACKUP_S3_PREFIX=bureau/`, `BACKUP_S3_REGION=auto`,
 `BACKUP_S3_PROVIDER=Cloudflare` (rclone's provider name; `Minio` or `Other` for other stores),
-`BACKUP_INTERVAL_SECONDS=3600`, `BACKUP_RETENTION_DAYS=30`. `BACKUP_AGE_RECIPIENT` may hold several
+`BACKUP_INTERVAL_SECONDS=3600`, `BACKUP_RETENTION_DAYS=30`, `BACKUP_BLOBS_PREFIX=bureau-blobs/`. Images stay
+restorable for a retention of up to 30 days; for longer, raise `unusedBlobDays` in the server too. `BACKUP_AGE_RECIPIENT` may hold several
 public keys separated by spaces, for a second key kept elsewhere.
 
 ### 6. Deploy and take the first backup
@@ -166,7 +194,7 @@ AGE_IDENTITY_FILE=/path/to/key scripts/restore-drill.sh     # with the BACKUP_S3
 ```
 
 The bucket settings are the same `BACKUP_S3_*` variables as the sidecar's (`BACKUP_AGE_RECIPIENT`
-isn't needed); `--env-file` reads only `BACKUP_S3_*=` lines. A read-only R2 token for the drill is
+isn't needed), and `BACKUP_BLOBS_PREFIX` if you changed it; `--env-file` reads only those lines. A read-only R2 token for the drill is
 better than reusing the sidecar's. With 1Password, a template such as `backup.env.tpl` containing
 `BACKUP_S3_SECRET_ACCESS_KEY={{ op://Private/Bureau R2 backup token/secret access key }}` keeps the
 values out of files.
@@ -174,15 +202,25 @@ values out of files.
 The drill, all on docker-server:
 
 1. builds `bureau-backup:drill` and, in it, downloads the newest backup, decrypts it with the key it
-   got over ssh's stdin (held only in the container's tmpfs) and checks its integrity;
+   got over ssh's stdin (held only in the container's tmpfs) and checks its integrity. It checks that the bucket
+   has every image and file the database names, at the right size, then downloads 20 at random (`DRILL_BLOBS=100`, or
+   `all`; mind docker-server's disk) and checks each one's hash;
 2. starts `bureau-drill` (`scripts/testenv.sh`, port 2381, `/opt/bureau-drill`) on the restored database;
 3. mints a token for the device `drill` with `BureauServer admin new-token`, pulls every record through
-   the sealed API (`RestoreDrillTests.swift`) and compares the counts by type with the manifest;
+   the sealed API (`RestoreDrillTests.swift`), compares the counts by type with the manifest, and opens the images it
+   fetched with the keys in the restored database;
 4. prints `restore drill: PASS` or `FAIL` with the backup's name, age and counts, and always removes
    the drill server, its images, `/opt/bureau-drill` and the restored data.
 
 Run it on the first of each month; a backup older than about an hour in the summary means the sidecar
 has stopped uploading (check `scripts/deploy.sh logs`).
+
+## Restoring for real
+
+With the server stopped, put the backup's `bureau.sqlite` in `/opt/bureau/data` (remove `bureau.sqlite-wal` and `-shm`),
+then the images and files: `rclone copy store:bureau-backups/bureau-blobs /opt/bureau/data/blobs`, with the settings in
+`deploy/backup/backup.sh`. Files already there are kept. Everything in `data` belongs to `10001:10001`. The server
+matches its records to the files within minutes of starting.
 
 ## Images from GHCR
 

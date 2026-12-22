@@ -11,6 +11,9 @@
 # Each run: VACUUM INTO a snapshot from a read-only connection (the server keeps the database open), check its
 # integrity, write manifest.json (time, record counts by type, the last oplog sequence, oplog and revision row
 # counts), tar both, encrypt with age to BACKUP_AGE_RECIPIENT and upload as <prefix>bureau-<UTC time>.tar.age.
+# Before the upload, copy the images and files the bucket doesn't have yet to <blobs prefix><id>, as they are: devices encrypted them,
+# and their keys are only in the database. One that's in the bucket is never sent again; one the server deleted, a
+# month after the last note let go of it, goes from the bucket too.
 # Then delete backups older than BACKUP_RETENTION_DAYS (default 30) by the time in their name, never the newest.
 # Plaintext stays in this container's /tmp (a tmpfs) and is deleted after each run.
 #
@@ -20,7 +23,9 @@
 #   BACKUP_S3_BUCKET             (required)
 #   BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY   (required)
 #   BACKUP_S3_PREFIX (default bureau/), BACKUP_S3_REGION (default auto), BACKUP_S3_PROVIDER (default Cloudflare)
-#   BACKUP_INTERVAL_SECONDS (default 3600), BACKUP_RETENTION_DAYS (default 30), BUREAU_DB (default /data/bureau.sqlite)
+#   BACKUP_BLOBS_PREFIX (default bureau-blobs/; not under BACKUP_S3_PREFIX, whose lifecycle rule deletes by age)
+#   BACKUP_RESTORE_BLOBS (restore only: how many images and files to fetch and check, default 20, or `all`)
+#   BACKUP_INTERVAL_SECONDS (default 3600), BACKUP_RETENTION_DAYS (default 30, at most 80), BUREAU_DB (default /data/bureau.sqlite)
 #
 # Logs carry only times, sizes, counts and errors: never contents, keys or credentials.
 set -eu
@@ -28,6 +33,7 @@ set -eu
 set -o pipefail
 
 DB=${BUREAU_DB:-/data/bureau.sqlite}
+BLOBS=${BUREAU_BLOBS:-$(dirname "$DB")/blobs}
 INTERVAL=${BACKUP_INTERVAL_SECONDS:-3600}
 RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-30}
 LOCK=/tmp/bureau-backup.lock
@@ -59,6 +65,30 @@ configure_rclone() {
   prefix=${BACKUP_S3_PREFIX-bureau/}
   case $prefix in ''|*/) ;; *) prefix="$prefix/" ;; esac
   REMOTE="store:$BACKUP_S3_BUCKET/$prefix"
+  blobs_prefix=${BACKUP_BLOBS_PREFIX:-bureau-blobs/}
+  case $blobs_prefix in */) ;; *) blobs_prefix="$blobs_prefix/" ;; esac
+  case $blobs_prefix in "${prefix:-/}"*) log "BACKUP_BLOBS_PREFIX can't be inside BACKUP_S3_PREFIX"; return 1 ;; esac
+  REMOTE_BLOBS="store:$BACKUP_S3_BUCKET/$blobs_prefix"
+}
+
+# Runs a query on a snapshot's blob table; nothing for one from before there were images.
+blob_rows() {
+  [ "$(sqlite3 -readonly "$1" "SELECT count(*) FROM sqlite_master WHERE name = 'blob'")" = 0 ] || sqlite3 -readonly "$1" "$2"
+}
+
+# The images and files, in the server's own layout: <first two digits>/<id>.
+copy_blobs() {
+  [ -d "$BLOBS" ] || return 0
+  before=$(date -u +%s)
+  rclone copy --retries 3 --ignore-existing --include '/[0-9a-f][0-9a-f]/*' "$BLOBS" "$REMOTE_BLOBS" || { log "copying images and files failed"; return 1; }
+  log "images and files: $(find "$BLOBS" -path "$BLOBS/??/*" -type f | wc -l | tr -d ' ') here, in the bucket too, $(( $(date -u +%s) - before ))s"
+}
+
+delete_blobs() {
+  # `$1` lists those no kept backup can still need. The bucket lock may refuse one for a while; the next run tries again.
+  if [ -s "$1" ]; then
+    rclone delete --files-from "$1" "$REMOTE_BLOBS" || log "some deleted images and files are still in the bucket; trying again next time"
+  fi
 }
 
 # Backup names sorted oldest first: bureau-YYYYMMDDTHHMMSSZ.tar.age.
@@ -106,10 +136,18 @@ backup_once() {
   for r in $BACKUP_AGE_RECIPIENT; do set -- "$@" -r "$r"; done
   tar -C "$work" -cf - bureau.sqlite manifest.json | age "$@" -o "$work/$name"
   total=$(sqlite3 "$work/bureau.sqlite" 'SELECT count(*) FROM record')
+  blob_rows "$work/bureau.sqlite" "SELECT substr(id, 1, 2) || '/' || id FROM blob WHERE removed_at IS NOT NULL
+      AND unused_since < $(( (started - RETENTION_DAYS * 86400) * 1000 ))" > "$work/removed-blobs"
   rm -f "$work/bureau.sqlite" "$work/manifest.json"
+  # After the snapshot and before its upload, so the newest backup only names what's in the bucket. If this fails the
+  # database still goes, and the run counts as failed.
+  blobs_ok=1
+  copy_blobs || blobs_ok=0
   rclone copyto --retries 3 "$work/$name" "$REMOTE$name"
-  date -u +%s > "$LAST"
   log "uploaded $name: $(size_of "$work/$name") bytes encrypted, $total records, $(( $(date -u +%s) - started ))s"
+  [ "$blobs_ok" = 1 ] || return 1
+  delete_blobs "$work/removed-blobs"
+  date -u +%s > "$LAST"
 
   prune
 }
@@ -172,7 +210,34 @@ restore() {
   check=$(sqlite3 -readonly "$out/bureau.sqlite" 'PRAGMA integrity_check' | head -1)
   [ "$check" = ok ] || { log "the restored database failed its integrity check"; return 1; }
   log "restored $latest ($(size_of "$out/bureau.sqlite") bytes)"
+  restore_blobs "$out"
   printf 'backup=%s\n' "$latest"
+}
+
+# Checks the bucket holds every image and file the restored database names, then fetches some of them, or all, and
+# checks each against its name, which is the SHA-256 of its bytes.
+restore_blobs() {
+  list=$(mktemp -d /tmp/blobs.XXXXXX)
+  blob_rows "$1/bureau.sqlite" "SELECT substr(id, 1, 2) || '/' || id || ';' || bytes FROM blob WHERE removed_at IS NULL" | sort > "$list/want"
+  if [ -s "$list/want" ]; then
+    rclone lsf -R --files-only --format ps "$REMOTE_BLOBS" | sort > "$list/have"
+    missing=$(comm -23 "$list/want" "$list/have" | wc -l | tr -d ' ')
+    [ "$missing" = 0 ] || { log "$missing images and files aren't in the bucket, or not whole"; return 1; }
+  fi
+  n=${BACKUP_RESTORE_BLOBS:-20}
+  if [ "$n" = all ]; then cp "$list/want" "$list/pick"; else shuf -n "$n" "$list/want" > "$list/pick"; fi
+  mkdir -p "$1/blobs"
+  # Names come from a database that isn't trusted either: only what a blob is called may become a path.
+  cut -d';' -f1 "$list/pick" | grep -E '^[0-9a-f]{2}/[0-9a-f]{64}$' > "$list/files" || true
+  if [ -s "$list/files" ]; then
+    rclone copy --files-from "$list/files" "$REMOTE_BLOBS" "$1/blobs"
+    while IFS= read -r f; do
+      [ "$(sha256sum < "$1/blobs/$f" | cut -d' ' -f1)" = "${f#*/}" ] || { log "an image or file in the bucket is damaged"; return 1; }
+    done < "$list/files"
+  fi
+  log "images and files: $(wc -l < "$list/want" | tr -d ' ') named, all in the bucket; $(wc -l < "$list/files" | tr -d ' ') fetched and checked"
+  printf 'blobs=%s\nblobs_checked=%s\n' "$(wc -l < "$list/want" | tr -d ' ')" "$(wc -l < "$list/files" | tr -d ' ')"
+  rm -rf "$list"
 }
 
 case "${1:-loop}" in

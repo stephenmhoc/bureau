@@ -25,6 +25,9 @@ public struct Note: Hashable, Sendable, Identifiable {
 
     public var ref: RecordRef { RecordRef(.note, id) }
     public var agentName: String? { createdBy.agentName }
+    /// How many of agents' changes to its text I haven't kept or undone, and how many texts a merge set aside.
+    public var unreviewed: Int
+    public var conflicts: Int
 
     public init?(_ s: RecordState) {
         guard s.ref.type == .note, !s.deleted else { return nil }
@@ -41,6 +44,8 @@ public struct Note: Hashable, Sendable, Identifiable {
         source = f["source"]?.string
         sortKey = f["sortKey"]?.string ?? ""
         published = Publication.list(f[Schema.published])
+        unreviewed = Int(f[Schema.unreviewed]?.int ?? 0)
+        conflicts = Int(f[Schema.conflicts]?.int ?? 0)
         createdBy = s.createdBy
         updatedBy = s.updatedBy
         createdAt = s.ref.id.madeAt ?? .distantPast

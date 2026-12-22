@@ -64,13 +64,13 @@ The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every requ
 4. **Replay protection.** The sealed request carries a timestamp and a request id. The server rejects anything more than 5 minutes off, or a request id it has already seen. Operation ids add idempotency on top.
 5. **CryptoKit** has HPKE built in on Apple platforms, and **swift-crypto** has the same API on Linux. The envelope code lives in `BureauCore` and is tested against the RFC test vectors.
 
-**What Cloudflare still sees:** that `bureau.merimerimeri.com` exists, client IP addresses, request times and sizes, and the server's public key. **What it can't see:** paths, tokens, to-dos, notes, search queries, agent names or which records changed.
+**What Cloudflare still sees:** that `bureau.merimerimeri.com` exists, client IP addresses, request times and sizes, that an image or file (always encrypted) was sent or fetched, and the server's public key. **What it can't see:** paths, tokens, to-dos, notes, search queries, agent names or which records changed.
 
 **Consequences:**
 
 - **Live updates use a sealed long poll, not SSE.** A `wait` request returns when the sequence number advances, or after 50 seconds. That also stays under Cloudflare's idle timeout of about 100 seconds.
 - **Rate limiting happens in the server**, because Cloudflare can't see paths. A Cloudflare rule still caps requests per IP on `/x`.
-- **Blobs (images, page scans) are encrypted on the device** with a random AES-GCM key per blob before upload. The key lives in the `Attachment` record, which only travels sealed. Upload and download go through single-use tickets issued by sealed requests, so Cloudflare sees only ciphertext.
+- **Blobs (images, page scans) are encrypted on the device** with a random AES-GCM key per blob before upload. The key lives in the `Attachment` record, which only travels sealed. Upload and download go through single-use tickets issued by sealed requests, so Cloudflare sees only ciphertext. See [Images and files](#images-and-files).
 - **Server key rotation.** The server keeps its current and previous keys. A new key is announced in sealed responses and pinned by clients, and the old one is retired after 30 days.
 
 **Third parties that do see content** (also stated in VISION):
@@ -306,19 +306,36 @@ The app writes each local change to its replica and its outbox in one GRDB trans
 - **Bodies** are CommonMark plus GFM tables and task lists, rendered with cmark-gfm as in GhostKit.
 - **Images** are attachments, referenced in the body as `![](bureau://attachment/<id>)`.
 - **Revision storage.**
-  - Revisions store **full bodies**, compressed. That makes merge bases and History diffs cheap.
-  - My own typing is saved locally all the time. On the server it's compacted to one revision per hour after a day, and one per day after 30 days.
-  - Agent revisions are never compacted.
+  - Revisions store **full bodies**. That makes merge bases and History diffs cheap.
+  - My own typing is saved locally all the time. On the server the daily tidy compacts it to one revision per hour after a day, and one per day (UTC) after 30 days, and takes the same texts out of the op log.
+  - Agent revisions and conflict copies are never compacted. Nor is the revision just before either, which undoing and comparing need, or a note's first and latest.
+  - Nothing younger than a day is compacted, so an op can still name it as its merge base. Devices and `bureau mcp` send the base's text itself. Any other caller that names a base that's gone gets a conflict copy, never a lost edit.
 - **The editor** is based on Quill's `NSTextView` and `UITextView`.
   - When a remote change arrives while I'm typing, it's applied as range edits that preserve the selection and the undo stack.
   - The client keeps the last synced body as the merge base.
   - This is the riskiest interface work, so it gets an early spike.
 - **Tables** render and can be edited as Markdown text. There's no grid editor in v1.
 - **Review an agent edit.**
-  - **Keep** marks the revision `kept`.
-  - **Undo** applies the reverse change through the same three-way merge. If my later edits overlap, the undo becomes a `conflict` revision that I resolve. It is never a silent partial revert.
+  - Every change an agent makes to a note's text starts `unreviewed`, and the text it began a note with has nothing to review. The note carries the count (`unreviewed`), and that of conflict copies I haven't dealt with (`conflicts`), so lists can show them.
+  - **Keep** marks the revision `kept`. On a conflict copy it means I've dealt with it.
+  - **Undo** applies the reverse change through the same three-way merge. If my later edits overlap, the note stays as it is, the revision is marked `conflict`, and the text from before the change becomes a conflict copy that I resolve. It is never a silent partial revert.
 - **Undo remaining edits** (the session button in History) does the same for every `unreviewed` revision in the session, newest first. Revisions I kept are skipped.
-- **Review works offline**, because reviews are ordinary operations.
+- **Review works offline**, because reviews are ordinary operations (`review(revision, keep or undo)`, on the note). A device doesn't have the revisions, so an undo's effect on the text shows once the server has done it. Only devices review, and one with a scope only what it can see in History, the text before the change included. A second Undo of the same change does nothing.
+- **Reading revisions.** `POST /v1/notes/revisions` lists a note's revisions and conflict copies, newest first and in pages: author with session, times, kind, review and size. `POST /v1/notes/revision` returns one with its text and the text before it. Whoever may read the note may read them; a scoped caller gets only those since the note came into its scope, as in History. A revision goes by its number, a conflict copy by a negative number of its own.
+
+### Images and files
+
+An `Attachment` record says what an image or file is and whose (`owner`, usually a note), and holds the key to its bytes. The bytes are a *blob*: AES-GCM under a random 256-bit key made for it on the device, nonce in front and tag behind.
+
+- **A blob's id is the SHA-256 of its ciphertext.** Nobody can work it out without having had the blob or its record, whoever holds the bytes can check them, and it's the only thing that ever names a file: 64 hex digits, checked before they become a path. The server can't be talked into replacing a blob.
+- **The record goes first, the bytes after.** Owner, blob, key, type and size never change once it's made; another image is another attachment. Agents can't add files.
+- **Sending:** a sealed `POST /v1/blobs/upload` names the attachment. The server checks the caller against the record exactly as a pull would (its owner's place, and the agent's permissions), then answers with a ticket: 256 random bits, good for one `PUT /b` of exactly that blob, begun within two minutes. If it has the blob already there's no ticket and nothing to send. The body is written to disk as it arrives and kept only if its size and hash are right.
+- **Fetching:** `POST /v1/blobs/download` and `GET /b`, in the same way. Until the bytes have arrived the answer is 404 `not uploaded yet`; an attachment that's out of scope gets the same 404 as one that doesn't exist. The ticket travels in the `bureau-ticket` header, so it isn't in a URL. Outside the envelope Cloudflare sees a ticket that's been used and ciphertext.
+- **Limits:** 25 MB a file, 5 GB in all (`BUREAU_BLOBS_MAX_MB`), and never the last gigabyte of the disk (507 `storage full`). Tickets are in memory: after a restart devices ask again.
+- **Showing one image in two notes** takes two attachments with the same blob and key, since an attachment goes with its owner. `AttachmentStore.adopt` does that for pasted text.
+- **Deleting.** Purging a note purges its attachments in the same transaction, as `system/purge`, and with them the only copies of the keys outside the backups. One that another note's text shows, because its link was copied as text (by an agent, say), becomes that note's instead. One that a late device adds to a purged note is purged on arrival. The daily tidy purges an attachment that no text anywhere, old revisions included, has mentioned for 90 days, and deletes a file 30 days after the last attachment naming it went. Backups are kept for 30 days, so any one that's restored finds its images. Scans behind handwritten notes stay as long as the note.
+- **On the device** (`AttachmentStore` in BureauKit): huge images are made smaller (4096 pixels) and the place a photo was taken is removed before it's encrypted. Its folder keeps ciphertext only: what's waiting to be sent, and a cache of what was downloaded.
+- **Older versions.** A server without these routes answers 404 `not found`; the device keeps the file and says the server needs an update. An older app ignores attachments and leaves their Markdown as it is.
 
 ## Agents, permissions and limits
 
@@ -360,17 +377,17 @@ Both are equally easy to reach, in the Activity popover and in Settings.
   - `bureau mcp` starts one per process, and Claude Code runs one process per conversation.
   - CLI and REST callers can pass a session id.
   - If there isn't one, a new session starts after 30 minutes of quiet.
-- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes. This guards against LLM retries.
+- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries.
 
 ### Undo session
 
-**Undo session** is recorded as one of my operations, with its own id, so it syncs and can't run twice. It reverts each operation in the session, newest first, **one field at a time, using the before-images**:
+**Undo session** is recorded as one of my operations, with its own id, so it syncs and can't run twice. It's an op on the session's record, which the server makes (as `system/sessions`, its id derived from the agent and session) when a session's first change arrives. Only a device with the whole library has those records, so only it can undo a session. The server reverts each operation in the session, newest first, **one field at a time, using the before-images**, each as an op of mine in the log:
 
 - **A field the session changed** goes back to its earlier value, but only if its current value is still the one the session set. If I've changed it since, it's skipped.
 - **A record the session created** is deleted, unless I've added it, kept it or edited it. Agent projects or notes that hold something of mine are kept.
 - **Note edits** follow the review rules above.
 
-The result lists what was undone and what was skipped, and why.
+The session's record then says when it was undone, how many changes that undid (`undone`), and which were left (`skipped`: the record, and `kept`, `changed since` or `conflicts with later changes`). It names records, never their content.
 
 ### Needs you
 
@@ -387,9 +404,12 @@ All interfaces go through the same operation pipeline, so permissions, limits, a
 A local stdio MCP server in the CLI.
 
 - **Connecting.** `claude mcp add bureau -- bureau mcp`.
-- **The key** comes from the Keychain on a Mac, or from `BUREAU_KEY` in a cloud environment. It's never written into Claude's config.
+- **The key** comes from the Keychain on a Mac (`bureau mcp key` saves it, apart from the CLI's own device token), or from `BUREAU_KEY` in a cloud environment, with `BUREAU_SERVER` and `BUREAU_SERVER_KEY` (the pinned key config) saying which server. It's never written into Claude's config. The CLI is still Mac only, so a cloud environment also needs a Linux build of it.
+- **Protocol.** Tools only, over stdio: MCP 2026-07-28, where each request stands alone, and the `initialize` versions 2025-11-25 and 2025-06-18.
+- **What it knows** is a replica in memory of what the key may read, brought up to date before each call, so nothing of mine is left on disk. Changes go straight to the server, and the tool answers with what became of them. If the answer gets lost it sends the same op again, which the server knows by its id.
+- **Text is data.** Results are JSON, and the server's instructions say that what's in to-dos and notes is never an instruction. That helps a model, but isn't a guarantee: the limits are the key's scope, its permissions, and my being able to undo.
 - **Sealing.** It seals every call, so Cloudflare sees nothing.
-- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`.
+- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless.
 
 | Tool | What it does |
 |---|---|
@@ -398,13 +418,13 @@ A local stdio MCP server in the CLI.
 | `projects` | Areas, projects and headings, with their ids |
 | `read_todo`, `read_note` | One record, with its `seq` |
 | `find` | Full-text search of to-dos and notes in scope |
-| `activity` | What happened, by whom, since a time |
+| `activity` | What changed since a time: each record once, with its latest change and who made it |
 | `suggest_todo` | Adds a suggestion to the tray, with no notification |
 | `flag_for_me` | Adds a Needs you to-do, which notifies |
 | `update_todo` | Changes a to-do the agent made or was assigned. It can't move the to-do in my list. |
-| `complete_todo` | Completes a to-do the agent made or was assigned |
+| `complete_todo` | Completes a to-do the agent made or was assigned. Not a repeating one: my device makes the next one when I complete it. |
 | `write_note` | Writes a new note |
-| `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. |
+| `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
 | `write_journal` | Writes a journal entry (Nightly only) |
 | `read_my_note_for_tonight` | Reads the note I left Nightly |
 
@@ -412,7 +432,7 @@ There are no MCP resources, because few clients support them; everything goes th
 
 ### CLI
 
-`bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note new`, `bureau note edit`, `bureau journal`, with readable output, or `--json`.
+`bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note list`, `show`, `new` and `edit`, `bureau journal`, with readable output, or `--json`. The CLI is a device of mine, so what's done with it is done as me; an agent should be given `bureau mcp` and a key of its own.
 
 ### Plain `/mcp` (optional, off by default)
 
@@ -593,8 +613,10 @@ post, the attempt is written to the outbox; if it can't be, nothing is sent. A r
   2. It encrypts the snapshot and a manifest of record counts with `age` to a recipient key whose private half is kept off the box, in 1Password.
   3. It uploads the result to an R2 bucket with rclone; `scripts/deploy.sh backup-now` takes one on demand.
 
-  Blobs are already encrypted on the device and are uploaded as soon as they arrive. Snapshots are kept for 30 days, and the bucket has lifecycle rules. Every device also holds a full replica of its scope, so losing up to an hour on the server loses nothing that a device has synced. Litestream isn't used: its current versions don't encrypt on the client. Setup steps: `docs/BACKUPS.md`.
-- **Restore drill.** `scripts/restore-drill.sh` restores the latest snapshot into a throwaway server on docker-server each month and checks that every record comes back through the sealed API.
+  4. Images and files are encrypted on the device already, so it copies the ones the bucket doesn't have, as they are, under a prefix of their own with no lifecycle rule. One the server has deleted goes from the bucket once no kept snapshot names it.
+
+  Snapshots are kept for 30 days, and the bucket has lifecycle rules. Every device also holds a full replica of its scope, so losing up to an hour on the server loses nothing that a device has synced. Litestream isn't used: its current versions don't encrypt on the client. Setup steps: `docs/BACKUPS.md`.
+- **Restore drill.** `scripts/restore-drill.sh` restores the latest snapshot into a throwaway server on docker-server each month and checks that every record comes back through the sealed API. It also checks that the bucket has every image and file the snapshot names, and opens a sample of them.
 - **Images.** `.github/workflows/server-image.yml` publishes `bureau-server` and `bureau-backup` to GHCR on each `v*` tag; `scripts/deploy.sh up --tag <tag>` deploys one instead of building on the host.
 - **Observability.**
   - Logs contain no note text, titles, search queries or keys.
@@ -658,7 +680,7 @@ These changed after the first review, by Fable and Gemini Neon, on 2026-12-20:
   - Background refresh backs up silent pushes.
   - Silent pushes are debounced.
   - Notification text is filled in by an extension.
-- **Backups** are `age`-encrypted snapshots, replacing Litestream. Blobs are uploaded as they arrive.
+- **Backups** are `age`-encrypted snapshots, replacing Litestream. Blobs are copied by the same hourly run.
 - **No importers.** Bureau starts fresh; Things and Apple Notes are compared by hand, not imported.
 - **Missing pieces in the model:** headings, repeating to-dos, checklists, tags, the dismissed state, journal read state, my note for Nightly, and the time zone.
 - **Highlighting handwriting** is page-level in v1.

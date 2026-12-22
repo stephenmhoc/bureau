@@ -10,6 +10,11 @@ public enum Wire {
         public static let health = "/healthz"
         /// The Mac app's public update feed and disk images (`GET /mac/<file>`), outside the envelope by design.
         public static let macReleases = "/mac"
+        /// Encrypted images and files: `PUT` or `GET`, with a single-use ticket from a sealed request in the
+        /// `bureau-ticket` header. The body is ciphertext whose key only ever travels sealed.
+        public static let blob = "/b"
+        public static let ticketHeader = "bureau-ticket"
+        public static let blobType = "application/octet-stream"
         public static let keyConfigType = "application/ohttp-keys"
         public static let requestType = "message/ohttp-req"
         public static let responseType = "message/ohttp-res"
@@ -22,6 +27,14 @@ public enum Wire {
         public static let wait = "/v1/sync/wait"
         /// One record's history, a page at a time, for whoever may read the record.
         public static let history = "/v1/history"
+        /// A note's revisions, a page at a time, and one revision's text, for whoever may read the note.
+        public static let revisions = "/v1/notes/revisions"
+        public static let revision = "/v1/notes/revision"
+        /// What an agent's own key allows, so it offers only the tools that would work.
+        public static let agentSelf = "/v1/agents/me"
+        /// Tickets to send or fetch an attachment's encrypted bytes, for whoever may do that to the attachment.
+        public static let uploadTicket = "/v1/blobs/upload"
+        public static let downloadTicket = "/v1/blobs/download"
 
         // Adding a device. `register` and `claim` are the only routes that take no token: the setup code and the
         // registration's secret stand in for it.
@@ -60,6 +73,7 @@ public enum Wire {
     }
 
     public static let replayWindow: TimeInterval = 300
+    public static let ticketLifetime: TimeInterval = 120
 
     /// The authority put in inner requests. The server ignores it; only the path matters.
     public static let innerAuthority = "bureau"
@@ -83,4 +97,24 @@ public struct WaitResponse: Codable, Sendable, Equatable {
 public struct WireError: Codable, Sendable, Equatable {
     public var error: String
     public init(error: String) { self.error = error }
+}
+
+/// Asks for a ticket to send or fetch the bytes of one attachment, whose record the server already has.
+public struct BlobTicketRequest: Codable, Sendable, Equatable {
+    public var attachment: UUID
+    public init(attachment: UUID) { self.attachment = attachment }
+
+    /// The server has the attachment but its bytes haven't arrived: the device that added it is still sending them.
+    public static let notUploaded = "not uploaded yet"
+    /// The server has no room for more files.
+    public static let storageFull = "storage full"
+}
+
+public struct BlobTicketResponse: Codable, Sendable, Equatable {
+    /// Good for one request, started within `Wire.ticketLifetime`. nil when uploading what the server already has.
+    public var ticket: String?
+    /// The SHA-256 of the ciphertext, and its size.
+    public var blob: String
+    public var bytes: Int
+    public init(ticket: String?, blob: String, bytes: Int) { self.ticket = ticket; self.blob = blob; self.bytes = bytes }
 }

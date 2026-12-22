@@ -66,6 +66,7 @@ final class NoteEditor: NSObject {
         view.onComposed = { [weak self] in Task { self?.composed() } }
         view.onTick = { [weak self] in self?.toggleCheck(at: $0) }
         view.onOpen = { [weak self] in self?.openLink($0) }
+        view.onWidth = { [weak self] in self?.setTables() }
         view.onDeleteAtStart = { [weak self] in self?.view.title.becomeFirstResponder() }
         bar.perform = { [weak self] in self?.format($0) }
         bar.hide = { [weak self] in self?.stopEditing() }
@@ -192,9 +193,27 @@ final class NoteEditor: NSObject {
         guard view.markedTextRange == nil else { return }
         edited = nil
         active = activeLines
-        styler.style(view.textStorage, active: active)
+        style(nil)
         view.typingAttributes = styler.base
         view.setNeedsLayout()
+    }
+
+    /// Styles some lines, or all of them, and sets again the tables they're in.
+    private func style(_ range: NSRange?) {
+        let done = styler.style(view.textStorage, around: range, active: view.isFirstResponder ? view.selectedRange : nil)
+        // From the line before too, whose table may just have lost this row.
+        let from = max(0, done.location - 1)
+        setTables(around: NSRange(location: from, length: NSMaxRange(done) - from))
+    }
+
+    /// Sets tables in columns to fit the page. Without a range, all of them, as when the page's width changes.
+    private func setTables(around range: NSRange? = nil) {
+        let storage = view.textStorage, room = view.room, size = styler.size, selection = view.isFirstResponder ? view.selectedRange : nil
+        // Even an edit that changes nothing has the text laid out again.
+        guard room > 0, view.markedTextRange == nil, storage.mutableString.range(of: "|", options: .literal).location != NSNotFound else { return }
+        NoteTables.style(storage, around: range ?? NSRange(location: 0, length: storage.length), active: selection, styler: styler, room: room) {
+            NoteTableRow.set($0, $1, active: selection, size: size, room: room)
+        }
     }
 
     private var activeLines: NSRange? {
@@ -206,11 +225,10 @@ final class NoteEditor: NSObject {
     private func styleEdited() {
         let new = activeLines, storage = view.textStorage
         if let edited {
-            let selection = view.isFirstResponder ? view.selectedRange : nil
-            styler.style(storage, around: edited, active: selection)
+            style(edited)
             // The line that was active too, unless that did it. Not what's between them, which can be most of a long note.
             let done = storage.mutableString.lineRange(for: NSIntersectionRange(edited, NSRange(location: 0, length: storage.length)))
-            if let old = active, !NSLocationInRange(old.location, done) { styler.style(storage, around: NSRange(location: old.location, length: 0), active: selection) }
+            if let old = active, !NSLocationInRange(old.location, done) { style(NSRange(location: old.location, length: 0)) }
         }
         edited = nil
         active = new
@@ -224,9 +242,9 @@ final class NoteEditor: NSObject {
         guard view.markedTextRange == nil, edited == nil else { return }
         let new = activeLines
         if new != active {
-            let old = active, selection = view.isFirstResponder ? view.selectedRange : nil
+            let old = active
             active = new
-            for r in [old, new].compactMap(\.self) { styler.style(view.textStorage, around: r, active: selection) }
+            for r in [old, new].compactMap(\.self) { style(r) }
             view.typingAttributes = styler.base
             view.setNeedsLayout()
         }
@@ -520,19 +538,35 @@ final class NotePage: UIView {
         if bottom > old.bottom { revealCaret() }
     }
 
-    /// Keeps the line being typed above the format bar.
+    /// Keeps the line being typed above the format bar. In a long note where that is starts as a guess, which changes as the text
+    /// around it is laid out, also over the next frames. So it's followed until it holds still, or until I scroll or move on.
     func revealCaret() {
-        guard view.isFirstResponder, let end = view.selectedTextRange?.end else { return }
-        // In a long note the first answer is a guess, which gets better as the text around it is laid out.
-        for _ in 0..<6 {
-            let caret = view.caretRect(for: end), was = view.contentOffset.y
-            guard caret.minY.isFinite, !caret.isNull else { return }
-            let top = was + view.contentInset.top, bottom = was + view.bounds.height - view.contentInset.bottom
-            if caret.minY - 12 < top { view.contentOffset.y = max(caret.minY - 12, 0) - view.contentInset.top }
-            else if caret.maxY + 12 > bottom { view.contentOffset.y = caret.maxY + 12 - view.bounds.height + view.contentInset.bottom }
-            if view.contentOffset.y == was { return }
-            view.layoutIfNeeded()
+        following?.cancel()
+        guard scrollToCaret() else { return }
+        let selection = view.selectedRange
+        following = Task { [weak self] in
+            var still = 0
+            for _ in 0..<40 where still < 5 {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled, let self, !view.isTracking, !view.isDecelerating, view.selectedRange == selection else { return }
+                still = scrollToCaret() ? 0 : still + 1
+            }
         }
+    }
+
+    private var following: Task<Void, Never>?
+
+    /// Whether it had to move.
+    private func scrollToCaret() -> Bool {
+        guard view.isFirstResponder, let end = view.selectedTextRange?.end else { return false }
+        let caret = view.caretRect(for: end), was = view.contentOffset.y
+        guard caret.minY.isFinite, !caret.isNull else { return false }
+        let top = was + view.contentInset.top, bottom = was + view.bounds.height - view.contentInset.bottom
+        if caret.minY - 12 < top { view.contentOffset.y = max(caret.minY - 12, 0) - view.contentInset.top }
+        else if caret.maxY + 12 > bottom { view.contentOffset.y = caret.maxY + 12 - view.bounds.height + view.contentInset.bottom }
+        guard abs(view.contentOffset.y - was) > 0.5 else { return false }
+        view.layoutIfNeeded()
+        return true
     }
 
     // MARK: Focus

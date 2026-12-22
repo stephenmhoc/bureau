@@ -135,7 +135,7 @@ enum SampleData {
                                seq: Int64(i + 1))
         }
         let written: [(String, Fields)] = [
-            ("Claude Code", ["kind": "note", "title": "Page speed: what I tried", "project": .ref(website),
+            ("Claude Code", ["kind": "note", "title": "Page speed: what I tried", "unreviewed": 1, "conflicts": 1, "project": .ref(website),
                              "body": "The home page went from 2.8 s to 1.1 s.\n\n- Images are now sized for the screen\n- The font loads after the text\n\nThe footer script is still slow. It needs a decision from you.\n"]),
             ("Nightly", ["kind": "journal", "title": "Sunday night",
                          "body": "A quiet weekend, a busy Monday ahead. Two threads.\n\n## Your Monday is front-loaded\n\nRoadmap at 10:30, offsite at 1. Muse suggested an agenda; it's waiting in From agents.\n\n## Still following\n\nThe staging token, which expires this week.\n"]),

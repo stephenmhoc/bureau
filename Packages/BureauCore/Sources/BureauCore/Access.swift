@@ -135,6 +135,8 @@ public enum AccessCheck {
             guard let existing else { throw .notFound }
             let assigned = existing.fields["assignee"]?.string == agent.name
             guard madeIt || assigned else { throw .forbidden("only to-dos it made or was assigned") }
+            // Its key may have been replaced by one that only reads.
+            guard !p.isDisjoint(with: [.suggestTodos, .flagNeedsYou, .completeTodos]) else { throw .forbidden("can't change to-dos") }
             for key in f.keys where !agentTodoFields.contains(key) { throw .forbidden("agents can't change \(key)") }
             if let state = f["state"]?.string {
                 guard state == "completed", p.contains(.completeTodos) else { throw .forbidden("agents can only complete to-dos") }
@@ -145,7 +147,7 @@ public enum AccessCheck {
             throw .notFound
 
         case (.todo, .delete):
-            guard madeIt else { throw .forbidden("only to-dos it made") }
+            guard madeIt, !p.isDisjoint(with: [.suggestTodos, .flagNeedsYou]) else { throw .forbidden("only to-dos it made") }
 
         case (.note, .create(let f)):
             if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }
@@ -174,7 +176,7 @@ public enum AccessCheck {
             for key in f.keys where !agentNoteFields.contains(key) { throw .forbidden("agents can't change \(key)") }
 
         case (.note, .delete):
-            guard madeIt else { throw .forbidden("only notes it wrote") }
+            guard madeIt, p.contains(isJournal ? .writeJournal : .writeNotes) else { throw .forbidden("only notes it wrote") }
 
         default:
             throw .forbidden("agents can't do that")

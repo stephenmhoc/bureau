@@ -38,6 +38,8 @@ protocol NoteHost: AnyObject {
     var noteEditor: NoteEditor? { get }
     /// The notes a command acts on: those selected, or the open one.
     var noteTargets: [UUID] { get }
+    /// Whether History is open beside the note.
+    var showsNoteHistory: Bool { get set }
     func deleteNotes(_ ids: [UUID])
     func moveNotes()
 }

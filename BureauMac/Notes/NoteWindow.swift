@@ -18,12 +18,16 @@ struct NoteWindow: View {
     var body: some View {
         Group {
             if let editor = model?.noteEditor {
-                NotePane(editor: editor)
+                NotePane(editor: editor, showsHistory: Binding(get: { model?.showsNoteHistory ?? false }, set: { model?.showsNoteHistory = $0 }))
                     .navigationTitle(library.snapshot.note(editor.id)?.displayTitle ?? "Note")
                     .toolbar {
                         ToolbarSpacer(.flexible)
                         if editor.isEditable {
                             ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) }
+                            ToolbarSpacer(.fixed)
+                        }
+                        ToolbarItemGroup(placement: .primaryAction) { if let model { NoteHistoryButton(host: model) } }
+                        if editor.isEditable {
                             ToolbarSpacer(.fixed)
                             ToolbarItem(placement: .primaryAction) { PublishButton(editor: editor) }
                         }
@@ -49,11 +53,12 @@ struct NoteWindow: View {
 
     private func open() {
         guard model?.noteEditor == nil, let id, let session = library.noteSession(id) else { return }
-        let m = NoteWindowModel(NoteEditor(session, in: library), in: library)
+        let m = NoteWindowModel(NoteEditor(session, in: library, app: app), in: library)
         m.undo = undoManager
         // To-dos and lists are shown in the main window.
         m.noteEditor?.onOpenTodo = { todo in app.run({ $0.reveal(todo) }) { openWindow(id: MainWindow.sceneID) } }
         m.noteEditor?.onOpenList = { list in app.run({ $0.go(to: list) }) { openWindow(id: MainWindow.sceneID) } }
+        m.noteEditor?.onShowHistory = { [weak m] in m?.showsNoteHistory = true }
         m.noteEditor?.undoManager = { [weak m] in m?.undo }
         model = m
         m.noteEditor?.focus()
@@ -65,6 +70,7 @@ final class NoteWindowModel: NoteHost {
     let library: Library
     @ObservationIgnored var undo: UndoManager?
     private(set) var noteEditor: NoteEditor?
+    var showsNoteHistory = false
     var noteTargets: [UUID] { noteEditor.map { [$0.id] } ?? [] }
 
     init(_ editor: NoteEditor, in library: Library) {

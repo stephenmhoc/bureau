@@ -59,4 +59,49 @@ extension SampleData {
         _ = try? library.store.acknowledge(Dictionary(uniqueKeysWithValues: ops.map { ($0.id, OpResult.applied(seq: .max)) }))
     }
 }
+
+/// Made-up revisions for a sample note, ending at its present text: mine, an agent's change to its last line, and, when
+/// the note says it has one, a change of mine from another device that lost to it.
+struct SampleRevisions: RevisionSource {
+    let state: @Sendable (UUID) -> RecordState?
+    let me: Actor
+
+    @MainActor init(library: Library) {
+        let store = library.store
+        me = store.actor
+        state = { try? store.record(RecordRef(.note, $0)) }
+    }
+
+    private func server(for note: UUID) throws -> ServerStore {
+        let server = try ServerStore(), now = Date(), ref = RecordRef(.note, note)
+        guard let state = state(note), let body = state.fields[Schema.body]?.string else { return server }
+        func push(_ kind: Op.Kind, _ actor: Actor, daysAgo: Double) throws {
+            let at = now.addingTimeInterval(-daysAgo * 86_400)
+            let principal: Principal = switch actor {
+            case .agent(let name, let session): .agent(AgentPolicy(name: name, permissions: Set(Permission.allCases), scope: .all), session: session)
+            default: .device(name: actor == me ? me.description.replacingOccurrences(of: "user/", with: "") : "iphone", scope: .all)
+            }
+            _ = try server.push([Op(actor: actor, record: ref, kind: kind, clock: HLC(millis: UInt64(at.timeIntervalSince1970 * 1000), counter: 0, node: actor.description))],
+                                as: principal, now: at)
+        }
+        var lines = body.components(separatedBy: "\n")
+        let last = lines.lastIndex { !$0.isEmpty } ?? 0, agent = state.createdBy.isAgent ? state.createdBy : Actor.agent(agent: "Claude Code", session: "sample")
+        let words = lines[last].split(separator: " ")
+        lines[last] = (words.prefix(max(1, words.count / 2)) + ["for", "now."]).joined(separator: " ")
+        let before = lines.joined(separator: "\n")
+        try push(.create(["title": state.fields["title"] ?? "", "kind": "note"]), me, daysAgo: 6)
+        try push(.noteEdit(baseRevision: 0, body: before, baseBody: ""), me, daysAgo: 5)
+        let reviewed = (state.fields[Schema.unreviewed]?.int ?? 0) > 0
+        try push(.noteEdit(baseRevision: 1, body: body, baseBody: before), reviewed ? agent : me, daysAgo: 0.1)
+        if (state.fields[Schema.conflicts]?.int ?? 0) > 0 {
+            lines[last] = "Leave this until next week."
+            try push(.noteEdit(baseRevision: 1, body: lines.joined(separator: "\n"), baseBody: before), .user(device: "iphone"), daysAgo: 0.05)
+        }
+        return server
+    }
+
+    private var principal: Principal { .device(name: "sample", scope: .all) }
+    func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { try server(for: request.note).revisions(request, as: principal) }
+    func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try server(for: request.note).revision(request, as: principal) }
+}
 #endif

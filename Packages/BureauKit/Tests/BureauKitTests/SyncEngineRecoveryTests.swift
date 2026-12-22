@@ -21,6 +21,8 @@ final class ScriptedTransport: SyncTransport {
         var retryAfter: Int?
         /// A push with more text than this in its ops is too big for the server.
         var maxText: Int?
+        /// As a server from before reviews: one in a push makes it unreadable.
+        var isOld = false
         /// The size of each push the server took.
         var sizes: [Int] = []
     }
@@ -47,6 +49,9 @@ final class ScriptedTransport: SyncTransport {
         try failIfArmed()
         let text = request.ops.map { if case .create(let f) = $0.kind { f["title"]?.string?.count ?? 0 } else { 0 } }.reduce(0, +)
         if let most = state.withLock({ $0.maxText }), text > most { throw SealedClient.Failure.transport(status: 413) }
+        if state.withLock({ $0.isOld }), request.ops.contains(where: { if case .review = $0.kind { true } else { false } }) {
+            throw SealedClient.Failure.server(status: 400, error: "bad request body")
+        }
         let limit = state.withLock { s in s.pushes += 1; s.sizes.append(request.ops.count); return s.answerAtMost }
         guard let limit else { return try await base.push(request) }
         return try await base.push(PushRequest(ops: Array(request.ops.prefix(limit))))
@@ -242,6 +247,20 @@ func scriptedEngine(_ store: ReplicaStore, _ transport: ScriptedTransport,
         #expect(try server.allRecords().count == 19 && store.records(.todo).count == 20)
         #expect(transport.state.withLock { $0.sizes.max() ?? 0 } > 1)
         #expect(try store.rejectedChanges().first?.reason == "The change is too big to send.")
+    }
+
+    @Test func aChangeAnOldServerCantReadDoesntHoldUpTheRest() async throws {
+        let server = try ServerStore(), store = try ReplicaStore(actor: .user(device: "mac"), node: "mac")
+        let transport = ScriptedTransport(server: server, device: "mac"), note = RecordRef(.note, .v7())
+        transport.state.withLock { $0.isOld = true }
+        try store.perform(.create(["kind": "note", "body": "a"]), on: note)
+        try store.perform(.review(revision: 0, decision: .keep), on: note)
+        try store.perform(.create(["title": "after", "state": "open"]), on: RecordRef(.todo, .v7()))
+        let engine = scriptedEngine(store, transport)
+        await engine.syncNow()
+        #expect(engine.currentStatus.phase == .idle && engine.currentStatus.rejectedCount == 1)
+        #expect(try server.allRecords().count == 2)
+        #expect(try store.rejectedChanges().first?.reason == "The server needs an update before it can take this change.")
     }
 
     final class Clock: Sendable {

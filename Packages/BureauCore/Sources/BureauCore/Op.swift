@@ -73,6 +73,8 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
     case outOfScope
     case agentPaused
     case limitReached(String)
+    /// An agent suggested the same thing again within minutes: a retry. The to-do is the first one.
+    case duplicate(UUID)
     case notFound
     case unsupportedVersion
 
@@ -83,6 +85,7 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
         case .outOfScope: "not found"   // the same words too
         case .agentPaused: "agent paused"
         case .limitReached(let what): "limit reached: \(what)"
+        case .duplicate(let first): "duplicate of \(first.uuidString.lowercased())"
         case .notFound: "not found"
         case .unsupportedVersion: "unsupported protocol version"
         }
@@ -96,6 +99,7 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
         case .outOfScope: "not_found"   // out of scope looks the same as missing
         case .agentPaused: "agent_paused"
         case .limitReached: "limit_reached"
+        case .duplicate: "duplicate"
         case .notFound: "not_found"
         case .unsupportedVersion: "unsupported_version"
         }
@@ -114,9 +118,18 @@ public enum OpValidator {
                 throw .invalid("\(spec.name) is required")
             }
             try checkFields(fields, type: op.record.type, allowBody: true)
+            if op.record.type == .attachment {
+                guard Blob.isValidID(fields["blob"]?.string ?? "") else { throw .invalid("blob isn't a blob id") }
+                guard Blob.isValidKey(fields["key"]?.string ?? "") else { throw .invalid("key isn't a blob key") }
+                guard (0...Int64(Blob.maxPlainBytes)).contains(fields["size"]?.int ?? -1) else { throw .invalid("size is missing or too large") }
+            }
         case .set(let fields):
             guard !fields.isEmpty else { throw .invalid("nothing to change") }
             try checkFields(fields, type: op.record.type, allowBody: false)
+            // Which bytes it is and whose never change: another image is another attachment.
+            if op.record.type == .attachment, let fixed = fields.keys.sorted().first(where: Schema.fixedAttachmentFields.contains) {
+                throw .invalid("\(fixed) can't change")
+            }
         case .delete, .restore:
             break
         case .purge:
