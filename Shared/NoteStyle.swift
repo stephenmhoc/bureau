@@ -60,11 +60,17 @@ final class NoteStyler {
     /// What new text starts as.
     var base: [NSAttributedString.Key: Any] { [.font: body, .foregroundColor: Self.ink, .paragraphStyle: paragraph()] }
 
-    private func paragraph(indent: CGFloat = 0, hang: CGFloat = 0, before: CGFloat = 0, after: CGFloat = 0.35) -> NSParagraphStyle {
+    private func paragraph(indent: CGFloat = 0, hang: CGFloat = 0, tabs: Int = 0, before: CGFloat = 0, after: CGFloat = 0.35) -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = size * 0.28
         p.firstLineHeadIndent = indent
         p.headIndent = indent + hang
+        if tabs > 0 {
+            // Each tab steps in by one level, ending where the same indent in spaces would.
+            let level = size * 1.5
+            p.firstLineHeadIndent = indent - CGFloat(tabs) * level
+            p.tabStops = (1...tabs).map { NSTextTab(textAlignment: .left, location: p.firstLineHeadIndent + CGFloat($0) * level) }
+        }
         p.paragraphSpacingBefore = size * before
         p.paragraphSpacing = size * after
         return p
@@ -154,15 +160,19 @@ final class NoteStyler {
             hide(mark)
         case .bullet, .check, .number:
             // The mark stays its own width, so the words line up under each other; the text view draws over it.
-            let level = line.indent / 2, step = size * 1.5
+            let tabs = text.utf16.prefix(line.indent).count { $0 == 9 }, level = tabs + (line.indent - tabs) / 2
+            var step = size * 1.5
             let sign = NSRange(location: l.location + line.indent, length: line.prefix - line.indent)
             if line.indent > 0 { storage.addAttributes([.font: fonts["none"]!], range: NSRange(location: l.location, length: line.indent)) }
             let width = s.substring(with: sign).size(withAttributes: [.font: body]).width
+            let indent = CGFloat(level) * step
+            // A long number takes the room it needs.
+            if case .number = line.kind { step = max(step, width) }
             // Kern makes every mark one step wide, whatever it's made of. A narrow mark's room goes after it. A wide one, such
             // as `- [x] `, is drawn in over all its characters, since one can't give up more than its own width.
             let spread = step < width ? sign : NSRange(location: NSMaxRange(sign) - 1, length: 1)
             storage.addAttribute(.kern, value: (step - width) / CGFloat(spread.length), range: spread)
-            storage.addAttribute(.paragraphStyle, value: paragraph(indent: CGFloat(level) * step, hang: step, after: 0.2), range: l)
+            storage.addAttribute(.paragraphStyle, value: paragraph(indent: indent, hang: step, tabs: tabs, after: 0.2), range: l)
             if case .number = line.kind { storage.addAttribute(.foregroundColor, value: Self.muted, range: sign) } else {
                 let drawn: NoteMark = if case .check(let done) = line.kind { .check(done: done) } else { .bullet(level: level) }
                 storage.addAttributes([.foregroundColor: PlatformColor.clear, .noteMark: drawn], range: sign)
