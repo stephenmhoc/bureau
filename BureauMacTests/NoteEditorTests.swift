@@ -139,6 +139,20 @@ struct NoteEditorTests {
         }
     }
 
+    /// Opening a code block restyles the whole note; tables above it keep their columns.
+    @Test func aCodeFenceLeavesOtherTablesInColumns() async throws {
+        try await inWindow { model, _ in
+            let e = try editor("| A | B |\n|---|---|\n| one | two |\n\nwords\n\n", model)
+            try await settle()
+            let storage = try #require(e.page.textStorage)
+            #expect(storage.attribute(.noteTable, at: 0, effectiveRange: nil) != nil)
+            e.page.setSelectedRange(NSRange(location: storage.length, length: 0))
+            type("```", in: e)
+            try await settle()
+            #expect(storage.attribute(.noteTable, at: 0, effectiveRange: nil) != nil)
+        }
+    }
+
     @Test func commandsAndTicksUndoOneAtATime() async throws {
         try await inWindow { model, _ in
             let e = try editor("milk\neggs", model)

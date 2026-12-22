@@ -272,8 +272,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         isApplying = true
         defer { isApplying = false }
         for line in [old, new].compactMap({ $0 }) where line.location <= s.length {
-            styler.style(storage, around: line, active: active)
-            NoteTables.style(storage, around: line, active: active, styler: styler)
+            let done = styler.style(storage, around: line, active: active)
+            NoteTables.style(storage, around: done, active: active, styler: styler)
         }
         page.typingAttributes = styler.base
     }
@@ -293,8 +293,9 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         // The line before too: Return leaves it, and its marks hide.
         let from = max(0, range.location - 1)
         let around = NSRange(location: from, length: min(s.length, NSMaxRange(range) + 1) - from)
-        styler.style(storage, around: around, active: active)
-        NoteTables.style(storage, around: around, active: active, styler: styler)
+        // A code fence restyles the whole note, so every table in it is set again.
+        let done = styler.style(storage, around: around, active: active)
+        NoteTables.style(storage, around: NSUnionRange(done, around), active: active, styler: styler)
         if isNight { NightStyle.apply(to: storage, size: styler.size) }
         page.typingAttributes = styler.base
         page.marks.size = styler.size
