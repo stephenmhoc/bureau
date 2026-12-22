@@ -32,6 +32,9 @@ struct HistoryWindowTests {
         model.selection = [a]
         model.showHistory()
         #expect(model.history == HistoryTarget(record: RecordRef(.todo, a), title: "a"), "the Trash's to-dos have one too")
+        library.deleteList(RecordRef(.project, p))
+        model.selection = [p]
+        #expect(model.historyRecord == RecordRef(.project, p))
     }
 
     #if DEBUG

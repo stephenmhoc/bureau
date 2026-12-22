@@ -213,8 +213,8 @@ Because operations carry ids, a retry is safe.
 ### Emptying the Trash
 
 Deleting keeps a tombstone with every field, which is what the Trash lists and Put Back restores. Deleting an area or
-project deletes it first and then what's in it, so putting it back restores what the same device deleted after it, and
-not what was in the Trash already. **`purge`** deletes
+project deletes it first and then what's in it, so putting it back restores what the same device deleted straight
+after it, and not what was deleted before or on its own later. **`purge`** deletes
 a record in the Trash for good (Empty Trash, Delete Immediately). It has to survive the per-field last-writer-wins
 merge: an offline device may still hold edits to the record, with clocks older or newer than the purge.
 

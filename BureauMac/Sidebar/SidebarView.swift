@@ -227,8 +227,7 @@ struct SidebarView: View {
         case .area(let id, let slot):
             guard let a = s.area(id) else { return }
             let others = s.areas.filter { $0.id != id }
-            library.reorderRecord(a.ref, after: slot > 0 ? others[slot - 1].sortKey : nil,
-                                  before: slot < others.count ? others[slot].sortKey : nil, undo: undoManager)
+            library.reorderRecord(a.ref, to: slot, among: others.map { ($0.ref, $0.sortKey) }, undo: undoManager)
         case .project(let id, let area, let slot):
             guard let p = s.project(id) else { return }
             let others = s.projects.filter { $0.isOpen && $0.id != id && $0.area.flatMap { s.area($0)?.id } == area }
@@ -237,11 +236,9 @@ struct SidebarView: View {
     }
 
     private func place(_ p: Project, at slot: Int, among others: [Project], area: UUID?) {
-        let prev = slot > 0 ? others[slot - 1] : nil
-        let next = slot < others.count ? others[slot] : nil
         undoManager?.beginUndoGrouping()
         if p.area != area { library.set(p.ref, ["area": area.map { .ref($0) } ?? nil], undo: undoManager) }
-        library.reorderRecord(p.ref, after: prev?.sortKey, before: next?.sortKey, undo: undoManager)
+        library.reorderRecord(p.ref, to: slot, among: others.map { ($0.ref, $0.sortKey) }, undo: undoManager)
         undoManager?.endUndoGrouping()
         undoManager?.setActionName("Move Project")
     }

@@ -1,6 +1,7 @@
 import BureauCore
 import BureauEngine
 import Foundation
+import Synchronization
 import Testing
 @testable import BureauKit
 
@@ -72,17 +73,38 @@ extension LibraryTests {
         library.putBack([h])
         #expect(library.list(.project(p)).sections.map(\.title) == [nil, "H"])
         #expect(library.snapshot.project(p) != nil && library.trashCount == 0)
+        // With its project gone for good, it stays where it can be seen.
+        library.deleteList(RecordRef(.project, p))
+        library.deleteImmediately([RecordRef(.project, p)])
+        library.putBack([h])
+        #expect(library.trashedLists().map(\.title) == ["H"])
     }
 
     @Test func deletingAProjectForGoodTakesItsHeadingsButNotItsToDos() throws {
         let p = try #require(library.addProject("P", area: nil))
-        library.addHeading("H", project: p)
+        let h = try #require(library.addHeading("H", project: p))
         let a = try #require(library.addTodo("a", at: .project(p)))
         library.deleteList(RecordRef(.project, p))
-        library.deleteImmediately(ids: [p])
+        library.deleteImmediately(ids: [h, p])   // both selected
+        #expect(library.lastError == nil)
         #expect(library.trashedLists().isEmpty)
         library.putBack([a])
         #expect(lists(with: a) == [.anytime])
+    }
+
+    @Test func whatWasDeletedAgainOnItsOwnStaysInTheTrash() throws {
+        let start = UInt64(Date().timeIntervalSince1970 * 1000), later = Atomic<UInt64>(0)
+        let l = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test", wallClock: { start + later.load(ordering: .relaxed) }))
+        let p = try #require(l.addProject("P", area: nil))
+        let a = try #require(l.addTodo("a", at: .project(p)))
+        l.addTodo("b", at: .project(p))
+        l.deleteList(RecordRef(.project, p))
+        l.putBack([a])
+        later.store(60_000, ordering: .relaxed)
+        l.delete(RecordRef(.todo, a))
+        l.putBack([p])
+        #expect(l.list(.project(p)).allTodos.map(\.title) == ["b"])
+        #expect(l.trash().allTodos.map(\.title) == ["a"])
     }
 
     @Test func aToDoPutBackWithoutItsProjectShowsUntilTheProjectReturns() throws {

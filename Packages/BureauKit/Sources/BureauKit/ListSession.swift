@@ -363,6 +363,7 @@ public final class ListSession {
 
     /// Moves to-dos one place up or down within their section (⌘↑, ⌘↓).
     public func move(_ ids: [UUID], up: Bool) {
+        let ids = ids.filter { library.snapshot.todo($0).map(shows) ?? false }
         guard !ids.isEmpty, canReorder, let kind = section(of: ids[0]),
               let s = content.sections.first(where: { $0.kind == kind }) else { return }
         let rows = s.todos.filter(shows)

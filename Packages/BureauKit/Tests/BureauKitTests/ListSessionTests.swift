@@ -307,7 +307,7 @@ struct ListSessionTests {
         let (m, moved) = try make()
         m.move([moved[5]], up: true)
         #expect(titles(m) == ["x1", "t1", "t3", "x2", "t2", "x3", "x4"])
-        m.move([moved[5]], up: false)
+        m.move([moved[0], moved[5]], up: false)   // x1 was selected before it was hidden
         #expect(titles(m) == ["x1", "t1", "x2", "t2", "t3", "x3", "x4"])
     }
 

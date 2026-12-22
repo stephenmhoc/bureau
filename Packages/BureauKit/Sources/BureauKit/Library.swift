@@ -336,23 +336,25 @@ public final class Library {
             guard let id, let t = snapshot.todo(id) else { return nil }
             return today ? t.todayKey : t.sortKey
         }
-        var ids = ids
-        var lo = k(previous), hi = k(next)
-        if !today, let next = next.flatMap(snapshot.todo), next.sortKey == lo ?? "" {
-            let rows = (section?.compactMap(snapshot.todo) ?? snapshot.todos.filter { placementMatches($0, placement(of: next)) })
-                .filter { !ids.contains($0.id) }.drop { $0.id != next.id }
-            let tied = rows.prefix { $0.sortKey == next.sortKey }
-            ids += tied.map(\.id)
-            hi = rows.dropFirst(tied.count).first?.sortKey
+        // The rows from the next one down, whose keys may be in the way.
+        var below = next.map { [(ref: RecordRef(.todo, $0), key: k($0) ?? "")] } ?? []
+        if !today, let next = next.flatMap(snapshot.todo) {
+            let rows = section?.compactMap(snapshot.todo) ?? snapshot.todos.filter { placementMatches($0, placement(of: next)) }
+            below = rows.filter { !ids.contains($0.id) }.drop { $0.id != next.id }.map { ($0.ref, $0.sortKey) }
         }
-        if let l = lo, let h = hi, l >= h { hi = nil }   // ties or missing keys: place after the previous one
-        if lo == "" { lo = nil }
-        if hi == "" { hi = nil }
-        guard let keys = try? SortKey.keys(ids.count, after: lo, before: hi) else { return }
-        for (id, key) in zip(ids, keys) {
-            guard let t = snapshot.todo(id) else { continue }
-            set(t.ref, [field: .string(key)], undo: undo)
-        }
+        let moving = ids.compactMap(snapshot.todo).map(\.ref)
+        for (ref, key) in keys(for: moving, after: k(previous), above: below) { set(ref, [field: .string(key)], undo: undo) }
+    }
+
+    /// Keys that put records after the key `lo` and above the rows `below`, top to bottom. The first of those share
+    /// `lo` when two devices appended while apart, and then get keys too, so there's room.
+    private func keys(for moving: [RecordRef], after lo: String?, above below: [(ref: RecordRef, key: String)]) -> [(RecordRef, String)] {
+        let lo = lo ?? ""
+        let tied = below.prefix { $0.key == lo }
+        let refs = moving + tied.map(\.ref)
+        let hi = below.dropFirst(tied.count).first.flatMap { $0.key > lo ? $0.key : nil }
+        guard let keys = try? SortKey.keys(refs.count, after: lo.isEmpty ? nil : lo, before: hi) else { return [] }
+        return Array(zip(refs, keys))
     }
 
     /// A key after everything in Today. To-dos there without one sort last, so they get theirs first, in the order
@@ -417,14 +419,23 @@ public final class Library {
         var back: [RecordRef: HLC] = [:]
         func add(_ s: RecordState) {
             guard let deletion = s.clocks[Schema.deleted], back[s.ref] == nil else { return }
+            let project = s.ref.type == .heading ? trash.first { s.refers(to: $0.ref) } : nil
+            // Its project was deleted for good on another device: it stays here rather than nowhere.
+            if s.ref.type == .heading, project == nil, !snapshot.projects.contains(where: { s.refers(to: $0.ref) }) { return }
             back[s.ref] = deletion
-            if s.ref.type == .heading, let p = trash.first(where: { s.refers(to: $0.ref) }) { add(p) }
+            if let project { add(project) }
             guard s.ref.type == .project || s.ref.type == .area else { return }
-            // `deleteList` deletes the list, then what's in it: later deletions by the same device.
-            let headings = trash.filter { $0.ref.type == .heading && $0.refers(to: s.ref) }
-            for inner in trash where inner.refers(to: s.ref) || headings.contains(where: { inner.refers(to: $0.ref) }) {
-                if let c = inner.clocks[Schema.deleted], c.node == deletion.node, c > deletion { add(inner) }
-            }
+            // `deleteList` deletes the list, then what's in it, in one go: the same device's next deletions, up to a pause.
+            // After one, something put back on its own was deleted again on its own.
+            var last = deletion.millis
+            let together = trash.compactMap { t in t.clocks[Schema.deleted].map { (state: t, clock: $0) } }
+                .filter { $0.clock.node == deletion.node && $0.clock > deletion }.sorted { $0.clock < $1.clock }
+                .prefix { t in
+                    defer { last = t.clock.millis }
+                    return t.clock.millis - last <= 2000
+                }.map(\.state)
+            let headings = together.filter { $0.ref.type == .heading && $0.refers(to: s.ref) }
+            for inner in together where inner.refers(to: s.ref) || headings.contains(where: { inner.refers(to: $0.ref) }) { add(inner) }
         }
         for s in trash where ids.contains(s.ref.id) { add(s) }
         undo?.beginUndoGrouping()
@@ -480,9 +491,10 @@ public final class Library {
     /// which could show nowhere without it; its to-dos stay in the Trash.
     public func deleteImmediately(ids: [UUID]) {
         let trash = [RecordType.todo, .heading, .project, .area].flatMap(trashedStates)
-        let chosen = trash.filter { ids.contains($0.ref.id) }
-        let headings = trash.filter { h in h.ref.type == .heading && chosen.contains { h.refers(to: $0.ref) } }
-        deleteImmediately((headings + chosen).map(\.ref))
+        let projects = trash.filter { $0.ref.type == .project && ids.contains($0.ref.id) }
+        deleteImmediately(trash.filter { s in
+            ids.contains(s.ref.id) || s.ref.type == .heading && projects.contains { s.refers(to: $0.ref) }
+        }.map(\.ref))
     }
 
     /// Deletes records in the Trash for good, on every device. Their content is gone at once and can't be brought
@@ -581,12 +593,13 @@ public final class Library {
         set(RecordRef(.project, id), ["status": "completed"], undo: undo)
     }
 
-    /// Reorders areas, projects or headings, given the neighbours as shown.
-    public func reorderRecord(_ ref: RecordRef, after previous: String?, before next: String?, undo: UndoManager? = nil) {
-        var hi = next
-        if let l = previous, let h = next, l >= h { hi = nil }
-        guard let k = try? SortKey.between(previous?.isEmpty == true ? nil : previous, hi) else { return }
-        set(ref, ["sortKey": .string(k)], undo: undo, action: "Reorder")
+    /// Moves an area or project to a place among the others shown with it: `slot` counts those above it.
+    public func reorderRecord(_ ref: RecordRef, to slot: Int, among others: [(ref: RecordRef, key: String)], undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName("Reorder") }
+        for (ref, key) in keys(for: [ref], after: slot > 0 ? others[slot - 1].key : nil, above: Array(others[slot...])) {
+            set(ref, ["sortKey": .string(key)], undo: undo)
+        }
     }
 
     // MARK: Internals

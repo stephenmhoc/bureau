@@ -353,6 +353,23 @@ extension LibraryTests {
         }
     }
 
+    @Test func reorderingProjectsWithTheSameKey() throws {
+        for key: Value in ["V", .null] {
+            let l = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+            for title in ["a", "b"] {
+                try l.store.perform(.create(["title": .string(title), "sortKey": key].filter { !$0.value.isNull }), on: RecordRef(.project, .v7()))
+            }
+            l.reload()
+            let others = l.snapshot.projects, moved = try #require(l.addProject("moved", area: nil))
+            for slot in 0...2 {
+                l.reorderRecord(RecordRef(.project, moved), to: slot, among: l.snapshot.projects.filter { $0.id != moved }.map { ($0.ref, $0.sortKey) })
+                var expected = others.map(\.id)
+                expected.insert(moved, at: slot)
+                #expect(l.snapshot.projects.map(\.id) == expected)
+            }
+        }
+    }
+
     @Test func undoAndRedoLeaveARepeatsCopyUntouched() throws {
         let undo = UndoManager()
         undo.groupsByEvent = false
