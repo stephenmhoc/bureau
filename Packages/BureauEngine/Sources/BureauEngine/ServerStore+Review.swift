@@ -143,6 +143,17 @@ extension ServerStore {
             """, arguments: [ref.type.rawValue, ref.id.uuidString, its, its]) ?? false
     }
 
+    /// Whether I've changed a note's title or text myself, or tried to and had mine kept as a conflict copy. Undoing what
+    /// an agent did isn't writing in it.
+    func isWrittenInByMe(_ note: RecordRef, _ db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (SELECT 1 FROM oplog o WHERE record_type = ? AND record_id = ? AND actor LIKE 'user/%' AND COALESCE(session, '') NOT LIKE 'undo/%'
+                AND json_type(op, '$.kind.review') IS NULL
+                AND (json_type(before, '$.title') IS NOT NULL OR json_type(before, '$.body') IS NOT NULL
+                     OR EXISTS (SELECT 1 FROM revision r WHERE r.note_id = o.record_id AND r.seq = o.seq AND r.kind = 'conflict')))
+            """, arguments: [note.type.rawValue, note.id.uuidString]) ?? false
+    }
+
     /// Makes the record of an agent's session when its first change arrives, so my devices can list and undo it.
     func noteSession(of actor: Actor, now: Date, _ db: Database) throws {
         guard case .agent(let agent, let session) = actor else { return }

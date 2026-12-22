@@ -254,6 +254,64 @@ import Testing
         #expect(try act(.delete, on: flag).seq == nil && act(.set(["title": "x"]), on: flag).seq == nil)
     }
 
+    /// Once I've changed a note's title or text, the agent that wrote it may only edit the text, with "edit my notes".
+    @Test func aNoteItWroteIsMineOnceIWriteInIt() throws {
+        let own: Set<Permission> = [.readNotes, .writeNotes, .readJournal, .writeJournal], both = own.union([.editMyNotes])
+        func written(_ kind: String = "note") throws -> RecordRef {
+            let ref = RecordRef(.note, .v7())
+            #expect(try act(.create(["kind": .string(kind), "title": .string("Report \(ref.id)"), "body": "one\ntwo\nthree\n"]), on: ref).seq != nil)
+            try sync(mac)
+            return ref
+        }
+        func edit(_ ref: RecordRef, _ permissions: Set<Permission>) throws -> OpResult {
+            let now = try #require(try server.record(ref))
+            return try act(.noteEdit(baseRevision: now.revision, body: text(ref) + "more\n"), on: ref, permissions: permissions)
+        }
+        let changes: [(RecordRef) throws -> Void] = [
+            { try mac.store.perform(.set(["title": "My report"]), on: $0) },
+            { try mac.store.editNote($0, body: "one\ntwo\nthree\nmine\n") },
+            // Kept as a conflict copy, since it clashed with an edit I hadn't seen.
+            { try act(.noteEdit(baseRevision: 0, body: "one\nTWO\nthree\n"), on: $0); try mac.store.editNote($0, body: "one\nzwei\nthree\n") },
+        ]
+        for (i, change) in changes.enumerated() {
+            let note = try written()
+            try change(note)
+            try sync(mac)
+            for kind in [Op.Kind.set(["title": "x"]), .set(["area": .ref(work.id)]), .set(["project": .null]), .delete] {
+                guard case .rejected("forbidden", let reason) = try act(kind, on: note, permissions: both) else { Issue.record("\(i): \(kind)"); continue }
+                #expect(reason.contains("the owner has changed"))
+            }
+            guard case .rejected("forbidden", let reason) = try edit(note, own) else { Issue.record("\(i): edited"); continue }
+            #expect(reason.contains("the owner has changed"))
+            let waiting = try server.record(note)?.fields[Schema.unreviewed]?.int ?? 0
+            #expect(try edit(note, both).seq != nil)
+            #expect(try server.record(note)?.fields[Schema.unreviewed] == .int(waiting + 1))
+        }
+        // Filing it, keeping an edit or undoing one isn't writing in it.
+        let filed = try written()
+        #expect(try edit(filed, own).seq != nil && edit(filed, own).seq != nil)
+        try sync(mac)
+        try mac.store.perform(.set(["area": .ref(work.id)]), on: filed)
+        try mac.store.perform(.review(revision: 1, decision: .keep), on: filed)
+        try mac.store.perform(.review(revision: 2, decision: .undo), on: filed)
+        try sync(mac)
+        #expect(try text(filed) == "one\ntwo\nthree\nmore\n")
+        #expect(try act(.set(["title": "x"]), on: filed, permissions: own).seq != nil && edit(filed, own).seq != nil && act(.delete, on: filed, permissions: own).seq != nil)
+        // Nor is undoing one of its sessions, title and all.
+        let undone = try written()
+        try act(.set(["title": "x"]), on: undone, session: "s7")
+        try sync(mac)
+        try mac.store.perform(.undoSession("s7"), on: .session("s7", of: "scout"))
+        try sync(mac)
+        #expect(try server.record(undone)?.fields["title"] == .string("Report \(undone.id)"))
+        #expect(try act(.set(["title": "y"]), on: undone, permissions: own).seq != nil)
+        // Its journal entries stay its own.
+        let entry = try written("journal")
+        try mac.store.editNote(entry, body: "one\ntwo\nthree\nmine\n")
+        try sync(mac)
+        #expect(try edit(entry, own).seq != nil && act(.set(["title": "x"]), on: entry, permissions: own).seq != nil && act(.delete, on: entry, permissions: own).seq != nil)
+    }
+
     @Test func whatIsInTheTrashIsNotForAgents() throws {
         let todo = RecordRef(.todo, .v7())
         try act(.create(["title": "a", "state": "suggested"]), on: todo)

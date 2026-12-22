@@ -357,7 +357,7 @@ Each agent has these permissions, checked on every operation:
 
 Rules on top of the list:
 
-- **Its own notes.** Editing a note the agent wrote itself doesn't need "edit my notes".
+- **Its own notes.** Editing a note the agent wrote itself doesn't need "edit my notes", until I change its title or text. Then it's mine too: the agent may edit the text only with "edit my notes", and can't rename, move or delete it. Filing it, or reviewing or undoing what the agent did, doesn't make it mine. Its journal entries stay its own.
 - **"Made" means `created_by`**, not `updated_by`. Adding a suggestion doesn't change who made it.
 - **A to-do it suggested is its own until I accept or change it.** From then on it may only complete it or flag it, as its permissions say, and never delete it, unless I assign it to the agent: then it may work on it, but still not delete it. What's in the Trash it can't change at all.
 - **What it read is the server's word.** An agent's edit is merged against the server's own copy of the revision it names, whatever text it sends along, and only if it may read that revision. One from before the note came into its scope counts as unknown: both versions are kept. The same goes for a device with only part of the library, when it names a revision without its text.
