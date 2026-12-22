@@ -31,20 +31,24 @@ extension CardEditing {
     func addItem() {
         if let blank = checklist.last, blank.isBlank { focus = .item(blank.id); return }
         let new = ChecklistItem(title: "")
-        withAnimation(EditMotion.rows) { checklist.append(new) }
-        focus = .item(new.id)
+        // The cursor moves in the same update as the row arrives, or the row can miss it.
+        withAnimation(EditMotion.rows) {
+            checklist.append(new)
+            focus = .item(new.id)
+        }
     }
 
     /// Return: a new item below, or the end of the checklist when this one is still empty.
     func returnPressed(in id: UUID) {
         guard let i = index(id) else { return }
         if checklist[i].isBlank {
-            focus = nil
-            remove(id)
+            remove(id, focus: nil)
         } else {
             let new = ChecklistItem(title: "")
-            withAnimation(EditMotion.rows) { checklist.insert(new, at: i + 1) }
-            focus = .item(new.id)
+            withAnimation(EditMotion.rows) {
+                checklist.insert(new, at: i + 1)
+                focus = .item(new.id)
+            }
         }
         settled()
     }
@@ -52,8 +56,7 @@ extension CardEditing {
     /// Backspace in an empty item removes it and goes back to the end of the one above.
     func deletePressed(inEmpty id: UUID) {
         guard let i = index(id) else { return }
-        focus = i > 0 ? .item(checklist[i - 1].id) : .notes
-        remove(id)
+        remove(id, focus: i > 0 ? .item(checklist[i - 1].id) : .notes)
         settled()
     }
 
@@ -64,8 +67,8 @@ extension CardEditing {
         withAnimation(EditMotion.rows) {
             if checklist[i].isBlank { checklist[i].title = new.removeFirst().title }
             checklist.insert(contentsOf: new, at: i + 1)
+            focus = .item(new.last?.id ?? id)
         }
-        focus = .item(new.last?.id ?? id)
         settled()
     }
 
@@ -76,8 +79,7 @@ extension CardEditing {
     }
 
     func deleteItem(_ id: UUID) {
-        if focus == .item(id) { focus = nil }
-        remove(id)
+        remove(id, focus: focus == .item(id) ? nil : focus)
         settled()
     }
 
@@ -90,7 +92,12 @@ extension CardEditing {
     }
 
     /// By id: moving the cursor away can already have taken an empty item with it.
-    private func remove(_ id: UUID) { withAnimation(EditMotion.rows) { checklist.removeAll { $0.id == id } } }
+    private func remove(_ id: UUID, focus next: CardField?) {
+        withAnimation(EditMotion.rows) {
+            focus = next
+            checklist.removeAll { $0.id == id }
+        }
+    }
 
     private func index(_ id: UUID) -> Int? { checklist.firstIndex { $0.id == id } }
 

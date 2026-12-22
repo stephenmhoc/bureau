@@ -92,8 +92,9 @@ struct TextBox: UIViewRepresentable {
         view.wantsFocus = isFocused
         // Only when nothing is to have the cursor: a field that's taking over ends this one itself, and resigning here
         // as well would drop the keyboard between them.
-        if isFocused || !movesOn {
-            Task { view.settleFocus() }
+        // And after this update, never taking it later: by then the cursor may have moved again.
+        if !isFocused, !movesOn, view.isFirstResponder {
+            Task { if !view.wantsFocus { view.resignFirstResponder() } }
         }
     }
 
@@ -142,8 +143,9 @@ final class CardTextView: UITextView {
     var onKey: (EditKey) -> Void = { _ in }
     var onDeleteEmpty: () -> Void = {}
     var onReturn: (() -> Void)?
-    /// Whether it should have the keyboard. It takes it as soon as it's in a window.
-    var wantsFocus = false { didSet { takeFocus() } }
+    /// Whether it should have the keyboard. It takes it when this turns on, or as soon as it's in a window; not on
+    /// every update, as a row on its way out still gets some and would take the cursor back.
+    var wantsFocus = false { didSet { if !oldValue { takeFocus() } } }
 
     private var style: TextBox.Style?
     private var sizeCategory: UIContentSizeCategory?
@@ -174,10 +176,6 @@ final class CardTextView: UITextView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         takeFocus()
-    }
-
-    func settleFocus() {
-        if wantsFocus { takeFocus() } else if isFirstResponder { resignFirstResponder() }
     }
 
     private func takeFocus() {
