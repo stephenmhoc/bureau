@@ -252,9 +252,6 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         showMarks()
         if files.selection != page.selectedRange() {
             files.selection = page.selectedRange()
-            // An image has a ring; the text under it takes no room and would leave a sliver.
-            let highlight = isImage(files.selection) ? NSColor.clear : .selectedTextBackgroundColor
-            if page.selectedTextAttributes[.backgroundColor] as? NSColor != highlight { page.selectedTextAttributes = [.backgroundColor: highlight] }
             files.redraw()
         }
         updateFormat()

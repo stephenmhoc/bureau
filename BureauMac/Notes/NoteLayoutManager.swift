@@ -24,6 +24,12 @@ nonisolated final class NoteLayoutManager: NSLayoutManager {
         MainActor.assumeIsolated { me.drawMarks(glyphs, origin) }
     }
 
+    /// Selected text that's hidden takes no room, and would leave a sliver the height of its line.
+    override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
+        let seen = UnsafeBufferPointer(start: rects, count: count).filter { $0.width > 1 }
+        if !seen.isEmpty { super.fillBackgroundRectArray(seen, count: seen.count, forCharacterRange: range, color: color) }
+    }
+
     @MainActor private func drawMarks(_ glyphs: NSRange, _ origin: NSPoint) {
         guard let storage = textStorage, glyphs.length > 0 else { return }
         let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)

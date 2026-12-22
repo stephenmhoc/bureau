@@ -144,15 +144,33 @@ struct NoteContextLine: View {
     var body: some View {
         // A note deleted a moment ago has nothing to say.
         let note = library.snapshot.note(editor.id)
+        // What's waiting for me stays readable in a narrow page; the rest makes way for it.
+        ViewThatFits(in: .horizontal) {
+            line(note, place: true, date: true, short: false)
+            line(note, place: true, date: false, short: false)
+            line(note, place: false, date: false, short: false)
+            line(note, place: false, date: false, short: true)
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
+        .lineLimit(1)
+        .frame(height: 18)
+    }
+
+    private func line(_ note: Note?, place showsPlace: Bool, date: Bool, short: Bool) -> some View {
         HStack(spacing: 8) {
-            if let place = note.flatMap({ library.snapshot.place(of: $0) }) {
+            if showsPlace, let place = note.flatMap({ library.snapshot.place(of: $0) }) {
                 Button { editor.onOpenList(place.list) } label: {
                     Label(place.path, systemImage: place.symbol).labelStyle(.tightIcon(place.tint))
                 }
                 .buttonStyle(.plain)
                 .help("Show \(place.path)")
             }
-            if let edited = note.flatMap(Self.editedBy) { EditedBadge(name: edited) } else if let agent = note?.agentName { AgentBadge(name: agent) }
+            if let edited = note.flatMap(Self.editedBy) {
+                if short { AgentBadge(name: edited) } else { EditedBadge(name: edited) }
+            } else if let agent = note?.agentName {
+                AgentBadge(name: agent)
+            }
             if let words = note.flatMap(Self.toReview) {
                 Button(words) { editor.onShowHistory() }
                     .buttonStyle(.plain)
@@ -160,16 +178,12 @@ struct NoteContextLine: View {
                     .foregroundStyle(note.flatMap(Self.editedBy).map(AgentStyle.text) ?? Palette.due)
                     .help("Show History")
             }
-            if let note {
+            if date, let note {
                 Text(editor.isNight ? NoteDates.entry(note.createdAt) : NoteDates.edited(note.editedAt, today: library.today, calendar: library.calendar))
                     .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
             }
             if note?.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon).help("Pinned") }
         }
-        .font(.system(size: 11.5))
-        .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
-        .lineLimit(1)
-        .frame(height: 18)
     }
 
     /// The agent whose change is waiting for me, when it was the last to change the note.
