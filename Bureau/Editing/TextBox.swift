@@ -147,6 +147,7 @@ final class CardTextView: UITextView {
     /// every update, as a row on its way out still gets some and would take the cursor back.
     var wantsFocus = false { didSet { if !oldValue { takeFocus() } } }
 
+    private var asking: Task<Void, Never>?
     private var style: TextBox.Style?
     private var sizeCategory: UIContentSizeCategory?
     private var highlights: [Range<Int>] = []
@@ -179,8 +180,16 @@ final class CardTextView: UITextView {
     }
 
     private func takeFocus() {
-        guard wantsFocus, window != nil, !isFirstResponder else { return }
-        becomeFirstResponder()
+        guard wantsFocus, window != nil, !isFirstResponder, !becomeFirstResponder() else { return }
+        // Refused while the list is still preparing a row that's off screen, so ask again as it scrolls into view.
+        asking?.cancel()
+        asking = Task { [weak self] in
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled, let self, wantsFocus, window != nil, !isFirstResponder else { return }
+                if becomeFirstResponder() { return }
+            }
+        }
     }
 
     @objc private func keyboardShown() { if isFirstResponder { revealCursor() } }

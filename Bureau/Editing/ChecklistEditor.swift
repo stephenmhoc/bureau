@@ -8,6 +8,8 @@ struct ChecklistEditor: View {
     var accessory: UIView?
     @State private var drag: ItemDrag?
     @State private var heights: [UUID: CGFloat] = [:]
+    /// The text's first line, which the circle and handle sit level with.
+    @ScaledMetric(relativeTo: .callout) private var line: CGFloat = 22
 
     /// An item being moved. The rows keep their places in the layout until it has landed and only their offsets change,
     /// so nothing pulls the item away from the finger when it passes another.
@@ -63,7 +65,7 @@ struct ChecklistEditor: View {
     private func row(_ item: ChecklistItem, isFocused: Bool, movesOn: Bool, hasHandle: Bool) -> some View {
         let lifted = drag?.id == item.id && drag?.isLifted == true
         return HStack(alignment: .top, spacing: 12) {
-            Button { card.toggleItem(item.id) } label: { ItemCircle(done: item.done) }
+            Button { card.toggleItem(item.id) } label: { ItemCircle(done: item.done, line: line) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.done ? "Completed" : "Complete")
                 .accessibilityValue(item.title)
@@ -81,7 +83,7 @@ struct ChecklistEditor: View {
                 Image(systemName: "line.3.horizontal")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Palette.metaIcon)
-                    .frame(width: 32, height: 22)
+                    .frame(width: 32, height: line)
                     .contentShape(Rectangle().inset(by: -8))
                     .gesture(reorder(item.id))
                     .accessibilityHidden(true)
@@ -165,19 +167,21 @@ struct ChecklistEditor: View {
 /// An item's circle, filled when it's done.
 private struct ItemCircle: View {
     let done: Bool
+    let line: CGFloat
+    @ScaledMetric(relativeTo: .callout) private var size: CGFloat = 16
 
     var body: some View {
         ZStack {
             Circle().strokeBorder(Palette.blue, lineWidth: 1.7)
             Circle().fill(Palette.blue).scaleEffect(done ? 1 : 0.2).opacity(done ? 1 : 0)
         }
-        .frame(width: 16, height: 16)
+        .frame(width: size, height: size)
         .keyframeAnimator(initialValue: 1.0, trigger: done) { view, scale in view.scaleEffect(scale) } keyframes: { _ in
             let pop = done && !UIAccessibility.isReduceMotionEnabled
             CubicKeyframe(pop ? 1.25 : 1, duration: 0.09)
             SpringKeyframe(1, duration: 0.25, spring: .snappy)
         }
-        .frame(height: 22)
+        .frame(height: line)
         .contentShape(Rectangle().inset(by: -11))
         .animation(EditMotion.check, value: done)
     }
