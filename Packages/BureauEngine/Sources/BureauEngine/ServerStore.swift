@@ -156,7 +156,7 @@ public final class ServerStore: Sendable {
         guard principal.owns(op.actor) else { throw OpError.forbidden("ops must be signed as yourself") }
         let nowMillis = UInt64(max(0, now.timeIntervalSince1970 * 1000))
         guard op.clock.millis <= nowMillis + HybridClock.maxSkewMillis, op.clock.counter < UInt32.max / 2 else {
-            throw OpError.invalid("clock is too far ahead; check this device's time")
+            throw OpError.invalid(ReplicaStore.clockTooFarAhead)
         }
         guard op.clock.node.count <= 64 else { throw OpError.invalid("clock node too long") }
 
@@ -312,7 +312,8 @@ public final class ServerStore: Sendable {
                 }
             }
             let cursor = rows.last.map { $0["seq"] as Int64 } ?? request.since
-            return PullResponse(records: visible, hidden: hidden, cursor: cursor, more: more)
+            let scope: Scope? = if case .device(_, let scope) = principal { scope } else { nil }
+            return PullResponse(records: visible, hidden: hidden, cursor: cursor, more: more, scope: scope)
         }
     }
 

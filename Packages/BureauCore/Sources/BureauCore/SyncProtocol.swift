@@ -44,12 +44,17 @@ public struct PullResponse: Codable, Sendable {
     public var more: Bool
     /// The cursor is older than the oldest kept tombstone: fetch everything again from zero.
     public var resyncRequired: Bool
+    /// What the calling device may see and change, so it can file new things where they'll sync. nil for agents, and
+    /// from servers that don't send it.
+    public var scope: Scope?
 
-    public init(records: [RecordState], hidden: [RecordRef] = [], cursor: Int64, more: Bool, resyncRequired: Bool = false) {
+    public init(records: [RecordState], hidden: [RecordRef] = [], cursor: Int64, more: Bool, resyncRequired: Bool = false,
+                scope: Scope? = nil) {
         self.records = records
         self.hidden = hidden
         self.cursor = cursor
         self.more = more
         self.resyncRequired = resyncRequired
+        self.scope = scope
     }
 }
