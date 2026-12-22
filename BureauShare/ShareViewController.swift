@@ -40,8 +40,8 @@ final class ShareViewController: UIViewController {
         for item in extensionContext?.inputItems.compactMap({ $0 as? NSExtensionItem }) ?? [] {
             title = title ?? item.attributedTitle?.string
             for provider in item.attachments ?? [] {
-                if provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) {
-                    let page = await page(from: provider)
+                let page = provider.hasItemConformingToTypeIdentifier(UTType.propertyList.identifier) ? await page(from: provider) : [:]
+                if !page.isEmpty {
                     title = page["title"] ?? title
                     url = page["url"].flatMap(URL.init(string:)) ?? url
                     text = page["selection"] ?? text

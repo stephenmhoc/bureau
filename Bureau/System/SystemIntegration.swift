@@ -9,7 +9,7 @@ import WidgetKit
 /// It's also how intents reach the open library.
 ///
 /// The replica is in the app group, and iOS kills an app it suspends while it holds a lock on a file there. So the
-/// replica is closed to changes whenever the app is in the background with nothing under way: see `awake`.
+/// replica is closed to changes whenever the app is in the background with nothing under way: see `hold`.
 @MainActor
 final class SystemIntegration: ReplicaHost {
     static let refreshTask = "com.merimerimeri.bureau.refresh"
@@ -21,10 +21,11 @@ final class SystemIntegration: ReplicaHost {
     private var settling: Task<Void, Never>?
     /// Pieces of work under way that need the replica and keep the app from being suspended.
     private var working = 0
-    private var inBackground = false
+    /// Not `applicationState`, which still says background while the app is on its way to the screen.
+    private var onScreen = false
+    /// Something changed since `settle`.
+    private var isDirty = true
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "system")
-
-    var library: Library? { app.library }
 
     /// Called from the app's init, which also runs when iOS launches it in the background, before launching ends.
     init(app: AppModel) {
@@ -33,14 +34,18 @@ final class SystemIntegration: ReplicaHost {
         CrossProcess.observe { [weak self] in self?.changedElsewhere() }
         app.reminders.whileResponding = { [weak self] respond in
             guard let self else { respond(); return }
-            await self.awake("reminder") {
-                respond()
-                await self.catchUp()
-            }
+            let release = self.hold("reminder")
+            _ = self.currentLibrary()
+            respond()
+            await self.catchUp()
+            release()
         }
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.enterForeground() }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.enterForeground() }
             },
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -52,6 +57,12 @@ final class SystemIntegration: ReplicaHost {
         ]
         registerTasks()
         follow()
+        // Once launched. In the background nothing else may stop the sync that opening the replica started.
+        Task {
+            let release = hold("launch")
+            await catchUp()
+            release()
+        }
     }
 
     // MARK: Following the library
@@ -62,6 +73,8 @@ final class SystemIntegration: ReplicaHost {
             _ = app.library?.snapshot
             _ = app.library?.today
         } onChange: { [weak self] in
+            // The library changes only on the main actor.
+            MainActor.assumeIsolated { self?.isDirty = true }
             Task { @MainActor in
                 self?.follow()
                 self?.settleSoon()
@@ -74,8 +87,10 @@ final class SystemIntegration: ReplicaHost {
     private func settleSoon() {
         settling?.cancel()
         settling = Task {
-            try? await Task.sleep(for: .milliseconds(600))
+            // At once when disconnected: nothing of mine should linger in Spotlight.
+            if app.library != nil { try? await Task.sleep(for: .milliseconds(600)) }
             guard !Task.isCancelled else { return }
+            settling = nil
             await settle()
         }
     }
@@ -88,6 +103,7 @@ final class SystemIntegration: ReplicaHost {
         case .failed: return   // unreadable for now, which isn't the same as disconnected
         default: break
         }
+        isDirty = false
         WidgetCenter.shared.reloadAllTimelines()
         let snapshot = app.library?.snapshot
         await app.reminders.flush()
@@ -108,39 +124,57 @@ final class SystemIntegration: ReplicaHost {
     private func badgeChoiceChanged() {
         guard badgeChoice != .chosen else { return }
         badgeChoice = .chosen
+        isDirty = true
         settleSoon()
     }
 
     /// An extension changed the replica.
     private func changedElsewhere() {
         app.library?.reload()
-        if !inBackground { app.syncNow() }
+        if onScreen { app.syncNow() }
     }
 
     // MARK: Changes from intents
 
-    func change<T: Sendable>(_ body: @escaping @MainActor (Library) throws -> T) async throws -> T {
-        let result = try await awake("intent") {
-            guard let library = app.library else { throw ReplicaFailure.notConnected }
-            library.reload()
-            return try body(library)
-        }
-        // The rest needn't hold up Siri's answer or the widget's tick.
-        Task { await awake("intent follow-up") { await catchUp() } }
-        return result
+    /// The library with what the extensions changed, opened if it couldn't be when iOS launched the app before the
+    /// first unlock after a restart.
+    func currentLibrary() -> Library? {
+        let release = hold("read")
+        defer { release() }
+        app.reopen()
+        app.library?.reload()
+        return app.library
     }
 
-    /// Brings reminders, the badge and the rest up to date, and sends the change. On screen, sync is already running.
+    func change<T: Sendable>(_ body: @escaping @MainActor (Library) throws -> T) async throws -> T {
+        let release = hold("intent")
+        do {
+            guard let library = currentLibrary() else { throw ReplicaFailure.notConnected }
+            let result = try body(library)
+            // The rest needn't hold up Siri's answer or the widget's tick, but the app stays awake for it.
+            Task { await catchUp(); release() }
+            return result
+        } catch {
+            release()
+            throw error
+        }
+    }
+
+    /// Brings reminders, the badge and the rest up to date. Off screen it also syncs once, and leaves sync stopped: a
+    /// launch in the background starts it like any other.
     private func catchUp() async {
-        await settle()
-        if inBackground || UIApplication.shared.applicationState == .background { await app.sync(within: .seconds(20)) }
+        if isDirty { await settle() }
+        guard !onScreen else { return }
+        await app.sync(within: .seconds(20))
+        if isDirty { await settle() }
+        if !onScreen { await app.pauseSync() }
     }
 
     // MARK: Foreground and background
 
-    /// Runs `work` with the replica open to changes and the app kept from being suspended. If iOS runs out of
-    /// patience, the replica closes first; what couldn't be saved then reports so.
-    private func awake<T>(_ name: String, _ work: () async throws -> T) async rethrows -> T {
+    /// Opens the replica to changes and keeps the app from being suspended, from now until what it returns is called.
+    /// If iOS runs out of patience, the replica closes first; what couldn't be saved then reports so.
+    private func hold(_ name: String) -> @MainActor () -> Void {
         working += 1
         ReplicaStore.resumeAll()
         var id = UIBackgroundTaskIdentifier.invalid
@@ -149,36 +183,32 @@ final class SystemIntegration: ReplicaHost {
             UIApplication.shared.endBackgroundTask(id)
             id = .invalid
         }
-        id = UIApplication.shared.beginBackgroundTask(withName: name) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             Self.log.notice("out of background time")
-            ReplicaStore.suspendAll()
+            if self?.onScreen != true { ReplicaStore.suspendAll() }
             end()
         }
-        defer {
+        return { [self] in
             working -= 1
-            if working == 0, UIApplication.shared.applicationState == .background { ReplicaStore.suspendAll() }
+            if working == 0, !onScreen { ReplicaStore.suspendAll() }
             end()
         }
-        return try await work()
     }
 
     private func enterForeground() {
-        inBackground = false
+        guard !onScreen else { return }
+        onScreen = true
         ReplicaStore.resumeAll()
         app.resumeSync()
     }
 
     /// Sends what's waiting, brings the widgets up to date and stops, rather than be cut off mid-way.
     private func enterBackground() {
-        inBackground = true
+        onScreen = false
+        // Before this returns, since iOS may suspend the app straight after.
+        let release = hold("leaving")
         scheduleTasks()
-        Task {
-            await awake("leaving") {
-                await app.sync(within: .seconds(15))
-                await settle()
-                if inBackground { await app.pauseSync() }
-            }
-        }
+        Task { await catchUp(); release() }
     }
 
     // MARK: Background tasks
@@ -216,15 +246,20 @@ final class SystemIntegration: ReplicaHost {
         scheduleTasks()
         let limit: Duration = task is BGProcessingTask ? .seconds(120) : .seconds(20)
         let work = Task {
-            await awake("background sync") {
-                await app.sync(within: limit)
-                await settle()
-            }
-            task.setTaskCompleted(success: app.syncStatus.phase == .idle)
+            let release = hold("background sync")
+            let synced = await app.sync(within: limit)
+            if isDirty { await settle() }
+            if !onScreen { await app.pauseSync() }
+            release()
+            task.setTaskCompleted(success: synced)
         }
         task.expirationHandler = {
+            // Before this returns, so no lock outlives it.
+            ReplicaStore.suspendAll()
             work.cancel()
-            Task { @MainActor in await self.app.pauseSync() }
+            Task { @MainActor in
+                if self.onScreen { ReplicaStore.resumeAll() } else { await self.app.pauseSync() }
+            }
         }
     }
 }

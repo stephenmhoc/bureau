@@ -117,7 +117,7 @@ final class ScreenModel {
 
     func close() {
         withAnimation(cardAnimation) {
-            commitDraft()
+            commitDraft(confirmed: true)
             openTodo = nil
         }
     }
@@ -164,9 +164,13 @@ final class ScreenModel {
 
     /// Saves the new to-do if it has anything in it. Returns its id.
     @discardableResult
-    func commitDraft() -> UUID? {
+    func commitDraft(confirmed: Bool = false) -> UUID? {
         guard let d = draft else { return nil }
-        draft = nil
+        let filled = filledDraft
+        (draft, filledDraft) = (nil, nil)
+        // Any page can open a link that fills one in. Untouched, only finishing it here saves it, not going elsewhere,
+        // which another link can do too.
+        if !confirmed, let filled, d.title == filled.title, d.notes == filled.notes { return nil }
         let title = d.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = d.notes.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty || !notes.isEmpty else { return nil }

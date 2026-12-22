@@ -36,7 +36,7 @@ nonisolated enum Replica {
     /// Reads the to-dos, with those done since `doneSince`.
     @MainActor static func read<T>(doneSince: Date = .now, _ body: (LibrarySnapshot) throws -> T) throws -> T {
         if let host {
-            guard let library = host.library else { throw ReplicaFailure.notConnected }
+            guard let library = host.currentLibrary() else { throw ReplicaFailure.notConnected }
             return try body(library.snapshot)
         }
         let store = try open().store
@@ -82,10 +82,10 @@ nonisolated enum Replica {
 
     /// Sends what an extension changed, if there's time before iOS suspends it. Otherwise the app sends it later.
     private static func send(_ connection: Connection) {
-        let sending = Mutex<Task<Void, Never>?>(nil)
+        let sending = Mutex<(task: Task<Void, Never>?, expired: Bool)>((nil, false))
         ProcessInfo.processInfo.performExpiringActivity(withReason: "Sending changes") { expired in
             if expired {
-                sending.withLock { $0?.cancel() }
+                sending.withLock { $0.expired = true; $0.task?.cancel() }
                 ReplicaStore.suspendAll()
                 return
             }
@@ -94,13 +94,19 @@ nonisolated enum Replica {
                 defer { done.signal() }
                 let configuration = URLSessionConfiguration.ephemeral
                 configuration.timeoutIntervalForRequest = 15
-                guard let client = try? connection.client(session: URLSession(configuration: configuration)),
+                let session = URLSession(configuration: configuration)
+                defer { session.finishTasksAndInvalidate() }
+                guard let client = try? connection.client(session: session), !sending.withLock({ $0.expired }),
                       let store = try? ReplicaStore(path: url(connection).path, actor: connection.actor, node: connection.nodeID, shared: true)
                 else { return }
-                try? await store.sendOutbox(to: client)
+                // Out of time while opening it, too late to be suspended with the rest.
+                if !sending.withLock({ $0.expired }) { try? await store.sendOutbox(to: client) }
                 try? store.close()
             }
-            sending.withLock { $0 = task }
+            sending.withLock {
+                $0.task = task
+                if $0.expired { task.cancel() }
+            }
             // The activity lasts as long as this block.
             done.wait()
         }
@@ -110,7 +116,8 @@ nonisolated enum Replica {
 /// The app, as an intent running in it sees it.
 @MainActor
 protocol ReplicaHost: AnyObject {
-    var library: Library? { get }
+    /// Its library, with what other processes changed. nil when there's no server.
+    func currentLibrary() -> Library?
     /// Makes a change, and stays awake until its reminders, badge and sync have followed.
     func change<T: Sendable>(_ body: @escaping @MainActor (Library) throws -> T) async throws -> T
 }

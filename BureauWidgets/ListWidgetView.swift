@@ -200,6 +200,7 @@ private struct CountView: View {
         .widgetURL(AppLink.show(glance.list))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(glance.count) to-dos in \(glance.name)")
+        .privacySensitive(glance.list.isMine)
     }
 }
 

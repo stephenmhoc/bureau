@@ -54,6 +54,10 @@ final class AppModel {
     /// a token or a setup code, so nothing acts on it: Settings shows whose server it is, and connects only when the
     /// person says so. Unchecked, so read it with `SetupLink.parse`. Never log it.
     var pendingSetupLink: String?
+    #if os(iOS)
+    /// How many times the app has come on screen.
+    @ObservationIgnored private var visits = 0
+    #endif
     /// Delivers the connected library's reminders.
     let reminders = Reminders()
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "app")
@@ -221,6 +225,8 @@ final class AppModel {
         let old = engine, previous = engineHandoff
         engineHandoff = Task { await previous?.value; await old?.stop() }
         engine = nil
+        // Closed before its files go, or closing later could take the files of a replica made since at the same path.
+        if eraseLocalData { try? store?.close() }
         store = nil
         statusTask?.cancel()
         try? keychain.delete()
@@ -248,25 +254,33 @@ final class AppModel {
     #if os(iOS)
     // MARK: In the background
 
-    /// Pushes and pulls once, giving up after `limit`. For background time, which iOS counts.
-    func sync(within limit: Duration) async {
-        guard let engine else { return }
+    /// Pushes and pulls once, giving up after `limit`. For background time, which iOS counts. Returns whether it finished.
+    @discardableResult
+    func sync(within limit: Duration) async -> Bool {
+        guard let engine else { return true }
+        let last = engine.currentStatus.lastSynced, visit = visits
         let timeout = Task {
             try await Task.sleep(for: limit)
-            await engine.stop()
+            // Back on screen since, the sync that's running is no longer this one's to stop.
+            if visit == visits { await engine.stop() }
         }
         await engine.syncNow()
         timeout.cancel()
         library?.reload()
+        return engine.currentStatus.lastSynced != last
     }
 
     /// Stops waiting for the server's changes, before iOS suspends the app.
     func pauseSync() async { await engine?.stop() }
 
+    /// Tries again if the replica couldn't be opened: launched in the background before the first unlock, the Keychain
+    /// and the database can't be read.
+    func reopen() { if case .failed = state { openSaved() } }
+
     /// Back on screen: reads what the extensions changed, and syncs at once.
     func resumeSync() {
-        // Launched in the background before the first unlock, the Keychain and the database couldn't be read.
-        if case .failed = state { openSaved(); return }
+        visits += 1
+        if case .failed = state { reopen(); return }
         library?.reload()
         guard let engine, syncStatus.phase != .unauthorized, syncStatus.phase != .updateRequired else { return }
         let previous = engineHandoff

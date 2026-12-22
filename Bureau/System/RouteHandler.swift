@@ -5,6 +5,8 @@ import SwiftUI
 /// window in front answers, once.
 struct RouteHandler: ViewModifier {
     let model: ScreenModel
+    /// The window has gone back to the list it last showed, which would otherwise replace where this goes.
+    let isRestored: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
     private let router = AppRouter.shared
@@ -14,10 +16,11 @@ struct RouteHandler: ViewModifier {
             .onChange(of: router.pending, initial: true) { go() }
             .onChange(of: app.reminders.revealing, initial: true) { go() }
             .onChange(of: phase) { go() }
+            .onChange(of: isRestored) { go() }
     }
 
     private func go() {
-        guard phase == .active else { return }
+        guard isRestored, phase == .active else { return }
         if router.pending != nil, let route = router.take() { model.follow(route) }
         if app.reminders.revealing != nil, let id = app.reminders.takeReveal() { model.follow(.record(id)) }
     }
@@ -37,8 +40,6 @@ extension ScreenModel {
             else if s.project(id) != nil { go(to: .project(id)) }
             else if s.area(id) != nil { go(to: .area(id)) }
         case .add(let title, let notes, let list):
-            // Filled in by a link and left alone, the last one was never mine to keep.
-            if let filled = filledDraft, draft?.title == filled.title, draft?.notes == filled.notes { discardDraft() }
             if let list, exists(list) { go(to: list) }
             newTodo()
             guard !title.isEmpty || !notes.isEmpty else { filledDraft = nil; return }

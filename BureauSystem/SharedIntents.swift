@@ -10,6 +10,8 @@ import Foundation
 struct SetTodoDone: LiveActivityIntent {
     static let title: LocalizedStringResource = "Complete To-Do in Widget"
     static let isDiscoverable = false
+    /// Today View and StandBy show widgets on a locked phone too.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     @available(iOS 27, *) static var allowedExecutionTargets: IntentExecutionTargets { .main }
 
     @Parameter(title: "To-Do") var todo: String

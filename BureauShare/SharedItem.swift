@@ -10,7 +10,8 @@ nonisolated struct SharedItem: Equatable, Sendable {
     ///   - title: the page's title, when the app gave one.
     ///   - text: the text shared, or selected on the page.
     init(title: String?, url: URL?, text: String?) {
-        let link = url.flatMap { ["file", "javascript", "data", "blob", "about"].contains($0.scheme?.lowercased() ?? "") ? nil : $0.absoluteString }
+        let url = url.flatMap { ["", "file", "javascript", "data", "blob", "about", "bureau"].contains($0.scheme?.lowercased() ?? "") ? nil : $0 }
+        let link = url.map { AppLink.clean($0.absoluteString, limit: AppLink.longestNotes, lines: false) }
         var name = AppLink.clean(title ?? "", limit: AppLink.longestTitle, lines: false)
         var text = AppLink.clean(text ?? "", limit: AppLink.longestNotes, lines: true)
         // Some apps share the link, or the title again, as text.

@@ -119,12 +119,13 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         schedule()
     }
 
-    /// Stops, and takes back every pending reminder, as when disconnecting.
+    /// Stops, and takes back every reminder, pending or shown, as when disconnecting.
     func detach() {
         library = nil
         debounce?.cancel()
         refill?.cancel()
         center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
         scheduled = [:]
     }
 

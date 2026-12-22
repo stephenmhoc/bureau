@@ -276,3 +276,34 @@ struct SharedItemTests {
         }
     }
 }
+
+@MainActor
+struct LinkDraftTests {
+    let library = Library(store: try! ReplicaStore(path: ":memory:", actor: .user(device: "test"), node: "test"))
+
+    @Test func oneLinkCantSaveWhatAnotherFilledIn() {
+        let model = ScreenModel(library: library, list: .inbox)
+        model.follow(.add(title: "From a page", notes: "", list: nil))
+        #expect(model.draft?.title == "From a page")
+        model.follow(.list(.today))
+        model.follow(.add(title: "Another", notes: "", list: nil))
+        model.follow(.add(title: "And another", notes: "", list: nil))
+        #expect(library.snapshot.todos.isEmpty)
+    }
+
+    @Test func finishingOrChangingItSavesIt() {
+        let model = ScreenModel(library: library, list: .inbox)
+        model.follow(.add(title: "Kept", notes: "", list: nil))
+        model.close()
+        model.follow(.add(title: "Changed", notes: "", list: nil))
+        model.updateDraft { $0.title = "Changed by me" }
+        model.follow(.list(.today))
+        #expect(Set(library.snapshot.todos.map(\.title)) == ["Kept", "Changed by me"])
+    }
+
+    @Test func sharedLinksAreOnlyOnesToOpen() {
+        let bad = SharedItem(title: nil, url: URL(string: "file://evil.example/x"), text: nil)
+        #expect(bad.title.isEmpty && bad.notes.isEmpty)
+        #expect(SharedItem(title: nil, url: URL(string: "https://example.com/a"), text: nil).title == "example.com")
+    }
+}

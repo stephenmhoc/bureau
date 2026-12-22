@@ -70,13 +70,12 @@ nonisolated struct ListGlance: Equatable, Sendable {
             .min { $0.reminder! < $1.reminder! }.map(item)
     }
 
-    /// When the list will look different without anything being changed: today's reminders passing, then midnight.
+    /// When the list will look different without anything being changed: reminders passing, and two midnights.
     static func changes(in s: LibrarySnapshot, after now: Date, calendar: Calendar = .current) -> [Date] {
         let today = Day(now, calendar: calendar)
-        let reminders = s.todos.compactMap { t in t.isOpen ? t.reminder : nil }
-            .filter { $0 > now && Day($0, calendar: calendar) == today }.sorted().prefix(12)
         let midnights = (1...2).map { today.adding(days: $0, calendar: calendar).date(calendar: calendar) }
-        return Array(Set(reminders)).sorted() + midnights
+        let reminders = Set(s.todos.compactMap { t in t.isOpen ? t.reminder : nil }.filter { $0 > now && $0 < midnights[1] })
+        return Set(reminders.sorted().prefix(20)).union(midnights).sorted()
     }
 }
 

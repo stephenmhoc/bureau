@@ -94,7 +94,7 @@ struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
     /// Open to-dos by any of their words, best first, as the app's search finds them.
     func entities(matching string: String) async throws -> [TodoEntity] {
         try await MainActor.run {
-            guard let library = Replica.host?.library else { throw ReplicaFailure.notConnected }
+            guard let library = Replica.host?.currentLibrary() else { throw ReplicaFailure.notConnected }
             return library.search(string, limit: 30).filter(\.isOpen).map { TodoEntity($0, in: library.snapshot) }
         }
     }
@@ -102,7 +102,7 @@ struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
     /// Today's, which are the likeliest to be completed.
     func suggestedEntities() async throws -> [TodoEntity] {
         try await MainActor.run {
-            guard let library = Replica.host?.library else { throw ReplicaFailure.notConnected }
+            guard let library = Replica.host?.currentLibrary() else { throw ReplicaFailure.notConnected }
             return library.list(.today).allTodos.filter(\.isOpen).map { TodoEntity($0, in: library.snapshot) }
         }
     }
@@ -118,7 +118,7 @@ struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
         for sort in sortedBy.reversed() {
             let up = sort.order == .ascending
             switch sort.by {
-            case \.$title: found.sort { ($0.title.localizedStandardCompare($1.title) == .orderedAscending) == up }
+            case \.$title: found.sort { $0.title.localizedStandardCompare($1.title) == (up ? .orderedAscending : .orderedDescending) }
             case \.$when: found.sort { Self.before($0.when, $1.when, up) }
             case \.$deadline: found.sort { Self.before($0.deadline, $1.deadline, up) }
             default: break
