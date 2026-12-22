@@ -22,10 +22,10 @@ struct HistoryTextTests {
         return HistoryText(me: .user(device: "mac"), now: now, calendar: calendar, locale: Locale(identifier: "en_US")) { titles[$0] }
     }
 
-    func item(_ kind: HistoryEntry.Kind, _ changes: [HistoryChange], type: RecordType = .todo, purged: Bool = false,
+    func item(_ kind: HistoryEntry.Kind, _ changes: [HistoryChange], type: RecordType = .todo, id: UUID = .v7(), purged: Bool = false,
               actor: Actor = .user(device: "mac"), made: Date? = nil, received: Date? = nil) -> HistoryItem {
         text.item(HistoryEntry(id: .v7(), seq: 1, actor: actor, kind: kind, made: made ?? now, received: received ?? made ?? now, changes: changes),
-                  type: type, purged: purged)
+                  of: RecordRef(type, id), purged: purged)
     }
 
     /// The lines for a set whose fields all took effect, from (old, new) values.
@@ -58,6 +58,15 @@ struct HistoryTextTests {
         #expect(set(["title": ("A", "B"), "sortKey": ("A", "B")]) == ["Renamed from “A” to “B”"])
         #expect(set(["somethingNew": ("A", "B")]) == ["Changed somethingNew"])
         #expect(set(["reminder": (nil, "2026-12-21T15:30:00Z")]).map(plain) == ["Reminder set for Today at 3:30 PM"])
+    }
+
+    /// An agent may write a checklist without ids; checking one off here writes them, derived from the to-do.
+    @Test func checkingOffAnAgentsChecklist() {
+        let id = UUID.v7(), plain = Value.array([.object(["title": "a"]), .object(["title": "b"])])
+        var items = ChecklistItem.list(plain, of: id)
+        items[1].done = true
+        #expect(item(.set, [HistoryChange(field: "checklist", from: plain, to: ChecklistItem.value(items))], id: id).lines.map(\.text)
+                == ["Checked off “b”"])
     }
 
     @Test func moves() {

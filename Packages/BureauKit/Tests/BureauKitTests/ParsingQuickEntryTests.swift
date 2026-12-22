@@ -148,4 +148,16 @@ struct ParsingQuickEntryTests {
         #expect(e.tokens == [.init(range: 36..<41, kind: .container), .init(range: 42..<48, kind: .when)])
         #expect(filled("Plan the weekend", "").title == "Plan the weekend")
     }
+
+    @Test func aLiteralPrefixMayEndInASpace() {
+        let e = QuickEntryParser.parse("Meeting #Work tomorrow", literalPrefix: 14, containers: ["Work"], tags: [], today: wed, calendar: cal)
+        #expect(e == QuickEntry(title: "Meeting #Work", when: ParsedWhen(Day("2026-12-17")!), tokens: [.init(range: 14..<22, kind: .when)]))
+        #expect(QuickEntryParser.parse("  tomorrow", literalPrefix: 2, containers: [], tags: [], today: wed, calendar: cal).title == "tomorrow")
+    }
+
+    @Test func aDeadlineAroundAListClaimsOnlyItsOwnWords() {
+        let e = q("Submit due #Work dec 25")
+        #expect(e.deadline == Day("2026-12-25") && e.container == "Work" && e.title == "Submit")
+        #expect(e.tokens == [.init(range: 7..<10, kind: .deadline), .init(range: 11..<16, kind: .container), .init(range: 17..<23, kind: .deadline)])
+    }
 }

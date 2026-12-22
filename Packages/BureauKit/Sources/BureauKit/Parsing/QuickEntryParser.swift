@@ -51,11 +51,13 @@ public enum QuickEntryParser {
     /// As `parse`, but the first `literalPrefix` characters are title whatever they say, as they came from another app
     /// rather than being typed: "Meeting #Work tomorrow" stays just that. What follows is read as usual.
     public static func parse(_ text: String, literalPrefix: Int, containers: [String], tags: [String], today: Day, calendar: Calendar) -> QuickEntry {
-        guard literalPrefix > 0 else { return parse(text, containers: containers, tags: tags, today: today, calendar: calendar) }
-        let literal = String(text.prefix(literalPrefix))
+        // Less any space at its end, which separates it from what follows.
+        var literal = String(text.prefix(literalPrefix))
+        while literal.last?.isWhitespace ?? false { literal.removeLast() }
+        guard !literal.isEmpty else { return parse(text, containers: containers, tags: tags, today: today, calendar: calendar) }
         // One character that means nothing to the parser stands in for it.
         let standIn: Character = "\u{FFFC}"
-        var entry = parse(String(standIn) + text.dropFirst(literalPrefix), containers: containers, tags: tags, today: today, calendar: calendar)
+        var entry = parse(String(standIn) + text.dropFirst(literal.count), containers: containers, tags: tags, today: today, calendar: calendar)
         entry.title = literal + entry.title.dropFirst()
         entry.tokens = entry.tokens.map {
             .init(range: ($0.range.lowerBound + literal.count - 1)..<($0.range.upperBound + literal.count - 1), kind: $0.kind)
@@ -133,7 +135,13 @@ public enum QuickEntryParser {
                   case .day(let d) = w.when, !w.evening, w.reminder == nil else { return nil }
             return d
         }
-        func span(_ r: Range<Int>) -> Range<Int> { words[r.lowerBound].range.lowerBound..<words[r.upperBound - 1].range.upperBound }
+        // Word by word, as a tag or a list may stand between them.
+        func claimDeadline(_ r: Range<Int>) {
+            for x in r {
+                used[x] = true
+                claim(words[x].range, .deadline)
+            }
+        }
 
         // Deadline.
         var deadline: Day?
@@ -145,8 +153,7 @@ public enum QuickEntryParser {
                     let phrase = [first] + words[(j + 1)..<(j + k)].map { $0.text }
                     if let d = deadlineDay(phrase) {
                         deadline = d
-                        for x in j..<(j + k) { used[x] = true }
-                        claim(span(j..<(j + k)), .deadline)
+                        claimDeadline(j..<(j + k))
                         break search
                     }
                 }
@@ -157,8 +164,7 @@ public enum QuickEntryParser {
                 for k in stride(from: min(4, words.count - start), through: 1, by: -1) {
                     if let d = deadlineDay(words[start..<(start + k)].map { $0.text }) {
                         deadline = d
-                        for x in j..<(start + k) { used[x] = true }
-                        claim(span(j..<(start + k)), .deadline)
+                        claimDeadline(j..<(start + k))
                         break search
                     }
                 }
