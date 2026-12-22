@@ -5,6 +5,8 @@ public extension Library {
     /// How many of a note's edits by agents, and of its versions set aside, I still have to look at: what the server counted, less
     /// what I've decided since and it hasn't heard of.
     func toReview(_ note: Note) -> (edits: Int, conflicts: Int) {
+        // Deciding doesn't change the note here, so this is what tells a view to ask again.
+        _ = loadedVersion
         guard note.unreviewed > 0 || note.conflicts > 0 else { return (0, 0) }
         var decided: Set<Int64> = []
         for op in (try? store.unconfirmed(for: note.ref)) ?? [] {

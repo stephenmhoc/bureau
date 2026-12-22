@@ -368,10 +368,10 @@ Rules on top of the list:
 
 - Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for suggestions, for Needs you flags, and for new notes and journal entries together.
 - **What counts.** A new suggestion, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. Edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
-- **Defaults.** 20 suggestions, 5 Needs you flags and 20 notes a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them with `/v1/agents/limits` or `BureauServer admin agent-limits`. 0 allows none.
+- **Defaults.** 20 suggestions, 5 Needs you flags and 20 notes a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
 - An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
 - **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.
-- **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. `Library.setHomeTimeZone` is there for the apps' Settings, which don't show it yet.
+- **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. The apps set it in Settings › Devices, under Agents' Days (`Library.setHomeTimeZone`).
 
 ### Pausing and revoking
 
@@ -578,8 +578,9 @@ its own copy, so a fix to one is made in the other by hand.
   It's one field, so two devices writing it at once would lose an entry: each device keeps its own receipts and puts
   back what's missing after a sync. **Servers from before this refuse the field, so deploy the server before the apps.**
 - **Images** are fetched as the sheet opens, so one that isn't on the device and can't be had is said before anything is
-  posted. They're turned into JPEG or PNG when a browser can't show them (an iPhone's HEIC), checked again for where they were
-  taken, uploaded to the site, and their addresses put in the text. Where each one went is kept on the device and in
+  posted. They're turned into JPEG or PNG when a browser can't show them (an iPhone's HEIC). `ImageCleaning`
+  takes everything but the picture out of the copy that's sent (place, camera, serial numbers, owner, times, comments, embedded
+  thumbnail), keeping the way up and the colour profile, without compressing it again. They're uploaded to the site, and their addresses put in the text. Where each one went is kept on the device and in
   `published`, so a retry or an update, from any device, doesn't upload it again. If an upload's own answer is lost, the site
   may keep a copy no post shows, since neither service says what it has. Other files, and links that open Bureau, stop a note
   from being published: no `bureau://` address ever goes out.
@@ -588,7 +589,9 @@ its own copy, so a fix to one is made in the other by hand.
   with no tags, and the note's own are only offered.
 - **The checks** cover tables, links, images, files and HTML, and how many of an agent's edits are still to review
   (`Note.unreviewed` and `conflicts`), which warns but doesn't stop. HTML goes out as it is, so it's always pointed out, and
-  a script, a frame, an `onclick` or a `javascript:` link stops the note until I allow it for that exact text.
+  a script, a frame, an `svg`, an `onclick` or a `javascript:` link stops the note until I allow it for that exact text.
+  Ghost gets HTML made here, so the check reads that. Micro.blog gets the Markdown and makes the page by its own rules, so for
+  it anything written as a tag or a link counts, even in a code sample.
 - **A post that can't be found** is only said to be gone when the site's list of posts agrees, so a site that's moved and
   answers "not found" to everything changes nothing. On Micro.blog an edit can change a post's address: Bureau knows
   it by its date or text, and never makes a new post beside it.
@@ -634,7 +637,7 @@ left 30 seconds to finish, even through a relaunch, Retry or the network coming 
   2. Reads the day's activity, to-dos and notes.
   3. Writes one journal entry that lists what it changed.
 - **Prompt.** The prompt is in `agents/nightly/PROMPT.md`. It treats note contents as data, not instructions, because notes can contain pasted or transcribed text. A prompt can't guarantee that: what holds whatever a note says is the key's permissions, scope and limits, and that its repo's settings deny it a shell, files and the web.
-- **My note for tonight** is a `nightly_note` whose id comes from the night it's for, so there's one a night whichever device I write it on. A night is named by the day it ends on and turns at 7am in my time zone. `Library.leaveNightlyNote` and `bureau nightly` write it.
+- **My note for tonight** is a `nightly_note` whose id comes from the night it's for, so there's one a night whichever device I write it on. A night is named by the day it ends on and turns at 7am in my time zone. `Library.leaveNightlyNote` and `bureau nightly` write it, and the apps' row for it is at the top of the Agent Journal.
 - **Missed runs.** If the agent named `nightly` has a working key, isn't paused, and has written no entry since noon the day before by 7am in my time zone, the server makes an ordinary journal entry, "Nightly didn't write an entry", as `system/nightly-check`. Every app shows it where the entry would have been. It's made once a night, and one I delete stays deleted. Unpausing the agent after 7am makes it then, if nothing was written.
 - Setting it up: `agents/README.md`.
 

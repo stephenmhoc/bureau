@@ -43,12 +43,9 @@ struct NoteHistoryPanel: View {
 
     @ViewBuilder private var content: some View {
         if history.items.isEmpty {
-            switch history.phase {
-            case .loading: ProgressView().controlSize(.small)
-            case .loaded: nothing("No History", "clock", "Changes to this note’s text will be listed here.")
-            case .offline: nothing("History Needs a Connection", "wifi.slash", offline, canRetry: review.isConnected)
-            case .failed(let why): nothing("Can’t Show History", "exclamationmark.triangle", why, canRetry: true)
-            }
+            if let words = HistoryWords.empty(history.phase, isConnected: review.isConnected) {
+                nothing(words.title, words.symbol, words.why, canRetry: history.phase != .loaded && review.isConnected)
+            } else { ProgressView().controlSize(.small) }
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -67,14 +64,12 @@ struct NoteHistoryPanel: View {
         }
     }
 
-    private var offline: String { review.isConnected ? "Bureau can’t reach your server." : "Connect Bureau to your server in Settings." }
-
     private func nothing(_ title: String, _ symbol: String, _ why: String, canRetry: Bool = false) -> some View {
         VStack(spacing: 7) {
             Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(.tertiary)
             Text(title).fontWeight(.semibold).foregroundStyle(Palette.ink)
             Text(why).foregroundStyle(Palette.muted)
-            if canRetry { Button("Try Again") { Task { await review.start() } }.padding(.top, 3) }
+            if canRetry { Button(HistoryWords.tryAgain) { Task { await review.start() } }.padding(.top, 3) }
         }
         .font(.system(size: 12))
         .multilineTextAlignment(.center)
@@ -92,7 +87,7 @@ struct NoteHistoryPanel: View {
                     .disabled(history.isLoadingMore)
                     .frame(maxWidth: .infinity)
             }
-        case .offline: problem(offline, canRetry: review.isConnected)
+        case .offline: problem(HistoryWords.stillOffline, canRetry: review.isConnected)
         case .failed(let why): problem(why, canRetry: true)
         }
     }
@@ -100,7 +95,7 @@ struct NoteHistoryPanel: View {
     private func problem(_ why: String, canRetry: Bool) -> some View {
         VStack(spacing: 6) {
             Text(why).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
-            if canRetry { Button("Try Again") { Task { await review.start() } } }
+            if canRetry { Button(HistoryWords.tryAgain) { Task { await review.start() } } }
         }
         .font(.system(size: 11.5))
         .frame(maxWidth: .infinity)
@@ -110,13 +105,14 @@ struct NoteHistoryPanel: View {
         VStack(spacing: 7) {
             ForEach(review.agents, id: \.self) { agent in
                 Button { Task { await review.undoRemaining(of: agent) } } label: {
-                    Text("Undo \(agent)’s Remaining Edits").font(.system(size: 12, weight: .semibold)).lineLimit(1).frame(maxWidth: .infinity).frame(height: 28)
+                    Text(HistoryWords.undoRemaining(of: agent)).font(.system(size: 12, weight: .semibold)).lineLimit(1).frame(maxWidth: .infinity).frame(height: 28)
                         .background(Capsule().fill(Palette.pill)).contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.ink)
+                .disabled(review.isBusy)
             }
-            Text("Edits you kept stay as they are").font(.system(size: 11)).foregroundStyle(Palette.muted)
+            Text(HistoryWords.editsKeptStay).font(.system(size: 11)).foregroundStyle(Palette.muted)
         }
         .padding(.horizontal, 17).padding(.top, 11).padding(.bottom, 13)
         .overlay(alignment: .top) { Rectangle().fill(Palette.separator).frame(height: 1).padding(.horizontal, 17) }
@@ -158,14 +154,14 @@ private struct RevisionCard: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 if isConflict {
-                    Label("Changed in two places", systemImage: "arrow.triangle.branch").labelStyle(.tightIcon(Palette.due)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.ink)
+                    Label(HistoryWords.changedInTwoPlaces, systemImage: "arrow.triangle.branch").labelStyle(.tightIcon(Palette.due)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.ink)
                 } else {
                     if let agent = item.revision.actor.agentName { AgentBadge(name: agent).fixedSize() } else { Text(item.name).fontWeight(.semibold) }
                     Text(did).foregroundStyle(Palette.ink)
                 }
                 Spacer(minLength: 0)
                 Menu {
-                    CopyVersion(item: item, review: review)
+                    VersionItems(item: item, review: review)
                     if let session = review.session(of: item.revision.actor) {
                         Divider()
                         Button("Undo Session…") { undoSession(session) }
@@ -176,25 +172,23 @@ private struct RevisionCard: View {
             }
             .font(.system(size: 12)).lineLimit(1)
             if isConflict {
-                Text("\(item.isThisDevice ? "This Mac" : item.name) wrote this at the same time as another change to the same lines. It isn’t in the note.")
+                Text(HistoryWords.setAside(item))
                     .font(.system(size: 11.5)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             RevisionChanges(id: item.id, review: review)
             if isOpen {
                 if item.review == .conflict {
-                    Text("This couldn’t be undone, because later changes overlap it. The text from before it is in this list.")
+                    Text(HistoryWords.couldntUndo)
                         .font(.system(size: 11.5)).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 8) {
-                    pill(isConflict ? "Done" : "Keep", isMain: true) { review.keep(item.id) }
-                    if item.canUndo { pill("Undo", isMain: false) { review.undo(item.id) } }
-                    Spacer(minLength: 0)
-                    Text(NoteDates.moment(item.revision.made, library)).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                let made = Text(NoteDates.moment(item.revision.made, library)).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { decisions; Spacer(minLength: 0); made }
+                    VStack(alignment: .leading, spacing: 8) { HStack(spacing: 8) { decisions }; made }
                 }
             } else {
                 HStack(spacing: 5) {
-                    if let settled { Label(settled, systemImage: item.review == .undone ? "arrow.uturn.backward" : "checkmark").labelStyle(.tightIcon(tint)).fontWeight(.semibold).foregroundStyle(tint) }
-                    if item.isWaiting { Text("Not synced yet") }
+                    if let settled = HistoryWords.settled(item) { Label(settled, systemImage: item.review == .undone ? "arrow.uturn.backward" : "checkmark").labelStyle(.tightIcon(tint)).fontWeight(.semibold).foregroundStyle(tint) }
                     Spacer(minLength: 0)
                     Text(NoteDates.moment(item.revision.made, library))
                 }
@@ -215,19 +209,22 @@ private struct RevisionCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var did: String {
-        guard case .loaded(let diff)? = review.changes[item.id] else { return "changed this" }
-        // The text a note began with, or one written over whole, has nothing to be compared with.
-        return item.revision.id == 0 ? "wrote this" : diff.summary
-    }
-
-    private var settled: String? {
-        switch item.review {
-        case .kept?: isConflict ? "Dealt with" : "You kept this"
-        case .undone?: "You undid this"
-        default: nil
+    @ViewBuilder private var decisions: some View {
+        if isConflict {
+            if review.editor?.isEditable == true { pill(HistoryWords.use, isMain: true) { Task { await review.use(item) } }.disabled(review.isBusy) }
+            pill(HistoryWords.dismiss, isMain: false) { review.keep(item.id) }
+        } else if item.review == .conflict {
+            pill(HistoryWords.keepIt, isMain: false) { review.keep(item.id) }
+        } else {
+            pill(HistoryWords.keep, isMain: true) { review.keep(item.id) }
+            pill(HistoryWords.undo, isMain: false) { review.undo(item.id) }
         }
     }
+
+    private var did: String {
+        if case .loaded(let diff)? = review.changes[item.id] { HistoryWords.did(item, diff) } else { HistoryWords.did(item, nil) }
+    }
+
     private var tint: Color { item.review == .undone ? Palette.muted : DiffColor.added }
 
     private func pill(_ title: String, isMain: Bool, _ action: @escaping () -> Void) -> some View {
@@ -240,21 +237,21 @@ private struct RevisionCard: View {
     }
 }
 
-private struct CopyVersion: View {
+/// What can be done with a whole version: put it in place of the note's text, or copy it.
+private struct VersionItems: View {
     let item: NoteHistoryModel.Item
     let review: NoteReview
 
     var body: some View {
-        Button("Copy Text of This Version") {
+        if review.editor?.isEditable == true { Button(HistoryWords.use) { Task { await review.use(item) } } }
+        Button(HistoryWords.copy) {
             let pasteboard = NSPasteboard.general, was = pasteboard.changeCount
             Task {
-                do {
-                    let text = try await review.history.text(of: item.id)
-                    // Unless something else has been copied while it loaded.
-                    guard pasteboard.changeCount == was else { return }
-                    pasteboard.clearContents()
-                    pasteboard.setString(text, forType: .string)
-                } catch { review.editor?.problem = "This version couldn’t be loaded. Try again when you’re online." }
+                guard let text = await review.text(of: item) else { return }
+                // Unless something else has been copied while it loaded.
+                guard pasteboard.changeCount == was else { return }
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
             }
         }
     }
@@ -281,11 +278,19 @@ private struct MyEdits: View {
             if isOpen {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(DayText.time(item.revision.made)).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                        HStack {
+                            Text(DayText.time(item.revision.made))
+                            Spacer(minLength: 0)
+                            Menu { VersionItems(item: item, review: review) } label: { Image(systemName: "ellipsis").frame(width: 18, height: 16).contentShape(Rectangle()) }
+                                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Palette.metaIcon).fixedSize()
+                                .accessibilityLabel("More")
+                        }
+                        .font(.system(size: 11)).foregroundStyle(Palette.muted)
                         RevisionChanges(id: item.id, review: review)
                     }
                     .padding(.leading, 13)
-                    .contextMenu { CopyVersion(item: item, review: review) }
+                    .contentShape(Rectangle())
+                    .contextMenu { VersionItems(item: item, review: review) }
                 }
             }
         }
@@ -294,10 +299,7 @@ private struct MyEdits: View {
         .padding(.horizontal, 4)
     }
 
-    private var title: String {
-        let device = items[0].isThisDevice ? "this Mac" : items[0].name
-        return "Your \(items.count == 1 ? "edit" : "\(items.count) edits") on \(device), \(NoteDates.day(items[0].revision.made, library))"
-    }
+    private var title: String { HistoryWords.mine(items, day: NoteDates.day(items[0].revision.made, library)) }
 }
 
 enum DiffColor {
@@ -320,7 +322,7 @@ private struct RevisionChanges: View {
             case .failed(let why)?:
                 HStack(spacing: 6) {
                     Text(why).foregroundStyle(Palette.muted)
-                    Button("Try Again") { Task { await review.load(id, again: true) } }.buttonStyle(.plain).foregroundStyle(Palette.textButton)
+                    Button(HistoryWords.tryAgain) { Task { await review.load(id, again: true) } }.buttonStyle(.plain).foregroundStyle(Palette.textButton)
                 }
                 .font(.system(size: 11.5))
             case .loaded(let diff)?:
@@ -331,9 +333,9 @@ private struct RevisionChanges: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityLabel((line.kind == .removed ? "Removed: " : "Added: ") + String(Self.words(line).characters))
                     }
-                    if lines.isEmpty { Text("Only blank lines changed").font(.system(size: 11.5)).foregroundStyle(Palette.muted) }
+                    if lines.isEmpty { Text(HistoryWords.onlySpacing).font(.system(size: 11.5)).foregroundStyle(Palette.muted) }
                     if lines.count > Self.few {
-                        Button(showsAll ? "Show Less" : "Show \(lines.count - Self.few) More Lines") { showsAll.toggle() }
+                        Button(showsAll ? "Show Less" : HistoryWords.showAll(lines.count)) { showsAll.toggle() }
                             .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Palette.textButton)
                     }
                 }

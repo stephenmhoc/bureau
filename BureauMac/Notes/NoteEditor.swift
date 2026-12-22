@@ -658,12 +658,32 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         page.commitComposing()
         if page.string != text { typed() }
         session.keepMine()
-        let before = page.selectedRange(), edits = TextEdit.edits(from: text, to: session.text)
-        var changes: [NoteHistory.Change] = []
-        for e in edits { changes.append(NoteHistory.Change(location: e.range.location, removed: (text as NSString).substring(with: e.range), inserted: e.text)) }
+        replace(with: session.text, name: "Keep Mine")
+    }
+
+    /// An earlier version, or one set aside, in place of the text: one step, which Undo takes back. Returns whether it is now.
+    func use(_ version: String) -> Bool {
+        guard isEditable else { return false }
+        page.commitComposing()
+        takeIn()
+        // Still composing, the page can't be written in.
+        guard !page.hasMarkedText() else { return false }
+        let base = text
+        replace(with: version, name: HistoryWords.use)
+        session.edit(text: text, from: base)
+        session.save()
+        if session.text != text { pull() }
+        updateFormat()
+        return true
+    }
+
+    /// Only the lines that differ, so the rest stays where it is on screen.
+    private func replace(with new: String, name: String) {
+        let before = page.selectedRange(), edits = TextEdit.edits(from: text, to: new)
+        let changes = edits.map { NoteHistory.Change(location: $0.range.location, removed: (text as NSString).substring(with: $0.range), inserted: $0.text) }
         apply(edits, remote: false)
-        text = session.text
-        history.record(changes, name: "Keep Mine", before: before, after: page.selectedRange())
+        text = new
+        history.record(changes, name: name, before: before, after: page.selectedRange())
         history.close()
     }
 

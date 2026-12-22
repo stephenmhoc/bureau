@@ -184,8 +184,12 @@ extension NoteTextView {
                 }
                 look.show(url, id: spot.id, from: window.map { $0.convertToScreen(convert(spot.rect, to: nil)) })
                 guard let panel = QLPreviewPanel.shared() else { return }
+                // The panel asks from the first responder up, which may be the sidebar.
+                window?.makeFirstResponder(self)
                 panel.updateController()
-                if panel.isVisible { panel.reloadData() } else { panel.makeKeyAndOrderFront(nil) }
+                guard panel.dataSource === look else { return look.forget() }
+                panel.reloadData()
+                if !panel.isVisible { panel.makeKeyAndOrderFront(nil) }
             } catch { editor.problem = NoteFiles.words(error) }
         }
     }
@@ -325,14 +329,18 @@ extension NoteTextView {
     /// Files another app makes only once they're dropped, such as Photos' and Mail's.
     private func receive(_ pasteboard: NSPasteboard, at place: NSRange) {
         guard let editor, let receivers = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !receivers.isEmpty else { return }
-        let folder = NoteOpened.folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let queue = OperationQueue(), key = editor.keepPlace(place), drop = NoteDrop()
+        guard let folder = try? NoteOpened.newFolder() else { return editor.problem = "That couldn’t be added." }
+        let queue = OperationQueue(), key = editor.keepPlace(place)
+        // One file for each type a receiver names.
+        let drop = NoteDrop(folder: folder, expected: receivers.reduce(0) { $0 + max(1, $1.fileTypes.count) })
         for (i, receiver) in receivers.enumerated() {
             receiver.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { url, error in
                 let failed = error != nil
                 Task { @MainActor in
-                    if failed { editor.problem = "That couldn’t be added." } else { drop.files.append((i, url)) }
+                    if failed {
+                        editor.problem = "That couldn’t be added."
+                        drop.finished([url])
+                    } else { drop.files.append((i, url)) }
                     // Those that come together go in together, in the order they were dropped.
                     drop.waiting?.cancel()
                     drop.waiting = Task {
@@ -341,19 +349,40 @@ extension NoteTextView {
                         let urls = drop.files.sorted { $0.order < $1.order }.map(\.url)
                         drop.files = []
                         // Once they're in the note the copies go.
-                        editor.add(urls.map(NoteFileItem.file), at: editor.place(key)) { for url in urls { try? FileManager.default.removeItem(at: url) } }
+                        editor.add(urls.map(NoteFileItem.file), at: editor.place(key)) { drop.finished(urls) }
                     }
                 }
             }
         }
         // Long enough for a photo to come down from iCloud.
-        Task { try? await Task.sleep(for: .seconds(600)); editor.forgetPlace(key) }
+        Task {
+            try? await Task.sleep(for: .seconds(600))
+            editor.forgetPlace(key)
+            // One that's still coming can take its time. Whatever is here after that was never put in.
+            try? await Task.sleep(for: .seconds(3000))
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 }
 
-private final class NoteDrop {
+/// Files on their way from another app, and the folder it makes them in.
+final class NoteDrop {
+    let folder: URL
+    /// How many haven't been dealt with.
+    private var left: Int
     var files: [(order: Int, url: URL)] = []
     var waiting: Task<Void, Never>?
+
+    init(folder: URL, expected: Int) { (self.folder, left) = (folder, expected) }
+
+    /// In the note, or never going to be: the copies go, and after the last of them the folder.
+    func finished(_ urls: [URL]) {
+        // An app that failed may name the folder itself, which the others still need.
+        for url in urls where url.standardizedFileURL.path != folder.standardizedFileURL.path { try? FileManager.default.removeItem(at: url) }
+        left -= urls.count
+        // Only an empty one: an app may make more files than it said.
+        if left <= 0 { rmdir(folder.path) }
+    }
 }
 
 /// An image or file dragged out of a note: a file where it's dropped, and its Markdown for another note.
@@ -429,25 +458,59 @@ nonisolated final class NoteFileElement: NSAccessibilityElement {
 /// What Quick Look's panel is showing.
 final class NoteQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = NoteQuickLook()
-    var url: URL?
+    private(set) var url: URL?
     /// How many times something was asked for, so a slow one doesn't replace a later one.
     var asked = 0
     private(set) var id: UUID?
     private var frame: NSRect?
-    private var last: URL?
+    private var closing: [any NSObjectProtocol] = []
 
     func show(_ url: URL, id: UUID, from frame: NSRect?) { 
         // The last one's decrypted copy isn't needed any more.
-        if let old = self.url ?? last, old != url { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
-        (self.url, self.id, self.frame, last) = (url, id, frame, url)
+        if let old = self.url, old != url { Self.delete(old) }
+        (self.url, self.id, self.frame) = (url, id, frame)
+        guard closing.isEmpty else { return }
+        closing = [NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] note in
+            let isPanel = note.object is QLPreviewPanel
+            if isPanel { MainActor.assumeIsolated { self?.closed() } }
+        }, NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            // Time for the panel to come back, if it was only away with the app.
+            Task { @MainActor in try? await Task.sleep(for: .seconds(1)); self?.closed() }
+        }]
     }
+
+    /// Lets go of what was shown and deletes its copy.
+    /// - Parameter delay: for "Open with Preview" in the panel, which closes it and only then reads the file.
+    func forget(after delay: Duration = .zero) {
+        guard let old = url else { return }
+        (url, id, frame) = (nil, nil, nil)
+        if delay == .zero { Self.delete(old) } else { Task { try? await Task.sleep(for: delay); Self.delete(old) } }
+    }
+
+    /// Disconnected: nothing from here stays on screen or on disk, and nothing on its way comes up.
+    func end() {
+        asked += 1
+        forget()
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible { QLPreviewPanel.shared().orderOut(nil) }
+        NoteOpened.clear()
+    }
+
+    private static func delete(_ url: URL) { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 
     /// The page takes the panel, or gives it up.
     func control(_ takes: Bool) {
         guard let panel = QLPreviewPanel.shared() else { return }
         panel.dataSource = takes ? self : nil
         panel.delegate = takes ? self : nil
-        if !takes { url = nil }
+        // Another page may be about to take it.
+        if !takes { Task { closed() } }
+    }
+
+    /// Closed, or showing something else now.
+    private func closed() {
+        // It goes away with the app while another is in front, and is still open then, as it is filling the screen.
+        guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), NSApp.isActive, !panel.isInFullScreenMode else { return }
+        if !panel.isVisible || panel.dataSource == nil { forget(after: .seconds(10)) }
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { url == nil ? 0 : 1 }

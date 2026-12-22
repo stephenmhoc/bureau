@@ -1,4 +1,5 @@
 #if DEBUG
+import BureauClient
 import BureauCore
 import BureauEngine
 import BureauKit
@@ -144,8 +145,25 @@ enum SampleData {
             RecordState(ref: RecordRef(.note, .v7()), fields: w.1, clocks: [:], deleted: false, createdBy: .agent(agent: w.0, session: "sample-n\(i)"),
                         updatedBy: .agent(agent: w.0, session: "sample-n\(i)"), seq: Int64(states.count + i + 1))
         }
-        try? lib.store.apply(PullResponse(records: pulled, cursor: Int64(pulled.count), more: false))
+        // As the server writes it (`noteMissedNightly`).
+        let missed = RecordState(ref: RecordRef(.note, .v7(now: at(-2, 7))), fields: ["kind": "journal", "title": "Nightly didn't write an entry", "readAt": iso(at(-2, 9)),
+                                                                                    "body": "There was no entry by 7:00. It may not have run, or it couldn't reach Bureau.\n\nThe note you left for it may not have been read."],
+                                 clocks: [:], deleted: false, createdBy: .system(job: "nightly-check"), updatedBy: .system(job: "nightly-check"), seq: Int64(pulled.count + 1))
+        try? lib.store.apply(PullResponse(records: pulled + [missed], cursor: Int64(pulled.count + 1), more: false))
         lib.reload()
     }
+
+    /// For Settings › Devices.
+    static let devices: DeviceListResponse = {
+        let now = Date(), day = LocalDay.of(now, in: .current), me = UUID()
+        return DeviceListResponse(
+            devices: [DeviceInfo(id: me, name: "macbook", platform: .mac, scope: .all, createdAt: now, lastSeen: now),
+                      DeviceInfo(id: UUID(), name: "iphone", platform: .iphone, scope: .all, createdAt: now, lastSeen: now.addingTimeInterval(-3600))],
+            agents: [AgentInfo(name: "claude-code", scope: .all, permissions: [], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-900), keys: 1, expiresAt: nil,
+                               limits: .standard, today: AgentUsage(day: day, suggestions: 7, blockedNeedsYou: 2)),
+                     AgentInfo(name: "nightly", scope: .all, permissions: [], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
+                               limits: AgentLimits(suggestions: 0, needsYou: 3), today: AgentUsage(day: day))],
+            pending: [], you: me)
+    }()
 }
 #endif

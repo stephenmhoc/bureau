@@ -12,19 +12,41 @@ public struct WebImage: Sendable, Equatable {
 
     public var fileExtension: String { UTType(mimeType: mime)?.preferredFilenameExtension ?? "png" }
 
-    /// The types every browser and blog takes. An iPhone's HEIC isn't one.
-    private static let types: [UTType] = [.jpeg, .png, .gif, .webP]
-
-    /// The picture as it is if a page can show it and it doesn't say where it was taken, or else drawn again.
+    /// The picture and nothing else: no place, camera, owner, time, comment or thumbnail. It keeps its colours, and isn't
+    /// compressed again unless a page can't show its type (an iPhone's HEIC) or the file is an odd one.
     static func make(_ data: Data) throws -> WebImage {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }),
-              let size = ImagePreparation.dimensions(source) else { throw ImagePreparation.Failure.notAnImage }
-        if types.contains(type), !ImagePreparation.hasLocation(source) { return WebImage(data: data, mime: type.preferredMIMEType ?? "image/png") }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let size = ImagePreparation.dimensions(source) else { throw ImagePreparation.Failure.notAnImage }
+        if let clean = cleaned(data, source) { return clean }
+        let type = CGImageSourceGetType(source) as String?
         let hasAlpha = CGImageSourceCopyPropertiesAtIndex(source, 0, nil).flatMap { ($0 as NSDictionary)[kCGImagePropertyHasAlpha] as? Bool } ?? false
-        let format: UTType = hasAlpha || type == .png ? .png : .jpeg
-        guard let image = ImagePreparation.draw(source, side: max(size.width, size.height)), let out = ImagePreparation.encode(image, as: format)
-        else { throw ImagePreparation.Failure.notAnImage }
-        return WebImage(data: out, mime: format.preferredMIMEType ?? "image/png")
+        let format: UTType = hasAlpha || type == UTType.png.identifier ? .png : .jpeg
+        // What's drawn again says a little about itself too.
+        guard let image = ImagePreparation.draw(source, side: max(size.width, size.height)), let out = ImagePreparation.encode(image, as: format),
+              let drawn = CGImageSourceCreateWithData(out as CFData, nil), let clean = cleaned(out, drawn) else { throw ImagePreparation.Failure.notAnImage }
+        return clean
+    }
+
+    /// Nil when it isn't one of the types every browser and blog takes, or can't be cleaned as it is.
+    private static func cleaned(_ data: Data, _ source: CGImageSource) -> WebImage? {
+        guard let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }) else { return nil }
+        let turned = orientation(source), count = CGImageSourceGetCount(source)
+        let clean: Data? = switch type {
+        case .jpeg: ImageCleaning.jpeg(data, orientation: turned)
+        // Not every browser turns a PNG, and drawing one the right way up loses nothing, unless it moves.
+        case .png: turned == 1 || count > 1 ? ImageCleaning.png(data, orientation: turned) : nil
+        case .gif: ImageCleaning.gif(data)
+        case .webP: ImageCleaning.webP(data, orientation: turned)
+        default: nil
+        }
+        guard let clean, let after = CGImageSourceCreateWithData(clean as CFData, nil), CGImageSourceGetType(after) == CGImageSourceGetType(source),
+              CGImageSourceGetStatus(after) == .statusComplete, type == .jpeg || CGImageSourceGetCount(after) == count, orientation(after) == turned,
+              let a = ImagePreparation.dimensions(source), let b = ImagePreparation.dimensions(after), a == b else { return nil }
+        return WebImage(data: clean, mime: type.preferredMIMEType ?? "image/png")
+    }
+
+    private static func orientation(_ source: CGImageSource) -> Int {
+        let said = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as NSDictionary?)?[kCGImagePropertyOrientation] as? Int ?? 1
+        return (1...8).contains(said) ? said : 1
     }
 }
 

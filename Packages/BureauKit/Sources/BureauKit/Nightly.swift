@@ -4,14 +4,20 @@ import Foundation
 /// The note I leave Nightly, one a night, and the setting the server counts days by.
 public extension Library {
     /// The time zone in Settings, or this device's until there's one.
-    var homeTimeZone: TimeZone {
-        ((try? store.record(Schema.settings))?.fields["timeZone"]?.string).flatMap(TimeZone.init(identifier:)) ?? calendar.timeZone
+    var homeTimeZone: TimeZone { chosenTimeZone ?? calendar.timeZone }
+
+    /// The time zone in Settings. nil until one is chosen.
+    var chosenTimeZone: TimeZone? {
+        // The snapshot leaves Settings out, so this is what tells a view that it may have changed.
+        _ = loadedVersion
+        return (try? store.record(Schema.settings))?.fields["timeZone"]?.string.flatMap(TimeZone.init(identifier:))
     }
 
     /// Sets the time zone agents' daily limits, their "today" and Nightly's night go by. Only a device with the whole library may.
-    func setHomeTimeZone(_ zone: TimeZone) {
+    @discardableResult
+    func setHomeTimeZone(_ zone: TimeZone) -> Bool {
         let fields: Fields = ["timeZone": .string(zone.identifier)]
-        _ = run {
+        return run {
             // Another device may have made it already. Then the server drops this create, and the change after it still counts.
             if try store.record(Schema.settings) == nil { try store.perform(.create(fields), on: Schema.settings) }
             try store.perform(.set(fields), on: Schema.settings)
