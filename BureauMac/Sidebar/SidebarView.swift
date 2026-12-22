@@ -3,8 +3,9 @@ import BureauKit
 import SwiftUI
 
 /// The sidebar: the system's, laid out as Things': Inbox, then Today to Someday, then Logbook and Trash, then projects
-/// with no area, then each area in bold with its projects lined up under it, collapsing under its disclosure triangle. Rows take dropped to-dos; areas and projects reorder by drag, and a
-/// project dragged into another area moves there. The sync status and a New List button sit at the bottom.
+/// with no area, then each area in bold with its projects lined up under it, hidden and shown by the chevron at its
+/// right. Rows take dropped to-dos; areas and projects reorder by drag, and a project dragged under another area moves
+/// there. The sync status and a New List button sit at the bottom.
 struct SidebarView: View {
     let model: WindowModel
     @Environment(Library.self) private var library
@@ -33,32 +34,22 @@ struct SidebarView: View {
 
     var body: some View {
         let s = library.snapshot
-        let loose = s.projects.filter { $0.area == nil && $0.isOpen }
+        let outline = SidebarOutline(projects: s.projects.filter(\.isOpen), areas: s.areas, collapsed: collapsed)
         List(selection: selection) {
-            Section { row(.inbox).background(FlatOutline()) }
+            Section { row(.inbox) }
             Section { ForEach([ListID.today, .upcoming, .anytime, .someday], id: \.self) { id in row(id) } }
             Section { ForEach([ListID.logbook, .trash], id: \.self) { id in row(id) } }
             Section {
-                ForEach(loose) { p in projectRow(p) }
-                    .onMove { from, to in moveProjects(loose, from: from, to: to, area: nil) }
-                    .onInsert(of: [.plainText]) { _, providers in insertProjects(providers, area: nil) }
-                ForEach(s.areas) { a in
-                    let mine = s.projects.filter { $0.area == a.id && $0.isOpen }
-                    DisclosureGroup(isExpanded: expanded(a.id)) {
-                        ForEach(mine) { p in projectRow(p) }
-                            .onMove { from, to in moveProjects(mine, from: from, to: to, area: a.id) }
-                            .onInsert(of: [.plainText]) { _, providers in insertProjects(providers, area: a.id) }
-                        // Space before the next area. The system makes it a full row high; a section per area would be
-                        // tighter, but areas couldn't be dragged into order.
-                        Color.clear.frame(height: 1).selectionDisabled().accessibilityHidden(true)
-                    } label: {
-                        areaRow(a)
+                ForEach(outline.rows, id: \.self) { r in outlineRow(r, in: s) }
+                    .onMove { from, to in
+                        if let i = from.first, let move = outline.move(from: i, to: to) { apply(move) }
                     }
-                }
-                .onMove { from, to in moveAreas(s.areas, from: from, to: to) }
             }
         }
         .listStyle(.sidebar)
+        // The arrows hide and show the selected area's projects, as in any outline.
+        .onKeyPress(.leftArrow) { setSelectedArea(expanded: false) }
+        .onKeyPress(.rightArrow) { setSelectedArea(expanded: true) }
         // As in Things, double-clicking a list opens it in a window of its own.
         .contextMenu(forSelectionType: ListID.self) { ids in
             if let id = ids.first { menu(for: id) }
@@ -68,7 +59,25 @@ struct SidebarView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
     }
 
+    private func setSelectedArea(expanded open: Bool) -> KeyPress.Result {
+        guard case .area(let id) = selection.wrappedValue, collapsed.contains(id) == open else { return .ignored }
+        withAnimation { expanded(id).wrappedValue = open }
+        return .handled
+    }
+
     // MARK: Rows
+
+    @ViewBuilder private func outlineRow(_ row: SidebarOutline.Row, in s: LibrarySnapshot) -> some View {
+        switch row {
+        case .project(let id, _):
+            if let p = s.project(id) { projectRow(p) }
+        case .area(let id):
+            if let a = s.area(id) { areaRow(a, hasProjects: s.projects.contains { $0.area == id && $0.isOpen }) }
+        case .gap:
+            // The system makes it a full row high.
+            Color.clear.frame(height: 1).selectionDisabled().moveDisabled(true).accessibilityHidden(true)
+        }
+    }
 
     private func row(_ id: ListID) -> some View {
         SidebarRow(title: id.title(in: library.snapshot), selected: selection.wrappedValue == id) {
@@ -122,24 +131,19 @@ struct SidebarView: View {
         } trailing: {
             EmptyView()
         }
-        // `List` pads a disclosure group's rows by this much, besides the outline's own indent (`FlatOutline`).
-        .padding(.leading, p.area == nil ? 0 : -12)
         // Someday projects are dimmed, as in Things.
         .opacity(p.isSomeday ? 0.5 : 1)
         .tag(ListID.project(p.id))
-        // Dragged into another area's projects, it moves there.
-        .itemProvider { NSItemProvider(object: (Self.projectDragPrefix + p.id.uuidString) as NSString) }
         .modifier(SidebarDrop(model: model, target: .project(p.id)))
     }
 
-    private func areaRow(_ a: Area) -> some View {
-        SidebarRow(title: a.title.isEmpty ? "New Area" : a.title, selected: selection.wrappedValue == .area(a.id), weight: .bold) {
+    private func areaRow(_ a: Area, hasProjects: Bool) -> some View {
+        AreaRow(title: a.title.isEmpty ? "New Area" : a.title, selected: selection.wrappedValue == .area(a.id),
+                expanded: hasProjects ? expanded(a.id) : nil) {
             Image(systemName: areaSymbol(a.title))
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.metaIcon)
                 .frame(width: 16)
-        } trailing: {
-            EmptyView()
         }
         .tag(ListID.area(a.id))
         .modifier(SidebarDrop(model: model, target: .area(a.id)))
@@ -173,7 +177,7 @@ struct SidebarView: View {
             if let a = library.snapshot.area(aid) {
                 Divider()
                 Button(collapsed.contains(a.id) ? "Show Projects" : "Hide Projects") {
-                    expanded(a.id).wrappedValue = collapsed.contains(a.id)
+                    withAnimation { expanded(a.id).wrappedValue = collapsed.contains(a.id) }
                 }
                 Button("New Project in \(a.title)") {
                     if let id = library.addProject("New Project", area: a.id, undo: undoManager) {
@@ -217,38 +221,18 @@ struct SidebarView: View {
 
     // MARK: Reordering
 
-    nonisolated static let projectDragPrefix = "bureau-project:"
-
-    private func moveAreas(_ areas: [Area], from: IndexSet, to destination: Int) {
-        guard let i = from.first else { return }
-        let others = areas.enumerated().filter { $0.offset != i }.map(\.element)
-        let slot = areas[..<destination].enumerated().filter { $0.offset != i }.count
-        let prev = slot > 0 ? others[slot - 1] : nil
-        let next = slot < others.count ? others[slot] : nil
-        library.reorderRecord(areas[i].ref, after: prev?.sortKey, before: next?.sortKey, undo: undoManager)
-    }
-
-    /// A drag among one area's projects (or the projects with no area).
-    private func moveProjects(_ projects: [Project], from: IndexSet, to destination: Int, area: UUID?) {
-        guard let i = from.first else { return }
-        let others = projects.enumerated().filter { $0.offset != i }.map(\.element)
-        let slot = projects[..<destination].enumerated().filter { $0.offset != i }.count
-        place(projects[i], at: slot, among: others, area: area)
-    }
-
-    /// Projects dragged in from another area: they join this one, at the end.
-    private func insertProjects(_ providers: [NSItemProvider], area: UUID?) {
-        for provider in providers {
-            _ = provider.loadObject(ofClass: NSString.self) { object, _ in
-                guard let text = object as? String, text.hasPrefix(Self.projectDragPrefix),
-                      let id = UUID(uuidString: String(text.dropFirst(Self.projectDragPrefix.count))) else { return }
-                Task { @MainActor in
-                    let s = library.snapshot
-                    guard let p = s.project(id), p.area != area else { return }
-                    let others = s.projects.filter { $0.area == area && $0.isOpen && $0.id != id }
-                    place(p, at: others.count, among: others, area: area)
-                }
-            }
+    private func apply(_ move: SidebarOutline.Move) {
+        let s = library.snapshot
+        switch move {
+        case .area(let id, let slot):
+            guard let a = s.area(id) else { return }
+            let others = s.areas.filter { $0.id != id }
+            library.reorderRecord(a.ref, after: slot > 0 ? others[slot - 1].sortKey : nil,
+                                  before: slot < others.count ? others[slot].sortKey : nil, undo: undoManager)
+        case .project(let id, let area, let slot):
+            guard let p = s.project(id) else { return }
+            let others = s.projects.filter { $0.isOpen && $0.id != id && $0.area.flatMap { s.area($0)?.id } == area }
+            place(p, at: slot ?? others.count, among: others, area: area)
         }
     }
 
@@ -283,28 +267,44 @@ private struct SidebarRow<Icon: View, Trailing: View>: View {
     }
 }
 
-/// Lines an area's projects up with the area, as Things does, by turning off the indent of the outline under the
-/// sidebar's `List`. Place it in one row's background.
-private struct FlatOutline: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { Probe() }
-    func updateNSView(_ nsView: NSView, context: Context) { (nsView as? Probe)?.flatten() }
+/// An area's row, with a chevron at its right that hides or shows its projects: there while the pointer is over the row,
+/// and always while they're hidden.
+private struct AreaRow<Icon: View>: View {
+    let title: String
+    let selected: Bool
+    /// Nil when it has no projects to hide.
+    let expanded: Binding<Bool>?
+    @ViewBuilder let icon: Icon
+    @State private var hovering = false
 
-    private final class Probe: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            flatten()
-        }
-
-        func flatten() {
-            DispatchQueue.main.async { [weak self] in
-                var view = self?.superview
-                while let v = view {
-                    if let outline = v as? NSOutlineView {
-                        if outline.indentationPerLevel != 0 { outline.indentationPerLevel = 0 }
-                        return
-                    }
-                    view = v.superview
+    var body: some View {
+        SidebarRow(title: title, selected: selected, weight: .bold) {
+            icon
+        } trailing: {
+            if let expanded {
+                let open = expanded.wrappedValue
+                Button {
+                    withAnimation { expanded.wrappedValue.toggle() }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .opacity(hovering || !open ? 1 : 0)
+                .help(open ? "Hide Projects" : "Show Projects")
+                .accessibilityLabel(open ? "Hide Projects in \(title)" : "Show Projects in \(title)")
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        // The chevron can't be reached while it's invisible.
+        .accessibilityActions {
+            if let expanded {
+                Button(expanded.wrappedValue ? "Hide Projects" : "Show Projects") { expanded.wrappedValue.toggle() }
             }
         }
     }
