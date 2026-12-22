@@ -84,7 +84,7 @@ private struct SyncSettings: View {
     @State private var name = AppModel.suggestedDeviceName()
     @State private var error: String?
     @State private var confirmDisconnect = false
-    @State private var disconnectFailed = false
+    @State private var problem: String?
 
     /// The pasted link has a setup code, so this Mac registers under a name and waits for approval.
     private var isInvitation: Bool {
@@ -122,6 +122,17 @@ private struct SyncSettings: View {
                         Button("Disconnect…", role: .destructive) { confirmDisconnect = true }
                     }
                 }
+            } else if let failure = model.failure {
+                Section {
+                    Text(failure)
+                    HStack {
+                        Button("Try Again", action: model.reopen)
+                        Spacer()
+                        Button("Disconnect…", role: .destructive) { confirmDisconnect = true }
+                    }
+                } header: {
+                    Text("Bureau can’t open")
+                }
             } else if let registration = model.registration {
                 RegistrationSection(registration: registration)
             } else {
@@ -135,9 +146,9 @@ private struct SyncSettings: View {
             }
         }
         .formStyle(.grouped)
-        .alert("Bureau Couldn't Disconnect", isPresented: $disconnectFailed) {
+        .alert("Bureau Couldn't Disconnect", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
         } message: {
-            Text("This Mac's token couldn't be deleted from the Keychain, so it's still connected. Try again.")
+            Text(problem ?? "")
         }
         .confirmationDialog("Disconnect this Mac from the server?", isPresented: $confirmDisconnect) {
             Button("Disconnect and Erase This Mac's Copy", role: .destructive) { disconnect(erase: true) }
@@ -146,7 +157,7 @@ private struct SyncSettings: View {
             }
             Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
         } message: {
-            Text(model.syncStatus.erasingLoses + model.publishing.erasingKeeps)
+            Text(model.disconnectWarning)
         }
     }
 
@@ -168,11 +179,11 @@ private struct SyncSettings: View {
     }
 
     private func removeBlogs() -> Bool {
-        do { try model.publishing.removeAllSites(); return true } catch { disconnectFailed = true; return false }
+        do { try model.publishing.removeAllSites(); return true } catch { problem = AppModel.blogsProblem; return false }
     }
 
     private func disconnect(erase: Bool) {
-        disconnectFailed = !model.disconnect(eraseLocalData: erase)
+        if !model.disconnect(eraseLocalData: erase) { problem = model.disconnectProblem }
     }
 
     private func connect() {

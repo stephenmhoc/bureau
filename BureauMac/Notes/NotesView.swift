@@ -61,6 +61,7 @@ private struct NotesColumn: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
     @FocusState private var focused: Bool
+    @State private var isLeavingNote = false
 
     var body: some View {
         let sections = library.snapshot.noteSections(in: model.list, today: library.today, calendar: library.calendar)
@@ -76,6 +77,13 @@ private struct NotesColumn: View {
                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
                 .plainRow()
 
+                if model.list == .journal {
+                    NightlyNoteRow { isLeavingNote = true }
+                        .popover(isPresented: $isLeavingNote, arrowEdge: .trailing) { NightlyNoteForm(library: library) { isLeavingNote = false } }
+                        .padding(.top, 10)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
+                        .plainRow()
+                }
                 if sections.isEmpty {
                     EmptyListView(list: model.list).frame(maxWidth: .infinity).padding(.top, 90).plainRow()
                 }
@@ -122,6 +130,7 @@ private struct NotesColumn: View {
                 if new.count == 1, let id = new.first { proxy.scrollTo(id) }
             }
             .onChange(of: model.noteListFocusRequest) { focused = true }
+            .onChange(of: model.list) { isLeavingNote = false }
             .onAppear {
                 if !model.wantsNoteFocus { focused = true }
                 if let id = model.noteSelection.first { proxy.scrollTo(id) }

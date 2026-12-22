@@ -109,6 +109,31 @@ struct AppLinkTests {
         #expect(kept.saved?.token == "bud_three" && kept.saved?.keyConfig == key(9))
         app.disconnect(eraseLocalData: true)
     }
+
+    /// A library that won't open can still be disconnected from, erasing the copy, and an unreadable Keychain never claims it did.
+    @Test @MainActor func aLibraryThatWontOpenCanBeErased() throws {
+        final class Kept: ConnectionKeeping {
+            var saved: Connection?
+            var isLocked = false
+            func load() throws -> Connection? { if isLocked { throw ConnectionKeychain.Failure.keychain(-25308) } else { saved } }
+            func save(_ c: Connection) throws { saved = c }
+            func delete() throws { saved = nil }
+        }
+        let kept = Kept(), connection = Connection(serverURL: URL(string: "http://localhost:9")!, keyConfig: Data([1, 0, 0x20] + Array(repeating: 9, count: 32) + [0, 4, 0, 1, 0, 3]),
+                                                   token: "bud_one", deviceName: "broken-\(ProcessInfo.processInfo.processIdentifier)")
+        kept.saved = connection
+        let url = AppModel.replicaURL(connection)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 7, count: 8192).write(to: url)
+        let app = AppModel(keychain: kept)
+        #expect(app.failure != nil && app.connection == nil)
+        kept.isLocked = true
+        #expect(!app.disconnect(eraseLocalData: true) && !app.disconnectProblem.isEmpty)
+        #expect(app.failure != nil && FileManager.default.fileExists(atPath: url.path) && kept.saved != nil)
+        kept.isLocked = false
+        #expect(app.disconnect(eraseLocalData: true))
+        #expect(app.failure == nil && app.library == nil && kept.saved == nil && !FileManager.default.fileExists(atPath: url.path))
+    }
 }
 
 @MainActor

@@ -6,6 +6,7 @@ struct RootView: View {
     let opening: ListID?
     @Environment(AppModel.self) private var app
     @AppStorage(PreferenceKeys.appearance) private var appearance: AppAppearance = .automatic
+    @State private var showsSettings = false
 
     var body: some View {
         Group {
@@ -17,9 +18,16 @@ struct RootView: View {
             case .failed(let reason):
                 ContentUnavailableView {
                     Label("Bureau can’t open", systemImage: "exclamationmark.triangle")
-                } description: { Text(reason) } actions: { Button("Try Again", action: app.reopen) }
+                } description: { Text(reason) } actions: {
+                    Button("Try Again", action: app.reopen).buttonStyle(.borderedProminent)
+                    Button("Settings") { showsSettings = true }
+                }
+                .buttonBorderShape(.capsule)
+                // The way out when trying again doesn't help: disconnecting is there.
+                .sheet(isPresented: $showsSettings) { SettingsView() }
             }
         }
+        .onChange(of: app.failure == nil) { showsSettings = false }
         .preferredColorScheme(appearance.colorScheme)
     }
 }

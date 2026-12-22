@@ -13,10 +13,11 @@ struct DevicesSettings: View {
     @State private var approving: PendingDeviceInfo?
     @State private var revokingDevice: DeviceInfo?
     @State private var revokingAgent: AgentInfo?
+    @State private var limiting: AgentInfo?
 
     var body: some View {
         Form {
-            if model.connection == nil {
+            if !model.hasDevices {
                 Section {
                     Text("Connect this Mac to your server in the Sync tab first.").foregroundStyle(.secondary)
                 }
@@ -48,12 +49,15 @@ struct DevicesSettings: View {
                 }
                 if let agents = admin.list?.agents, !agents.isEmpty {
                     Section("Agents") {
-                        ForEach(agents) { a in AgentRow(agent: a, scopeText: DeviceAdmin.scopeText(a.scope, in: model.library)) { revokingAgent = a } }
+                        ForEach(agents) { a in AgentRow(agent: a, scopeText: DeviceAdmin.scopeText(a.scope, in: model.library), limit: { limiting = a }) { revokingAgent = a } }
                     }
                 }
+                // With the list, since only a device that may see it can change this.
+                if admin.list != nil, let library = model.library { AgentTimeZoneSection(library: library) }
             }
         }
         .formStyle(.grouped)
+        .sheet(item: $limiting) { AgentLimitsSheet(agent: $0, admin: admin) }
         // Polls while the pane is open, so a device registering elsewhere shows up for approval.
         .task(id: model.connection?.token) {
             await admin.watch(model)
@@ -114,11 +118,17 @@ private struct DeviceRow: View {
 private struct AgentRow: View {
     let agent: AgentInfo
     let scopeText: String
+    let limit: () -> Void
     let revoke: () -> Void
 
     var body: some View {
         LabeledContent {
-            Button("Revoke…", role: .destructive, action: revoke).controlSize(.small)
+            HStack {
+                // A server from before limits has none to set.
+                if agent.limits != nil { Button("Limits…", action: limit) }
+                Button("Revoke…", role: .destructive, action: revoke)
+            }
+            .controlSize(.small)
         } label: {
             Label {
                 HStack(spacing: 6) {

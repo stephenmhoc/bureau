@@ -29,8 +29,9 @@ struct NoteImagesTests {
     @Test func whatsToReviewFitsANarrowPage() async throws {
         SampleData.fill(library)
         let note = try #require(library.snapshot.notes(in: .notes).first { $0.unreviewed > 0 && $0.conflicts > 0 })
-        #expect(NoteContextLine.toReview(note) == "1 edit to review, changed in two places")
-        #expect(NoteContextLine.toReview(note, short: true) == "2 to review")
+        #expect(HistoryWords.toReview(library.toReview(note)) == "1 edit to review, changed in two places")
+        #expect(HistoryWords.toReview(library.toReview(note), short: true) == "2 to review")
+        #expect(HistoryWords.toReview((0, 1)) == "Changed in two places" && HistoryWords.toReview((0, 0), short: true) == nil)
     }
 
     private func until(_ done: () -> Bool) async throws { for _ in 0..<100 where !done() { try await settle(30) } }
@@ -267,4 +268,96 @@ struct NoteImagesTests {
             #expect(e.page.marks.tints.isEmpty && review.agents.isEmpty)
         }
     }
+
+    /// A version set aside, put in place of the text: one step to undo, and dealt with.
+    @Test func aVersionSetAsideCanBeUsedAndUndone() async throws {
+        try await inWindow { model, _ in
+            SampleData.fill(library)
+            SampleData.markSynced(library)
+            let note = try #require(library.snapshot.notes(in: .notes).first { $0.unreviewed > 0 && $0.conflicts > 0 })
+            model.revealNote(note.id)
+            let e = try #require(model.noteEditor), before = e.text
+            let review = NoteReview(e.id, library: library, source: SampleRevisions(library: library))
+            review.editor = e
+            await review.start()
+            let aside = try #require(review.history.items.first { $0.revision.kind == .conflict })
+            await review.use(aside)
+            #expect(e.text != before && e.text == e.page.string && e.text.contains("Leave this until next week."))
+            #expect(library.snapshot.note(e.id)?.body == e.text, "saved at once")
+            #expect(e.history.undos.last?.name == HistoryWords.use && library.toReview(note).conflicts == 0)
+            let used = e.text
+            e.undo()
+            #expect(e.text == before && e.page.string == before)
+            e.redo()
+            #expect(e.text == used)
+            e.undo()
+            // An agent's edit still to review isn't kept by going back to a version from before it.
+            let first = try #require(review.history.items.first { $0.revision.kind == .edit && $0.revision.actor.isUser })
+            await review.use(first)
+            #expect(e.text != before && library.toReview(note).edits == 1)
+        }
+    }
+
+    /// The note for Nightly: closing where it's written keeps the words, leaving it lets go of them, and there's one a night.
+    @Test func theNoteForNightlyIsKeptUntilItsLeft() throws {
+        let suite = "NightlyDraftTests", was = NightlyDraft.store
+        NightlyDraft.store = UserDefaults(suiteName: suite)
+        defer { NightlyDraft.store = was; UserDefaults.standard.removePersistentDomain(forName: suite) }
+        NightlyDraft.kept = nil
+        let first = NightlyDraft(library)
+        #expect(!first.canSave)
+        first.text = "Read the bread note"
+        let again = NightlyDraft(library)
+        #expect(again.text == "Read the bread note" && again.left.isEmpty && library.nightlyNote == nil)
+        #expect(again.save())
+        #expect(library.nightlyNote?.body == "Read the bread note" && NightlyDraft.kept == nil)
+        let change = NightlyDraft(library)
+        #expect(!change.canSave && change.left == "Read the bread note")
+        change.text = "Read the offsite note"
+        #expect(change.save() && library.snapshot.notes.count { $0.kind == .nightlyNote } == 1 && library.nightlyNote?.body == "Read the offsite note")
+        // Begun here, but another device has changed the note since.
+        NightlyDraft(library).text = "Half a thought"
+        #expect(NightlyDraft(library).text == "Half a thought")
+        library.leaveNightlyNote("From the iPhone")
+        #expect(NightlyDraft(library).text == "From the iPhone")
+        #expect(NightlyDraft(library).takeBack() && library.nightlyNote == nil)
+    }
+
+    /// Decrypted copies are only mine to read, and go when they're done with.
+    @Test func copiesOutsideTheStoreAreMineAloneAndDontStay() async throws {
+        let files = FileManager.default
+        func mode(_ url: URL) throws -> Int { try #require(files.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) }
+        // As an earlier version left it.
+        NoteOpened.clear()
+        try files.createDirectory(at: NoteOpened.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let a = try NoteOpened.newFolder(), b = try NoteOpened.newFolder()
+        #expect(try mode(NoteOpened.folder) == 0o700 && mode(a) == 0o700)
+
+        func file(_ name: String, in folder: URL) throws -> URL { let url = folder.appending(path: name); try Data("x".utf8).write(to: url); return url }
+        let look = NoteQuickLook()
+        look.show(try file("one.txt", in: a), id: UUID(), from: nil)
+        look.show(try file("two.txt", in: b), id: UUID(), from: nil)
+        #expect(!files.fileExists(atPath: a.path) && files.fileExists(atPath: b.path))
+        look.forget()
+        #expect(look.url == nil && !files.fileExists(atPath: b.path))
+
+        // Three promised: one fails naming only the folder, and it goes once the last is in the note.
+        let folder = try NoteOpened.newFolder(), drop = NoteDrop(folder: folder, expected: 3)
+        let one = try file("1.jpg", in: folder), two = try file("2.jpg", in: folder)
+        drop.finished([one])
+        drop.finished([folder])
+        #expect(files.fileExists(atPath: two.path) && !files.fileExists(atPath: one.path))
+        drop.finished([two])
+        #expect(!files.fileExists(atPath: folder.path))
+
+        _ = try file("late.txt", in: try NoteOpened.newFolder())
+        #expect(AppModel(library: library, keychain: NoKeychain()).disconnect(eraseLocalData: false))
+        #expect(!files.fileExists(atPath: NoteOpened.folder.path))
+    }
+}
+
+private struct NoKeychain: ConnectionKeeping {
+    func load() throws -> Connection? { nil }
+    func save(_ connection: Connection) throws {}
+    func delete() throws {}
 }

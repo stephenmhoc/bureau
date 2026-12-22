@@ -18,10 +18,10 @@ struct SettingsView: View {
                 Section {
                     NavigationLink { SyncSettings() } label: {
                         LabeledContent("Sync") {
-                            if app.connection == nil { Text("Not connected") } else { SyncStatusLabel(status: app.syncStatus).labelStyle(DotLabelStyle()) }
+                            if app.failure != nil { Text("Can’t open") } else if app.connection == nil { Text("Not connected") } else { SyncStatusLabel(status: app.syncStatus).labelStyle(DotLabelStyle()) }
                         }
                     }
-                    NavigationLink("Devices") { DevicesView() }.disabled(app.connection == nil)
+                    NavigationLink("Devices") { DevicesView() }.disabled(!app.hasDevices)
                     NavigationLink("Publishing") {
                         Form { PublishingSettings() }.navigationTitle("Publishing").navigationBarTitleDisplayMode(.inline)
                     }
@@ -98,7 +98,7 @@ private struct SyncSettings: View {
     @Environment(AppModel.self) private var app
     @State private var error: String?
     @State private var confirmsDisconnect = false
-    @State private var disconnectFailed = false
+    @State private var problem: String?
 
     var body: some View {
         Form {
@@ -126,32 +126,37 @@ private struct SyncSettings: View {
                     } else {
                         Button("Sync Now", action: app.syncNow)
                     }
-                    Button("Disconnect…", role: .destructive) { confirmsDisconnect = true }
-                        .confirmationDialog("Disconnect \(thisDevice) from the server?", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
-                            Button("Disconnect and Erase the Copy Here", role: .destructive) { disconnect(erase: true) }
-                            if app.publishing.keepsBlogs {
-                                Button("Disconnect, Erase, and Remove Blogs", role: .destructive) { if removeBlogs() { disconnect(erase: true) } }
-                            }
-                            Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
-                        } message: {
-                            Text(app.syncStatus.erasingLoses + app.publishing.erasingKeeps)
-                        }
+                    disconnectButton
                 }
+            } else if let failure = app.failure {
+                Section {
+                    Button("Try Again", action: app.reopen)
+                    disconnectButton
+                } header: { Text("Bureau can’t open") } footer: { Text(failure) }
             } else {
                 Text("These to-dos aren’t connected to a server.").foregroundStyle(.secondary)
             }
         }
+        .alert("Bureau Couldn’t Disconnect", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {} message: { Text(problem ?? "") }
         .navigationTitle("Sync").navigationBarTitleDisplayMode(.inline)
-        .alert("Bureau Couldn’t Disconnect", isPresented: $disconnectFailed) {} message: {
-            Text("Its token couldn’t be deleted from the Keychain, so \(thisDevice) is still connected. Try again.")
-        }
+    }
+
+    private var disconnectButton: some View {
+        Button("Disconnect…", role: .destructive) { confirmsDisconnect = true }
+            .confirmationDialog("Disconnect \(thisDevice) from the server?", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
+                Button("Disconnect and Erase the Copy Here", role: .destructive) { disconnect(erase: true) }
+                if app.publishing.keepsBlogs {
+                    Button("Disconnect, Erase, and Remove Blogs", role: .destructive) { if removeBlogs() { disconnect(erase: true) } }
+                }
+                Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
+            } message: { Text(app.disconnectWarning) }
     }
 
     private func removeBlogs() -> Bool {
-        do { try app.publishing.removeAllSites(); return true } catch { disconnectFailed = true; return false }
+        do { try app.publishing.removeAllSites(); return true } catch { problem = AppModel.blogsProblem; return false }
     }
 
-    private func disconnect(erase: Bool) { disconnectFailed = !app.disconnect(eraseLocalData: erase) }
+    private func disconnect(erase: Bool) { if !app.disconnect(eraseLocalData: erase) { problem = app.disconnectProblem } }
 
     /// A new token for this same device.
     private func renew(_ link: String) {

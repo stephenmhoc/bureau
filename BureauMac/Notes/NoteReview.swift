@@ -69,7 +69,7 @@ final class NoteReview {
         do { changes[id] = .loaded(try await history.diff(for: id)) } catch {
             // The card scrolled away, or History was opened meanwhile: it's asked for again when it's needed.
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-            changes[id] = .failed("This change couldn’t be loaded.")
+            changes[id] = .failed(HistoryWords.couldntLoadChange)
         }
     }
 
@@ -83,6 +83,31 @@ final class NoteReview {
         mark()
     }
 
+    /// Fetching a version to use, or older edits to undo.
+    private(set) var isBusy = false
+
+    /// A version's whole text. nil, once the note has said so, when it can't be had.
+    func text(of item: NoteHistoryModel.Item) async -> String? {
+        do { return try await history.text(of: item.id) } catch {
+            editor?.problem = HistoryWords.couldntLoadVersion
+            return nil
+        }
+    }
+
+    /// An earlier version, or one set aside, in place of the note's text.
+    func use(_ item: NoteHistoryModel.Item) async {
+        guard !isBusy, let editor else { return }
+        isBusy = true
+        defer { isBusy = false }
+        let was = editor.text
+        guard let text = await text(of: item) else { return }
+        // It may have been dismissed, or something typed, while it loaded.
+        if item.revision.kind == .conflict, history.items.first(where: { $0.id == item.id })?.canKeep != true { return }
+        guard editor.text == was else { return editor.problem = HistoryWords.changedMeanwhile }
+        guard editor.use(text) else { return editor.problem = "This version couldn’t be put in the note. Try again." }
+        if item.revision.kind == .conflict { keep(item.id) }
+    }
+
     /// Agents with changes here still to review.
     var agents: [String] {
         var seen: Set<String> = []
@@ -91,16 +116,11 @@ final class NoteReview {
 
     /// All of one agent's, older pages of the list too.
     func undoRemaining(of agent: String) async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
         editor?.flush()
-        let count = library.snapshot.note(history.note)?.unreviewed ?? 0
-        // As the server counts them, before decisions still on their way there.
-        while history.items.count(where: { $0.revision.kind == .edit && $0.revision.review == .unreviewed }) < count {
-            let had = history.items.count
-            await history.loadMore()
-            // Nothing more, no connection, or already loading.
-            if history.items.count <= had { break }
-        }
-        for session in history.unreviewedSessions where session.agentName == agent { history.undoRemaining(of: session) }
+        if await !history.undoRemaining(ofAgent: agent) { editor?.problem = HistoryWords.couldntUndoAll }
         mark()
     }
 
@@ -189,16 +209,5 @@ extension NoteDiff.Line {
             if out.last?.changed == span.changed { out[out.count - 1].text += span.text } else { out.append(span) }
         }
         return out
-    }
-}
-
-extension NoteDiff {
-    /// What it did, after the name of who did it.
-    var summary: String {
-        func lines(_ n: Int) -> String { n == 1 ? "a line" : "\(n) lines" }
-        if isEmpty { return "changed nothing" }
-        if removed == 0 { return "added \(lines(added))" }
-        if added == 0 { return "removed \(lines(removed))" }
-        return "changed \(lines(max(added, removed)))"
     }
 }
