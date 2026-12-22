@@ -66,8 +66,8 @@ backup, stays in charge; the rule only catches what the sidecar misses (for exam
 
 ### 2b. A bucket lock, so nobody on docker-server can delete the backups
 
-Not done yet. The sidecar's token can delete, so whoever took over docker-server could take the backups with
-it. A lock stops every deletion and overwrite for 29 days, whatever the token:
+On since 2026-12-22. The sidecar's token can delete, so without a lock whoever took over docker-server could take the
+backups with it. The lock stops every deletion and overwrite for 29 days, whatever the token:
 
 ```sh
 cf r2 buckets locks replace bureau-backups --rules '[
