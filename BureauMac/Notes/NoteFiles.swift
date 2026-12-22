@@ -182,23 +182,32 @@ final class NoteFiles {
         return name + "." + ext
     }
 
-    /// The decrypted file, somewhere other apps can read it, until Bureau quits.
+    /// The decrypted file, where Quick Look can read it. It's the caller's to delete, with its folder.
     func openable(_ id: UUID, words: String) async throws -> URL {
         guard let store else { throw AttachmentStore.Failure.offline }
         let data = try await store.data(for: id), name = Self.name(words, record(id))
         return try await Task.detached(priority: .userInitiated) {
-            let folder = NoteOpened.folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let folder = try NoteOpened.newFolder()
             let url = folder.appending(path: name)
-            try data.write(to: url)
+            do { try data.write(to: url) } catch { try? FileManager.default.removeItem(at: folder); throw error }
             return url
         }.value
     }
 }
 
-/// Decrypted copies made for Quick Look, cleared when Bureau starts and quits and when it's disconnected.
+/// Decrypted copies for Quick Look, and files another app is making for a note, which only I can read. Each goes as soon as it's
+/// done with, and whatever is left when Bureau starts and quits and when it's disconnected.
 nonisolated enum NoteOpened {
     static let folder = FileManager.default.temporaryDirectory.appending(path: "Opened", directoryHint: .isDirectory)
+    static func newFolder() throws -> URL {
+        let new = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory), mine: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: mine)
+        // One left by an earlier version could be read by others.
+        try FileManager.default.setAttributes(mine, ofItemAtPath: folder.path)
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: false, attributes: mine)
+        return new
+    }
+
     static func clear() { try? FileManager.default.removeItem(at: folder) }
 }
 
