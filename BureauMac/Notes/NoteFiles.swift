@@ -113,8 +113,8 @@ final class NoteFiles {
         do {
             guard let store else { throw AttachmentStore.Failure.offline }
             guard let image = try await store.thumbnail(for: id, maxPixels: pixels) else { throw AttachmentStore.Failure.notAnImage }
-            // The note has been left, or a larger one came first.
-            guard isPrinting || editor?.page.window != nil else { pictures[id] = nil; return }
+            // The note has been left or scrolled well past, or a larger one came first.
+            guard isPrinting || editor?.page.window != nil && drawn.contains(id) else { pictures[id] = nil; return }
             if case .ready(_, _, let has)? = pictures[id], has > pixels { return }
             let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
             pictures[id] = .ready(NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)), opaque: opaque, pixels: pixels)
@@ -202,6 +202,8 @@ nonisolated enum NoteOpened {
     static func clear() { try? FileManager.default.removeItem(at: folder) }
 }
 
+nonisolated enum NoteFileProblem: Error { case folder }
+
 /// Something on its way into a note: chosen, pasted or dropped.
 enum NoteFileItem: Sendable {
     case file(URL)
@@ -227,7 +229,11 @@ enum NoteFileItem: Sendable {
             let read = try await Task.detached(priority: .userInitiated) {
                 let open = url.startAccessingSecurityScopedResource()
                 defer { if open { url.stopAccessingSecurityScopedResource() } }
-                return (try Data(contentsOf: url), UTType(filenameExtension: url.pathExtension) ?? .data)
+                let type = UTType(filenameExtension: url.pathExtension) ?? .data, about = try url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+                if about.isDirectory == true { throw NoteFileProblem.folder }
+                // Known before it's read: a large photo is made smaller, but nothing else is.
+                if about.fileSize ?? 0 > (type.conforms(to: .image) ? 400_000_000 : Blob.maxPlainBytes) { throw AttachmentStore.Failure.tooLarge }
+                return (try Data(contentsOf: url), type)
             }.value
             if read.1.conforms(to: .image) {
                 do { return (try await store.addImage(read.0, to: note).markdown, true) } catch AttachmentStore.Failure.notAnImage {}

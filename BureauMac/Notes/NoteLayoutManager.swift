@@ -66,7 +66,10 @@ nonisolated final class NoteLayoutManager: NSLayoutManager {
                 let words = self.boundingRect(forGlyphRange: part, in: container), base = line.minY + self.location(forGlyphAt: part.location).y
                 MainActor.assumeIsolated {
                     guard words.width > 1 else { return }
-                    let rect = NSRect(x: words.minX + origin.x - 1.5, y: base + origin.y - self.size * 1.02, width: words.width + 3, height: self.size * 1.4)
+                    // Headings are larger than the text.
+                    let font = self.textStorage?.attribute(.font, at: self.characterIndexForGlyph(at: NSMaxRange(part) - 1), effectiveRange: nil) as? NSFont
+                    let type = max(self.size * 0.7, min(font?.pointSize ?? self.size, self.size * 2))
+                    let rect = NSRect(x: words.minX + origin.x - 1.5, y: base + origin.y - type * 1.02, width: words.width + 3, height: type * 1.4)
                     let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
                     NSColor(AgentStyle.tint(tint.agent)).setFill()
                     shape.fill()
@@ -109,7 +112,10 @@ nonisolated final class NoteLayoutManager: NSLayoutManager {
 
     @MainActor private func drawFiles(in shown: NSRange, _ origin: NSPoint) {
         guard let storage = textStorage, let files else { return }
-        storage.enumerateAttribute(.noteImage, in: shown) { value, range, _ in
+        let whole = NSRange(location: 0, length: storage.length)
+        storage.enumerateAttribute(.noteImage, in: shown) { value, part, _ in
+            var range = part
+            _ = storage.attribute(.noteImage, at: part.location, longestEffectiveRange: &range, in: whole)
             guard let image = value as? NoteImage, let rect = imageRect(at: range.location)?.offsetBy(dx: origin.x, dy: origin.y) else { return }
             draw(files.picture(image.id, size: rect.size, scale: NSGraphicsContext.current?.cgContext.ctm.a.magnitude ?? 2), image, in: rect)
             let selected = NSIntersectionRange(files.selection, range).length == range.length
@@ -123,8 +129,11 @@ nonisolated final class NoteLayoutManager: NSLayoutManager {
                 if files.selection == range { ring.stroke() }
             }
         }
-        storage.enumerateAttribute(.noteFile, in: shown) { value, range, _ in
+        storage.enumerateAttribute(.noteFile, in: shown) { value, part, _ in
             guard let id = value as? UUID else { return }
+            // It can start on a line above what's being drawn.
+            var range = part
+            _ = storage.attribute(.noteFile, at: part.location, longestEffectiveRange: &range, in: whole)
             for (i, chip) in chips(range).enumerated() { drawChip(chip.offsetBy(dx: origin.x, dy: origin.y), id, isFirst: i == 0) }
         }
     }

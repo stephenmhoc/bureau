@@ -56,7 +56,7 @@ struct NotePane: View {
         .task(id: [AnyHashable(editor.id), AnyHashable(showsHistory), AnyHashable(note?.unreviewed), AnyHashable(note?.conflicts)]) {
             if showsHistory || (note?.unreviewed ?? 0) > 0 || !editor.page.marks.tints.isEmpty { await editor.review.start() }
         }
-        .onChange(of: app.syncStatus) { Task { await editor.review.syncChanged() } }
+        .onChange(of: [AnyHashable(app.syncStatus.lastSynced), AnyHashable(app.syncStatus.unconfirmed)]) { Task { await editor.review.syncChanged() } }
     }
 }
 

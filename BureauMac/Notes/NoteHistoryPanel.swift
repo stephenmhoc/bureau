@@ -246,11 +246,14 @@ private struct CopyVersion: View {
 
     var body: some View {
         Button("Copy Text of This Version") {
+            let pasteboard = NSPasteboard.general, was = pasteboard.changeCount
             Task {
                 do {
                     let text = try await review.history.text(of: item.id)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+                    // Unless something else has been copied while it loaded.
+                    guard pasteboard.changeCount == was else { return }
+                    pasteboard.clearContents()
+                    pasteboard.setString(text, forType: .string)
                 } catch { review.editor?.problem = "This version couldn’t be loaded. Try again when you’re online." }
             }
         }
@@ -326,7 +329,7 @@ private struct RevisionChanges: View {
                     ForEach(showsAll ? lines : Array(lines.prefix(Self.few))) { line in
                         Text(Self.words(line)).font(.system(size: 13, design: .serif)).lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityLabel((line.kind == .removed ? "Removed: " : "Added: ") + line.text)
+                            .accessibilityLabel((line.kind == .removed ? "Removed: " : "Added: ") + String(Self.words(line).characters))
                     }
                     if lines.isEmpty { Text("Only blank lines changed").font(.system(size: 11.5)).foregroundStyle(Palette.muted) }
                     if lines.count > Self.few {

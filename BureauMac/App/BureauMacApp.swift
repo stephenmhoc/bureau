@@ -104,6 +104,8 @@ struct BureauMacApp: App {
             SettingsView()
                 .environment(model)
                 .environment(quickEntry)
+                // Disconnecting can happen here with no other window open.
+                .onChange(of: model.attachments == nil) { _, gone in if gone { NoteOpened.clear() } }
         }
     }
 

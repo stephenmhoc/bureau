@@ -9,7 +9,7 @@ import Observation
 final class NoteReview {
     enum Changes { case loaded(NoteDiff), failed(String) }
 
-    private(set) var history: NoteHistoryModel
+    let history: NoteHistoryModel
     /// Whether there's a server to ask at all.
     private(set) var isConnected: Bool
     /// What each revision shown changed. A revision never changes, so neither does this.
@@ -21,23 +21,19 @@ final class NoteReview {
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private let library: Library
     @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var loading: Set<Int64> = []
     @ObservationIgnored private var marking: Task<Void, Never>?
 
     init(_ note: UUID, library: Library, app: AppModel? = nil, source: (any RevisionSource)? = nil) {
         (self.library, self.app) = (library, app)
-        let source = source ?? app?.revisionSource
-        isConnected = source != nil
-        history = NoteHistoryModel(note: note, library: library, source: source)
+        isConnected = source != nil || app?.revisionSource != nil
+        history = NoteHistoryModel(note: note, library: library, source: source ?? CurrentSource(app: app))
     }
 
     // MARK: Reading
 
     func start() async {
-        // Connected since.
-        if !isConnected, let source = app?.revisionSource {
-            isConnected = true
-            history = NoteHistoryModel(note: history.note, library: library, source: source)
-        }
+        if let app { isConnected = app.revisionSource != nil }
         isStarted = true
         await history.load()
         await refresh()
@@ -68,6 +64,8 @@ final class NoteReview {
         case .failed? where !again: return
         default: break
         }
+        guard loading.insert(id).inserted else { return }
+        defer { loading.remove(id); mark() }
         do { changes[id] = .loaded(try await history.diff(for: id)) } catch {
             // The card scrolled away, or History was opened meanwhile: it's asked for again when it's needed.
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
@@ -120,7 +118,7 @@ final class NoteReview {
 
     /// The text changed: what's marked has moved with it, but may not be the same words any more.
     func textChanged() {
-        guard editor?.page.marks.tints.isEmpty == false else { return }
+        guard !history.unreviewedSessions.isEmpty else { return }
         marking?.cancel()
         marking = Task {
             try? await Task.sleep(for: .milliseconds(300))
@@ -132,6 +130,8 @@ final class NoteReview {
     /// agent left it, and the only one like it.
     private func mark() {
         guard let editor else { return }
+        // Once an input method has finished: until then the page isn't the note.
+        guard !editor.page.hasMarkedText() else { return textChanged() }
         let waiting = history.items.filter { $0.revision.kind == .edit && $0.review == .unreviewed }
         var tints: [NoteLayoutManager.Tint] = []
         if !waiting.isEmpty {
@@ -164,6 +164,18 @@ final class NoteReview {
         editor.page.marks.tints = tints
         editor.page.needsDisplay = true
     }
+}
+
+/// The server as it's connected now, since the connection can change while a note stays open.
+private struct CurrentSource: RevisionSource {
+    weak let app: AppModel?
+
+    private func source() async throws -> any RevisionSource {
+        guard let source = await app?.revisionSource else { throw URLError(.notConnectedToInternet) }
+        return source
+    }
+    func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { try await source().revisions(request) }
+    func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try await source().revision(request) }
 }
 
 extension NoteDiff.Line {

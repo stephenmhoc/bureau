@@ -113,7 +113,7 @@ extension NoteTextView {
             e.setAccessibilityParent(self)
             e.setAccessibilityRole(spot.isImage ? .image : .button)
             e.setAccessibilityLabel(spot.words.isEmpty ? "Image" : spot.words)
-            if let problem = editor?.files.problem(spot.id) { e.setAccessibilityHelp(problem) }
+            if let problem = editor?.files.problem(spot.id) { e.setAccessibilityHelp(problem) } else if editor?.files.state(spot.id) != .stored { e.setAccessibilityHelp("Not uploaded yet") }
             if let window { e.setAccessibilityFrame(window.convertToScreen(convert(spot.rect, to: nil))) }
             return e
         }
@@ -134,6 +134,8 @@ extension NoteTextView {
             return true
         }
         window?.makeFirstResponder(self)
+        // The first of the two clicks opened it.
+        if !spot.isImage, event.clickCount > 1 { return true }
         if spot.isImage {
             setSelectedRange(spot.range)
             if event.clickCount == 2 { quickLook(spot); return true }
@@ -170,11 +172,16 @@ extension NoteTextView {
         guard let editor else { return }
         let look = NoteQuickLook.shared
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible, look.id == spot.id { return QLPreviewPanel.shared().orderOut(nil) }
+        look.asked += 1
+        let mine = look.asked
         Task {
             do {
                 let url = try await editor.files.openable(spot.id, words: spot.words)
-                // Gone to another note meanwhile.
-                guard window != nil else { return }
+                // Gone to another note, or something else was asked for meanwhile.
+                guard window != nil, look.asked == mine else {
+                    try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+                    return
+                }
                 look.show(url, id: spot.id, from: window.map { $0.convertToScreen(convert(spot.rect, to: nil)) })
                 guard let panel = QLPreviewPanel.shared() else { return }
                 panel.updateController()
@@ -299,7 +306,8 @@ extension NoteTextView {
 
     override func performDragOperation(_ info: any NSDraggingInfo) -> Bool {
         let pasteboard = info.draggingPasteboard, to = NSRange(location: characterIndexForInsertion(at: convert(info.draggingLocation, from: nil)), length: 0)
-        guard isEditable, !hasMarkedText(), let editor else { return super.performDragOperation(info) }
+        guard isEditable, let editor else { return super.performDragOperation(info) }
+        commitComposing()
         if let markdown = pasteboard.string(forType: .noteImage) {
             if info.draggingSource as? NSView === self { AttachmentLink.ids(in: markdown).first.map { editor.move($0, to: to.location) } } else { editor.insert(text: markdown, at: to) }
         } else if info.draggingSource as? NSView !== self, let text = pasteboard.string(forType: .string), text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil {
@@ -319,24 +327,33 @@ extension NoteTextView {
         guard let editor, let receivers = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver], !receivers.isEmpty else { return }
         let folder = NoteOpened.folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let queue = OperationQueue(), place = editor.keepPlace(place)
-        // Read into the note, the copies go.
-        var left = receivers.reduce(0) { $0 + max(1, $1.fileTypes.count) }
-        func finished() {
-            left -= 1
-            guard left == 0 else { return }
-            editor.forgetPlace(place)
-            try? FileManager.default.removeItem(at: folder)
-        }
-        for receiver in receivers {
+        let queue = OperationQueue(), key = editor.keepPlace(place), drop = NoteDrop()
+        for (i, receiver) in receivers.enumerated() {
             receiver.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) { url, error in
                 let failed = error != nil
                 Task { @MainActor in
-                    if failed { editor.problem = "That couldn’t be added."; finished() } else { editor.add([.file(url)], at: editor.place(place), then: finished) }
+                    if failed { editor.problem = "That couldn’t be added." } else { drop.files.append((i, url)) }
+                    // Those that come together go in together, in the order they were dropped.
+                    drop.waiting?.cancel()
+                    drop.waiting = Task {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        guard !Task.isCancelled, !drop.files.isEmpty else { return }
+                        let urls = drop.files.sorted { $0.order < $1.order }.map(\.url)
+                        drop.files = []
+                        // Once they're in the note the copies go.
+                        editor.add(urls.map(NoteFileItem.file), at: editor.place(key)) { for url in urls { try? FileManager.default.removeItem(at: url) } }
+                    }
                 }
             }
         }
+        // Long enough for a photo to come down from iCloud.
+        Task { try? await Task.sleep(for: .seconds(600)); editor.forgetPlace(key) }
     }
+}
+
+private final class NoteDrop {
+    var files: [(order: Int, url: URL)] = []
+    var waiting: Task<Void, Never>?
 }
 
 /// An image or file dragged out of a note: a file where it's dropped, and its Markdown for another note.
@@ -413,6 +430,8 @@ nonisolated final class NoteFileElement: NSAccessibilityElement {
 final class NoteQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = NoteQuickLook()
     var url: URL?
+    /// How many times something was asked for, so a slow one doesn't replace a later one.
+    var asked = 0
     private(set) var id: UUID?
     private var frame: NSRect?
     private var last: URL?

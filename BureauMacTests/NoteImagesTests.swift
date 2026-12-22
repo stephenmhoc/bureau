@@ -90,6 +90,18 @@ struct NoteImagesTests {
         }
     }
 
+    @Test func aNewNoteLeftBeforeItsImageIsReadyIsKept() async throws {
+        try await inWindow { model, _ in
+            model.go(to: .notes)
+            model.newNote()
+            let e = try #require(model.noteEditor)
+            e.add([.image(png())], at: NSRange())
+            model.go(to: .today)
+            try await until { library.snapshot.note(e.id)?.body.contains(AttachmentLink.prefix) == true }
+            #expect(library.snapshot.note(e.id)?.body.contains(AttachmentLink.prefix) == true)
+        }
+    }
+
     @Test func aPageOfManyImagesLoadsThemAllAndSettles() async throws {
         try await inWindow { model, _ in
             let e = try editor("", model), store = try #require(e.files.store)
@@ -212,6 +224,10 @@ struct NoteImagesTests {
         let view = NotePrint.view(for: try #require(library.snapshot.note(id)), width: 468, files: files)
         #expect(files.shape(added.attachment.id).height == 300)
         #expect(view.frame.height > 340)
+        // One at the very end leaves no empty space of its size after it.
+        session.edit(text: added.markdown + "\n")
+        session.save()
+        #expect(NotePrint.view(for: try #require(library.snapshot.note(id)), width: 468, files: files).frame.height < 420)
         guard case .ready = files.picture(added.attachment.id, size: .init(width: 10, height: 10), scale: 1) else { return #expect(Bool(false), "not loaded") }
     }
 

@@ -143,7 +143,7 @@ private struct NoteRow: View {
         let lit = selected && strong, quiet = lit ? Color.white.opacity(0.85) : Palette.muted
         HStack(spacing: 10) {
             words(lit: lit, quiet: quiet)
-            if let id = NoteImages.first(in: note.body) { NoteThumbnail(id: id) }
+            if let id = NoteImages.first(in: note.body) { NoteThumbnail(id: id).id(id) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

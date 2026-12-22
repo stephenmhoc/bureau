@@ -122,6 +122,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         if page.string != text { return typed() }
         apply(TextEdit.edits(from: text, to: session.text), remote: true)
         text = session.text
+        selectionMoved()
     }
 
     /// Puts the page and the session in step, whichever has changed.
@@ -248,6 +249,10 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         guard !isApplying, !page.hasMarkedText() else { return }
         // Moving the cursor ends a run of typing; typing itself moves it too, but the text has changed by then.
         if page.textStorage?.length == text.utf16.count { history.close() }
+        selectionMoved()
+    }
+
+    private func selectionMoved() {
         showMarks()
         if files.selection != page.selectedRange() {
             // A cursor moving about changes nothing on an image.
@@ -346,6 +351,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         defer { isApplying = was }
         let anchor = firstLineShown()
         styleFiles(around: NSRange(location: 0, length: page.textStorage?.length ?? 0))
+        if isNight, let storage = page.textStorage { NightStyle.apply(to: storage, size: styler.size) }
         if let anchor { scroll(to: anchor.character, offset: anchor.offset) }
     }
 
@@ -358,7 +364,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     func pageWidthChanged() {
         files.room = page.textContainer?.size.width ?? 0
         guard let storage = page.textStorage else { return }
-        if text.contains(AttachmentLink.prefix) { restyleFiles() }
+        if text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil { restyleFiles() }
         guard text.contains("|") else { return }
         let was = isApplying
         isApplying = true
@@ -451,8 +457,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
                 let a = change.moved(t.range.location), b = change.moved(NSMaxRange(t.range))
                 return b > a ? .init(range: NSRange(location: a, length: b - a), agent: t.agent) : nil
             }
-            review.textChanged()
         }
+        review.textChanged()
         guard !places.isEmpty else { return }
         places = places.mapValues { r in
             let a = change.moved(r.location), b = change.moved(NSMaxRange(r))
@@ -469,16 +475,22 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     func add(_ items: [NoteFileItem], at range: NSRange, then done: @escaping () -> Void = {}) {
         guard isEditable, let store = files.store else { return done() }
         let key = keepPlace(range)
+        // A new note left before its first image is ready isn't blank.
+        session.opened()
         Task {
-            defer { places[key] = nil; done() }
+            defer {
+                places[key] = nil
+                session.close()
+                done()
+            }
             var made: [(markdown: String, isImage: Bool)] = [], why: String?
             for item in items {
-                do { made.append(try await item.add(to: store, note: id)) } catch { why = (error as? AttachmentStore.Failure)?.description ?? "That couldn’t be added." }
+                do { made.append(try await item.add(to: store, note: id)) } catch { why = error is NoteFileProblem ? "Folders can’t be added to a note." : (error as? AttachmentStore.Failure)?.description ?? "That couldn’t be added." }
             }
             // An input method's text isn't disturbed.
             while page.hasMarkedText() { try? await Task.sleep(for: .milliseconds(100)) }
             if page.string != text { typed() }
-            if !made.isEmpty {
+            if !made.isEmpty, note != nil {
                 let isFiles = made.allSatisfy { !$0.isImage }
                 if isFiles { insertWords(made.map(\.markdown).joined(separator: " "), at: place(key), name: made.count == 1 ? "Insert File" : "Insert Files") }
                 else { insertLines(made.map(\.markdown).joined(separator: "\n"), at: place(key), name: made.count == 1 ? "Insert Image" : "Insert Images") }

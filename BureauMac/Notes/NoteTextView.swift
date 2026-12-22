@@ -486,7 +486,7 @@ final class NoteTextView: NSTextView {
     override func paste(_ sender: Any?) {
         let selected = selectedRange()
         if pasteFiles(from: .general) { return }
-        if isEditable, !hasMarkedText(), selected.length > 0, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if isEditable, !hasMarkedText(), selected.length > 0, selectedImage == nil, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
            NoteLinks.isAddress(pasted), !(string as NSString).substring(with: selected).contains(where: \.isNewline),
            !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
             editor.apply(MarkdownEditing.link(editor.text, selected, to: pasted), name: "Add Link")
@@ -527,8 +527,8 @@ final class NoteTextView: NSTextView {
             add("Open Link", #selector(openLink(_:)), url)
             add("Copy Link", #selector(copyLink(_:)), url)
         }
-        if selectedRange().length > 0 { add("New To-Do from Selection", #selector(makeTodo)) }
-        if isEditable { add("Add Link…", #selector(addLink)) }
+        if selectedRange().length > 0, selectedImage == nil { add("New To-Do from Selection", #selector(makeTodo)) }
+        if isEditable, selectedImage == nil { add("Add Link…", #selector(addLink)) }
         if !mine.isEmpty {
             for (i, item) in (mine + [.separator()]).enumerated() { menu.insertItem(item, at: i) }
         }

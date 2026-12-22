@@ -13,8 +13,11 @@ enum NotePrint {
         files.room = width
         // An image isn't cut in two by the end of a page.
         files.tallest = max(100, info.paperSize.height - info.topMargin - info.bottomMargin - 40)
-        Task {
+        let hasWindow = window != nil
+        Task { [weak window] in
             await files.loadAll(in: note.body, scale: 3)
+            // Closed while the images loaded.
+            if hasWindow, window?.isVisible != true { return }
             let op = NSPrintOperation(view: view(for: note, width: width, files: files), printInfo: info)
             op.jobTitle = note.displayTitle
             if let window { op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil) } else { op.run() }
@@ -23,7 +26,9 @@ enum NotePrint {
 
     /// - Parameter files: with the note's images already loaded.
     static func view(for note: Note, width: CGFloat, files: NoteFiles? = nil) -> NSTextView {
-        let size: CGFloat = 12, marks = NoteLayoutManager(), storage = NSTextStorage(string: note.body)
+        // Without the blank lines at the end: one after an image would be as tall as the image.
+        let body = String(note.body.reversed().drop(while: \.isWhitespace).reversed())
+        let size: CGFloat = 12, marks = NoteLayoutManager(), storage = NSTextStorage(string: body)
         let container = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         marks.size = size
