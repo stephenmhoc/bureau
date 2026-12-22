@@ -1,17 +1,20 @@
 import BureauCore
 import BureauKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The lists: the iPad's sidebar and the iPhone's first screen. Laid out as on the Mac, in one flat run of rows, so
-/// projects line up with their area.
+/// The lists (.side and .home): the iPad's sidebar and the iPhone's first screen. One flat run of rows, so projects
+/// line up with their area.
 struct ListsView: View {
     @Bindable var model: ScreenModel
-    /// Whether this is a screen of its own, on an iPhone or in a small window, and not a sidebar. (A sidebar's own
-    /// size class is always compact, so it can't tell.)
+    /// Whether this is a screen of its own, on an iPhone or in a small window, and not a sidebar.
     let fillsWindow: Bool
-    @Environment(AppModel.self) private var app
     @SceneStorage("collapsedAreas") private var collapsedAreas = ""
     @State private var showsSettings = false
+    @State private var bottomGap: CGFloat = 0
+    @State private var drop = ListDrop()
+    @Namespace private var zoom
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var library: Library { model.library }
     private var collapsed: Set<UUID> { Set(collapsedAreas.split(separator: ",").compactMap { UUID(uuidString: String($0)) }) }
@@ -19,66 +22,108 @@ struct ListsView: View {
     var body: some View {
         let s = library.snapshot
         let outline = SidebarOutline(projects: s.projects.filter(\.isOpen), areas: s.areas, collapsed: collapsed)
-        List(selection: $model.shown) {
-            Section { row(.inbox) }
-            Section { ForEach([ListID.today, .upcoming, .anytime, .someday], id: \.self, content: row) }
-            Section { ForEach([ListID.logbook, .trash], id: \.self, content: row) }
-            Section {
-                ForEach(outline.rows, id: \.self) { outlineRow($0, in: s) }
-                    .onMove { from, to in
-                        if let i = from.first, let move = outline.move(from: i, to: to) { apply(move) }
+        // A stack rather than a `List`, whose rows turn down to-dos being moved onto them.
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook], id: \.self) { id in
+                    row(id).padding(.top, id == .today || id == .logbook ? 12 : 0)
+                }
+                Color.clear.frame(height: 12)
+                ForEach(outline.rows, id: \.self) { r in
+                    if case .gap = r { outlineRow(r, in: s) } else {
+                        outlineRow(r, in: s)
+                            .onDrag {
+                                drop.moving = r
+                                return NSItemProvider(item: Data() as NSData, typeIdentifier: UTType.bureauListRow.identifier)
+                            }
                     }
+                }
+                footer
             }
+            .animation(Motion.rows(reduce: reduceMotion), value: outline.rows)
         }
-        .listStyle(.sidebar)
-        .listSectionSpacing(fillsWindow ? 14 : 10)
-        .environment(\.defaultMinListRowHeight, 10)
-        .safeAreaInset(edge: .bottom) { if fillsWindow { Color.clear.frame(height: 70) } }
+        .modifier(Autoscroll(direction: drop.autoscroll))
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, fillsWindow ? 14 : 12, for: .scrollContent)
+        .contentMargins(.top, fillsWindow ? 4 : 22, for: .scrollContent)
+        .contentMargins(.bottom, fillsWindow ? 120 : 12, for: .scrollContent)
+        .background { if fillsWindow { Palette.pane.ignoresSafeArea() } }
+        .onDrop(of: [.bureauTodos, .bureauListRow], delegate: ListDropDelegate(model: model, drop: drop, outline: outline))
+        .overlay(alignment: .topLeading) { dropLine }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drop.area = $0 }
         .overlay(alignment: .bottom) { if fillsWindow { buttons } }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("New Project", systemImage: "circle") { newProject() }
-                    Button("New Area", systemImage: "square.stack") { newArea() }
-                    Divider()
-                    Button("Settings", systemImage: "gear") { showsSettings = true }
-                } label: { Label("More", systemImage: "ellipsis") }
-            }
-        }
+        .onGeometryChange(for: CGFloat.self) { max(0, 34 - $0.safeAreaInsets.bottom) } action: { bottomGap = $0 }
+        .toolbarVisibility(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsSettings) { SettingsView() }
+    }
+
+    /// Where the project or area being dragged will go.
+    @ViewBuilder private var dropLine: some View {
+        if let y = drop.line {
+            Capsule().fill(Palette.blue).frame(height: 4)
+                .overlay(alignment: .leading) { Circle().fill(Palette.blue).frame(width: 12, height: 12).offset(x: -5) }
+                .padding(.horizontal, 24)
+                .offset(y: y - drop.area.minY - 2)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
     }
 
     private var buttons: some View {
         HStack {
-            Button { model.isSearching = true } label: {
-                Image(systemName: "magnifyingglass").font(.title2).frame(width: 60, height: 60)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("Search")
+            GlassButton(title: "Search", symbol: "magnifyingglass", size: 62) { model.isSearching = true }
             Spacer()
             AddButton(model: model)
         }
-        .padding(.horizontal, 22)
-        .padding(.bottom, 6)
+        .padding(.leading, 22).padding(.trailing, 26)
+        .padding(.bottom, bottomGap)
+    }
+
+    /// What the mockups leave room for under the lists: making a list, the Trash and Settings, quietly.
+    private var footer: some View {
+        HStack(spacing: 4) {
+            Menu {
+                Button("New Project", systemImage: "circle") { newProject() }
+                Button("New Area", systemImage: "square.stack") { newArea() }
+            } label: { footerIcon("plus") }
+                .accessibilityLabel("New List")
+            Spacer()
+            Button { model.go(to: .trash) } label: { footerIcon("trash") }.accessibilityLabel("Trash")
+            Button { showsSettings = true } label: { footerIcon("gearshape") }.accessibilityLabel("Settings")
+        }
+        .buttonStyle(.plain)
+        // Below the floating buttons on an iPhone, until it's scrolled to.
+        .padding(.top, fillsWindow ? 112 : 10)
+    }
+
+    private func footerIcon(_ symbol: String) -> some View {
+        Glyph(symbol, size: 19).foregroundStyle(Palette.metaIcon).frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
     // MARK: Rows
 
     private func row(_ id: ListID) -> some View {
-        ListsRow(title: id.title(in: library.snapshot), symbol: id == .today ? "star.fill" : id.symbol, tint: id.tint) {
-            let n = id == .inbox || id == .today ? library.badge(id) : 0
-            let due = id == .today ? library.list(.today).allTodos.count { t in t.isOpen && (t.deadline.map { $0 <= library.today } ?? false) } : 0
-            if due > 0 {
-                Text("\(due)").font(.footnote.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 8).padding(.vertical, 2)
-                    .background(Capsule().fill(Palette.due))
-                    .accessibilityLabel("\(due) due")
+        let n = id == .inbox || id == .today ? library.badge(id) : 0
+        let due = id == .today ? library.list(.today).allTodos.count { t in t.isOpen && (t.deadline.map { $0 <= library.today } ?? false) } : 0
+        return ListsRow(model: model, list: id, title: id.title(in: library.snapshot), drop: drop, fillsWindow: fillsWindow) { drop in
+            Glyph(id.symbol, size: 21).foregroundStyle(drop ? .white : id.tint)
+        } trailing: { drop in
+            HStack(spacing: 12) {
+                if due > 0 {
+                    Text("\(due)").type(14, .semibold).foregroundStyle(.white)
+                        .padding(.horizontal, 8).frame(minHeight: 21)
+                        .background(Capsule().fill(Palette.badge))
+                        .contentTransition(.numericText(value: Double(due)))
+                        .transition(.scale.combined(with: .opacity))
+                        .accessibilityLabel("\(due) due")
+                }
+                if n > 0 {
+                    Text("\(n)").font(.body).foregroundStyle(drop ? .white : Palette.muted).monospacedDigit()
+                        .contentTransition(.numericText(value: Double(n)))
+                }
             }
-            if n > 0 { Text("\(n)").foregroundStyle(.secondary).monospacedDigit() }
+            .animation(Motion.rows(reduce: reduceMotion), value: [n, due])
         }
-        .modifier(ListsRowBehaviour(model: model, list: id))
     }
 
     @ViewBuilder private func outlineRow(_ row: SidebarOutline.Row, in s: LibrarySnapshot) -> some View {
@@ -86,40 +131,40 @@ struct ListsView: View {
         case .project(let id, _):
             if let p = s.project(id) {
                 let progress = library.progress(of: id)
-                Label {
-                    Text(p.title.isEmpty ? "New Project" : p.title).foregroundStyle(Palette.projectText)
-                } icon: {
-                    ProgressPie(done: progress.done, total: progress.total, lineWidth: 1.8).frame(width: 19, height: 19)
-                }
+                ListsRow(model: model, list: .project(id), title: p.title.isEmpty ? "New Project" : p.title, drop: drop, fillsWindow: fillsWindow,
+                         color: Palette.projectText) { drop in
+                    ProgressPie(done: progress.done, total: progress.total, tint: drop ? .white : Palette.blue, lineWidth: 1.9)
+                        .frame(width: 17, height: 17).frame(width: 21)
+                        .animation(.spring(duration: 0.6, bounce: 0.2), value: progress.done)
+                } trailing: { _ in EmptyView() }
                 .opacity(p.isSomeday ? 0.5 : 1)
-                .modifier(ListsRowBehaviour(model: model, list: .project(id)))
             }
         case .area(let id):
             if let a = s.area(id) {
-                let hidden = collapsed.contains(id)
-                ListsRow(title: a.title.isEmpty ? "New Area" : a.title, symbol: areaSymbol(a.title), tint: Palette.metaIcon, bold: true) {
-                    if s.projects.contains(where: { $0.area == id && $0.isOpen }) {
+                let hides = collapsed.contains(id), has = s.projects.contains { $0.area == id && $0.isOpen }
+                ListsRow(model: model, list: .area(id), title: a.title.isEmpty ? "New Area" : a.title, drop: drop, fillsWindow: fillsWindow, weight: .bold,
+                         collapse: has ? (hides ? "Show Projects" : "Hide Projects", { toggle(id) }) : nil) { drop in
+                    Glyph(areaSymbol(a.title), size: 21).foregroundStyle(drop ? .white : Palette.metaIcon)
+                } trailing: { _ in
+                    if hides, has {
                         Button { toggle(id) } label: {
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
-                                .rotationEffect(.degrees(hidden ? 0 : 90))
-                                .frame(width: 44, height: 30).contentShape(Rectangle())
+                            Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(hidden ? "Show Projects" : "Hide Projects")
+                        .buttonStyle(.plain).accessibilityLabel("Show Projects")
+                        .padding(.trailing, -12)
                     }
                 }
-                .modifier(ListsRowBehaviour(model: model, list: .area(id)))
             }
         case .gap:
-            Color.clear.frame(height: 10).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
-                .moveDisabled(true).selectionDisabled().accessibilityHidden(true)
+            Color.clear.frame(height: 12).accessibilityHidden(true)
         }
     }
 
     // MARK: Changes
 
     private func toggle(_ area: UUID) {
-        withAnimation {
+        withAnimation(Motion.rows(reduce: reduceMotion)) {
             collapsedAreas = collapsed.symmetricDifference([area]).intersection(library.snapshot.areas.map(\.id))
                 .map(\.uuidString).sorted().joined(separator: ",")
         }
@@ -132,58 +177,184 @@ struct ListsView: View {
         default: nil
         }
         guard let id = library.addProject("", area: area, undo: model.undo) else { return }
-        model.go(to: .project(id))
         model.renaming = RecordRef(.project, id)
+        model.go(to: .project(id))
     }
 
     private func newArea() {
         guard let id = library.addArea("", undo: model.undo) else { return }
-        model.go(to: .area(id))
         model.renaming = RecordRef(.area, id)
-    }
-
-    private func apply(_ move: SidebarOutline.Move) {
-        library.apply(move, undo: model.undo)
+        model.go(to: .area(id))
     }
 }
 
-/// An icon, a title and what's at the row's end.
-private struct ListsRow<Trailing: View>: View {
+/// A list's row (.l): goes there when tapped, takes to-dos dropped on it, and opens a window of its own on the iPad.
+private struct ListsRow<Icon: View, Trailing: View>: View {
+    let model: ScreenModel
+    let list: ListID
     let title: String
-    let symbol: String
-    let tint: Color
-    var bold = false
-    @ViewBuilder let trailing: Trailing
+    let drop: ListDrop
+    let fillsWindow: Bool
+    var weight = Font.Weight.regular
+    var color = Palette.ink
+    var collapse: (title: String, action: () -> Void)?
+    /// Both are told whether to-dos are being held over the row, which turns it blue.
+    @ViewBuilder let icon: (Bool) -> Icon
+    @ViewBuilder let trailing: (Bool) -> Trailing
+    private var targeted: Bool { drop.target == list }
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+
+    init(model: ScreenModel, list: ListID, title: String, drop: ListDrop, fillsWindow: Bool, weight: Font.Weight = .regular, color: Color = Palette.ink,
+         collapse: (title: String, action: () -> Void)? = nil,
+         @ViewBuilder icon: @escaping (Bool) -> Icon, @ViewBuilder trailing: @escaping (Bool) -> Trailing) {
+        self.model = model
+        self.list = list
+        self.title = title
+        self.drop = drop
+        self.fillsWindow = fillsWindow
+        self.weight = weight
+        self.color = color
+        self.collapse = collapse
+        self.icon = icon
+        self.trailing = trailing
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Label { Text(title).fontWeight(bold ? .bold : .regular) } icon: { Image(systemName: symbol).foregroundStyle(tint) }
+        let selected = !fillsWindow && model.shown == list
+        HStack(spacing: 12) {
+            icon(targeted)
+            Text(title).font(.body.weight(targeted || (selected && weight == .regular) ? .semibold : weight))
+                .foregroundStyle(targeted ? .white : color).lineLimit(1)
             Spacer(minLength: 4)
-            trailing
+            trailing(targeted)
+        }
+        .padding(.horizontal, fillsWindow ? 10 : 12)
+        .frame(minHeight: fillsWindow ? 46 : 44)
+        .contentShape(Rectangle())
+        .onTapGesture { model.go(to: list) }
+        .modifier(PressedRow(isOn: selected, isTargeted: targeted))
+        .animation(.spring(duration: 0.25, bounce: 0.25), value: targeted)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drop.frames[list] = $0 }
+        .onDisappear { drop.frames[list] = nil }
+        .sensoryFeedback(.selection, trigger: targeted) { _, on in on }
+        .contextMenu {
+            if supportsMultipleWindows {
+                Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: list) }
+            }
+            if let collapse { Button(collapse.title, systemImage: "chevron.down", action: collapse.action) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.go(to: list) }
+    }
+}
+
+private extension UTType {
+    /// A project or area being moved in the sidebar. Declared in project.yml.
+    nonisolated static let bureauListRow = UTType(exportedAs: "com.merimerimeri.bureau.list-row")
+}
+
+/// What's being dragged over the lists: to-dos held over one of them, or a project or area on its way somewhere else.
+@Observable
+private final class ListDrop {
+    var target: ListID?
+    /// Where the line is, in the window.
+    var line: CGFloat?
+    var autoscroll = 0
+    @ObservationIgnored var moving: SidebarOutline.Row?
+    @ObservationIgnored var frames: [ListID: CGRect] = [:]
+    @ObservationIgnored var area: CGRect = .zero
+
+    func list(at p: CGPoint) -> ListID? { frames.first { $0.value.contains(p) }?.key }
+
+    /// The gap between rows nearest a height: the index of the row after it, and where the line goes.
+    func gap(at y: CGFloat, in rows: [SidebarOutline.Row]) -> (index: Int, y: CGFloat)? {
+        var end: (Int, CGFloat)?
+        for (i, r) in rows.enumerated() {
+            guard let id = r.list, let f = frames[id] else { continue }
+            if y < f.midY { return (i, f.minY) }
+            end = (i + 1, f.maxY)
+        }
+        return end
+    }
+
+    func clear() {
+        if target != nil { target = nil }
+        if line != nil { withAnimation(.easeOut(duration: 0.15)) { line = nil } }
+        if autoscroll != 0 { autoscroll = 0 }
+    }
+}
+
+private extension SidebarOutline.Row {
+    var list: ListID? {
+        switch self {
+        case .project(let id, _): .project(id)
+        case .area(let id): .area(id)
+        case .gap: nil
         }
     }
 }
 
-/// Selecting a list, dropping to-dos on it, and opening it in a window of its own on the iPad.
-private struct ListsRowBehaviour: ViewModifier {
+/// To-dos let go over a list go into it, and projects and areas go where the line is. Both are moves, so there's no
+/// green plus.
+private struct ListDropDelegate: DropDelegate {
     let model: ScreenModel
-    let list: ListID
-    @State private var targeted = false
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+    let drop: ListDrop
+    let outline: SidebarOutline
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.bureauTodos, .bureauListRow]) }
+    func dropExited(info: DropInfo) { drop.clear() }
+
+    private func point(_ info: DropInfo) -> CGPoint { CGPoint(x: info.location.x + drop.area.minX, y: info.location.y + drop.area.minY) }
+    private func movesRow(_ info: DropInfo) -> Bool { info.hasItemsConforming(to: [.bureauListRow]) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let p = point(info)
+        let edge = p.y < drop.area.minY + 60 ? -1 : p.y > drop.area.maxY - 60 ? 1 : 0
+        if edge != drop.autoscroll { drop.autoscroll = edge }
+        if movesRow(info) {
+            let y = drop.gap(at: p.y, in: outline.rows)?.y
+            if y != drop.line { withAnimation(.spring(duration: 0.22, bounce: 0.2)) { drop.line = y } }
+            return DropProposal(operation: y == nil ? .cancel : .move)
+        }
+        let list = drop.list(at: p)
+        if list != drop.target { drop.target = list }
+        return DropProposal(operation: list == nil ? .cancel : .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let p = point(info)
+        defer { drop.clear() }
+        if movesRow(info) {
+            // Only within this window: another's row isn't this one's to move.
+            guard let row = drop.moving, let from = outline.rows.firstIndex(of: row), let gap = drop.gap(at: p.y, in: outline.rows),
+                  let move = outline.move(from: from, to: gap.index) else { return false }
+            drop.moving = nil
+            model.library.apply(move, undo: model.undo)
+            return true
+        }
+        guard let list = drop.list(at: p) else { return false }
+        let providers = info.itemProviders(for: [.bureauTodos])
+        Task {
+            let ids = await providers.todoIDs()
+            if !ids.isEmpty { _ = model.drop(ids, onto: list) }
+        }
+        return true
+    }
+}
+
+/// Grey when it's the list shown, blue and slightly larger while to-dos are held over it.
+private struct PressedRow: ViewModifier {
+    let isOn: Bool
+    let isTargeted: Bool
 
     func body(content: Content) -> some View {
         content
-            .tag(list)
-            .listRowSeparator(.hidden)
-            .listRowBackground(targeted ? RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.accentColor.opacity(0.3)) : nil)
-            .dropDestination(for: TodoDrag.self) { items, _ in
-                model.drop(items.flatMap(\.ids), onto: list)
-            } isTargeted: { targeted = $0 }
-            .contextMenu {
-                if supportsMultipleWindows {
-                    Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: list) }
-                }
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isTargeted ? Palette.blue : isOn ? Palette.sidebarSelection : .clear)
             }
+            .scaleEffect(isTargeted ? 1.02 : 1)
     }
 }

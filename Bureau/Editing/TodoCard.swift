@@ -58,17 +58,14 @@ struct DraftCard: View {
     }
 }
 
-/// The raised card behind an open or new to-do.
+/// The room inside an open or new to-do's card. The list draws the card itself (`CardSurface`), so it can grow out of
+/// the row.
 struct CardFrame<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) { content }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.card)
-                    .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
-            }
     }
 }

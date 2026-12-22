@@ -30,7 +30,10 @@
 		<true/>
 	</dict>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -53,6 +56,16 @@
 			<string>Bureau To-Dos</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.merimerimeri.bureau.todo-ids</string>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Bureau List</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.merimerimeri.bureau.list-row</string>
 		</dict>
 	</array>
 </dict>

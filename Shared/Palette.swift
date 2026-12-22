@@ -31,6 +31,12 @@ enum Palette {
     static let pill = dynamic(0x000000, 0xFFFFFF, alpha: 0.07, darkAlpha: 0.12)
     static let sidebarSelection = dynamic(0x000000, 0xFFFFFF, alpha: 0.08, darkAlpha: 0.12)
     static let separator = dynamic(0xE5E2DC, 0x3A3836)
+    /// The iPad's sidebar panel, a selected row, the hairline around raised things, and red counts.
+    static let sidebar = dynamic(0xEDEAE6, 0x2A2928)
+    static let rowSelection = dynamic(0xD5E6FB, 0x26425F)
+    static let rim = dynamic(0x000000, 0xFFFFFF, alpha: 0.12, darkAlpha: 0.18)
+    static let badge = Color(hex: 0xC4342B)
+    static let glass = dynamic(0xFFFFFF, 0x484644, alpha: 0.7, darkAlpha: 0.7)
 
     // The lists' icon colours.
     static let blue = Color(hex: 0x007AFF)
@@ -42,7 +48,9 @@ enum Palette {
     static let syncGreen = Color(hex: 0x34C759)
 }
 
-extension Color {
+/// Off the main actor: SwiftUI works dynamic colours out on its render thread while animating, and a closure that
+/// belonged to the main actor would trap there.
+nonisolated extension Color {
     init(hex: UInt32, alpha: Double = 1) {
         self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
                   blue: Double(hex & 0xFF) / 255, opacity: alpha)

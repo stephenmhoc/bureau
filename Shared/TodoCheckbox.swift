@@ -71,6 +71,13 @@ struct TodoCheckbox: View {
         #endif
     }
 
+    #if os(macOS)
+    private static let drawsTick = false
+    #else
+    /// The tick is drawn as if by hand rather than popping in.
+    private static let drawsTick = true
+    #endif
+
     private struct Pop {
         var scale: CGFloat = 1
         var ring: Double = 0
@@ -83,12 +90,19 @@ struct TodoCheckbox: View {
             Circle().strokeBorder(tint, style: StrokeStyle(lineWidth: 1.5, dash: [2.6, 2]))
         } else {
             ZStack {
-                RoundedRectangle(cornerRadius: size * 0.28)
+                RoundedRectangle(cornerRadius: size * 0.3)
                     .fill(state == .completed || state == .canceled ? Palette.blue : Palette.checkFill)
-                RoundedRectangle(cornerRadius: size * 0.28)
-                    .strokeBorder(Palette.checkBorder, lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: size * 0.3)
+                    .strokeBorder(Palette.checkBorder, lineWidth: size > 20 ? 1.7 : 1.5)
                     .opacity(state == .completed || state == .canceled ? 0 : 1)
-                if state == .completed {
+                #if os(iOS)
+                Tick()
+                    .trim(from: 0, to: state == .completed ? 1 : 0)
+                    .stroke(.white, style: StrokeStyle(lineWidth: size * 0.115, lineCap: .round, lineJoin: .round))
+                    .opacity(state == .completed ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2).delay(state == .completed ? 0.05 : 0), value: state)
+                #endif
+                if state == .completed, !Self.drawsTick {
                     Image(systemName: "checkmark").font(.system(size: size * 0.55, weight: .heavy)).foregroundStyle(.white)
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 } else if state == .canceled {
@@ -99,6 +113,20 @@ struct TodoCheckbox: View {
         }
     }
 }
+
+#if os(iOS)
+/// The mockups' tick.
+private nonisolated struct Tick: Shape {
+    func path(in r: CGRect) -> Path {
+        let u = r.width / 16
+        var p = Path()
+        p.move(to: CGPoint(x: 4 * u, y: 8.4 * u))
+        p.addLine(to: CGPoint(x: 6.8 * u, y: 11.2 * u))
+        p.addLine(to: CGPoint(x: 12.2 * u, y: 5.2 * u))
+        return p
+    }
+}
+#endif
 
 /// A checkbox darkens while it's held down, as Things' does.
 private struct CheckboxStyle: ButtonStyle {

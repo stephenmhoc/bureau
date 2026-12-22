@@ -60,14 +60,27 @@ final class ScreenModel {
 
     /// Where each row is on screen, for dropping the add button between two of them.
     @ObservationIgnored var rowFrames: [UUID: CGRect] = [:]
-    /// Where the add button would put a to-do if let go now.
+    /// Where what's being dragged (the add button or to-dos) would go if let go now.
     var insertion: Insertion?
+    /// The to-dos picked up in this window, shown faintly where they were.
+    var lifted: Set<UUID> = []
+    /// Which way the list should scroll under a drag held near its top or bottom.
+    var autoscroll = 0
+    /// The list's visible part, and the add button, in the window.
+    @ObservationIgnored var listFrame: CGRect = .zero
+    @ObservationIgnored var addButtonFrame: CGRect = .zero
+    /// The iPad's sidebar, when it's over the list instead of beside it.
+    var showsSidebar = false
+    @ObservationIgnored private var slide: (start: UUID, base: Set<UUID>, adds: Bool)?
 
     struct Insertion: Equatable {
         var section: ListSection.Kind
         var spot: TodoDraft.Spot
         /// The line's place, in the window.
         var y: CGFloat
+        /// The rows either side, which make a little room.
+        var above: UUID?
+        var below: UUID?
     }
 
     var undo: UndoManager? {
@@ -195,6 +208,22 @@ final class ScreenModel {
     func startSelecting() {
         close()
         withAnimation(cardAnimation) { isSelecting = true }
+    }
+
+    /// Slides from one circle over others: they all become what the first one became.
+    func slideSelection(to point: CGPoint, began: Bool) {
+        let order = content.allTodos.map(\.id)
+        guard let id = order.first(where: { rowFrames[$0].map { $0.minY <= point.y && point.y < $0.maxY } ?? false }) else { return }
+        if began { slide = (id, selection, !selection.contains(id)) }
+        guard let slide, let a = order.firstIndex(of: slide.start), let b = order.firstIndex(of: id) else { return }
+        let range = Set(order[min(a, b)...max(a, b)])
+        let new = slide.adds ? slide.base.union(range) : slide.base.subtracting(range)
+        if new != selection { selection = new }
+    }
+
+    func undoLast() {
+        guard let undo, undo.canUndo else { return }
+        Self.animated { undo.undo() }
     }
 
     func selectAll() { selection = Set(content.allTodos.map(\.id)) }

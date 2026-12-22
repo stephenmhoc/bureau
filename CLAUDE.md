@@ -32,6 +32,7 @@ xcodegen generate                         # after changing project.yml or adding
 scripts/test-linux.sh                     # every package's swift test on Linux (swift:6.2, on docker-server)
 scripts/test-linux.sh Packages/BureauCore -- --filter Merge   # one package, some tests
 scripts/test-app.sh                       # iPhone app tests in the simulator (SIM="iPhone 18 Pro")
+scripts/test-ui.sh                        # iPhone and iPad gesture journeys, both at once; RECORD=<folder> keeps videos
 scripts/test-mac.sh                       # Mac app tests, ad-hoc signed on the .dev identity
 scripts/testenv.sh up|status|logs|down|destroy   # the test bureau-server on docker-server
 scripts/test-journeys.sh                  # M1's end-to-end journeys against it: brings it up, runs them, takes it down

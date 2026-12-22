@@ -6,7 +6,14 @@ import SwiftUI
 enum Motion {
     /// A card opening or closing, and rows sliding to make room. Things' rows follow a critically damped spring that
     /// settles in about 0.22s, which this is.
-    static func card(reduce: Bool) -> Animation? { reduce ? nil : .smooth(duration: 0.24) }
+    static func card(reduce: Bool) -> Animation? {
+        #if os(macOS)
+        reduce ? nil : .smooth(duration: 0.24)
+        #else
+        // Under a finger a card has more ground to cover, and a little life in its landing.
+        reduce ? .easeOut(duration: 0.15) : .spring(duration: 0.4, bounce: 0.18)
+        #endif
+    }
     /// How far a card has grown out of its row, from 0 to 1, `t` seconds after it opened: the critically damped spring
     /// Things' rows follow, the same as `card`, which settles in about 0.22s. The table starts sliding the rows below
     /// a frame after the change, so the card waits a frame too, or its edge runs ahead of them.
@@ -19,7 +26,18 @@ enum Motion {
     /// When a card has finished growing.
     static let cardSettles: TimeInterval = 0.3
     /// Rows reordering, moving between sections, arriving or leaving, and sections appearing or disappearing.
-    static func rows(reduce: Bool) -> Animation? { reduce ? nil : .smooth(duration: 0.3) }
+    static func rows(reduce: Bool) -> Animation? {
+        #if os(macOS)
+        reduce ? nil : .smooth(duration: 0.3)
+        #else
+        reduce ? .easeOut(duration: 0.15) : .spring(duration: 0.38, bounce: 0.12)
+        #endif
+    }
+    #if os(iOS)
+    /// Things that follow a finger, and spring back when it lets go.
+    static let follow = Animation.interactiveSpring(duration: 0.18)
+    static func release(reduce: Bool) -> Animation { reduce ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.28) }
+    #endif
     /// A checkbox filling. Things' box fills in about 0.08s, measured frame by frame.
     static func check(reduce: Bool) -> Animation? { reduce ? nil : .easeOut(duration: 0.08) }
     /// A checkbox swelling as it's checked, then settling: about 0.18s in all in Things, peaking near 1.15×.

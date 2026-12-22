@@ -16,11 +16,13 @@ struct RootView: View {
     }
 }
 
-/// Lists and the list shown: side by side on the iPad, one pushed on the other on the iPhone and in a small window.
+/// Lists and the list shown. The iPhone and small windows push one onto the other; the iPad has the lists in a panel
+/// beside the list, or over it when it's held upright.
 struct MainView: View {
     @State private var model: ScreenModel
     @Environment(\.undoManager) private var undoManager
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @SceneStorage("list") private var savedList: Data?
     @State private var restored = false
     private let opening: ListID?
@@ -31,15 +33,9 @@ struct MainView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            ListsView(model: model, fillsWindow: sizeClass == .compact)
-                .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
-        } detail: {
-            NavigationStack {
-                if let list = model.shown { ListScreen(model: model).id(list) }
-            }
+        Group {
+            if sizeClass == .compact { stack } else { GeometryReader { columns(isWide: $0.size.width >= 1000) } }
         }
-        .navigationSplitViewStyle(.balanced)
         .environment(model.library)
         .modifier(EditorPresenter(model: model, onScreen: true))
         .sheet(isPresented: $model.isSearching) { SearchView(model: model) }
@@ -49,7 +45,73 @@ struct MainView: View {
         .focusedSceneValue(\.screen, model)
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
         .onAppear(perform: restore)
-        .onChange(of: model.shown) { _, new in savedList = try? JSONEncoder().encode(new) }
+        .onChange(of: model.shown) { _, new in
+            savedList = try? JSONEncoder().encode(new)
+            withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = false }
+        }
+        // A wide window always shows a list.
+        .onChange(of: sizeClass, initial: true) { _, new in if new != .compact, model.shown == nil { model.shown = .today } }
+    }
+
+    private var stack: some View {
+        NavigationStack(path: Binding(get: { model.shown.map { [$0] } ?? [] }, set: { model.shown = $0.last })) {
+            ListsView(model: model, fillsWindow: true)
+                .navigationDestination(for: ListID.self) { _ in ListScreen(model: model, fillsWindow: true) }
+        }
+    }
+
+    private func columns(isWide: Bool) -> some View {
+        HStack(spacing: 0) {
+            if isWide { sidebar }
+            ZStack {
+                if let list = model.shown {
+                    ListScreen(model: model, fillsWindow: false, hidesSidebar: !isWide)
+                        .id(list)
+                        .transition(.opacity.animation(.easeOut(duration: 0.12)))
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .background(Palette.pane.ignoresSafeArea())
+        .overlay {
+            if !isWide { drawer }
+        }
+    }
+
+    private var sidebar: some View {
+        ListsView(model: model, fillsWindow: false)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+                shape.fill(Palette.sidebar).overlay { shape.strokeBorder(Palette.rim, lineWidth: 0.5) }
+            }
+            .frame(width: 300)
+            .padding(.leading, 10).padding(.top, 10).padding(.bottom, 10)
+            .ignoresSafeArea(.container, edges: .bottom)
+    }
+
+    /// The panel sliding in over the list, from its button or the screen's edge.
+    private var drawer: some View {
+        ZStack(alignment: .leading) {
+            if model.showsSidebar {
+                Color.black.opacity(0.18).ignoresSafeArea()
+                    .onTapGesture { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = false } }
+                    .transition(.opacity)
+                sidebar
+                    .shadow(color: .black.opacity(0.2), radius: 30, y: 10)
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                    .gesture(DragGesture(minimumDistance: 20).onEnded { g in
+                        if g.translation.width < -50 { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = false } }
+                    })
+            } else {
+                Color.clear.frame(width: 18).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 12).onEnded { g in
+                        if g.translation.width > 40 { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = true } }
+                    })
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func restore() {

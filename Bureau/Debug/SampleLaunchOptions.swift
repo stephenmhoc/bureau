@@ -4,12 +4,17 @@ import UIKit
 
 /// Debug launch arguments for looking at a particular state with `-BureauSampleData YES`:
 /// `-BureauSampleList inbox|today|…|lists|project:Q1 Roadmap`, `-BureauSampleOpen 2` (open the second row),
-/// `-BureauSampleSelect 2,3`, `-BureauSampleNew YES`, `-BureauSampleSearch YES`, `-BureauSampleEditor when`.
+/// `-BureauSampleSelect 2,3`, `-BureauSampleNew YES`, `-BureauSampleSearch YES`, `-BureauSampleEditor when`, `-BureauSampleLandscape YES` (iPad).
 @MainActor
 enum SampleLaunchOptions {
     static func apply(to model: ScreenModel) {
         let d = UserDefaults.standard
         guard d.bool(forKey: "BureauSampleData") else { return }
+        if d.bool(forKey: "BureauSampleLandscape") {
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+            }
+        }
         let s = model.library.snapshot
         if let name = d.string(forKey: "BureauSampleList") {
             if name == "lists" { model.shown = nil }

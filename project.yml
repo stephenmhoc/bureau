@@ -69,7 +69,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         BureauAppGroup: $(BUREAU_APP_GROUP)
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:
@@ -84,6 +85,10 @@ targets:
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: com.merimerimeri.bureau.todo-ids
             UTTypeDescription: Bureau To-Dos
+            UTTypeConformsTo:
+              - public.data
+          - UTTypeIdentifier: com.merimerimeri.bureau.list-row
+            UTTypeDescription: Bureau List
             UTTypeConformsTo:
               - public.data
         ITSAppUsesNonExemptEncryption: false
@@ -237,6 +242,24 @@ targets:
     scheme:
       testTargets:
         - BureauMacTests
+
+  # A few journeys by hand on the iPhone and iPad, against sample data (scripts/test-ui.sh).
+  BureauUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - BureauUITests
+    dependencies:
+      - target: Bureau
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_TARGET_NAME: Bureau
+    scheme:
+      testTargets:
+        - BureauUITests
 
   BureauTests:
     type: bundle.unit-test

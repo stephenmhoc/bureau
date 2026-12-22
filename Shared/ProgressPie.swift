@@ -21,6 +21,10 @@ struct ProgressPie: View {
 
 private nonisolated struct PieWedge: Shape {
     var fraction: Double
+    var animatableData: Double {
+        get { fraction }
+        set { fraction = newValue }
+    }
 
     func path(in rect: CGRect) -> Path {
         var p = Path()

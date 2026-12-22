@@ -1,92 +1,152 @@
 import BureauKit
 import SwiftUI
 
-/// The add button, after Things' Magic Plus: tap for a new to-do in this list, or drag it between two rows to put one
-/// exactly there, or onto the Inbox that appears in the other corner.
+/// The add button (.add), after Things' Magic Plus: tap for a new to-do in this list, or drag it between two rows to
+/// put one exactly there, or onto the Inbox that appears in the other corner.
 struct AddButton: View {
     let model: ScreenModel
     @State private var offset: CGSize = .zero
     @State private var dragging = false
+    @State private var taps = 0
     @State private var overInbox = false
     @State private var inbox: CGRect = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let size: CGFloat = 62
 
     var body: some View {
-        Image(systemName: "plus")
-            .font(.title.weight(.medium))
-            .foregroundStyle(.white)
-            .frame(width: 62, height: 62)
-            .glassEffect(.regular.tint(Palette.blue).interactive(), in: .circle)
+        Circle()
+            .fill(Palette.blue)
+            .overlay { Glyph("plus", size: 30).foregroundStyle(.white) }
+            .frame(width: Self.size, height: Self.size)
+            .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: dragging ? 18 : 12, y: dragging ? 14 : 8)
             .scaleEffect(dragging ? 1.12 : 1)
+            .contentShape(Circle())
             .offset(offset)
+            // Where it is gets read as it's tapped: the lists under this one on an iPhone have a button too.
+            .background { GeometryReader { geo in Color.clear.onChange(of: taps) { add(from: geo.frame(in: .global)) } } }
             .gesture(drag)
-            .onTapGesture { model.newTodo() }
-            .background(alignment: .bottomLeading) { if dragging { inboxTarget } }
-            .sensoryFeedback(.selection, trigger: model.insertion?.spot)
+            .onTapGesture { taps += 1 }
+            .overlay(alignment: .bottomTrailing) { inboxTarget }
             .sensoryFeedback(.impact, trigger: dragging)
+            .sensoryFeedback(.selection, trigger: overInbox) { _, over in over }
             .accessibilityElement()
             .accessibilityLabel("New To-Do")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { model.newTodo() }
+            .accessibilityAction { taps += 1 }
     }
 
-    private var inboxTarget: some View {
-        Label("Inbox", systemImage: "tray")
-            .font(.headline)
-            .padding(.horizontal, 18).frame(height: 50)
-            .glassEffect(overInbox ? .regular.tint(Palette.blue) : .regular, in: .capsule)
+    private func add(from frame: CGRect) {
+        model.addButtonFrame = frame
+        model.newTodo()
+    }
+
+    /// At the other end of the list's bottom edge, 20pt in.
+    @ViewBuilder private var inboxTarget: some View {
+        if dragging {
+            HStack(spacing: 8) {
+                Glyph("tray", size: 20).foregroundStyle(overInbox ? .white : Palette.blue)
+                Text("Inbox").foregroundStyle(overInbox ? .white : Palette.ink)
+            }
+            .font(.body)
+            .padding(.horizontal, 18).frame(height: 46)
+            .modifier(MockupGlass(shape: .capsule, tint: overInbox ? Palette.blue : Palette.glass))
+            .scaleEffect(overInbox ? 1.1 : 1)
+            .animation(.spring(duration: 0.3, bounce: 0.4), value: overInbox)
             .fixedSize()
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { inbox = $0 }
-            .offset(x: -240)
-            .transition(.opacity)
+            .offset(x: 26 + 20 + 113 - max(model.listFrame.width, 300), y: -6)
+            .transition(.scale(scale: 0.6, anchor: .leading).combined(with: .opacity))
+        }
     }
 
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { g in
-                if !dragging { withAnimation(.snappy) { dragging = true } }
-                offset = g.translation
+                if !dragging { withAnimation(.spring(duration: 0.3, bounce: 0.4)) { dragging = true } }
+                withAnimation(Motion.follow) { offset = g.translation }
                 overInbox = inbox.insetBy(dx: -20, dy: -20).contains(g.location)
-                model.insertion = overInbox ? nil : model.insertion(at: g.location)
+                if overInbox { model.dragEnded() } else { model.dragMoved(to: g.location, addsTodo: true) }
             }
-            .onEnded { _ in
-                let place = model.insertion
-                model.insertion = nil
-                if overInbox { model.go(to: .inbox); model.newTodo() } else if let place { model.newTodo(at: place) }
-                overInbox = false
-                withAnimation(.snappy) { dragging = false; offset = .zero }
+            .onEnded { g in
+                let place = overInbox ? nil : model.insertion, inboxed = overInbox
+                model.dragEnded()
+                let start = CGPoint(x: g.startLocation.x + g.translation.width, y: g.startLocation.y + g.translation.height)
+                if place != nil || inboxed {
+                    // The card unfolds from right here.
+                    model.addButtonFrame = CGRect(x: start.x - Self.size / 2, y: start.y - Self.size / 2, width: Self.size, height: Self.size)
+                    if inboxed { model.go(to: .inbox); model.newTodo() } else if let place { model.newTodo(at: place) }
+                    // Out of sight under the card; it goes home once it's gone.
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(120))
+                        (offset, dragging, overInbox) = (.zero, false, false)
+                    }
+                } else {
+                    withAnimation(Motion.release(reduce: reduceMotion)) { dragging = false; offset = .zero }
+                }
             }
     }
 }
 
 extension ScreenModel {
+    /// Something's being dragged over the list: finds where it would land, and scrolls near the ends.
+    func dragMoved(to point: CGPoint, addsTodo: Bool) {
+        let new = insertion(at: point, addsTodo: addsTodo)
+        if new != insertion { withAnimation(.spring(duration: 0.22, bounce: 0.2)) { insertion = new } }
+        let edge: CGFloat = 90
+        // The add button starts at the bottom, so only going up past the middle, or well into the edge, counts there.
+        let bottom = addsTodo ? listFrame.maxY - 60 : listFrame.maxY - edge
+        let inside = point.x < listFrame.maxX - (addsTodo ? 110 : 0)
+        let direction = point.y < listFrame.minY + edge + 60 ? -1 : point.y > bottom && inside ? 1 : 0
+        if direction != autoscroll { autoscroll = direction }
+    }
+
+    func dragEnded() {
+        if insertion != nil { withAnimation(.easeOut(duration: 0.15)) { insertion = nil } }
+        if autoscroll != 0 { autoscroll = 0 }
+    }
+
     /// The gap between rows nearest a point in the window, unless it's well away from every row.
-    func insertion(at point: CGPoint) -> Insertion? {
-        guard shown != nil, session.defaultPlacement != nil else { return nil }
+    func insertion(at point: CGPoint, addsTodo: Bool = true) -> Insertion? {
+        guard shown != nil, !addsTodo || session.defaultPlacement != nil else { return nil }
         var best: (Insertion, CGFloat)?
         func consider(_ i: Insertion) {
             let d = abs(i.y - point.y)
             if d < best?.1 ?? 60 { best = (i, d) }
         }
         for s in content.sections {
-            if let f = s.todos.first.flatMap({ rowFrames[$0.id] }) { consider(Insertion(section: s.kind, spot: .start, y: f.minY)) }
-            for t in s.todos { if let f = rowFrames[t.id] { consider(Insertion(section: s.kind, spot: .after(t.id), y: f.maxY)) } }
+            for (i, t) in s.todos.enumerated() {
+                guard let f = rowFrames[t.id] else { continue }
+                if i == 0 { consider(Insertion(section: s.kind, spot: .start, y: f.minY, below: t.id)) }
+                let next = i + 1 < s.todos.count ? s.todos[i + 1].id : nil
+                consider(Insertion(section: s.kind, spot: .after(t.id), y: f.maxY, above: t.id, below: next))
+            }
         }
         return best?.0
     }
+
+    /// The place among its section's rows, as drops count them.
+    func index(of place: Insertion) -> Int? {
+        guard let rows = content.sections.first(where: { $0.kind == place.section })?.todos else { return nil }
+        guard case .after(let id) = place.spot else { return 0 }
+        return rows.firstIndex { $0.id == id }.map { $0 + 1 }
+    }
 }
 
-/// The line showing where the add button will put a to-do.
+/// The line where what's being dragged will go (.line), with a knob at its start.
 struct InsertionLine: View {
     let model: ScreenModel
+    let inset: CGFloat
 
     var body: some View {
         GeometryReader { geo in
             if let i = model.insertion {
-                let frame = geo.frame(in: .global)
+                let width = min(geo.size.width - inset * 2, 640) - 16
                 Capsule().fill(Palette.blue)
-                    .frame(width: min(geo.size.width - 32, 660), height: 4)
-                    .position(x: geo.size.width / 2, y: i.y - frame.minY)
-                    .animation(.snappy(duration: 0.15), value: i.y)
+                    .frame(width: width, height: 4)
+                    .overlay(alignment: .leading) { Circle().fill(Palette.blue).frame(width: 12, height: 12).offset(x: -5) }
+                    .position(x: geo.size.width / 2, y: i.y - geo.frame(in: .global).minY)
+                    .transition(.scale(scale: 0.02, anchor: .leading).combined(with: .opacity))
             }
         }
         .allowsHitTesting(false)

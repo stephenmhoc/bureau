@@ -42,15 +42,15 @@ enum SampleData {
         // Today
         lib.addTodo("Roadmap review, bring the Q1 draft", at: .project(roadmap, heading: review),
                     fields: ["when": .string(today.description), "reminder": iso(at(0, 10, 30))])
-        lib.addTodo("Finish the post about switching tools", at: .project(blog),
-                    fields: ["when": .string(today.description), "notes": "Keep it under 1,500 words.",
-                             "checklist": .array([
-                                 .object(["id": .ref(.v7()), "title": "Outline", "done": true]),
-                                 .object(["id": .ref(.v7()), "title": "First draft", "done": false]),
-                                 .object(["id": .ref(.v7()), "title": "Pick a header image", "done": false]),
-                             ])])
         lib.addTodo("Renew passport", at: .area(personal),
                     fields: ["when": .string(today.description), "deadline": .string(today.description), "tags": .array(["errand"])])
+        lib.addTodo("Finish the post about switching tools", at: .project(blog),
+                    fields: ["when": .string(today.description), "notes": "Lead with the week I ran both apps. Keep it under 900 words.",
+                             "checklist": .array([
+                                 .object(["id": .ref(.v7()), "title": "Outline", "done": true]),
+                                 .object(["id": .ref(.v7()), "title": "Screenshots", "done": false]),
+                                 .object(["id": .ref(.v7()), "title": "Read it aloud", "done": false]),
+                             ])])
         lib.addTodo("Clean up offsite notes", at: .area(work), fields: ["when": .string(today.description), "evening": true])
         lib.addTodo("Call Mom about the holidays", at: .area(personal), fields: ["when": .string(today.description), "evening": true])
 
