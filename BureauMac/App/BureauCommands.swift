@@ -45,10 +45,7 @@ struct BureauCommands: Commands {
         CommandGroup(replacing: .printItem) {
             Button("Page Setup…") { PrintList.pageSetup(window: NSApp.keyWindow) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
-            Button("Print…") {
-                if let note = noteHost?.host.noteEditor?.note, !(model?.isSearching ?? false) { noteHost?.host.noteEditor?.flush(); NotePrint.print(noteHost?.host.noteEditor?.note ?? note, window: NSApp.keyWindow) }
-                else { model.map { PrintList.print($0, window: NSApp.keyWindow) } }
-            }
+            Button("Print…") { print() }
                 .keyboardShortcut("p")
                 .disabled(noteHost?.host.noteEditor == nil && (model == nil || model?.list.isNotes == true))
         }
@@ -77,7 +74,7 @@ struct BureauCommands: Commands {
                     .keyboardShortcut(.delete)
                     .disabled((model?.selection.isEmpty ?? true) || (model?.isEditing ?? true))
             } else if !notes.isEmpty {
-                Button(notes.count == 1 ? "Delete Note" : "Delete Notes") { noteHost?.host.deleteNotes(notes) }
+                Button(notes.count == 1 ? "Delete Note" : "Delete Notes") { deleteNotes() }
                     .keyboardShortcut(isWriting ? nil : KeyboardShortcut(.delete))
             } else {
                 Button("Delete To-Do") { model?.delete() }
@@ -231,6 +228,25 @@ struct BureauCommands: Commands {
     private var showsNotes: Bool { model?.showsNotes ?? (noteHost != nil) }
     /// A note's text has the keyboard, and with it the shortcuts notes and to-dos both use.
     private var isWriting: Bool { noteHost?.host.noteEditor.map { $0.isFocused && $0.isEditable } ?? false }
+
+    /// ⌘⌫ in the title, the find bar or a search field is that field's own: it clears back to the start of the line.
+    private func deleteNotes() {
+        if NSApp.currentEvent?.type == .keyDown, let field = NSApp.keyWindow?.firstResponder as? NSText, field.isEditable {
+            field.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        } else {
+            noteHost?.host.deleteNotes(notes)
+        }
+    }
+
+    /// The note showing, or else the list.
+    private func print() {
+        if let editor = noteHost?.host.noteEditor, model?.isSearching != true {
+            editor.flush()
+            if let note = editor.note { NotePrint.print(note, window: NSApp.keyWindow) }
+        } else if let model {
+            PrintList.print(model, window: NSApp.keyWindow)
+        }
+    }
 
     private var canAct: Bool { (model?.hasTargets ?? false) && model?.list != .trash }
 

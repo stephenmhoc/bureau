@@ -6,7 +6,6 @@ import SwiftUI
 /// one open beside it.
 struct NotesView: View {
     let model: WindowModel
-    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("notes.columnWidth") private var width = 280.0
     /// The width while the divider is being dragged.
     @State private var dragged: Double?
@@ -44,8 +43,6 @@ struct NotesView: View {
             .coordinateSpace(.named("notes"))
         }
         .background { if model.list == .journal { NightStyle.background.ignoresSafeArea() } }
-        .toolbarColorScheme(model.list == .journal ? .dark : nil, for: .windowToolbar)
-        .environment(\.colorScheme, model.list == .journal ? .dark : colorScheme)
     }
 
     private var placeholder: some View {

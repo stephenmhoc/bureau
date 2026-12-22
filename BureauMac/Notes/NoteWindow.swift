@@ -30,6 +30,7 @@ struct NoteWindow: View {
             }
         }
         .toolbar(removing: .title)
+        .modifier(NightWindow(isNight: model?.noteEditor?.isNight == true))
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .frame(minWidth: 380, minHeight: 300)
         .focusedSceneValue(\.noteHost, model.map(NoteHostBox.init))

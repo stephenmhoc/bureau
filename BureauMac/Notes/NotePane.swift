@@ -11,12 +11,29 @@ struct NotePane: View {
         NotePage(editor: editor)
             .id(ObjectIdentifier(editor))
             .ignoresSafeArea(.container, edges: .top)
-            .toolbarColorScheme(editor.isNight ? .dark : nil, for: .windowToolbar)
             .background { (editor.isNight ? NightStyle.background : Palette.pane).ignoresSafeArea() }
             .overlay(alignment: .bottom) {
                 if editor.session.conflict != nil { ConflictBanner(editor: editor).transition(.opacity.combined(with: .offset(y: 8))) }
             }
             .animation(Motion.popover(reduce: reduceMotion), value: editor.session.conflict != nil)
+    }
+}
+
+/// The journal is read at night: the whole window goes dark while it's showing, sidebar and toolbar too.
+struct NightWindow: ViewModifier {
+    let isNight: Bool
+    @State private var system: ColorScheme?
+
+    func body(content: Content) -> some View {
+        content
+            // Going back to nil leaves the window half dark (macOS 27), so once it's been dark it's told what the Mac is.
+            .preferredColorScheme(isNight ? .dark : system)
+            .onChange(of: isNight) { was, _ in if was { system = Self.current } }
+            .onReceive(NSApplication.shared.publisher(for: \.effectiveAppearance)) { _ in if system != nil { system = Self.current } }
+    }
+
+    private static var current: ColorScheme {
+        NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
     }
 }
 
@@ -58,7 +75,7 @@ private struct ConflictBanner: View {
                 Text("You’re looking at the other version. Yours is still here.").foregroundStyle(Palette.muted)
             }
             .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button("Keep Mine") { editor.keepMine() }
             Button("Keep This One") { editor.session.keepTheirs() }.buttonStyle(.borderedProminent)
         }

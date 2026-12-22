@@ -128,6 +128,7 @@ private struct MainWindowContent: View {
         .focusedSceneValue(\.windowModel, model)
         .focusedSceneValue(\.quickFind, quickFind)
         .focusedSceneValue(\.noteHost, NoteHostBox(model))
+        .modifier(NightWindow(isNight: !model.isSearching && (model.list == .journal || model.noteEditor?.isNight == true)))
         .modifier(WindowEvents(model: model, quickFind: quickFind))
         .modifier(HistoryPresenter(model: model))
         .onAppear {
