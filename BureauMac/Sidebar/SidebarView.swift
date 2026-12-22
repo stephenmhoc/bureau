@@ -115,10 +115,10 @@ struct SidebarView: View {
                 if n > 0 { count(n) }
             }
         case .notes:
-            let n = library.snapshot.notes(in: .notes).count
+            let n = library.snapshot.noteCount(in: .notes)
             if n > 0 { count(n) }
         case .journal:
-            if library.snapshot.notes(in: .journal).contains(where: { $0.readAt == nil }) {
+            if library.snapshot.hasUnreadJournal {
                 Circle().fill(Palette.blue).frame(width: 7, height: 7).accessibilityLabel("Unread").help("Unread")
             }
         default:

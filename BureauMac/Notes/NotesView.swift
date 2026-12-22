@@ -117,7 +117,7 @@ private struct NotesColumn: View {
             }
             .onDeleteCommand { model.deleteNotes(model.noteTargets) }
             .onCopyCommand { model.copyNotes(); return [] }
-            .animation(Motion.rows(reduce: reduceMotion), value: sections.map { [$0.id] + $0.notes.map(\.id.uuidString) })
+            .animation(Motion.rows(reduce: reduceMotion), value: sections.map(\.rows))
             .onChange(of: model.noteSelection) { _, new in
                 if new.count == 1, let id = new.first { proxy.scrollTo(id) }
             }

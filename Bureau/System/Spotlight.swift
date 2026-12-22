@@ -26,9 +26,30 @@ final class SpotlightIndex {
     /// The project names to-dos show, whose change means writing them again.
     private var names: [UUID: String] = [:]
     private var pass: Task<Void, Never>?
+    private var waiting: Task<Void, Never>?
+    /// What's saved under `key`, read once: a list of every id is slow to read and write.
+    private var indexed: Indexed?
+    /// How long writing has to pause first. Nobody searches for a note while typing it.
+    static let pause = Duration.seconds(5)
+
+    /// Whether there's something `updateSoon` hasn't got to.
+    var isWaiting: Bool { waiting != nil }
+
+    /// Brings Spotlight up to date once there's been no change for a while.
+    func updateSoon(_ snapshot: @escaping () -> LibrarySnapshot?) {
+        waiting?.cancel()
+        waiting = Task {
+            try? await Task.sleep(for: Self.pause)
+            // None is either disconnecting, which clears it at once, or a copy that can't be read for now.
+            guard !Task.isCancelled, let now = snapshot() else { return }
+            await update(now)
+        }
+    }
 
     /// Brings Spotlight up to date with `snapshot`, nil when disconnected. Awaiting it waits until it's written.
     func update(_ snapshot: LibrarySnapshot?) async {
+        waiting?.cancel()
+        waiting = nil
         let previous = pass
         let task = Task {
             await previous?.value
@@ -47,22 +68,28 @@ final class SpotlightIndex {
     }
 
     /// Everything but what an agent and I say to each other at night.
-    static func notes(_ s: LibrarySnapshot) -> [Note] { s.notes(in: .notes).filter { !$0.isBlank } }
+    nonisolated static func notes(_ s: LibrarySnapshot) -> [Note] { s.notes(in: .notes).filter { !$0.isBlank } }
+
+    /// The notes that belong in it, and those of them that differ from what was written. Off the main thread, as there may be
+    /// thousands.
+    @concurrent private nonisolated static func notes(_ s: LibrarySnapshot, since written: [UUID: Note], renamed: Set<UUID>) async -> (all: [UUID: Note], changed: [Note]) {
+        let wanted = notes(s)
+        let changed = wanted.filter { n in written[n.id] != n || (n.project ?? n.area).map(renamed.contains) ?? false }
+        return (Dictionary(uniqueKeysWithValues: wanted.map { ($0.id, $0) }), changed)
+    }
 
     private func write(_ s: LibrarySnapshot) async {
-        let (wantedTodos, wantedLists) = Self.contents(s), wantedNotes = Self.notes(s)
-        let last = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Indexed.self, from: $0) } ?? Indexed()
-        let now = Indexed(todos: Set(wantedTodos.map(\.id)), lists: Set(wantedLists.map(\.id)), notes: Set(wantedNotes.map(\.id)))
+        let (wantedTodos, wantedLists) = Self.contents(s)
+        let last = indexed ?? UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Indexed.self, from: $0) } ?? Indexed()
         let newNames = Dictionary(uniqueKeysWithValues: s.projects.map { ($0.id, $0.title) } + s.areas.map { ($0.id, $0.title) })
         let changedTodos = wantedTodos.filter { t in
             let home = s.projectID(of: t) ?? t.area
             return todos[t.id] != t || home.map { newNames[$0] != names[$0] } ?? false
         }
         let changedLists = wantedLists.filter { e in lists[e.id].map { $0.name != e.name || $0.area != e.area } ?? true }
-        let changedNotes = wantedNotes.filter { n in
-            let home = n.project ?? n.area
-            return notes[n.id] != n || home.map { newNames[$0] != names[$0] } ?? false
-        }
+        let renamed = Set(newNames.filter { names[$0.key] != $0.value }.keys).union(names.keys.filter { newNames[$0] == nil })
+        let (wantedNotes, changedNotes) = await Self.notes(s, since: notes, renamed: renamed)
+        let now = Indexed(todos: Set(wantedTodos.map(\.id)), lists: Set(wantedLists.map(\.id)), notes: Set(wantedNotes.keys))
         let lastNotes = last.notes ?? [], goneNotes = lastNotes.subtracting(now.notes ?? [])
         let goneTodos = last.todos.subtracting(now.todos), goneLists = last.lists.subtracting(now.lists)
         do {
@@ -77,7 +104,7 @@ final class SpotlightIndex {
             save(now)
             todos = Dictionary(uniqueKeysWithValues: wantedTodos.map { ($0.id, $0) })
             lists = Dictionary(uniqueKeysWithValues: wantedLists.map { ($0.id, $0) })
-            notes = Dictionary(uniqueKeysWithValues: wantedNotes.map { ($0.id, $0) })
+            notes = wantedNotes
             names = newNames
             if !changedLists.isEmpty || !goneLists.isEmpty { BureauShortcuts.updateAppShortcutParameters() }
         } catch {
@@ -91,11 +118,14 @@ final class SpotlightIndex {
             return
         }
         (todos, lists, notes, names) = ([:], [:], [:], [:])
+        indexed = nil
         UserDefaults.standard.removeObject(forKey: Self.key)
         BureauShortcuts.updateAppShortcutParameters()
     }
 
     private func save(_ indexed: Indexed) {
+        guard indexed != self.indexed else { return }
+        self.indexed = indexed
         UserDefaults.standard.set(try? JSONEncoder().encode(indexed), forKey: Self.key)
     }
 }

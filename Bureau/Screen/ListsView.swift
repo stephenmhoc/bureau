@@ -158,18 +158,18 @@ struct ListsView: View {
     }
 
     private func noteRow(_ id: ListID, in s: LibrarySnapshot) -> some View {
-        let notes = s.notes(in: id), isNew = id == .journal && notes.contains { $0.readAt == nil }
+        let count = id == .notes ? s.noteCount(in: id) : 0, isNew = id == .journal && s.hasUnreadJournal
         return ListsRow(model: model, list: id, title: id.title(in: s), drop: drop, fillsWindow: fillsWindow) { _ in
             Glyph(id.symbol, size: 21).foregroundStyle(id == .journal ? Color(light: Palette.journal, dark: Color(hex: 0x8F8BF0)) : id.tint)
         } trailing: { _ in
             Group {
                 if isNew { Text("New").foregroundStyle(Palette.needsYou).fontWeight(.medium) }
-                else if id == .notes, !notes.isEmpty {
-                    Text("\(notes.count)").foregroundStyle(Palette.muted).monospacedDigit().contentTransition(.numericText(value: Double(notes.count)))
+                else if count > 0 {
+                    Text("\(count)").foregroundStyle(Palette.muted).monospacedDigit().contentTransition(.numericText(value: Double(count)))
                 }
             }
             .font(.body)
-            .animation(Motion.rows(reduce: reduceMotion), value: notes.count)
+            .animation(Motion.rows(reduce: reduceMotion), value: count)
         }
     }
 

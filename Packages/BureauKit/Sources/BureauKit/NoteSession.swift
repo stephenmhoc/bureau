@@ -103,12 +103,15 @@ public final class NoteSession: Identifiable {
             let mine = text, base = seen, first = undelivered?.base ?? seen
             var conflicts = 0
             let done = library.run(sends: false) {
-                let shown = try library.store.record(ref)?.fields[Schema.body]?.string ?? ""
-                if shown != base { conflicts = TextMerge.merge(base: first, current: shown, incoming: mine).conflicts }
+                if try !library.isStored(body: base, of: ref) {
+                    let shown = try library.store.record(ref)?.fields[Schema.body]?.string ?? ""
+                    if shown != base { conflicts = TextMerge.merge(base: first, current: shown, incoming: mine).conflicts }
+                }
                 try library.store.editNote(ref, body: mine, seen: base)
             }
             guard done else { return }
-            seen = (try? library.store.record(ref))??.fields[Schema.body]?.string ?? mine
+            // Read back by `run`: merged, if someone else changed it.
+            seen = library.snapshot.note(id)?.body ?? (try? library.store.record(ref))??.fields[Schema.body]?.string ?? mine
             text = seen
             if conflicts > 0 { setConflict(mine, over: seen) } else { undelivered = (first, mine) }
         }

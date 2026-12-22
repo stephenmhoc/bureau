@@ -12,7 +12,7 @@ extension ListID {
 
     /// The sidebar's Notes section. Handwritten and Journal show once they hold something.
     static func noteLists(in s: LibrarySnapshot) -> [ListID] {
-        [.notes] + [.handwritten, .journal].filter { !s.notes(in: $0).isEmpty }
+        [.notes] + [.handwritten, .journal].filter(s.hasNotes)
     }
 
     func title(in snapshot: LibrarySnapshot) -> String {

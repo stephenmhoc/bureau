@@ -48,8 +48,12 @@ public final class Library {
     /// The database's change counters when the snapshot was last read, to skip reading again when nothing changed.
     /// Observed by what reads the Trash, since the snapshot leaves that out and doesn't change when it's emptied.
     private(set) var loadedVersion: String?
-    /// Each record's state as last decoded, by its JSON, so a reload decodes only the records that changed.
+    /// Each record's state as last decoded, by its JSON, so a whole reload decodes only the records that changed.
     @ObservationIgnored private var decoded: [String: (json: String, state: RecordState)] = [:]
+    /// Which of this connection's changes the snapshot has. nil when they aren't tracked and it's always read whole.
+    @ObservationIgnored private var seenChange: Int64?
+    /// SQLite's count of other processes' writes when it was last read.
+    @ObservationIgnored private var seenElsewhere = 0
     @ObservationIgnored private var errorSinks: [@MainActor (String) -> Void] = []
 
     /// To-dos done before this are left out; nil reads them all.
@@ -62,6 +66,10 @@ public final class Library {
     public init(store: ReplicaStore, doneSince: Date? = nil, observes: Bool = true) {
         self.store = store
         self.doneSince = doneSince
+        do {
+            try store.db.write { try ChangedRecords.watch($0) }
+            seenChange = 0
+        } catch {}   // slower, but as right
         reload()
         guard observes else { return }
         // One way in: every change to what the device shows, made here, by sync or by another process, ends in
@@ -85,22 +93,31 @@ public final class Library {
 
     /// Reads the replica, if it changed since the last read. Cheap when nothing did.
     public func reload() {
-        let known = loadedVersion
-        let read: (version: String, rows: [Row]?)
+        let known = loadedVersion, seen = seenChange, elsewhere = seenElsewhere
+        // `keys`: the records that changed, when only those were read.
+        let read: (version: String, elsewhere: Int, last: Int64?, rows: [Row]?, keys: [String]?)
         do {
             read = try store.db.read { db in
                 // `total_changes` counts this connection's writes, `data_version` other processes' (the CLI's).
-                let version = "\(try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0)/\(try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0)"
-                guard version != known else { return (version, nil) }
-                let rows = try LibrarySnapshot.rows(db, doneSince: doneSince)
-                return (version, rows)
+                let others = try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0
+                let version = "\(try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0)/\(others)"
+                guard version != known else { return (version, others, seen, nil, nil) }
+                let last = try seen.map { _ in try ChangedRecords.last(db) }
+                if let seen, known != nil, others == elsewhere {
+                    let keys = try String.fetchAll(db, sql: "SELECT type || '/' || id FROM shown_changes WHERE n > ?", arguments: [seen])
+                    // A sync that brought a lot is quicker read whole.
+                    if keys.count <= 200 { return (version, others, last, try LibrarySnapshot.rows(db, doneSince: doneSince, changedSince: seen), keys) }
+                }
+                return (version, others, last, try LibrarySnapshot.rows(db, doneSince: doneSince), nil)
             }
         } catch {
             report("Couldn't read the library: \(error.localizedDescription)")
             return
         }
         guard let rows = read.rows else { return }
-        loadedVersion = read.version
+        (loadedVersion, seenElsewhere, seenChange) = (read.version, read.elsewhere, read.last)
+        defer { for session in noteSessions.allObjects { session.refresh() } }
+        if let keys = read.keys { return take(rows, changed: keys) }
         var next: [String: (json: String, state: RecordState)] = [:]
         next.reserveCapacity(rows.count)
         for row in rows {
@@ -114,7 +131,24 @@ public final class Library {
         decoded = next
         let shown = LibrarySnapshot(next.values.map(\.state))
         if shown != snapshot { snapshot = shown }
-        for session in noteSessions.allObjects { session.refresh() }
+    }
+
+    /// Brings in only the records that changed: `rows` has those that show, and what's in `changed` alone doesn't any more.
+    private func take(_ rows: [Row], changed: [String]) {
+        var gone: [String: RecordRef] = [:], new: [RecordState] = []
+        for key in changed { gone[key] = decoded.removeValue(forKey: key)?.state.ref }
+        for row in rows {
+            let key = "\(row["type"] as String)/\(row["id"] as String)", json: String = row["state"]
+            guard let state = try? JSONDecoder().decode(RecordState.self, from: Data(json.utf8)) else { continue }
+            decoded[key] = (json, state)
+            gone[key] = nil
+            new.append(state)
+        }
+        switch snapshot.changes(from: new, gone: Array(gone.values)) {
+        case .some(let few): if !few.isEmpty { snapshot.apply(few) }
+        // Lists changed, and with them where other things show.
+        case nil: snapshot = LibrarySnapshot(decoded.values.map(\.state))
+        }
     }
 
     /// The notes open in any window, one session each, so two windows on a note edit the same text.
@@ -546,6 +580,14 @@ public final class Library {
     }
 
     private func isOnlyMine(_ s: RecordState) -> Bool { s.createdBy == store.actor && Set(s.writers.map(\.node)).count <= 1 }
+
+    /// Whether a note's text is still `body`, without decoding the record: it's asked at every save while typing.
+    func isStored(body: String, of ref: RecordRef) throws -> Bool {
+        try store.db.read { db in
+            try Bool.fetchOne(db, sql: "SELECT json_extract(state, '$.fields.body') = ? FROM view WHERE type = ? AND id = ?",
+                              arguments: [body, ref.type.rawValue, ref.id.uuidString]) ?? false
+        }
+    }
 
     /// Whether the server can't have it yet, so nor can any other device.
     private func isUnsent(_ ref: RecordRef) -> Bool {
