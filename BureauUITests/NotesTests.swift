@@ -91,7 +91,7 @@ final class NotesTests: XCTestCase {
         XCTAssert(button("New Note").isHittable, "swiping didn't go back")
     }
 
-    /// From a keyboard: a new note, bold, a nested item, and the arrow keys in the list.
+    /// From a keyboard: a new note, bold, and a nested item.
     func testTheKeyboardsShortcuts() throws {
         try XCTSkipIf(isPhone)
         app.typeKey("n", modifierFlags: .command)
@@ -108,5 +108,19 @@ final class NotesTests: XCTestCase {
         app.typeKey("\t", modifierFlags: .shift)
         pause()
         XCTAssertEqual(text, "- one\n- two **bold**")
+    }
+
+    func testTheArrowKeysGoThroughTheList() throws {
+        try XCTSkipIf(isPhone)
+        let titles = ["Reading list", "Bread", "Offsite", "Page speed"].map { ($0, cell($0).frame.minY) }.sorted { $0.1 < $1.1 }.map(\.0)
+        cell(titles[0]).tap()
+        pause()
+        app.typeKey(.downArrow, modifierFlags: [])
+        pause()
+        XCTAssert(cell(titles[1]).isSelected, "down didn't go to the next note")
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey(.upArrow, modifierFlags: [])
+        pause()
+        XCTAssert(cell(titles[1]).isSelected, "up didn't come back")
     }
 }
