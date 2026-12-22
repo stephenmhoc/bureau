@@ -12,6 +12,8 @@ struct PublishSheet: View {
     @State private var footerHeight: CGFloat = 110
     private let note: UUID
     private let library: Library
+    /// Opens the note's History, once there is one here.
+    private let showHistory: (() -> Void)?
 
     #if DEBUG
     /// `-BureauSamplePublishOptions YES`.
@@ -20,13 +22,13 @@ struct PublishSheet: View {
     private static let startsWithOptions = false
     #endif
 
-    init(note: UUID, library: Library) { (self.note, self.library) = (note, library) }
+    init(note: UUID, library: Library, showHistory: (() -> Void)? = nil) { (self.note, self.library, self.showHistory) = (note, library, showHistory) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 if let draft {
-                    PublishForm(draft: draft, publishing: app.publishing, showsOptions: Self.startsWithOptions).padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
+                    PublishForm(draft: draft, publishing: app.publishing, showHistory: showHistory, showsOptions: Self.startsWithOptions).padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
                 }
             }
