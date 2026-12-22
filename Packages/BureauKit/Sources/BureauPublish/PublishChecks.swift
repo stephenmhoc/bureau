@@ -1,0 +1,138 @@
+import BureauKit
+import Foundation
+import GhostKit
+
+/// Says how much of what agents wrote in a note I've looked at. For the note's revisions to answer (M5); until something
+/// does, the sheet doesn't mention it.
+@MainActor
+public protocol AgentEditReviews: AnyObject {
+    /// Nil when no agent has edited the note, or it isn't known.
+    func agentEdits(in note: UUID) -> (reviewed: Int, total: Int)?
+}
+
+/// Gives a note's images to be put on a site. Until something does, a note with images can't be published.
+public protocol PublishImages: Sendable {
+    func image(_ attachment: UUID) async throws -> (data: Data, filename: String, mimeType: String)
+}
+
+/// One line under "Before you publish".
+public struct PublishCheck: Identifiable, Equatable, Sendable {
+    public enum Result: Sendable { case passed, warning, blocked }
+
+    public var id: String
+    public var title: String
+    /// At the end of the line: "2 of 2".
+    public var note: String?
+    /// What's wrong and what to do about it.
+    public var detail: String?
+    public var result: Result
+}
+
+public enum PublishChecks {
+    /// - Parameter edits: agent edits looked at and made, from `AgentEditReviews`.
+    public static func run(title: String, body: String, edits: (reviewed: Int, total: Int)?, canSendImages: Bool) -> [PublishCheck] {
+        var out: [PublishCheck] = []
+        let outline = MarkdownOutline(body)
+        if title.allSatisfy(\.isWhitespace), body.allSatisfy(\.isWhitespace) {
+            out.append(PublishCheck(id: "empty", title: "There’s nothing to publish yet", result: .blocked))
+        }
+        if let edits, edits.total > 0 {
+            let done = edits.reviewed >= edits.total
+            out.append(PublishCheck(id: "edits", title: done ? "Agent edits reviewed" : "Agent edits to review", note: "\(edits.reviewed) of \(edits.total)",
+                                    detail: done ? nil : "An agent changed this note, and you haven’t kept or undone it all.", result: done ? .passed : .warning))
+        }
+        out += tables(body, outline)
+        out += links(outline)
+        out += images(body, outline, canSendImages: canSendImages)
+        return out
+    }
+
+    // MARK: Tables
+
+    private static func tables(_ body: String, _ outline: MarkdownOutline) -> [PublishCheck] {
+        let blocks = tableBlocks(body)
+        guard outline.tables > 0 || !blocks.isEmpty else { return [] }
+        var problem: String?
+        for rows in blocks where problem == nil {
+            let head = cells(rows[0]), first = head.first { !$0.isEmpty } ?? "", name = first.isEmpty ? "One table" : "The table starting “\(first)”"
+            if rows.count < 2 || !isDivider(rows[1]) {
+                problem = "\(name) has no line of dashes under its first row, so it would show as plain text."
+            } else if cells(rows[1]).count != head.count {
+                problem = "\(name) has \(head.count) column\(head.count == 1 ? "" : "s") in its first row and \(cells(rows[1]).count) in the line under it, so it would show as plain text."
+            } else if let long = rows.dropFirst(2).firstIndex(where: { cells($0).count > head.count }) {
+                problem = "\(name) has a row with more cells than columns (row \(long - 1)). The extra ones would be left out."
+            }
+        }
+        let many = max(outline.tables, blocks.count) > 1
+        if let problem { return [PublishCheck(id: "tables", title: many ? "A table won’t convert cleanly" : "The table won’t convert cleanly", detail: problem, result: .warning)] }
+        return [PublishCheck(id: "tables", title: many ? "The tables convert cleanly" : "The table converts cleanly", result: .passed)]
+    }
+
+    /// Runs of lines written as tables, whether or not they'd be read as ones: lines that start with a bar.
+    private static func tableBlocks(_ body: String) -> [[String]] {
+        var out: [[String]] = [], run: [String] = [], fence: Character?
+        // An empty line after the last, to end a table there.
+        for line in (body + "\n").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("```") || t.hasPrefix("~~~") { if fence == nil { fence = t.first } else if fence == t.first { fence = nil } }
+            if fence == nil, t.hasPrefix("|"), !line.hasPrefix("    ") { run.append(t) } else if !run.isEmpty { out.append(run); run = [] }
+        }
+        // A lone bar at the start of a line is more likely just that.
+        return out.filter { $0.count > 1 || $0[0].filter { $0 == "|" }.count > 2 }
+    }
+
+    private static func cells(_ row: String) -> [String] {
+        var out = [""], escaped = false
+        for c in row {
+            if c == "|", !escaped { out.append("") } else { out[out.count - 1].append(c) }
+            escaped = c == "\\" && !escaped
+        }
+        if out.first?.allSatisfy(\.isWhitespace) == true { out.removeFirst() }
+        if out.last?.allSatisfy(\.isWhitespace) == true { out.removeLast() }
+        return out.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func isDivider(_ row: String) -> Bool {
+        let c = cells(row)
+        return !c.isEmpty && c.allSatisfy { $0.wholeMatch(of: /:?-+:?/) != nil }
+    }
+
+    // MARK: Links
+
+    private static func links(_ outline: MarkdownOutline) -> [PublishCheck] {
+        guard !outline.links.isEmpty || !outline.brokenLinks.isEmpty else { return [] }
+        func fails(_ why: String) -> [PublishCheck] { [PublishCheck(id: "links", title: "A link needs a look", detail: why, result: .warning)] }
+        if let text = outline.brokenLinks.first { return fails("“\(text)” isn’t a finished link, so its brackets would show.") }
+        for link in outline.links {
+            let name = link.text.isEmpty ? link.url : link.text, scheme = URLComponents(string: link.url)?.scheme?.lowercased()
+            if link.url.trimmingCharacters(in: .whitespaces).isEmpty { return fails("“\(name)” doesn’t go anywhere.") }
+            if scheme == "bureau" { return fails("“\(name)” opens something in your Bureau, which nobody else can.") }
+            // Within the page or the site.
+            if link.url.hasPrefix("#") || link.url.hasPrefix("/") { continue }
+            guard let scheme else { return fails("“\(name)” goes to “\(link.url)”, which isn’t a whole address. Should it start with https://?") }
+            switch scheme {
+            case "http", "https":
+                guard let host = URLComponents(string: link.url)?.host, !host.isEmpty else { return fails("“\(name)” goes to “\(link.url)”, which isn’t an address.") }
+            case "mailto", "tel": break
+            default: return fails("“\(name)” goes to a “\(scheme)” address, which a browser may not open.")
+            }
+        }
+        return [PublishCheck(id: "links", title: outline.links.count == 1 ? "The link is complete" : "The links are complete", result: .passed)]
+    }
+
+    // MARK: Images
+
+    private static func images(_ body: String, _ outline: MarkdownOutline, canSendImages: Bool) -> [PublishCheck] {
+        guard !outline.images.isEmpty else { return [] }
+        let own = PublishText.attachments(in: body)
+        func scheme(_ url: String) -> String { URLComponents(string: url)?.scheme?.lowercased() ?? "" }
+        let inBureau = outline.images.contains { scheme($0.url) == "bureau" }
+        let others = outline.images.count { !["http", "https", "bureau"].contains(scheme($0.url)) }
+        if inBureau, !canSendImages || own.isEmpty {
+            return [PublishCheck(id: "images", title: "Notes with images can’t be published yet",
+                                 detail: "Bureau can’t put this note’s images on a site yet. Take them out to publish the rest.", result: .blocked)]
+        }
+        if others > 0 { return [PublishCheck(id: "images", title: "An image won’t show", detail: "It isn’t in this note or on the web.", result: .warning)] }
+        return own.isEmpty ? [] : [PublishCheck(id: "images", title: own.count == 1 ? "The image goes with it" : "The images go with it", result: .passed)]
+    }
+}

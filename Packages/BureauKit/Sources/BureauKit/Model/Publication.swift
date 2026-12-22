@@ -1,0 +1,102 @@
+import BureauCore
+import CryptoKit
+import Foundation
+
+/// A note's post on one site, from its `published` field. Every device sees it; only one that has the site's key can
+/// change the post.
+public struct Publication: Hashable, Sendable, Identifiable {
+    public enum Status: String, Sendable, Codable { case published, draft, gone }
+
+    /// Everything the entry holds, including what a newer version of Bureau put there.
+    private var fields: [String: Value]
+
+    /// Which site, the same on every device: `ghost:https://blog.example.com`.
+    public var site: String { fields["site"]?.string ?? "" }
+    public var id: String { site }
+
+    /// - Parameter post: the post's id on the site.
+    public init(site: String, post: String, status: Status, at: Date) {
+        fields = ["site": .string(site), "post": .string(post), "status": .string(status.rawValue), "at": .string(ISO.string(at))]
+        changed = at
+    }
+
+    init?(_ value: Value) {
+        guard case .object(let f) = value, f["site"]?.string?.isEmpty == false, f["post"]?.string?.isEmpty == false,
+              f["status"]?.string.flatMap(Status.init) != nil else { return nil }
+        fields = f
+    }
+
+    public var value: Value { .object(fields) }
+
+    private subscript(key: String) -> String? {
+        get { fields[key]?.string }
+        set { fields[key] = newValue.map { .string($0) } }
+    }
+
+    public var post: String { get { self["post"] ?? "" } set { self["post"] = newValue } }
+    public var status: Status { get { self["status"].flatMap(Status.init) ?? .gone } set { self["status"] = newValue.rawValue } }
+    /// When it was first sent.
+    public var at: Date { self["at"].flatMap(ISO.date) ?? .distantPast }
+    /// When this entry last changed. Two devices can each write the list; the newer entry for a site is the true one.
+    public var changed: Date {
+        get { self["changed"].flatMap(ISO.date) ?? .distantPast }
+        set { self["changed"] = ISO.fractional.string(from: newValue) }
+    }
+    /// What the site was called on the device that sent it.
+    public var name: String? { get { self["name"] } set { self["name"] = newValue } }
+    public var url: URL? {
+        get { self["url"].flatMap(URL.init(string:)).flatMap { ["http", "https"].contains($0.scheme?.lowercased()) ? $0 : nil } }
+        set { self["url"] = newValue?.absoluteString }
+    }
+    /// The site's own mark of which version of the post this is, to notice changes made there.
+    public var version: String? { get { self["version"] } set { self["version"] = newValue } }
+    /// `Publication.digest` of what was sent, to notice that the note has changed since.
+    public var digest: String? { get { self["digest"] } set { self["digest"] = newValue } }
+    public var slug: String? { get { self["slug"] } set { self["slug"] = newValue } }
+    public var excerpt: String? { get { self["excerpt"] } set { self["excerpt"] = newValue } }
+    /// The address it links to, when the post is only a link and the first paragraph.
+    public var link: String? { get { self["link"] } set { self["link"] = newValue } }
+    public var tags: [String] {
+        get { if case .array(let a) = fields["tags"] { a.compactMap(\.string) } else { [] } }
+        set { fields["tags"] = .array(newValue.map { .string($0) }) }
+    }
+
+    /// Whether the note no longer says what was sent.
+    public func isBehind(_ note: Note) -> Bool { status != .gone && digest != nil && digest != Self.digest(title: note.title, body: note.body) }
+
+    public static func digest(title: String, body: String) -> String {
+        SHA256.hash(data: Data((title + "\u{0}" + body).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: The list
+
+    public static func list(_ value: Value?) -> [Publication] {
+        guard case .array(let items) = value else { return [] }
+        return items.compactMap(Publication.init)
+    }
+
+    /// Both lists as one: for a site in both, the entry that changed last.
+    public static func merged(_ a: [Publication], _ b: [Publication]) -> [Publication] {
+        var out = a
+        for p in b {
+            if let i = out.firstIndex(where: { $0.site == p.site }) { if p.changed > out[i].changed { out[i] = p } } else { out.append(p) }
+        }
+        return out
+    }
+}
+
+public extension Library {
+    /// Adds what a device knows about a note's posts to its `published` list. Nothing is written when the list has it all.
+    /// Not something to undo: the posts are out there. Returns whether anything was written.
+    @discardableResult
+    func recordPublished(_ posts: [Publication], on id: UUID) throws -> Bool {
+        let ref = RecordRef(.note, id)
+        guard let state = try store.record(ref), !state.deleted else { return false }
+        let before = Publication.list(state.fields[Schema.published]), after = Publication.merged(before, posts)
+        guard after != before else { return false }
+        _ = try store.perform(.set([Schema.published: .array(after.map(\.value))]), on: ref)
+        reload()
+        onLocalChange()
+        return true
+    }
+}

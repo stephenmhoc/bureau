@@ -271,6 +271,13 @@ public struct ConnectionKeychain: Sendable {
     #endif
 
     public func load() throws -> Connection? {
+        guard let data = try loadData() else { return nil }
+        guard let connection = try? JSONDecoder().decode(Connection.self, from: data) else { throw Failure.corrupt }
+        return connection
+    }
+
+    /// Whatever is kept under this service and account.
+    public func loadData() throws -> Data? {
         var out: CFTypeRef?
         let status = withKeychain { base in
             var q = base
@@ -285,12 +292,13 @@ public struct ConnectionKeychain: Sendable {
         if status == errSecMissingEntitlement { return nil }
         #endif
         guard status == errSecSuccess else { throw Failure.keychain(status) }
-        guard let data = out as? Data, let connection = try? JSONDecoder().decode(Connection.self, from: data) else { throw Failure.corrupt }
-        return connection
+        guard let data = out as? Data else { throw Failure.corrupt }
+        return data
     }
 
-    public func save(_ connection: Connection) throws {
-        let data = try JSONEncoder().encode(connection)
+    public func save(_ connection: Connection) throws { try save(data: JSONEncoder().encode(connection)) }
+
+    public func save(data: Data) throws {
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,

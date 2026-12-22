@@ -8,11 +8,14 @@ let package = Package(
     platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
         .library(name: "BureauKit", targets: ["BureauKit"]),
+        // On its own, so the CLI and the extensions don't carry a Markdown renderer.
+        .library(name: "BureauPublish", targets: ["BureauPublish"]),
     ],
     dependencies: [
         .package(path: "../BureauCore"),
         .package(path: "../BureauEngine"),
         .package(path: "../BureauClient"),
+        .package(path: "../GhostKit"),
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
     ],
     targets: [
@@ -26,5 +29,14 @@ let package = Package(
             ]
         ),
         .testTarget(name: "BureauKitTests", dependencies: ["BureauKit"]),
+        .target(
+            name: "BureauPublish",
+            dependencies: [
+                "BureauKit",
+                .product(name: "GhostKit", package: "GhostKit"),
+                .product(name: "GRDB", package: "GRDB.swift"),
+            ]
+        ),
+        .testTarget(name: "BureauPublishTests", dependencies: ["BureauPublish"]),
     ]
 )

@@ -15,6 +15,8 @@ public struct Note: Hashable, Sendable, Identifiable {
     public var tags: [String]
     public var source: String?
     public var sortKey: String
+    /// Where it's published, one entry a site.
+    public var published: [Publication]
     public var createdBy: Actor
     public var updatedBy: Actor
     public var createdAt: Date
@@ -38,6 +40,7 @@ public struct Note: Hashable, Sendable, Identifiable {
         tags = (f["tags"].flatMap { if case .array(let a) = $0 { a.compactMap(\.string) } else { nil } }) ?? []
         source = f["source"]?.string
         sortKey = f["sortKey"]?.string ?? ""
+        published = Publication.list(f[Schema.published])
         createdBy = s.createdBy
         updatedBy = s.updatedBy
         createdAt = s.ref.id.madeAt ?? .distantPast
