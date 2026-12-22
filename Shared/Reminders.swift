@@ -254,14 +254,15 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: Notifications arriving
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    // On the main actor, not nonisolated: UIKit's completion handler runs where these return, and aborts off the main thread.
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         // One fired: past the limit, the next can be scheduled now.
-        await schedule()
+        schedule()
         return [.banner, .list, .sound]
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let action = response.actionIdentifier
         guard let id = UUID(uuidString: response.notification.request.identifier) else { return }
         await answer(action, to: id)

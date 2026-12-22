@@ -266,6 +266,10 @@ public struct ConnectionKeychain: Sendable {
             return SecItemCopyMatching(q as CFDictionary, &out)
         }
         if status == errSecItemNotFound { return nil }
+        #if targetEnvironment(simulator)
+        // An unsigned simulator build has no keychain, so nothing saved either.
+        if status == errSecMissingEntitlement { return nil }
+        #endif
         guard status == errSecSuccess else { throw Failure.keychain(status) }
         guard let data = out as? Data, let connection = try? JSONDecoder().decode(Connection.self, from: data) else { throw Failure.corrupt }
         return connection
