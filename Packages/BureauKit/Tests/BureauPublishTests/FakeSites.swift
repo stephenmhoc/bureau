@@ -17,6 +17,7 @@ final class FakeSites: @unchecked Sendable {
         var method: String
         var url: URL
         var body: Data
+        var headers: [String: String] = [:]
         var json: [String: Any] { (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:] }
         var isMake: Bool { method == "POST" && !(json["action"] is String) && !url.path.contains("upload") }
         var query: [String: String] {
@@ -31,10 +32,13 @@ final class FakeSites: @unchecked Sendable {
     private var faults: [(match: (Request) -> Bool, fault: Fault)] = []
     private var clock = 0
 
+    private let passingThrough: Bool
     let session: URLSession
     private static let registry = OSAllocatedUnfairLock<[String: FakeSites]>(initialState: [:])
 
-    init() {
+    /// - Parameter passingThrough: sends requests on to a real site on this machine, and only the faults are made up.
+    init(passingThrough: Bool = false) {
+        self.passingThrough = passingThrough
         let config = URLSessionConfiguration.ephemeral, id = UUID().uuidString
         config.protocolClasses = [FakeProtocol.self]
         config.httpAdditionalHeaders = ["X-Fake": id]
@@ -74,10 +78,25 @@ final class FakeSites: @unchecked Sendable {
             switch fault {
             case .unreachable: return .failure(.notConnectedToInternet)
             case .status(let code): return .reply(code, Data(#"{"errors":[{"message":"No."}]}"#.utf8), [:])
-            case .lostReply: _ = handle(r); return .failure(.networkConnectionLost)
-            case nil: return handle(r)
+            case .lostReply: _ = passingThrough ? pass(r) : handle(r); return .failure(.networkConnectionLost)
+            case nil: return passingThrough ? pass(r) : handle(r)
             }
         }
+    }
+
+    private func pass(_ r: Request) -> Answer {
+        guard r.url.host() == "localhost" else { return .failure(.cannotFindHost) }
+        var request = URLRequest(url: r.url)
+        (request.httpMethod, request.allHTTPHeaderFields) = (r.method, r.headers)
+        if !r.body.isEmpty { request.httpBody = r.body }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var answer = Answer.failure(.unknown)
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            if let http = response as? HTTPURLResponse { answer = .reply(http.statusCode, data ?? Data(), [:]) }
+            done.signal()
+        }.resume()
+        done.wait()
+        return answer
     }
 
     private func handle(_ r: Request) -> Answer { r.url.host() == "micro.blog" ? micropub(r) : admin(r) }
@@ -153,7 +172,7 @@ final class FakeProtocol: URLProtocol, @unchecked Sendable {
             stream.close()
         }
         guard let sites = FakeSites.find(request.value(forHTTPHeaderField: "X-Fake")) else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
-        switch sites.answer(.init(method: request.httpMethod ?? "GET", url: request.url!, body: body)) {
+        switch sites.answer(.init(method: request.httpMethod ?? "GET", url: request.url!, body: body, headers: request.allHTTPHeaderFields ?? [:])) {
         case .failure(let code): client?.urlProtocol(self, didFailWithError: URLError(code))
         case .reply(let code, let data, let headers):
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)

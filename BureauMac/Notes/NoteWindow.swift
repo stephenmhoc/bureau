@@ -22,7 +22,11 @@ struct NoteWindow: View {
                     .navigationTitle(library.snapshot.note(editor.id)?.displayTitle ?? "Note")
                     .toolbar {
                         ToolbarSpacer(.flexible)
-                        if editor.isEditable { ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) } }
+                        if editor.isEditable {
+                            ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) }
+                            ToolbarSpacer(.fixed)
+                            ToolbarItem(placement: .primaryAction) { PublishButton(editor: editor) }
+                        }
                     }
             } else {
                 ContentUnavailableView("This Note Is Gone", systemImage: "note.text", description: Text("It was deleted."))

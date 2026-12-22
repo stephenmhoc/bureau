@@ -12,6 +12,7 @@ struct NotePresenter: ViewModifier {
                 switch request.kind {
                 case .move: NoteMovePicker(notes: request.notes, model: model)
                 case .link: NoteLinkPicker(note: request.notes[0], model: model)
+                case .publish: PublishSheet(note: request.notes[0], library: model.library)
                 }
             }
             .environment(model.library)

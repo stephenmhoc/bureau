@@ -2,9 +2,9 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// A picker about notes: where they go, or a to-do to link one to.
+/// A picker about notes: where they go, a to-do to link one to, or a site to publish one on.
 struct NoteRequest: Identifiable, Equatable {
-    enum Kind { case move, link }
+    enum Kind { case move, link, publish }
     let id = UUID()
     var kind: Kind
     var notes: [UUID]

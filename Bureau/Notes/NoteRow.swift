@@ -50,6 +50,7 @@ struct NoteMenu: View {
             Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { model.togglePin(note.id) }
             Button("Move…", systemImage: "arrow.right") { model.noteRequest = NoteRequest(kind: .move, notes: [note.id]) }
             Button("Link to To-Do…", systemImage: "checkmark.square") { model.noteRequest = NoteRequest(kind: .link, notes: [note.id]) }
+            Button("Publish…", systemImage: "paperplane") { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
         }
         ShareLink(item: ([note.title, note.body].filter { !$0.isEmpty }).joined(separator: "\n\n"), subject: Text(note.displayTitle)) {
             Label("Share", systemImage: "square.and.arrow.up")

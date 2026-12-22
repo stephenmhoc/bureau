@@ -1,10 +1,12 @@
 import BureauCore
 import BureauKit
+import BureauPublish
 import SwiftUI
 
 /// The open note, filling the space it's given, with the question about a change made in two places when there is one.
 struct NotePane: View {
     let editor: NoteEditor
+    @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -28,6 +30,7 @@ struct NotePane: View {
                 }
             }
             .animation(Motion.popover(reduce: reduceMotion), value: editor.session.conflict != nil)
+            .modifier(PublishPresenter(editor: editor, publishing: app.publishing))
     }
 }
 
@@ -128,6 +131,7 @@ struct NoteContextLine: View {
                 Text(editor.isNight ? NoteDates.entry(note.createdAt) : NoteDates.edited(note.editedAt, today: library.today, calendar: library.calendar))
                     .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
             }
+            if let note, let publishing = editor.publishing { PublishStatusLine(note: note, publishing: publishing, size: 11.5) { editor.publish() } }
             if note?.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon).help("Pinned") }
         }
         .font(.system(size: 11.5))

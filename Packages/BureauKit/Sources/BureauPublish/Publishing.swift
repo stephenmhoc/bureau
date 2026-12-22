@@ -123,6 +123,28 @@ public final class Publishing {
 
     public func test(_ site: PublishSite) async throws { try await SiteSetup.test(site, session: session) }
 
+    /// Checks a Ghost site's address and key, without keeping them.
+    public func ghost(address: String, key: String, name: String) async throws -> PublishSite {
+        try await SiteSetup.ghost(address: address, key: key, name: name, session: session)
+    }
+
+    /// The blogs a Micro.blog token can post to.
+    public func blogs(token: String) async throws -> [SiteSetup.Blog] { try await SiteSetup.blogs(token: token, session: session) }
+
+    /// Why a site couldn't be set up or didn't answer.
+    public static func words(for error: any Error, _ kind: SiteKind) -> String {
+        switch error {
+        case GhostError.invalidKey: "That doesn’t look like a Ghost key, which is an ID, a colon and a long code."
+        case GhostError.invalidURL: "That address isn’t right. It should look like https://blog.example.com."
+        case GhostError.unauthorized: "\(kind.title) didn’t accept that \(kind == .ghost ? "key" : "token")."
+        case GhostError.unreachable, GhostError.outcomeUnknown: "Couldn’t reach it. Check the address and your connection."
+        case GhostError.notFound, GhostError.unexpectedResponse: kind == .ghost ? "There’s no Ghost site at that address." : "That blog isn’t on this account any more."
+        case GhostError.rejected(let why): why
+        case let e as ConnectionKeychain.Failure where e != .corrupt: "The Keychain wouldn’t keep the key, so nothing was added."
+        default: "That didn’t work. Try again in a minute."
+        }
+    }
+
     // MARK: What's published
 
     /// A note's posts, from every device. Those no longer on their site are left out.

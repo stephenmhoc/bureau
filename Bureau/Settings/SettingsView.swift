@@ -22,6 +22,9 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink("Devices") { DevicesView() }.disabled(app.connection == nil)
+                    NavigationLink("Publishing") {
+                        Form { PublishingSettings() }.navigationTitle("Publishing").navigationBarTitleDisplayMode(.inline)
+                    }
                 }
                 Section {
                     Picker("Move to Logbook", selection: $logMode) {

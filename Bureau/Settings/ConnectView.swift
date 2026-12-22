@@ -183,10 +183,6 @@ extension AppModel {
     }
 }
 
-extension String {
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
-}
-
 /// What went wrong, under what caused it.
 struct Problem: View {
     let text: String

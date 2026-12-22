@@ -81,6 +81,8 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     /// Set when it won't be tried again until I say so.
     public var problem: Problem?
 
+    /// Goes after the post it links to.
+    public var waitsForAnother: Bool { if case .linkAfter = form { true } else { false } }
     public var isWaiting: Bool { problem == nil }
     /// Whether the post may be on the site although no answer came.
     public var mayHaveLanded: Bool { attempts.contains { $0.job == id } }

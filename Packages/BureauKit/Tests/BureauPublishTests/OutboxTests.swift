@@ -346,6 +346,8 @@ final class Device {
         #expect(sheet.publish())
         await d.settle()
         #expect(sites.blogPosts.isEmpty)
+        let again = try #require(PublishDraft(id, publishing: d.publishing, library: d.library, defaults: UserDefaults(suiteName: UUID().uuidString)!))
+        #expect(again.chosen.isEmpty && !again.canPublish)
         d.launch()
         await d.settle(3)
         #expect(sites.ghostPosts.count == 1)

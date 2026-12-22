@@ -29,6 +29,13 @@ enum SampleLaunchOptions {
         }
         // `-BureauSampleNote Offsite`: that note open, over the list or beside its column.
         if let title = d.string(forKey: "BureauSampleNote"), let n = s.notes(in: .notes).first(where: { $0.title.hasPrefix(title) }) { model.openNoteOverList(n.id) }
+        // `-BureauSamplePublish YES`: with its publish sheet. The blogs are `SamplePublishing`'s.
+        if d.bool(forKey: "BureauSamplePublish") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1200))
+                model.noteEditor?.publish()
+            }
+        }
         let rows = model.content.allTodos
         if d.integer(forKey: "BureauSampleOpen") > 0, d.integer(forKey: "BureauSampleOpen") <= rows.count {
             model.open(rows[d.integer(forKey: "BureauSampleOpen") - 1].id)

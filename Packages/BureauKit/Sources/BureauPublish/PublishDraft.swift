@@ -48,7 +48,9 @@ public final class PublishDraft: Identifiable {
         let posts = publishing.publications(of: n).filter { publishing.site($0.site) != nil }
         let behind = posts.filter { $0.isBehind(n) }, used = Set(defaults.stringArray(forKey: Self.lastUsedKey) ?? [])
         let free = publishing.sites.filter { publishing.job(for: note, on: $0.id) == nil }.map(\.id)
-        let start = !posts.isEmpty ? Set((behind.isEmpty ? posts : behind).map(\.site)) : used.isDisjoint(with: free) ? Set(free.prefix(1)) : used
+        let isOnItsWay = !publishing.jobs(for: note).isEmpty
+        // Opened again to see how it's going, it suggests nothing new.
+        let start = isOnItsWay ? [] : !posts.isEmpty ? Set((behind.isEmpty ? posts : behind).map(\.site)) : used.isDisjoint(with: free) ? Set(free.prefix(1)) : used
         let chosen = start.intersection(free)
         let first = posts.first { chosen.contains($0.site) }, ghost = posts.first { publishing.site($0.site)?.kind == .ghost }
         self.chosen = chosen
@@ -64,7 +66,8 @@ public final class PublishDraft: Identifiable {
         checks = PublishChecks.run(title: title, body: body, edits: publishing.reviews?.agentEdits(in: note), canSendImages: publishing.images != nil)
     }
 
-    private var current: Note? { library.snapshot.note(note) }
+    /// The note as it is now.
+    public var current: Note? { library.snapshot.note(note) }
 
     /// The note changed after the sheet opened.
     public var isOutdated: Bool { current.map { $0.title != title || $0.body != body } ?? false }
@@ -108,7 +111,13 @@ public final class PublishDraft: Identifiable {
             return e.status == .draft ? "Draft there" : "Published"
         }
         let what = d.site.kind == .microblog && canSendLink && sendsLink ? "Link and first paragraph" : isDraft ? "Draft" : d.site.kind == .ghost ? "Public post" : "Whole post"
-        return d.existing == nil ? what : "\(what), replaces what’s there"
+        guard let there = d.existing?.status, what != "Link and first paragraph" else { return what }
+        switch (there == .draft, isDraft) {
+        case (true, true): return "Updates the draft there"
+        case (true, false): return "Makes the draft public"
+        case (false, true): return "Updates the post and makes it a draft"
+        case (false, false): return "Updates the post there"
+        }
     }
 
     public var actionTitle: String {

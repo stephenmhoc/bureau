@@ -1,6 +1,7 @@
 import AppKit
 import BureauCore
 import BureauKit
+import BureauPublish
 import Observation
 import SwiftUI
 
@@ -35,6 +36,9 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// The popovers for linking a to-do and for moving the note.
     var isLinking = false
     var isMoving = false
+    /// The publish sheet, while it's open, and what it publishes with. Set by the window.
+    var publishDraft: PublishDraft?
+    var publishing: Publishing?
 
     /// Esc in the page.
     @ObservationIgnored var onEscape: () -> Void = {}

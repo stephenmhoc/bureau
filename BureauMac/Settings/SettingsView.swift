@@ -9,6 +9,7 @@ struct SettingsView: View {
             Tab("General", systemImage: "gearshape") { GeneralSettings() }
             Tab("Sync", systemImage: "arrow.triangle.2.circlepath") { SyncSettings() }
             Tab("Devices", systemImage: "laptopcomputer.and.iphone") { DevicesSettings() }
+            Tab("Publishing", systemImage: "paperplane") { Form { PublishingSettings() }.formStyle(.grouped) }
         }
         .scenePadding()
         .frame(width: 520)

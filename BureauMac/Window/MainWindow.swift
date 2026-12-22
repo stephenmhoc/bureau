@@ -220,6 +220,8 @@ private struct MainWindowContent: View {
         if !model.isSearching, let editor = model.noteEditor, editor.isEditable {
             ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) }
             ToolbarSpacer(.fixed)
+            ToolbarItem(placement: .primaryAction) { PublishButton(editor: editor) }
+            ToolbarSpacer(.fixed)
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("New To-Do", systemImage: "plus") { model.newTodo() }
