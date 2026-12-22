@@ -66,10 +66,12 @@ final class NotePictureView: UIView {
         // In steps, so turning or resizing a window finds most of them made already.
         let pixels = Int((max(bounds.width, bounds.height) * scale / 256).rounded(.up)) * 256
         guard id != picture.id || self.pixels != pixels || self.files !== files else { return }
+        let isNew = id != picture.id || self.files !== files
         if id != picture.id { clear() }
         (id, self.files, self.pixels) = (picture.id, files, pixels)
         load()
-        follow()
+        // Watching it goes on by itself.
+        if isNew { follow() }
     }
 
     /// Lets the picture go, for when it's scrolled away.
@@ -86,11 +88,19 @@ final class NotePictureView: UIView {
         loading?.cancel()
         trouble = nil
         let files = files, pixels = pixels
+        if let known = files?.knownThumbnail(for: id, maxPixels: pixels) {
+            message.isHidden = true
+            imageView.image = UIImage(cgImage: known)
+            return
+        }
         loading = Task { [weak self] in
             // Flicked past, it was never wanted.
             try? await Task.sleep(for: .milliseconds(30))
+            guard !Task.isCancelled else { return }
             let began = ContinuousClock.now
             do {
+                // Before its turn, so one that's slow to come doesn't hold up those already here.
+                try await files?.fetch(id)
                 let made = try await PictureQueue.shared.run { () throws -> UIImage in
                     guard let files else { throw AttachmentStore.Failure.missing }
                     guard let image = try await files.thumbnail(for: id, maxPixels: pixels) else { throw AttachmentStore.Failure.notAnImage }

@@ -20,7 +20,7 @@ final class NoteSpot {
 /// Something to put in a note, from a picker, the pasteboard or a drag.
 enum NoteAddition {
     /// `file` is a copy made for this, and is deleted once it's read.
-    case provider(NSItemProvider), file(URL), photo(UIImage)
+    case provider(NSItemProvider), file(URL), photo(UIImage), coming(AsyncThrowingStream<Loaded, any Error>)
 
     struct Loaded: Sendable { var data: Data; var name: String; var type: UTType }
 
@@ -49,19 +49,27 @@ enum NoteAddition {
                 defer { try? FileManager.default.removeItem(at: url) }
                 return try Self.read(url, name: nil, type: UTType(filenameExtension: url.pathExtension) ?? .data)
             }.value
-        case .provider(let p):
-            guard let type = Self.type(of: p) else { throw Failure.unreadable }
-            let name = p.suggestedName.map { ($0 as NSString).pathExtension.isEmpty ? $0 + (type.preferredFilenameExtension.map { "." + $0 } ?? "") : $0 }
-            return try await withCheckedThrowingContinuation { done in
-                _ = p.loadFileRepresentation(forTypeIdentifier: type.identifier) { @Sendable url, error in
-                    // The file is only there until this returns.
-                    done.resume(with: Result {
-                        guard let url else { throw error ?? Failure.unreadable }
-                        return try Self.read(url, name: name, type: type)
-                    })
-                }
-            }
+        case .provider(let p): return try await Self.begin(p).load()
+        case .coming(let stream):
+            for try await loaded in stream { return loaded }
+            throw Failure.unreadable
         }
+    }
+
+    /// Asks for it now, to be waited for later. What's dropped can only be asked for during the drop.
+    static func begin(_ p: NSItemProvider) -> NoteAddition {
+        let (stream, coming) = AsyncThrowingStream<Loaded, any Error>.makeStream()
+        guard let type = type(of: p) else { coming.finish(throwing: Failure.unreadable); return .coming(stream) }
+        let name = p.suggestedName.map { ($0 as NSString).pathExtension.isEmpty ? $0 + (type.preferredFilenameExtension.map { "." + $0 } ?? "") : $0 }
+        _ = p.loadFileRepresentation(forTypeIdentifier: type.identifier) { @Sendable url, error in
+            // The file is only there until this returns.
+            do {
+                guard let url else { throw error ?? Failure.unreadable }
+                coming.yield(try read(url, name: name, type: type))
+                coming.finish()
+            } catch { coming.finish(throwing: error) }
+        }
+        return .coming(stream)
     }
 
     /// The best of what it comes as: an image if it can be one, or else a file that isn't just words or a link.
@@ -144,8 +152,7 @@ extension NoteEditor {
         let next = edit.selection!.location, selection = view.selectedRange
         // Gone on typing somewhere else, my cursor stays there. After an image it waits on the line under it.
         if selection.length > 0 || !(spot.location...spot.location + (spot.isAfterImage ? 1 : 0)).contains(selection.location) {
-            let end = edit.range.location, delta = edit.text.utf16.count - edit.range.length
-            edit.selection = selection.location > end ? NSRange(location: selection.location + delta, length: selection.length) : selection
+            edit.selection = Self.moved(selection, by: edit)
         }
         apply(edit)
         // The next goes right under this one, before whatever was there.
@@ -178,7 +185,7 @@ extension NoteEditor: UITextDropDelegate {
 
     func textDroppableView(_ view: any UIView & UITextDroppable, willPerformDrop drop: any UITextDropRequest) {
         guard !isReadOnly, !drop.isSameView else { return }
-        let found = Self.additions(drop.dropSession.items.map(\.itemProvider))
+        let found = drop.dropSession.items.map(\.itemProvider).filter { NoteAddition.type(of: $0) != nil }.map(NoteAddition.begin)
         if !found.isEmpty { add(found, at: spot(self.view.offset(from: self.view.beginningOfDocument, to: drop.dropPosition))) }
     }
 }

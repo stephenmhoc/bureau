@@ -14,19 +14,21 @@ struct NoteHistoryView: View {
     /// The agent whose changes are about to be undone.
     @State private var undoing: String?
     @State private var isFetching = false
+    @State private var couldntFetch = false
+    @State private var path: [NoteHistoryModel.Item] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if !history.items.isEmpty { trouble }
                     ForEach(Entry.grouped(history.items, calendar: library.calendar)) { entry in
-                        if let item = entry.review { ReviewCard(item: item, history: history, editor: editor) } else { MineCard(items: entry.items, history: history, editor: editor) }
+                        if let item = entry.review { ReviewCard(item: item, history: history, editor: editor) { path.append(item) } } else { MineCard(items: entry.items) }
                     }
                     if history.hasMore, history.phase == .loaded {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
                             .task(id: history.items.count) { await history.loadMore() }
-                    }
+                    } else if history.hasMore { trouble }
                 }
                 .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 20)
                 .animation(Motion.rows(reduce: reduceMotion), value: history.items)
@@ -39,6 +41,7 @@ struct NoteHistoryView: View {
             .navigationDestination(for: NoteHistoryModel.Item.self) { VersionView(item: $0, history: history, editor: editor, close: close) }
         }
         .task { await history.load() }
+        .alert("Couldn’t undo them all", isPresented: $couldntFetch) {} message: { Text("Older edits couldn’t be read, so nothing was undone. Try again when you’re online.") }
         .onChange(of: app.syncStatus.lastSynced) { Task { await history.syncChanged() } }
     }
 
@@ -99,9 +102,10 @@ struct NoteHistoryView: View {
             // The oldest may be further back than has been read.
             let wanted = library.snapshot.note(editor.id)?.unreviewed ?? 0
             while history.hasMore, history.items.count(where: { $0.revision.kind == .edit && $0.revision.review == .unreviewed }) < wanted {
-                let count = history.items.count
+                // The list may be reading them already.
+                if history.isLoadingMore { try? await Task.sleep(for: .milliseconds(50)); continue }
                 await history.loadMore()
-                if history.items.count == count { break }
+                if history.phase != .loaded { (isFetching, couldntFetch) = (false, true); return }
             }
             for session in history.unreviewedSessions where session.agentName == agent { history.undoRemaining(of: session) }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -133,6 +137,7 @@ private struct ReviewCard: View {
     let item: NoteHistoryModel.Item
     let history: NoteHistoryModel
     let editor: NoteEditor
+    let show: () -> Void
     @Environment(Library.self) private var library
     @State private var diff: NoteDiff?
     @State private var failed = false
@@ -167,7 +172,7 @@ private struct ReviewCard: View {
             if isOpen { shape.strokeBorder(isCopy ? Palette.star.opacity(0.6) : AgentStyle.color(item.name).opacity(0.4), lineWidth: 1.5) }
         }
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .contextMenu { NavigationLink(value: item) { Label("Show Whole Version", systemImage: "doc.text") } }
+        .contextMenu { Button("Show Whole Version", systemImage: "doc.text", action: show) }
         .task { if item.review != nil, diff == nil { await load() } }
         .accessibilityElement(children: .contain)
     }
@@ -229,8 +234,6 @@ private struct ReviewCard: View {
 /// My own edits, in a line: "12 edits on macbook". It opens to each of them.
 private struct MineCard: View {
     let items: [NoteHistoryModel.Item]
-    let history: NoteHistoryModel
-    let editor: NoteEditor
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isOpen = false
@@ -271,7 +274,7 @@ private struct MineCard: View {
 
     private var words: String {
         let day = Day(items[0].revision.made, calendar: library.calendar), ago = day.days(until: library.today, calendar: library.calendar)
-        let when = ago <= 0 ? "today" : ago == 1 ? "yesterday" : HistoryDate.text(items[0].revision.made, library)
+        let when = ago <= 0 ? "today" : ago == 1 ? "yesterday" : DayText.edited(items[0].revision.made, today: library.today, calendar: library.calendar)
         return "Your \(items.count == 1 ? "edit" : "\(items.count) edits") on \(items[0].isThisDevice ? "this device" : items[0].name), \(when)"
     }
 }
@@ -309,6 +312,7 @@ private struct VersionView: View {
                     Button("Use This Version", systemImage: "arrow.uturn.backward") {
                         guard let lines else { return }
                         editor.use(lines.joined(separator: "\n"))
+                        if item.revision.kind == .conflict { history.keep(item.id) }
                         close()
                     }
                 }

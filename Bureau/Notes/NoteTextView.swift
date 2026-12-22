@@ -174,6 +174,8 @@ final class NoteTextView: UITextView {
     /// Images are behind the text, so that a selection shows over them, but it's they that are touched.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard let hit = super.hitTest(point, with: event) else { return nil }
+        // The handles of a selection beside one come first.
+        if isFirstResponder, selectedRange.length > 0, let r = selectedTextRange, [r.start, r.end].contains(where: { caretRect(for: $0).insetBy(dx: -22, dy: -14).contains(point) }) { return hit }
         return picture(at: point) ?? hit
     }
 
@@ -189,7 +191,9 @@ final class NoteTextView: UITextView {
     /// Where a link under a point goes.
     func link(at point: CGPoint) -> String? {
         guard let range = characterRange(at: point) else { return nil }
-        let i = offset(from: beginningOfDocument, to: range.start)
+        var i = offset(from: beginningOfDocument, to: range.start)
+        // The room for a file's symbol belongs to the hidden bracket before its name.
+        if i + 1 < textStorage.length, textStorage.mutableString.character(at: i) == 91, textStorage.attribute(.noteFile, at: i + 1, effectiveRange: nil) != nil { i += 1 }
         guard i < textStorage.length else { return nil }
         // A file's symbol is to the left of its name.
         let file = textStorage.attribute(.noteFile, at: i, effectiveRange: nil) as? UUID, r = firstRect(for: range)
@@ -210,11 +214,16 @@ final class NoteTextView: UITextView {
                     out.append(UIAccessibilityCustomAction(name: "\(done ? "Untick" : "Tick") \(Note.plainText(text.string) ?? "Empty Item")") { [weak self] _ in self?.onTick(location); return true })
                 }
                 if text.length > 0, let picture = text.attribute(.noteImage, at: 0, effectiveRange: nil) as? NoteImage {
-                    out.append(UIAccessibilityCustomAction(name: picture.alt.isEmpty ? "Open Image" : "Open Image, \(picture.alt)") { [weak self] _ in
-                        guard let self, let v = self.picture(picture.id, near: 0) else { return false }
-                        self.onOpenPicture(v, false)
-                        return true
-                    })
+                    let location = manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location), which = picture.alt.isEmpty ? "" : ", \(picture.alt)"
+                    var actions = [("Open Image", false)]
+                    if self.picture(picture.id, near: location)?.failure != nil { actions.append(("Retry Sending Image", true)) }
+                    for (name, onStatus) in actions {
+                        out.append(UIAccessibilityCustomAction(name: name + which) { [weak self] _ in
+                            guard let self, let v = self.picture(picture.id, near: location) else { return false }
+                            self.onOpenPicture(v, onStatus)
+                            return true
+                        })
+                    }
                 }
                 text.enumerateAttribute(.noteFile, in: NSRange(location: 0, length: text.length)) { value, range, _ in
                     guard let id = value as? UUID else { return }
@@ -234,7 +243,10 @@ final class NoteTextView: UITextView {
     override var accessibilityValue: String? {
         get {
             guard !isFirstResponder, let text, text.contains(AttachmentLink.prefix) else { return super.accessibilityValue }
-            return text.replacing(/!\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) { $0.1.isEmpty ? "Image" : "Image: \($0.1)" }
+            return text.replacing(/(!?)\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) {
+                let kind = $0.1.isEmpty ? "File" : "Image"
+                return $0.2.isEmpty ? kind : "\(kind): \($0.2)"
+            }
         }
         set { super.accessibilityValue = newValue }
     }

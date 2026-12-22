@@ -115,6 +115,31 @@ struct NoteImageTests {
         #expect(picture.image != nil)
     }
 
+    @Test func describingAnImageKeepsTheSelectionInTheText() {
+        let edit = TextEdit(NSRange(location: 2, length: 10), "abc")
+        #expect(NoteEditor.moved(NSRange(location: 14, length: 3), by: edit) == NSRange(location: 7, length: 3))
+        let end = NSMaxRange(NoteEditor.moved(NSRange(location: 5, length: 7), by: edit))
+        #expect(end <= 5)
+    }
+
+    @Test func aFileInATableStaysInItsCell() throws {
+        let e = try open("| Item | File |\n|---|---|\n| Venue | [Costs.pdf](bureau://attachment/\(UUID.v7().uuidString.lowercased())) |\n\nwords\n")
+        var found = false
+        e.view.textStorage.enumerateAttribute(.noteFile, in: NSRange(location: 0, length: e.view.textStorage.length)) { v, _, _ in if v != nil { found = true } }
+        #expect(!found)
+    }
+
+    @Test func aCopyGoesWithWhatHeldIt() async throws {
+        let e = try open("words\n"), image = try await photo(e), id = try #require(AttachmentLink.ids(in: image).first)
+        var controller: UIViewController? = UIViewController(), copy: NoteFile.Copy? = try await NoteFile.copy(id, named: "Hills", files: files)
+        let url = try #require(copy?.url)
+        copy?.keep(with: try #require(controller))
+        copy = nil
+        #expect(controller != nil && FileManager.default.fileExists(atPath: url.path))
+        controller = nil
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test func typingAndBackspaceBesideAnImageLeaveItWhole() async throws {
         let e = try open("words\n"), image = try await photo(e)
         e.session.edit(text: "\(image)\nwords\n")

@@ -151,6 +151,11 @@ final class NoteEditor: NSObject {
     }
 
     /// Where a place in the text goes when an edit is made. One right at an insertion stays before it.
+    static func moved(_ r: NSRange, by e: TextEdit) -> NSRange {
+        let start = moved(r.location, by: e)
+        return NSRange(location: start, length: max(0, moved(NSMaxRange(r), by: e) - start))
+    }
+
     static func moved(_ p: Int, by e: TextEdit) -> Int {
         let n = e.text.utf16.count
         if p <= e.range.location { return p }
@@ -196,7 +201,9 @@ final class NoteEditor: NSObject {
     }
 
     func showHistory(_ library: Library, _ source: (any RevisionSource)?) {
-        if history == nil { history = NoteHistoryModel(note: id, library: library, source: source) }
+        // One that failed starts again, with the connection as it is now.
+        let isBroken = if case .failed? = history?.phase { true } else { history?.items.isEmpty ?? true }
+        if isBroken { history = NoteHistoryModel(note: id, library: library, source: source) }
         // What was just typed is part of what's compared.
         session.save()
         withAnimation(Motion.rows(reduce: UIAccessibility.isReduceMotionEnabled)) { showsHistory = true }
@@ -205,6 +212,7 @@ final class NoteEditor: NSObject {
     /// An earlier or set-aside version in place of the text: an edit like any other, so Undo takes it back.
     func use(_ text: String) {
         guard !isReadOnly else { return }
+        if view.markedTextRange != nil { view.unmarkText() }
         session.edit(text: text)
         session.save()
         pull()
@@ -256,7 +264,7 @@ final class NoteEditor: NSObject {
     private func setPictures(around range: NSRange? = nil) {
         let storage = view.textStorage
         guard view.room > 0, view.markedTextRange == nil else { return }
-        NoteImages.style(storage, around: range ?? NSRange(location: 0, length: storage.length), active: view.isFirstResponder ? view.selectedRange : nil, styler: styler) { shape($0) }
+        NoteImages.style(storage, around: range ?? NSRange(location: 0, length: storage.length), active: view.isFirstResponder ? view.selectedRange : nil, styler: styler, skipping: .noteTable) { shape($0) }
         wrapPictureWords(range)
         view.setNeedsLayout()
     }
@@ -275,7 +283,8 @@ final class NoteEditor: NSObject {
     }
 
     private func shape(_ id: UUID) -> CGSize {
-        if attachments[id] == nil {
+        // Asked for on every frame, so what isn't here is looked for again only after a sync.
+        if attachments[id] == nil, !missing.contains(id) {
             attachments[id] = files?.attachment(id)
             if attachments[id] == nil { missing.insert(id) }
         }
@@ -490,7 +499,9 @@ final class NoteEditor: NSObject {
 
     private func describe(_ id: UUID, near location: Int, _ words: String) {
         guard let l = line(of: id, near: location) else { return }
-        apply(TextEdit(l.range, AttachmentLink.markdown(id, alt: words), selection: view.selectedRange))
+        var edit = TextEdit(l.range, AttachmentLink.markdown(id, alt: words))
+        edit.selection = Self.moved(view.selectedRange, by: edit)
+        apply(edit)
     }
 
     private func remove(_ id: UUID, near location: Int) {
@@ -615,7 +626,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         guard !isApplying, view.markedTextRange == nil else { return true }
         // Text from another note may show its images, which this one then needs for itself.
         if let files, new.utf16.count > 36, case let own = files.adopt(new, into: id), own != new {
-            apply(TextEdit(range, own, selection: NSRange(location: range.location + own.utf16.count, length: 0)))
+            if !typeBeside(range, own) { apply(TextEdit(range, own, selection: NSRange(location: range.location + own.utf16.count, length: 0))) }
             return false
         }
         if new == "\n" { return !newline(range) }

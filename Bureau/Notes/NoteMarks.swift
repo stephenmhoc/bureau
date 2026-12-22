@@ -14,7 +14,7 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     fileprivate var color = UIColor.label
     /// The body's.
     fileprivate var font: UIFont?
-    fileprivate var chip = UIColor.secondarySystemFill
+    fileprivate var chip = UIColor.secondarySystemFill, fileTint = UIColor.secondaryLabel
 
     /// A table's row, when it's drawn here rather than set as text.
     fileprivate(set) var row: NoteTableRow?
@@ -95,7 +95,7 @@ private nonisolated extension NoteFragment {
                 UIBezierPath(roundedRect: box, cornerRadius: box.height * 0.3).fill()
                 guard isStart else { return }
                 let isImage = range.location > 1 && (text.string as NSString).character(at: range.location - 2) == 33
-                guard let symbol = UIImage(systemName: isImage ? "photo" : "doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: font.pointSize * 0.9))?.withTintColor(color, renderingMode: .alwaysOriginal) else { return }
+                guard let symbol = UIImage(systemName: isImage ? "photo" : "doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: font.pointSize * 0.9))?.withTintColor(fileTint, renderingMode: .alwaysOriginal) else { return }
                 symbol.draw(at: CGPoint(x: from + size * 0.35, y: box.midY - symbol.size.height / 2))
             }
         }
@@ -136,7 +136,7 @@ nonisolated final class NoteFragments: NSObject, NSTextLayoutManagerDelegate {
         }
         if text.length > 0, let room = text.attribute(.noteImageRoom, at: 0, effectiveRange: nil) as? CGFloat { fragment.above = room }
         text.enumerateAttribute(.noteFile, in: NSRange(location: 0, length: text.length)) { value, _, stop in
-            if value != nil { fragment.hasFile = true; (fragment.chip, fragment.color) = (chip, file); stop.pointee = true }
+            if value != nil { fragment.hasFile = true; (fragment.chip, fragment.fileTint) = (chip, file); stop.pointee = true }
         }
         // The mark is at the start, past the indent if there is one.
         var at = 0

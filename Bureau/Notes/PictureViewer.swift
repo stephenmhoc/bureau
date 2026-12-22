@@ -77,6 +77,11 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
         return item
     }
 
+    override func accessibilityPerformEscape() -> Bool {
+        dismiss(animated: true)
+        return true
+    }
+
     override var prefersStatusBarHidden: Bool { hidesBars }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
     override var prefersHomeIndicatorAutoHidden: Bool { hidesBars }
@@ -93,11 +98,11 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
     /// The image fills the screen's width or height at a scale of 1, whichever comes first.
     private func fit(resets: Bool) {
         guard let size = imageView.image?.size, size.width > 0, size.height > 0, scroll.bounds.width > 0 else { return }
-        guard resets else { return }
         let scale = min(scroll.bounds.width / size.width, scroll.bounds.height / size.height)
+        scroll.maximumZoomScale = max(3, 1 / scale)
+        guard resets else { return }
         fitted = CGSize(width: size.width * scale, height: size.height * scale)
         scroll.minimumZoomScale = 1
-        scroll.maximumZoomScale = max(3, 1 / scale)
         scroll.zoomScale = 1
         imageView.frame = CGRect(origin: .zero, size: fitted)
         scroll.contentSize = fitted
@@ -142,7 +147,9 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
     }
 
     private func save(_ item: UIBarButtonItem) {
+        item.isEnabled = false
         Task {
+            defer { item.isEnabled = true }
             do {
                 try await NoteFile.saveToPhotos(picture.id, files: files)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -189,13 +196,22 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
 /// encrypted, so it goes as soon as whatever wanted it is done.
 enum NoteFile {
     private static let folder = FileManager.default.temporaryDirectory.appending(path: "NoteFiles", directoryHint: .isDirectory)
-    /// Kept for as long as its preview is open.
-    private static var preview: FilePreview?
 
     /// Takes away anything left behind when Bureau was last stopped.
     static func tidy() { try? FileManager.default.removeItem(at: folder) }
 
-    static func copy(_ id: UUID, named name: String, files: AttachmentStore) async throws -> URL {
+    /// The file, there for as long as something holds this.
+    final class Copy {
+        nonisolated let url: URL
+        init(_ url: URL) { self.url = url }
+        deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+        private static var key: UInt8 = 0
+        /// Keeps it until a controller is gone, however it's closed, and even if it's never shown.
+        func keep(with controller: UIViewController) { objc_setAssociatedObject(controller, &Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+
+    static func copy(_ id: UUID, named name: String, files: AttachmentStore) async throws -> Copy {
         guard let a = files.attachment(id) else { throw AttachmentStore.Failure.missing }
         let data = try await files.data(for: id), place = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         var name = String(name.map { $0 == "/" || $0 == ":" || $0.isNewline ? "-" : $0 }.prefix(80)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
@@ -207,15 +223,13 @@ enum NoteFile {
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
             try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
         }.value
-        return url
+        return Copy(url)
     }
 
-    static func forget(_ url: URL) { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-
     static func share(_ id: UUID, named name: String, files: AttachmentStore, from presenter: UIViewController, anchor: (UIPopoverPresentationController) -> Void) async throws {
-        let url = try await copy(id, named: name, files: files)
-        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        sheet.completionWithItemsHandler = { activity, done, _, _ in if activity == nil || done { forget(url) } }
+        let copy = try await copy(id, named: name, files: files)
+        let sheet = UIActivityViewController(activityItems: [copy.url], applicationActivities: nil)
+        copy.keep(with: sheet)
         if let p = sheet.popoverPresentationController { anchor(p) }
         presenter.present(sheet, animated: true)
     }
@@ -234,11 +248,8 @@ enum NoteFile {
 
     /// Opens a file in Quick Look.
     static func open(_ id: UUID, named name: String, files: AttachmentStore, from presenter: UIViewController) async throws {
-        let url = try await copy(id, named: name, files: files)
-        let preview = FilePreview(url)
-        self.preview = preview
-        let controller = QLPreviewController()
-        (controller.dataSource, controller.delegate) = (preview, preview)
+        let copy = try await copy(id, named: name, files: files), controller = FilePreview(copy.url)
+        copy.keep(with: controller)
         presenter.present(controller, animated: true)
     }
 
@@ -249,15 +260,16 @@ enum NoteFile {
         return alert
     }
 
-    private final class FilePreview: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
-        let url: URL
-        init(_ url: URL) { self.url = url }
+    private final class FilePreview: QLPreviewController, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
+        private let url: URL
+        init(_ url: URL) {
+            self.url = url
+            super.init(nibName: nil, bundle: nil)
+            (dataSource, delegate) = (self, self)
+        }
+        required init?(coder: NSCoder) { fatalError("not used") }
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem { url as NSURL }
         func previewController(_ controller: QLPreviewController, editingModeFor item: any QLPreviewItem) -> QLPreviewItemEditingMode { .disabled }
-        func previewControllerDidDismiss(_ controller: QLPreviewController) {
-            forget(url)
-            preview = nil
-        }
     }
 }
