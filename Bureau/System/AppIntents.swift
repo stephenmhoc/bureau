@@ -1,0 +1,294 @@
+import AppIntents
+import BureauCore
+import BureauKit
+import CoreSpotlight
+import Foundation
+
+// What Siri, Shortcuts and Spotlight can do with Bureau. All of it works on the replica, so offline too.
+
+/// A to-do, in Shortcuts and Spotlight.
+struct TodoEntity: IndexedEntity {
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "To-Do", numericFormat: "\(placeholder: .int) to-dos")
+    static let defaultQuery = TodoQuery()
+
+    let id: UUID
+    @Property(title: "Title") var title: String
+    @Property(title: "Notes") var notes: String
+    /// The project, or else the area, it's in.
+    @Property(title: "List") var list: String?
+    @Property(title: "When") var when: Date?
+    @Property(title: "Deadline") var deadline: Date?
+    @Property(title: "Reminder") var reminder: Date?
+    @Property(title: "Completed") var isCompleted: Bool
+    @Property(title: "Tags") var tags: [String]
+
+    init(_ t: Todo, in s: LibrarySnapshot, calendar: Calendar = .current) {
+        id = t.id
+        title = t.title.isEmpty ? "New To-Do" : t.title
+        notes = t.notes
+        list = s.project(s.projectID(of: t))?.title ?? s.area(t.area)?.title
+        when = t.when?.date(calendar: calendar)
+        deadline = t.deadline?.date(calendar: calendar)
+        reminder = t.reminder
+        isCompleted = t.isDone
+        tags = t.tags
+    }
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(title)", subtitle: list.map { "\($0)" }, image: .init(systemName: isCompleted ? "checkmark.square" : "square"))
+    }
+
+    var attributeSet: CSSearchableItemAttributeSet {
+        let a = defaultAttributeSet
+        a.title = title
+        a.displayName = title
+        a.contentDescription = [list, notes.isEmpty ? nil : String(notes.prefix(300))].compactMap(\.self).joined(separator: "\n")
+        a.keywords = tags
+        a.dueDate = deadline
+        return a
+    }
+}
+
+struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
+    typealias Test = @Sendable (TodoEntity) -> Bool
+
+    nonisolated(unsafe) static let properties = QueryProperties {
+        Property(\TodoEntity.$title) {
+            ContainsComparator { text in { @Sendable in $0.title.localizedStandardContains(text) } }
+            EqualToComparator { text in { @Sendable in $0.title.localizedCaseInsensitiveCompare(text) == .orderedSame } }
+        }
+        Property(\TodoEntity.$notes) {
+            ContainsComparator { text in { @Sendable in $0.notes.localizedStandardContains(text) } }
+        }
+        Property(\TodoEntity.$list) {
+            EqualToComparator { name in { @Sendable in ($0.list ?? "").localizedCaseInsensitiveCompare(name ?? "") == .orderedSame } }
+        }
+        Property(\TodoEntity.$when) {
+            LessThanOrEqualToComparator { date in { @Sendable t in compare(t.when, date) { $0 <= $1 } } }
+            GreaterThanOrEqualToComparator { date in { @Sendable t in compare(t.when, date) { $0 >= $1 } } }
+        }
+        Property(\TodoEntity.$deadline) {
+            LessThanOrEqualToComparator { date in { @Sendable t in compare(t.deadline, date) { $0 <= $1 } } }
+            GreaterThanOrEqualToComparator { date in { @Sendable t in compare(t.deadline, date) { $0 >= $1 } } }
+        }
+        Property(\TodoEntity.$isCompleted) {
+            EqualToComparator { done in { @Sendable in $0.isCompleted == done } }
+        }
+    }
+
+    nonisolated(unsafe) static let sortingOptions = SortingOptions {
+        SortableBy(\TodoEntity.$title)
+        SortableBy(\TodoEntity.$when)
+        SortableBy(\TodoEntity.$deadline)
+    }
+
+    private static func compare(_ a: Date?, _ b: Date?, _ test: (Date, Date) -> Bool) -> Bool {
+        guard let a, let b else { return false }
+        return test(a, b)
+    }
+
+    func entities(for identifiers: [UUID]) async throws -> [TodoEntity] {
+        try await MainActor.run { try Replica.read { s in identifiers.compactMap { s.todo($0) }.map { TodoEntity($0, in: s) } } }
+    }
+
+    /// Open to-dos by any of their words, best first, as the app's search finds them.
+    func entities(matching string: String) async throws -> [TodoEntity] {
+        try await MainActor.run {
+            guard let library = Replica.host?.library else { throw ReplicaFailure.notConnected }
+            return library.search(string, limit: 30).filter(\.isOpen).map { TodoEntity($0, in: library.snapshot) }
+        }
+    }
+
+    /// Today's, which are the likeliest to be completed.
+    func suggestedEntities() async throws -> [TodoEntity] {
+        try await MainActor.run {
+            guard let library = Replica.host?.library else { throw ReplicaFailure.notConnected }
+            return library.list(.today).allTodos.filter(\.isOpen).map { TodoEntity($0, in: library.snapshot) }
+        }
+    }
+
+    func entities(matching comparators: [Test], mode: ComparatorMode, sortedBy: [EntityQuerySort<TodoEntity>], limit: Int?) async throws -> [TodoEntity] {
+        var found = try await MainActor.run {
+            try Replica.read { s in s.todos.filter { $0.isOpen || $0.isDone }.map { TodoEntity($0, in: s) } }
+        }
+        if !comparators.isEmpty {
+            found = found.filter { t in mode == .and ? comparators.allSatisfy { $0(t) } : comparators.contains { $0(t) } }
+        }
+        // The last sort is the least important, so it goes first.
+        for sort in sortedBy.reversed() {
+            let up = sort.order == .ascending
+            switch sort.by {
+            case \.$title: found.sort { ($0.title.localizedStandardCompare($1.title) == .orderedAscending) == up }
+            case \.$when: found.sort { Self.before($0.when, $1.when, up) }
+            case \.$deadline: found.sort { Self.before($0.deadline, $1.deadline, up) }
+            default: break
+            }
+        }
+        return Array(found.prefix(limit ?? found.count))
+    }
+
+    /// To-dos without a date come last either way.
+    private static func before(_ a: Date?, _ b: Date?, _ up: Bool) -> Bool {
+        switch (a, b) {
+        case let (a?, b?): up ? a < b : a > b
+        case (_?, nil): true
+        default: false
+        }
+    }
+}
+
+// MARK: Intents
+
+enum WhenOption: String, AppEnum {
+    case today, evening, tomorrow, anytime, someday
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "When"
+    static let caseDisplayRepresentations: [WhenOption: DisplayRepresentation] = [
+        .today: .init(title: "Today", image: .init(systemName: "star")),
+        .evening: .init(title: "This Evening", image: .init(systemName: "moon")),
+        .tomorrow: .init(title: "Tomorrow", image: .init(systemName: "sunrise")),
+        .anytime: .init(title: "Anytime", image: .init(systemName: "menubar.rectangle")),
+        .someday: .init(title: "Someday", image: .init(systemName: "archivebox")),
+    ]
+
+    func choice(today: Day, calendar: Calendar) -> WhenChoice {
+        switch self {
+        case .today: .day(today)
+        case .evening: .day(today, evening: true)
+        case .tomorrow: .day(today.adding(days: 1, calendar: calendar))
+        case .anytime: .anytime
+        case .someday: .someday
+        }
+    }
+}
+
+struct AddTodoIntent: AppIntent {
+    static let title: LocalizedStringResource = "Add To-Do"
+    static let description = IntentDescription("Adds a to-do. Write it as you would in Bureau: “Call Priya tomorrow 6pm”, with #Project, @tag or !friday for a deadline.",
+                                               categoryName: "To-Dos")
+
+    @Parameter(title: "To-Do", inputOptions: .init(capitalizationType: .sentences), requestValueDialog: "What’s the to-do?") var text: String
+    @Parameter(title: "List", description: "Overrides a #Project in the text.") var list: ListEntity?
+    @Parameter(title: "When", description: "Overrides a date in the text.") var when: WhenOption?
+    @Parameter(title: "On Date", description: "A day, instead of When.", kind: .date) var date: Date?
+    @Parameter(title: "Notes", inputOptions: .init(multiline: true)) var notes: String?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Add \(\.$text) to \(\.$list)") {
+            \.$when
+            \.$date
+            \.$notes
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<TodoEntity> & ProvidesDialog {
+        let (text, notes) = (text, notes ?? ""), list = list?.list, when = when, date = date
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw $text.needsValueError("What’s the to-do?") }
+        let (todo, place) = try await Replica.change { library in
+            let calendar = library.calendar
+            var new = NewTodo(line: text, in: library.snapshot, today: library.today, calendar: calendar)
+            new.notes = notes
+            if let list { new.list = list }
+            if let date { new.when = .day(Day(date, calendar: calendar)) }
+            else if let when { new.when = when.choice(today: library.today, calendar: calendar) }
+            let id = try new.add(to: library)
+            guard let t = library.snapshot.todo(id) else { throw ReplicaFailure.notSaved }
+            return (TodoEntity(t, in: library.snapshot), Self.place(of: t, in: library))
+        }
+        return .result(value: todo, dialog: "Added “\(todo.title)” to \(place).")
+    }
+
+    /// Where it went, for Siri to say.
+    @MainActor private static func place(of t: Todo, in library: Library) -> String {
+        let s = library.snapshot
+        let list = s.project(s.projectID(of: t))?.title ?? s.area(t.area)?.title
+        let day = t.when.map { DayText.when($0, evening: t.evening, today: library.today, calendar: library.calendar) }
+        return switch (list, day) {
+        case let (list?, day?): "\(list), \(day)"
+        case let (list?, nil): list
+        case let (nil, day?): day
+        case (nil, nil): t.isSomeday ? "Someday" : t.isAnytime ? "Anytime" : "Inbox"
+        }
+    }
+}
+
+struct CompleteTodoIntent: AppIntent {
+    static let title: LocalizedStringResource = "Complete To-Do"
+    static let description = IntentDescription("Marks a to-do as completed.", categoryName: "To-Dos")
+    /// It says the to-do's title, and Siri may be asked by whoever is near a locked phone.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    @Parameter(title: "To-Do", requestValueDialog: "Which to-do?") var todo: TodoEntity
+
+    static var parameterSummary: some ParameterSummary { Summary("Complete \(\.$todo)") }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let id = todo.id
+        try await Replica.change { library in
+            guard let t = library.snapshot.todo(id) else { throw ReplicaFailure.notFound }
+            if !t.isDone { library.complete(id) }
+        }
+        return .result(dialog: "Completed “\(todo.title)”.")
+    }
+}
+
+/// Also what opens a list found in Spotlight.
+struct ShowListIntent: OpenIntent {
+    static let title: LocalizedStringResource = "Show List"
+    static let description = IntentDescription("Opens Bureau at a list.", categoryName: "Lists")
+
+    @Parameter(title: "List", requestValueDialog: "Which list?") var target: ListEntity
+
+    static var parameterSummary: some ParameterSummary { Summary("Show \(\.$target)") }
+
+    func perform() async throws -> some IntentResult {
+        let list = target.list
+        await MainActor.run { AppRouter.shared.open(.list(list)) }
+        return .result()
+    }
+}
+
+/// What opens a to-do found in Spotlight.
+struct ShowTodoIntent: OpenIntent {
+    static let title: LocalizedStringResource = "Show To-Do"
+    static let description = IntentDescription("Opens Bureau at a to-do.", categoryName: "To-Dos")
+
+    @Parameter(title: "To-Do", requestValueDialog: "Which to-do?") var target: TodoEntity
+
+    static var parameterSummary: some ParameterSummary { Summary("Show \(\.$target)") }
+
+    func perform() async throws -> some IntentResult {
+        let id = target.id
+        await MainActor.run { AppRouter.shared.open(.record(id)) }
+        return .result()
+    }
+}
+
+/// A project or area in Spotlight. The built-in lists are in the app's shortcuts already.
+extension ListEntity: IndexedEntity {
+    nonisolated var attributeSet: CSSearchableItemAttributeSet {
+        let a = defaultAttributeSet
+        a.title = name
+        a.displayName = name
+        a.contentDescription = area
+        return a
+    }
+}
+
+struct BureauShortcuts: AppShortcutsProvider {
+    static let shortcutTileColor: ShortcutTileColor = .blue
+
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: AddTodoIntent(), phrases: [
+            "Add a to-do in \(.applicationName)", "Add a to-do to \(.applicationName)", "Add to \(.applicationName)",
+            "New to-do in \(.applicationName)", "Remind me in \(.applicationName)", "Add a task to \(.applicationName)",
+        ], shortTitle: "Add To-Do", systemImageName: "plus.square")
+        AppShortcut(intent: ShowListIntent(), phrases: [
+            "Show \(\.$target) in \(.applicationName)", "Open \(\.$target) in \(.applicationName)", "Show a list in \(.applicationName)",
+        ], shortTitle: "Show List", systemImageName: "star")
+        AppShortcut(intent: CompleteTodoIntent(), phrases: [
+            "Complete a to-do in \(.applicationName)", "Check off a to-do in \(.applicationName)", "Finish a to-do in \(.applicationName)",
+        ], shortTitle: "Complete To-Do", systemImageName: "checkmark.square")
+        AppShortcut(intent: NewTodoIntent(), phrases: ["Write a to-do in \(.applicationName)"], shortTitle: "New To-Do", systemImageName: "square.and.pencil")
+    }
+}

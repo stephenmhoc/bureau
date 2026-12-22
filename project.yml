@@ -47,12 +47,19 @@ targets:
     platform: iOS
     sources:
       - Bureau
+      - BureauSystem
       - Shared
+      # Looked at in the debug gallery, and tested.
+      - path: BureauWidgets/ListGlance.swift
+      - path: BureauWidgets/ListWidgetView.swift
+      - path: BureauShare/ShareForm.swift
+      - path: BureauShare/SharedItem.swift
     dependencies:
       - package: BureauCore
       - package: BureauEngine
       - package: BureauKit
       - target: BureauWidgets
+      - target: BureauShare
       - target: BureauNotify
     entitlements:
       path: Bureau/Bureau.entitlements
@@ -77,6 +84,18 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        # bureau://show, add and connect (BureauSystem/AppLink.swift).
+        CFBundleURLTypes:
+          - CFBundleURLName: com.merimerimeri.bureau
+            CFBundleURLSchemes:
+              - bureau
+        # Syncing now and then while Bureau isn't open.
+        UIBackgroundModes:
+          - fetch
+          - processing
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.merimerimeri.bureau.refresh
+          - com.merimerimeri.bureau.sync
         # A window per list on the iPad.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
@@ -103,6 +122,14 @@ targets:
     platform: iOS
     sources:
       - BureauWidgets
+      - BureauSystem
+      - path: Shared/Palette.swift
+      - path: Shared/ListStyle.swift
+      - path: Shared/Formatting.swift
+    dependencies:
+      - package: BureauCore
+      - package: BureauEngine
+      - package: BureauKit
     entitlements:
       path: BureauWidgets/BureauWidgets.entitlements
       properties:
@@ -121,6 +148,49 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+
+  # Add to Bureau in the share sheet: a page, a link or text from any app becomes a to-do.
+  BureauShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - BureauShare
+      - BureauSystem
+      - path: Shared/Palette.swift
+      - path: Shared/ListStyle.swift
+      - path: Shared/Formatting.swift
+    dependencies:
+      - package: BureauCore
+      - package: BureauEngine
+      - package: BureauKit
+    entitlements:
+      path: BureauShare/BureauShare.entitlements
+      properties:
+        com.apple.developer.default-data-protection: NSFileProtectionCompleteUntilFirstUserAuthentication
+        com.apple.security.application-groups:
+          - $(BUREAU_APP_GROUP)
+    info:
+      path: BureauShare/Info.plist
+      properties:
+        CFBundleDisplayName: Bureau
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BureauAppGroup: $(BUREAU_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # Reads the page's title and selection in Safari.
+            NSExtensionJavaScriptPreprocessingFile: SharedPage
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.share
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
 

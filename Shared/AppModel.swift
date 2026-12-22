@@ -45,7 +45,15 @@ final class AppModel {
     @ObservationIgnored private var engineHandoff: Task<Void, Never>?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
+    #if os(iOS)
+    @ObservationIgnored private let keychain = Replica.keychain
+    #else
     @ObservationIgnored private let keychain = ConnectionKeychain()
+    #endif
+    /// A `bureau://connect` or `bureau://invite` link opened from outside the app. Anyone can make one, and it holds
+    /// a token or a setup code, so nothing acts on it: Settings shows whose server it is, and connects only when the
+    /// person says so. Unchecked, so read it with `SetupLink.parse`. Never log it.
+    var pendingSetupLink: String?
     /// Delivers the connected library's reminders.
     let reminders = Reminders()
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "app")
@@ -59,12 +67,7 @@ final class AppModel {
             if UserDefaults.standard.bool(forKey: "BureauSampleNotify") { reminders.attach(library) }
             return
         }
-        do {
-            if let saved = try keychain.load() { open(saved) }
-        } catch {
-            Self.log.error("Couldn't read the saved connection: \(String(describing: error), privacy: .private)")
-            state = .failed("Bureau couldn't read its saved connection from the Keychain.")
-        }
+        openSaved()
         #if os(macOS)
         let center = NSWorkspace.shared.notificationCenter, wake = NSWorkspace.didWakeNotification
         #else
@@ -75,6 +78,15 @@ final class AppModel {
                 self?.library?.refreshDay()
                 if let engine = self?.engine { Task { await engine.kick() } }
             }
+        }
+    }
+
+    private func openSaved() {
+        do {
+            if let saved = try keychain.load() { open(saved) }
+        } catch {
+            Self.log.error("Couldn't read the saved connection: \(String(describing: error), privacy: .private)")
+            state = .failed("Bureau couldn't read its saved connection from the Keychain.")
         }
     }
 
@@ -212,7 +224,11 @@ final class AppModel {
         store = nil
         statusTask?.cancel()
         try? keychain.delete()
-        if eraseLocalData, let connection { try? FileManager.default.removeItem(at: Self.replicaURL(connection)) }
+        if eraseLocalData, let connection {
+            let url = Self.replicaURL(connection)
+            // With the files SQLite keeps beside it, which hold content too.
+            for suffix in ["", "-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        }
         connection = nil
         state = .notConnected
         reminders.detach()
@@ -229,13 +245,52 @@ final class AppModel {
         Task { await engine.start() }
     }
 
+    #if os(iOS)
+    // MARK: In the background
+
+    /// Pushes and pulls once, giving up after `limit`. For background time, which iOS counts.
+    func sync(within limit: Duration) async {
+        guard let engine else { return }
+        let timeout = Task {
+            try await Task.sleep(for: limit)
+            await engine.stop()
+        }
+        await engine.syncNow()
+        timeout.cancel()
+        library?.reload()
+    }
+
+    /// Stops waiting for the server's changes, before iOS suspends the app.
+    func pauseSync() async { await engine?.stop() }
+
+    /// Back on screen: reads what the extensions changed, and syncs at once.
+    func resumeSync() {
+        // Launched in the background before the first unlock, the Keychain and the database couldn't be read.
+        if case .failed = state { openSaved(); return }
+        library?.reload()
+        guard let engine, syncStatus.phase != .unauthorized, syncStatus.phase != .updateRequired else { return }
+        let previous = engineHandoff
+        engineHandoff = Task {
+            await previous?.value
+            // A loop from before may be backing off, or waiting on a connection iOS has closed.
+            await engine.stop()
+            guard self.engine === engine else { return }
+            await engine.start()
+        }
+    }
+    #endif
+
     // MARK: Internals
 
     private func open(_ connection: Connection) {
         do {
             let url = Self.replicaURL(connection)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            #if os(iOS)
+            let store = try ReplicaStore(path: url.path, actor: connection.actor, node: connection.nodeID, shared: true)
+            #else
             let store = try ReplicaStore(path: url.path, actor: connection.actor, node: connection.nodeID)
+            #endif
             let engine = SyncEngine(store: store, transport: try connection.client())
             let library = Library(store: store)
             // Where Logbook logging got to, so Daily and Manually keep checked rows across launches.
@@ -295,13 +350,13 @@ final class AppModel {
 
     /// One database per server and device name, in the app's container.
     static func replicaURL(_ c: Connection) -> URL {
-        var support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         #if os(iOS)
         // Shared with the widgets and the share extension.
-        if let group = Bundle.main.object(forInfoDictionaryKey: "BureauAppGroup") as? String,
-           let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) { support = shared }
-        #endif
+        return Replica.url(c)
+        #else
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let host = c.serverURL.host() ?? "server"
         return support.appending(path: "Bureau/\(host)-\(c.deviceName).sqlite")
+        #endif
     }
 }

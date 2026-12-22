@@ -49,6 +49,8 @@ final class ScreenModel {
     /// The to-do open as a card in the list.
     private(set) var openTodo: UUID?
     private(set) var draft: TodoDraft?
+    /// The new to-do as a link filled it in, to tell it from one I've typed in since.
+    @ObservationIgnored var filledDraft: TodoDraft?
     private(set) var isSelecting = false
     var selection: Set<UUID> = []
     var editor: EditorRequest?

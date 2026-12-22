@@ -47,6 +47,7 @@ struct MainView: View {
                                                                  set: { if !$0 { model.session.lastError = nil } })) {
         } message: { Text(model.session.lastError ?? "") }
         .focusedSceneValue(\.screen, model)
+        .modifier(RouteHandler(model: model))
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
         .onAppear(perform: restore)
         .onChange(of: model.shown) { _, new in savedList = try? JSONEncoder().encode(new) }

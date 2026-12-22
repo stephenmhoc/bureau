@@ -4,23 +4,44 @@ import SwiftUI
 @main
 struct BureauApp: App {
     @State private var app: AppModel
+    /// Made here, not in a view: iOS also launches the app with no window, for a reminder's action or an intent.
+    private let system: SystemIntegration
 
     init() {
+        let app = Self.model()
+        _app = State(initialValue: app)
+        system = SystemIntegration(app: app)
+    }
+
+    private static func model() -> AppModel {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "BureauSampleData"), let library = SampleData.library() {
-            _app = State(initialValue: AppModel(library: library))
-            return
+        let d = UserDefaults.standard
+        if d.bool(forKey: "BureauSampleData") {
+            if let library = d.bool(forKey: "BureauSampleShared") ? SampleData.sharedLibrary() : SampleData.library() { return AppModel(library: library) }
+        } else {
+            SharedSample.remove()
         }
         #endif
-        _app = State(initialValue: AppModel())
+        return AppModel()
     }
 
     var body: some Scene {
         // The iPad opens lists in windows of their own.
         WindowGroup(for: ListID.self) { $list in
-            RootView(opening: list)
+            window(list)
                 .environment(app)
+                .onOpenURL { app.open($0) }
         }
         .commands { BureauCommands() }
+    }
+
+    @ViewBuilder private func window(_ list: ListID?) -> some View {
+        #if DEBUG
+        if let library = app.library, WidgetGallery.isWanted { WidgetGallery(library: library) }
+        else if let library = app.library, ShareFormPreview.isWanted { ShareFormPreview(library: library) }
+        else { RootView(opening: list) }
+        #else
+        RootView(opening: list)
+        #endif
     }
 }
