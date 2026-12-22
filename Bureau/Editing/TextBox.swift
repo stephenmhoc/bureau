@@ -187,8 +187,7 @@ final class CardTextView: UITextView {
 
     /// Keeps the line being typed, and the one below it, above the keyboard and its bar.
     private func revealCursor() {
-        guard let end = selectedTextRange?.end, let scroll = sequence(first: superview, next: { $0?.superview }).lazy
-            .compactMap({ $0 as? UIScrollView }).first(where: \.isScrollEnabled) else { return }
+        guard let end = selectedTextRange?.end, let scroll = enclosingScroll else { return }
         let caret = caretRect(for: end)
         guard caret.origin.y.isFinite else { return }
         var rect = convert(caret, to: scroll).insetBy(dx: 0, dy: -28)
@@ -320,6 +319,50 @@ final class CardTextView: UITextView {
 
     func height(for width: CGFloat) -> CGFloat {
         max(ceil(sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height), lineHeight)
+    }
+}
+
+/// Keeps a whole card above the keyboard and its bar while it's typed in, as it grows, if it fits. If it doesn't, the
+/// text views keep the line being typed in view.
+struct KeepsInView: UIViewRepresentable {
+    var isActive: Bool
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.isActive = isActive }
+
+    final class Probe: UIView {
+        var isActive = false { didSet { if isActive, !oldValue { reveal() } } }
+        private var height: CGFloat = 0
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            NotificationCenter.default.addObserver(self, selector: #selector(reveal), name: UIResponder.keyboardDidShowNotification, object: nil)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard abs(bounds.height - height) > 1 else { return }
+            height = bounds.height
+            // Once the list has made room for it.
+            Task { reveal() }
+        }
+
+        @objc private func reveal() {
+            guard isActive, window != nil, let scroll = enclosingScroll else { return }
+            let card = convert(bounds, to: scroll).insetBy(dx: 0, dy: -10)
+            guard card.height <= scroll.bounds.inset(by: scroll.adjustedContentInset).height else { return }
+            scroll.scrollRectToVisible(card, animated: !UIAccessibility.isReduceMotionEnabled)
+        }
+    }
+}
+
+private extension UIView {
+    /// The list, past the text views themselves, which don't scroll.
+    var enclosingScroll: UIScrollView? {
+        sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? UIScrollView }.first(where: \.isScrollEnabled)
     }
 }
 

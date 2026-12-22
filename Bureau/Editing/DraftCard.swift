@@ -37,6 +37,7 @@ private struct NewCard: View {
             }
             picked(reading)
         }
+        .background { KeepsInView(isActive: draft.focus != nil).accessibilityHidden(true) }
         .editorSource(nil, model)
         .animation(EditMotion.chip, value: reading.phrases)
         .sensoryFeedback(.selection, trigger: reading.phrases.count) { $1 > $0 }
