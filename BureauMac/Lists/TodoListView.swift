@@ -9,11 +9,8 @@ struct TodoListView: View {
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var listFocused: Bool
-    /// Today's tag filter: nil shows everything.
-    @State private var tagFilter: String?
-    /// A project's end: its logged to-dos shown, its later ones hidden.
+    /// A project's end: its logged to-dos shown.
     @State private var showLogged = false
-    @State private var hideLater = false
     /// All Projects' groups whose later or logged projects are shown, by area (nil for no area).
     @State private var showLaterProjects: Set<UUID?> = []
     @State private var showLoggedProjects: Set<UUID?> = []
@@ -21,10 +18,8 @@ struct TodoListView: View {
     var body: some View {
         // The Logbook's finished projects and Upcoming's scheduled ones are rows among the days, as in Things.
         let dated = library.addingDatedProjects(to: model.content, of: model.list)
-        // Today and Deadlines filter by tag, as in Things.
-        let tags = model.list == .today || model.list == .deadlines ? TodoListView.tags(in: dated.content) : []
-        let filter = tagFilter.flatMap { tags.contains($0) ? $0 : nil }
-        let content = shown(dated.content, tag: filter)
+        let content = dated.content
+        let tags = model.filterTags
         let trashedLists = model.list == .trash ? library.trashedLists() : []
         let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
         GeometryReader { geo in
@@ -39,7 +34,7 @@ struct TodoListView: View {
                     .plainRow()
 
                 if !tags.isEmpty {
-                    TagFilterBar(tags: tags, selection: $tagFilter)
+                    TagFilterBar(tags: tags, selection: $model.tagFilter)
                         .padding(.bottom, 8)
                         .listRowInsets(EdgeInsets(top: 0, leading: inset - 2, bottom: 0, trailing: trail))
                         .plainRow()
@@ -137,9 +132,6 @@ struct TodoListView: View {
                 if let open = model.expanded, !new.contains(open) { model.expanded = nil }
                 if model.draft != nil { model.commitDraft() }
             }
-            .onChange(of: RowFilter(tag: filter, hidesLater: hidesLater, today: library.today), initial: true) { _, f in
-                model.session.shows = f.shows
-            }
             .onChange(of: model.listFocusRequest) { listFocused = true }
             .onAppear { listFocused = true }
             // Rows moving, arriving and leaving, sections coming and going, and new to-dos' cards, all animate; the
@@ -151,44 +143,13 @@ struct TodoListView: View {
         .modifier(RowPopoverHost(model: model))
     }
 
-    /// The list as filtered here: Today by tag, a project without its later to-dos when they're hidden.
-    private func shown(_ content: ListContent, tag: String?) -> ListContent {
-        var c = content
-        let filter = RowFilter(tag: tag, hidesLater: hidesLater, today: library.today)
-        for i in c.sections.indices { c.sections[i].todos.removeAll { !filter.shows($0) } }
-        if tag != nil { c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty } }
-        if hidesLater { c.sections.removeAll { $0.kind == ListSection.projectSomeday } }
-        return c
-    }
-
-    private var hidesLater: Bool { if case .project = model.list { hideLater } else { false } }
-
-    /// Which to-dos are shown. The session has it too (`ListSession.shows`), so a drop lands among the rows on screen.
-    struct RowFilter: Equatable {
-        var tag: String?
-        var hidesLater: Bool
-        var today: Day
-
-        func shows(_ t: Todo) -> Bool {
-            if let tag, !t.tags.contains(tag) { return false }
-            return !(hidesLater && t.isOpen && (t.when.map { $0 > today } ?? false))
-        }
-    }
-
-    /// The tags on Today's rows, in the order they first appear.
-    static func tags(in content: ListContent) -> [String] {
-        var seen: [String] = []
-        for t in content.allTodos { for tag in t.tags where !seen.contains(tag) { seen.append(tag) } }
-        return seen
-    }
-
     /// The end of a project, as in Things: its logged to-dos when shown, then small grey buttons to show or hide
     /// them and to hide the to-dos for later.
     @ViewBuilder
     private func projectEnd(_ id: UUID, inset: CGFloat, trail: CGFloat) -> some View {
         let logged = showLogged ? library.logged(inProject: id) : []
         let loggedCount = library.loggedCount(inProject: id)
-        let hasLater = !library.later(inProject: id).isEmpty || model.content.sections.contains { $0.kind == ListSection.projectSomeday }
+        let hasLater = !library.later(inProject: id).isEmpty || model.wholeContent.sections.contains { $0.kind == ListSection.projectSomeday }
         if !logged.isEmpty {
             ForEach(logged) { t in
                 TodoRow(todo: t, list: .logbook, model: model)
@@ -204,7 +165,7 @@ struct TodoListView: View {
                     }
                 }
                 if hasLater {
-                    Button(hideLater ? "Show later items" : "Hide later items") { hideLater.toggle() }
+                    Button(model.hideLater ? "Show later items" : "Hide later items") { model.hideLater.toggle() }
                 }
             }
             .buttonStyle(.plain)
@@ -307,8 +268,8 @@ struct TodoRowContainer: View {
     let trail: CGFloat
 
     var body: some View {
-        if model.expanded == todo.id {
-            TodoCard(todo: todo, model: model)
+        if model.expanded == todo.id, let text = model.cardText {
+            TodoCard(todo: todo, text: text, model: model)
                 .padding(.top, 8).padding(.bottom, 10)
                 .modifier(GrowFromRow(opening: model.cardOpened?.id == todo.id ? model.cardOpened : nil))
                 .background(CardMarker())
@@ -469,19 +430,11 @@ private struct DragPreview: View {
 /// The page title: the list's icon and name. Projects and areas edit their name in place; projects show their pie,
 /// a menu, and their notes.
 ///
-/// The title and notes are written to the record they were loaded from, never to whichever list is shown when they're
-/// saved, and only when they were typed in: a change from another device updates a field I haven't touched, and never
-/// replaces one I'm typing in.
+/// `WindowModel.headerText` holds and saves what's typed.
 struct ListHeader: View {
     let model: WindowModel
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
-    /// The project or area the fields were loaded from.
-    @State private var loaded: RecordRef?
-    @State private var title = ""
-    @State private var notes = ""
-    @State private var titleEdited = false
-    @State private var notesEdited = false
     @FocusState private var titleFocused: Bool
     @FocusState private var notesFocused: Bool
 
@@ -489,13 +442,13 @@ struct ListHeader: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
                 icon
-                if editableRef != nil {
-                    TextField("Title", text: Binding(get: { title }, set: { title = $0; titleEdited = true }))
+                if let text = model.headerText {
+                    TextField("Title", text: Bindable(text).shown.title)
                         .textFieldStyle(.plain)
                         .font(.system(size: 26, weight: .bold))
                         .focused($titleFocused)
-                        .onSubmit { commitTitle(); model.listFocusRequest += 1 }
-                        .onChange(of: titleFocused) { _, focused in if !focused { commitTitle() } }
+                        .onSubmit { text.finish([.title]); model.listFocusRequest += 1 }
+                        .onChange(of: titleFocused) { _, focused in if !focused { text.finish([.title]) } }
                 } else {
                     Text(model.list.title(in: library.snapshot))
                         .font(.system(size: 26, weight: .bold))
@@ -510,32 +463,16 @@ struct ListHeader: View {
                         .disabled(!model.canEmptyTrash)
                 }
             }
-            if case .project = model.list {
-                TextField("Notes", text: Binding(get: { notes }, set: { notes = $0; notesEdited = true }), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1...12)
-                    .padding(.leading, 32)
+            if case .project = model.list, let text = model.headerText {
+                GrowingTextEditor(text: Bindable(text).shown.notes, placeholder: "Notes")
+                    .padding(.leading, 27)
                     .focused($notesFocused)
-                    .onSubmit(commitNotes)
-                    .onChange(of: notesFocused) { _, focused in if !focused { commitNotes() } }
+                    .onChange(of: notesFocused) { _, focused in if !focused { text.finish([.notes]) } }
             }
         }
-        .onAppear(perform: load)
-        .onDisappear { commitTitle(); commitNotes() }
-        .onChange(of: library.snapshot) { load() }
-        .onChange(of: model.list) { load() }
+        .onChange(of: library.snapshot) { model.headerText?.follow() }
         .onChange(of: model.renaming) { focusIfRenaming() }
         .task { focusIfRenaming() }
-    }
-
-    private var editableRef: RecordRef? {
-        switch model.list {
-        case .project(let id): RecordRef(.project, id)
-        case .area(let id): RecordRef(.area, id)
-        default: nil
-        }
     }
 
     @ViewBuilder private var icon: some View {
@@ -571,55 +508,10 @@ struct ListHeader: View {
         .help("Project Actions")
     }
 
-    /// Fills the fields I haven't typed in from the record. Showing another list saves what was typed for the one
-    /// before, then starts afresh.
-    private func load() {
-        if loaded != editableRef {
-            commitTitle()
-            commitNotes()
-            loaded = editableRef
-            titleEdited = false
-            notesEdited = false
-        }
-        guard let ref = loaded else { return }
-        let s = library.snapshot
-        switch ref.type {
-        case .project:
-            guard let p = s.project(ref.id) else { return }
-            if !titleEdited { title = p.title }
-            if !notesEdited { notes = p.notes }
-        case .area:
-            guard let a = s.area(ref.id) else { return }
-            if !titleEdited { title = a.title }
-        default: break
-        }
-    }
-
     private func focusIfRenaming() {
-        guard let r = model.renaming, r == editableRef else { return }
+        guard let r = model.renaming, r == model.headerText?.ref else { return }
         model.renaming = nil
         titleFocused = true
-    }
-
-    private func commitTitle() {
-        guard titleEdited, let ref = loaded else { return }
-        titleEdited = false
-        let s = library.snapshot
-        let current = ref.type == .project ? s.project(ref.id)?.title : s.area(ref.id)?.title
-        guard let current else { return }
-        let t = title.trimmingCharacters(in: .whitespaces)
-        if t.isEmpty {
-            if loaded == editableRef { title = current }
-            return
-        }
-        if t != current { library.rename(ref, t, undo: undoManager) }
-    }
-
-    private func commitNotes() {
-        guard notesEdited, let ref = loaded, ref.type == .project else { return }
-        notesEdited = false
-        guard let p = library.snapshot.project(ref.id), p.notes != notes else { return }
-        library.set(ref, ["notes": notes.isEmpty ? .null : .string(notes)], undo: undoManager, action: "Change Notes")
     }
 }
 
@@ -695,7 +587,7 @@ private struct SectionHeaderRow: View {
                     .focused($focused)
                     .onSubmit(commitRename)
                     .onChange(of: focused) { _, f in if !f { commitRename() } }
-                    .onKeyPress(.escape) { editing = false; return .handled }
+                    .onKeyPress(.escape) { editing = false; model.commitHeadingName = nil; return .handled }
             } else {
                 Text(header.title)
                     .font(.system(size: 14, weight: .semibold))
@@ -737,6 +629,7 @@ private struct SectionHeaderRow: View {
 
     private func beginRename() {
         text = header.title
+        model.commitHeadingName = commitRename
         editing = true
         focused = true
     }
@@ -750,6 +643,7 @@ private struct SectionHeaderRow: View {
     private func commitRename() {
         guard editing, let id = headingID else { return }
         editing = false
+        model.commitHeadingName = nil
         let t = text.trimmingCharacters(in: .whitespaces)
         if !t.isEmpty { library.rename(RecordRef(.heading, id), t, undo: undoManager) }
     }

@@ -56,6 +56,17 @@ final class QuickEntryController {
         didSet { register() }
     }
 
+    /// The shortcut the menu shows: the one in Settings, and none while Settings records one.
+    var menuShortcut: KeyboardShortcut? { hotKey == nil ? nil : shortcuts.quickEntry.menuShortcut }
+
+    /// Quitting: what was typed and not saved becomes a to-do rather than being lost. What Autofill filled in and I
+    /// never touched wasn't typed.
+    func saveDrafts() {
+        guard let library = library() else { return }
+        draft.save(to: library)
+        if autofillDraft.isEdited { autofillDraft.save(to: library) }
+    }
+
     /// False when another app holds the shortcut.
     var isRegistered: Bool { shortcutsPaused || hotKey?.isRegistered ?? false }
     var isAutofillRegistered: Bool { shortcutsPaused || autofillHotKey?.isRegistered ?? false }
@@ -109,7 +120,7 @@ final class QuickEntryController {
         self.panel = panel
         panel.contentView = NSHostingView(rootView: QuickEntryView(library: library, draft: draft, note: note) { [weak panel] in panel?.close() })
         panel.place()
-        if asking { panel.orderFrontRegardless() } else { panel.makeKeyAndOrderFront(nil) }
+        if asking { panel.showBesideQuestion() } else { panel.makeKeyAndOrderFront(nil) }
     }
 }
 
@@ -155,6 +166,38 @@ final class QuickEntryPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
 
+    /// What closes the panel while macOS asks its question: it isn't key then, so it can't lose the keyboard.
+    private var outside: Any?
+    private var activation: (any NSObjectProtocol)?
+
+    /// Shows it without the keyboard, until a click elsewhere (the answer, perhaps) or a change of app.
+    func showBesideQuestion() {
+        orderFrontRegardless()
+        stopWatching()
+        outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in self?.closeUnlessKey() }
+        activation = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil,
+                                                                       queue: .main) { [weak self] note in
+            // Not macOS's question itself coming forward.
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.activationPolicy == .regular else { return }
+            MainActor.assumeIsolated { self?.closeUnlessKey() }
+        }
+    }
+
+    private func closeUnlessKey() { if !isKeyWindow { close() } }
+
+    private func stopWatching() {
+        if let outside { NSEvent.removeMonitor(outside) }
+        if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
+        outside = nil
+        activation = nil
+    }
+
+    override func close() {
+        stopWatching()
+        super.close()
+    }
+
     /// Centred, in the upper third of the screen with the pointer, like Spotlight.
     func place() {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
@@ -194,6 +237,8 @@ final class QuickEntryDraft {
         literal = item.title
     }
 
+    var isEdited: Bool { text != filled?.title ?? "" || notes != filled?.notes ?? "" }
+
     func clear() {
         text = ""
         notes = ""
@@ -205,8 +250,10 @@ final class QuickEntryDraft {
     func textChanged() {
         if let filled, text.hasPrefix(filled.title) {
             literal = filled.title
-        } else if text.count <= 1 {
-            literal = nil
+        } else if let title = filled?.title, let literal {
+            // Little of it is left at either end: retyped or pasted over, rather than corrected.
+            let kept = text.commonPrefix(with: title).count + String(text.reversed()).commonPrefix(with: String(title.reversed())).count
+            if text.count <= 1 || kept * 4 < literal.count { self.literal = nil }
         }
     }
 
@@ -216,6 +263,56 @@ final class QuickEntryDraft {
         guard let literal else { return QuickEntryParser.parse(text, containers: containers, tags: tags, today: today, calendar: calendar) }
         return QuickEntryParser.parse(text, literalPrefix: text.hasPrefix(literal) ? literal.count : text.count,
                                       containers: containers, tags: tags, today: today, calendar: calendar)
+    }
+
+    func parsed(in library: Library) -> QuickEntry {
+        parsed(containers: library.snapshot.projects.filter(\.isOpen).map(\.title) + library.snapshot.areas.map(\.title),
+               tags: library.allTags, today: library.today, calendar: library.calendar)
+    }
+
+    /// Makes the to-do, where what's typed says or else Settings does, and clears the draft. False when there's no
+    /// title or notes to save, or it couldn't be saved.
+    @discardableResult
+    func save(to library: Library) -> Bool {
+        let p = parsed(in: library)
+        let title = p.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !(title + notes).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let saveTo = GeneralPreferences.quickEntryDestination
+        // A typed date decides When by itself; otherwise the setting does.
+        var placement: TodoPlacement = switch (p.when == nil ? saveTo : .inbox) {
+        case .inbox: .inbox
+        case .today: .today(evening: false)
+        case .anytime: .anytime
+        }
+        if let c = p.container {
+            if let project = library.snapshot.projects.first(where: { $0.isOpen && $0.title == c }) {
+                placement = .project(project.id)
+            } else if let area = library.snapshot.areas.first(where: { $0.title == c }) {
+                placement = .area(area.id)
+            }
+        }
+        var fields: Fields = [:]
+        if !notes.isEmpty { fields["notes"] = .string(notes) }
+        if !p.tags.isEmpty { fields["tags"] = .array(p.tags.map { .string($0) }) }
+        if let d = p.deadline { fields["deadline"] = .string(d.description) }
+        // Saving to Today keeps a typed #project or area in Today too, as Things' Quick Entry starts with When set.
+        if saveTo == .today, p.when == nil, p.container != nil { fields["when"] = .string(library.today.description) }
+        if let w = p.when {
+            switch w.when {
+            case .someday: fields["when"] = "someday"
+            case .day(let d):
+                fields["when"] = .string(d.description)
+                if w.evening { fields["evening"] = true }
+                if let r = w.reminder,
+                   let at = library.calendar.date(bySettingHour: r.hour, minute: r.minute, second: 0, of: d.date(calendar: library.calendar)) {
+                    fields["reminder"] = .string(ISO8601DateFormatter().string(from: at))
+                }
+            }
+        }
+        // Without a Today order of its own, it sorts after the to-dos I've arranged: the end of Today.
+        guard library.addTodo(title, at: placement, fields: fields) != nil else { return false }
+        clear()
+        return true
     }
 }
 
@@ -227,13 +324,7 @@ struct QuickEntryView: View {
 
     @FocusState private var focused: Bool
 
-    private var parsed: QuickEntry {
-        draft.parsed(containers: containerNames, tags: library.allTags, today: library.today, calendar: library.calendar)
-    }
-
-    private var containerNames: [String] {
-        library.snapshot.projects.filter(\.isOpen).map(\.title) + library.snapshot.areas.map(\.title)
-    }
+    private var parsed: QuickEntry { draft.parsed(in: library) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -258,7 +349,7 @@ struct QuickEntryView: View {
                 let p = parsed
                 if let when = p.when {
                     Chip(icon: when.evening ? "moon.fill" : (when.when == .someday ? "archivebox" : "calendar"),
-                         text: WhenParser.label(when, today: library.today, calendar: library.calendar), tint: .yellow)
+                         text: DayText.when(when, today: library.today, calendar: library.calendar), tint: .yellow)
                 }
                 if let c = p.container { Chip(icon: "list.bullet", text: c, tint: .blue) }
                 ForEach(p.tags, id: \.self) { Chip(icon: "tag", text: $0, tint: .gray) }
@@ -267,9 +358,10 @@ struct QuickEntryView: View {
                                                                     today: library.today, calendar: library.calendar), tint: .red)
                 }
                 Spacer()
-                Text(destination(p))
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                // ⌘↩ saves from the notes too.
+                Button(action: save) { Text(destination(p)).font(.caption).foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(.leading, 30)
             .frame(minHeight: 22)
@@ -304,44 +396,7 @@ struct QuickEntryView: View {
     }
 
     private func save() {
-        let p = parsed
-        let title = p.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        // A typed date decides When by itself; otherwise the setting does.
-        var placement: TodoPlacement = switch (p.when == nil ? saveTo : .inbox) {
-        case .inbox: .inbox
-        case .today: .today(evening: false)
-        case .anytime: .anytime
-        }
-        if let c = p.container {
-            if let project = library.snapshot.projects.first(where: { $0.isOpen && $0.title == c }) {
-                placement = .project(project.id)
-            } else if let area = library.snapshot.areas.first(where: { $0.title == c }) {
-                placement = .area(area.id)
-            }
-        }
-        var fields: Fields = [:]
-        let notes = draft.notes
-        if !notes.isEmpty { fields["notes"] = .string(notes) }
-        if !p.tags.isEmpty { fields["tags"] = .array(p.tags.map { .string($0) }) }
-        if let d = p.deadline { fields["deadline"] = .string(d.description) }
-        // Saving to Today keeps a typed #project or area in Today too, as Things' Quick Entry starts with When set.
-        if saveTo == .today, p.when == nil, p.container != nil { fields["when"] = .string(library.today.description) }
-        if let w = p.when {
-            switch w.when {
-            case .someday: fields["when"] = "someday"
-            case .day(let d):
-                fields["when"] = .string(d.description)
-                if w.evening { fields["evening"] = true }
-                if let r = w.reminder,
-                   let at = library.calendar.date(bySettingHour: r.hour, minute: r.minute, second: 0, of: d.date(calendar: library.calendar)) {
-                    fields["reminder"] = .string(ISO8601DateFormatter().string(from: at))
-                }
-            }
-        }
-        // Without a Today order of its own, it sorts after the to-dos I've arranged: the end of Today.
-        guard library.addTodo(title, at: placement, fields: fields) != nil else { return }
-        draft.clear()
+        guard !parsed.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, draft.save(to: library) else { return }
         dismiss()
     }
 }

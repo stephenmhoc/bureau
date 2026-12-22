@@ -10,6 +10,15 @@ import AppKit
 import UIKit
 #endif
 
+/// Where the connection is kept: the Keychain, except in tests.
+protocol ConnectionKeeping {
+    func load() throws -> Connection?
+    func save(_ connection: Connection) throws
+    func delete() throws
+}
+
+extension ConnectionKeychain: ConnectionKeeping {}
+
 /// The app's one connection to a Bureau server: the pinned server key and device token from the Keychain, the local
 /// replica, its sync engine, and the library the windows show.
 @MainActor
@@ -45,14 +54,45 @@ final class AppModel {
     @ObservationIgnored private var engineHandoff: Task<Void, Never>?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)?
-    @ObservationIgnored private let keychain = ConnectionKeychain()
+    @ObservationIgnored private let keychain: any ConnectionKeeping
+    /// The open windows' models, to save what's being typed in them on quitting.
+    @ObservationIgnored let windows = NSHashTable<WindowModel>.weakObjects()
+
+    /// The frontmost main window's, even while Settings has the keyboard, or else one in the Dock. Nil when none is open.
+    var frontWindow: WindowModel? {
+        let open = windows.allObjects.filter { $0.window?.isVisible ?? false }
+        return NSApp.orderedWindows.lazy.compactMap { w in open.first { $0.window === w } }.first
+            ?? windows.allObjects.first { $0.window?.isMiniaturized ?? false }
+    }
+
+    /// A menu command given with no window open, for the window being opened for it.
+    private(set) var pendingCommand: ((WindowModel) -> Void)?
+
+    /// Runs a menu command in the front window, or in a new one from `openWindow`.
+    func run(_ command: @escaping (WindowModel) -> Void, openWindow: () -> Void) {
+        if let front = frontWindow {
+            front.window?.deminiaturize(nil)
+            front.window?.makeKeyAndOrderFront(nil)
+            command(front)
+        } else if library != nil {
+            pendingCommand = command
+            openWindow()
+        }
+    }
+
+    func takePendingCommand() -> ((WindowModel) -> Void)? {
+        defer { pendingCommand = nil }
+        return pendingCommand
+    }
+
     /// Delivers the connected library's reminders.
     let reminders = Reminders()
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "app")
 
     var library: Library? { if case .ready(let l) = state { l } else { nil } }
 
-    init(library: Library? = nil) {
+    init(library: Library? = nil, keychain: any ConnectionKeeping = ConnectionKeychain()) {
+        self.keychain = keychain
         if let library {
             state = .ready(library)
             // The sample library is in memory and not real: it only notifies with `-BureauSampleNotify YES`.

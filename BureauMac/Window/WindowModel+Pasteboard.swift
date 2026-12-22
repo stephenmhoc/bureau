@@ -23,7 +23,7 @@ extension WindowModel {
     }
 
     private func writeTodos(cut: Bool) {
-        let todos = targets.compactMap(library.snapshot.todo)
+        let todos = commandTargets().compactMap(library.snapshot.todo)
         guard !todos.isEmpty else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -53,7 +53,7 @@ extension WindowModel {
             groupUndo(copied.count == 1 ? "Paste To-Do" : "Paste To-Dos") {
                 made = Self.animated {
                     let copies = session.duplicate(copied)
-                    library.move(copies, to: session.placementForExisting(place.placement), undo: undo)
+                    session.place(copies, at: place.placement, after: place.after)
                     return copies
                 }
             }
@@ -67,16 +67,16 @@ extension WindowModel {
             .map(Self.strippingListMarker)
             .filter { !$0.isEmpty }
         guard !lines.isEmpty, let place = pastePlacement else { return }
-        let made = Self.animated { session.add(lines, at: place.placement, after: place.after, section: place.section) }
+        let made = Self.animated { addTodos(lines, at: place.placement, after: place.after, section: place.section) }
         expanded = nil
         selection = Set(made)
     }
 
-    /// Edit › Move Here (⌥⌘V): the to-dos copied in Bureau move into this list.
+    /// Edit › Move Here (⌥⌘V): the to-dos copied in Bureau move here, below the selection.
     func moveCopiedTodosHere() {
         guard canMoveHere, let place = pastePlacement else { return }
         let ids = copiedTodos
-        Self.animated { library.move(ids, to: session.placementForExisting(place.placement), undo: undo) }
+        Self.animated { session.place(ids, at: place.placement, after: place.after) }
         expanded = nil
         selection = Set(ids)
     }

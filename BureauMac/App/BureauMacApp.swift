@@ -3,13 +3,22 @@ import SwiftUI
 
 @main
 struct BureauMacApp: App {
+    @Environment(\.openWindow) private var openWindow
     @State private var model: AppModel
     @State private var quickEntry: QuickEntryController
 
     init() {
         let model = AppModel(library: Self.sampleLibrary())
         _model = State(initialValue: model)
-        _quickEntry = State(initialValue: QuickEntryController { model.library })
+        let quickEntry = QuickEntryController { model.library }
+        _quickEntry = State(initialValue: quickEntry)
+        // Quitting, logging out or relaunching for an update: SwiftUI doesn't promise views a chance to save.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                for window in model.windows.allObjects { window.saveEdits() }
+                quickEntry.saveDrafts()
+            }
+        }
         Updates.start()
         GeneralPreferences.startAfterLaunch(model)
     }
@@ -38,17 +47,25 @@ struct BureauMacApp: App {
             .environment(model)
             .environment(quickEntry)
         }
+        .onChange(of: model.reminders.revealing) { _, id in
+            guard id != nil else { return }
+            // A reminder was clicked with no window open. A click that launched Bureau may still get the one SwiftUI opens.
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                if model.reminders.revealing != nil, model.reminders.openWindows == 0 { openWindow(id: MainWindow.sceneID) }
+            }
+        }
         .defaultSize(width: 1100, height: 740)
         .windowToolbarStyle(.unified)
         .commands {
-            BureauCommands()
+            BureauCommands(app: model)
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…", action: Updates.check)
                     .disabled(!Updates.canCheck)
             }
             CommandGroup(after: .newItem) {
                 Button("Quick Entry") { quickEntry.show() }
-                    .keyboardShortcut(.space, modifiers: [.control, .option])
+                    .keyboardShortcut(quickEntry.menuShortcut)
                     .disabled(model.library == nil)
             }
             CommandGroup(after: .toolbar) {

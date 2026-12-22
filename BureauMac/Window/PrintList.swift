@@ -18,7 +18,7 @@ enum PrintList {
         view.isEditable = false
         view.sizeToFit()
         let op = NSPrintOperation(view: view, printInfo: info)
-        op.jobTitle = model.list.title(in: model.library.snapshot)
+        op.jobTitle = model.isSearching ? "Search" : model.list.title(in: model.library.snapshot)
         if let window {
             op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
         } else {
@@ -44,8 +44,20 @@ enum PrintList {
             p.headIndent = 18
             out.append(NSAttributedString(string: string + "\n", attributes: [.font: font, .foregroundColor: colour, .paragraphStyle: p]))
         }
-        add(model.list.title(in: s), .systemFont(ofSize: 20, weight: .bold), after: 12)
-        for section in model.content.sections where !section.todos.isEmpty {
+        // What's on screen: the search results in their groups, All Projects' projects, or the list.
+        let title = model.isSearching ? "Results for “\(model.searchText)”" : model.list.title(in: s)
+        add(title, .systemFont(ofSize: 20, weight: .bold), after: 12)
+        if model.list == .allProjects, !model.isSearching {
+            for group in model.library.projectGroups() where !group.active.isEmpty {
+                if let area = group.area { add(area.title, .systemFont(ofSize: 13, weight: .semibold), .darkGray, after: 6) }
+                for p in group.active { add("○  \(p.title.isEmpty ? "New Project" : p.title)", .systemFont(ofSize: 12)) }
+                add("", .systemFont(ofSize: 4))
+            }
+        }
+        let sections: [(kind: ListSection.Kind?, title: String?, todos: [Todo])] = model.isSearching
+            ? SearchGroup.make(model.visibleTodos, library: model.library).map { (nil, $0.title, $0.todos) }
+            : model.content.sections.map { ($0.kind, $0.title, $0.todos) }
+        for section in sections where !section.todos.isEmpty {
             if let title = section.title {
                 add(title, .systemFont(ofSize: 13, weight: .semibold), .darkGray, after: 6)
             }
@@ -53,8 +65,8 @@ enum PrintList {
                 let box = t.state == .completed ? "☑" : t.state == .canceled ? "☒" : "☐"
                 var line = "\(box)  \(t.title.isEmpty ? "New To-Do" : t.title)"
                 var meta: [String] = []
-                if let p = s.projectID(of: t), let title = s.project(p)?.title, model.list != .project(p), section.kind != .project(p) { meta.append(title) }
-                else if let a = t.area, let title = s.area(a)?.title, model.list != .area(a), section.kind != .area(a) { meta.append(title) }
+                if let p = s.projectID(of: t), let title = s.project(p)?.title, !model.isSearching, model.list != .project(p), section.kind != .project(p) { meta.append(title) }
+                else if let a = t.area, let title = s.area(a)?.title, !model.isSearching, model.list != .area(a), section.kind != .area(a) { meta.append(title) }
                 if let d = t.deadline { meta.append("Deadline \(d.description)") }
                 if !meta.isEmpty { line += "  —  " + meta.joined(separator: ", ") }
                 add(line, .systemFont(ofSize: 12))

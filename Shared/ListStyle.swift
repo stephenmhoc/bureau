@@ -119,6 +119,8 @@ func areaSymbol(_ title: String) -> String {
 extension UTType {
     /// To-dos dragged within Bureau: between sections, onto the sidebar. Declared in project.yml.
     nonisolated static let bureauTodos = UTType(exportedAs: "com.merimerimeri.bureau.todo-ids")
+    /// A checklist item dragged within its card, which nothing else takes. Declared in project.yml.
+    nonisolated static let bureauChecklistItem = UTType(exportedAs: "com.merimerimeri.bureau.checklist-item")
 }
 
 /// What a dragged to-do carries: its ids, and its titles as text for other apps.

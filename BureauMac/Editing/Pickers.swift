@@ -43,6 +43,26 @@ struct PickerRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
+    }
+}
+
+/// The keyboard in a picker: ↑ and ↓ in its field move the highlight through its rows, going round at the ends, and
+/// Return takes the one highlighted.
+struct PickerKeys: ViewModifier {
+    @Binding var highlighted: Int?
+    let count: Int
+
+    func body(content: Content) -> some View {
+        content
+            .onKeyPress(.downArrow) { highlighted = Self.step(from: highlighted, by: 1, count: count); return .handled }
+            .onKeyPress(.upArrow) { highlighted = Self.step(from: highlighted, by: -1, count: count); return .handled }
+    }
+
+    static func step(from i: Int?, by n: Int, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        guard let i else { return n > 0 ? 0 : count - 1 }
+        return (min(i, count - 1) + n + count) % count
     }
 }
 
@@ -52,61 +72,81 @@ struct PickerRow: View {
 struct WhenPicker: View {
     let model: WindowModel
     @State private var query = ""
-    @State private var date = Date()
-    @State private var ready = false
+    @State private var highlighted: Int?
     @FocusState private var focused: Bool
 
     private var library: Library { model.library }
+
+    private enum Choice: Hashable { case when(ParsedWhen), clearReminder, clear }
+
+    private func rows(_ options: [ParsedWhen]) -> [Choice] {
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return options.map { .when($0) } }
+        let presets = [ParsedWhen(library.today), ParsedWhen(library.today, evening: true), .someday]
+        return presets.map { .when($0) } + (reminder != nil ? [.clearReminder] : []) + (hasWhen ? [.clear] : [])
+    }
+
+    /// The first target's reminder.
+    private var reminder: Date? { model.targets.lazy.compactMap(library.snapshot.todo).compactMap(\.reminder).first }
 
     var body: some View {
         let suggestions = WhenParser.suggestions(query, today: library.today, calendar: library.calendar)
         let parsed = WhenParser.parse(query, today: library.today, calendar: library.calendar)
         let options = parsed.map { p in [p] + suggestions.filter { $0 != p } } ?? suggestions
+        let choices = rows(options)
+        let picked = highlighted.flatMap { choices.indices.contains($0) ? choices[$0] : nil }
         VStack(alignment: .leading, spacing: 6) {
             TextField("When", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
-                .onSubmit { if let first = options.first { choose(first) } }
+                .modifier(PickerKeys(highlighted: $highlighted, count: choices.count))
+                .onSubmit { if let picked { take(picked) } }
+                // The first match, once something is typed.
+                .onChange(of: query) { _, q in highlighted = q.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0 }
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                PickerRow(title: "Today", symbol: "star.fill", tint: .yellow) { choose(ParsedWhen(library.today)) }
-                PickerRow(title: "This Evening", symbol: "moon.fill", tint: .indigo) { choose(ParsedWhen(library.today, evening: true)) }
-                DatePicker("", selection: $date, in: library.today.date(calendar: library.calendar)..., displayedComponents: .date)
-                    .datePickerStyle(.graphical)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity)
-                    .onChange(of: date) { _, d in if ready { choose(ParsedWhen(Day(d, calendar: library.calendar))) } }
-                PickerRow(title: "Someday", symbol: "archivebox.fill", tint: .brown) { choose(.someday) }
-                if hasWhen || hasReminder { Divider() }
-                if hasReminder { PickerRow(title: "Remove Reminder", symbol: "bell.slash") { removeReminder() } }
-                if hasWhen { PickerRow(title: "Clear", symbol: "xmark.circle") { clear() } }
+                PickerRow(title: "Today", symbol: "star.fill", tint: .yellow, highlighted: picked == choices[0]) { take(choices[0]) }
+                PickerRow(title: "This Evening", symbol: "moon.fill", tint: .indigo, highlighted: picked == choices[1]) { take(choices[1]) }
+                MonthGrid(selected: model.targets.first.flatMap(library.snapshot.todo)?.when, today: library.today,
+                          calendar: library.calendar, from: library.today) { take(.when(ParsedWhen($0))) }
+                PickerRow(title: "Someday", symbol: "archivebox.fill", tint: .brown, highlighted: picked == choices[2]) { take(choices[2]) }
+                if hasWhen || reminder != nil { Divider() }
+                if let reminder {
+                    PickerRow(title: "Clear Reminder", symbol: "clock", detail: DayText.time(reminder), highlighted: picked == .clearReminder) {
+                        take(.clearReminder)
+                    }
+                }
+                if hasWhen {
+                    PickerRow(title: "Clear", symbol: "xmark.circle", highlighted: picked == .clear) { take(.clear) }
+                }
             } else if options.isEmpty {
                 Text("No date matches “\(query)”")
                     .foregroundStyle(.secondary)
                     .padding(8)
             } else {
                 ForEach(Array(options.enumerated()), id: \.offset) { i, option in
-                    PickerRow(title: WhenParser.label(option, today: library.today, calendar: library.calendar),
-                              symbol: symbol(option), tint: tint(option), detail: detail(option), highlighted: i == 0) {
-                        choose(option)
+                    PickerRow(title: DayText.when(option, today: library.today, calendar: library.calendar),
+                              symbol: symbol(option), tint: tint(option), detail: detail(option), highlighted: i == highlighted) {
+                        take(.when(option))
                     }
                 }
             }
         }
         .padding(10)
         .frame(width: 250)
-        .onAppear {
-            if let w = model.targets.first.flatMap(library.snapshot.todo)?.when { date = w.date(calendar: library.calendar) }
-            focused = true
-            // Only the person's clicks on the calendar choose a date, not this initial value.
-            Task { ready = true }
+        .onAppear { focused = true }
+    }
+
+    private func take(_ choice: Choice) {
+        switch choice {
+        case .when(let p): model.choose(p)
+        case .clearReminder: model.clearReminders()
+        case .clear: model.clearWhen()
         }
+        model.popover = nil
     }
 
     private var hasWhen: Bool {
         model.targets.compactMap(library.snapshot.todo).contains { $0.when != nil || $0.isSomeday }
     }
-
-    private var hasReminder: Bool { model.targets.compactMap(library.snapshot.todo).contains { $0.reminder != nil } }
 
     private func symbol(_ p: ParsedWhen) -> String {
         switch p.when {
@@ -127,27 +167,6 @@ struct WhenPicker: View {
         guard case .day(let d) = p.when else { return nil }
         return d.date(calendar: library.calendar).formatted(.dateTime.day().month(.abbreviated))
     }
-
-    private func choose(_ p: ParsedWhen) {
-        switch p.when {
-        case .someday: model.setWhen(.someday)
-        case .day(let d): model.setWhen(.day(d, evening: p.evening), at: p.reminder)
-        }
-        model.popover = nil
-    }
-
-    private func clear() {
-        model.setWhen(nil)
-        model.popover = nil
-    }
-
-    private func removeReminder() {
-        model.undo?.beginUndoGrouping()
-        for id in model.targets { library.set(RecordRef(.todo, id), ["reminder": nil], undo: model.undo) }
-        model.undo?.endUndoGrouping()
-        model.undo?.setActionName("Remove Reminder")
-        model.popover = nil
-    }
 }
 
 // MARK: Deadline
@@ -155,8 +174,6 @@ struct WhenPicker: View {
 struct DeadlinePicker: View {
     let model: WindowModel
     @State private var query = ""
-    @State private var date = Date()
-    @State private var ready = false
     @FocusState private var focused: Bool
 
     private var library: Library { model.library }
@@ -180,11 +197,8 @@ struct DeadlinePicker: View {
                     Text("No date matches “\(query)”").foregroundStyle(.secondary).padding(8)
                 }
             } else {
-                DatePicker("", selection: $date, displayedComponents: .date)
-                    .datePickerStyle(.graphical)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity)
-                    .onChange(of: date) { _, d in if ready { choose(Day(d, calendar: library.calendar)) } }
+                MonthGrid(selected: model.targets.first.flatMap(library.snapshot.todo)?.deadline, today: library.today,
+                          calendar: library.calendar, choose: choose)
                 if model.targets.compactMap(library.snapshot.todo).contains(where: { $0.deadline != nil }) {
                     Divider()
                     PickerRow(title: "Clear", symbol: "xmark.circle") {
@@ -196,11 +210,7 @@ struct DeadlinePicker: View {
         }
         .padding(10)
         .frame(width: 250)
-        .onAppear {
-            if let d = model.targets.first.flatMap(library.snapshot.todo)?.deadline { date = d.date(calendar: library.calendar) }
-            focused = true
-            Task { ready = true }
-        }
+        .onAppear { focused = true }
     }
 
     private func choose(_ day: Day) {
@@ -215,6 +225,7 @@ struct DeadlinePicker: View {
 struct MovePicker: View {
     let model: WindowModel
     @State private var query = ""
+    @State private var highlighted: Int?
     @FocusState private var focused: Bool
 
     private var library: Library { model.library }
@@ -254,17 +265,23 @@ struct MovePicker: View {
             TextField("Move to…", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
-                .onSubmit { if let first = list.first { move(first.placement) } }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { i, d in
-                        PickerRow(title: d.title, symbol: d.symbol, tint: d.symbol == "tray.fill" ? .blue : .secondary,
-                                  highlighted: i == 0 && !query.isEmpty) { move(d.placement) }
-                            .padding(.leading, d.indent)
+                .modifier(PickerKeys(highlighted: $highlighted, count: list.count))
+                .onSubmit { if let i = highlighted, list.indices.contains(i) { move(list[i].placement) } }
+                .onChange(of: query) { _, q in highlighted = q.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0 }
+            if list.isEmpty { Text("No list matches “\(query)”").foregroundStyle(.secondary).padding(8) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, d in
+                            PickerRow(title: d.title, symbol: d.symbol, tint: d.symbol == "tray.fill" ? .blue : .secondary,
+                                      highlighted: i == highlighted) { move(d.placement) }
+                                .padding(.leading, d.indent)
+                        }
                     }
                 }
+                .frame(maxHeight: 320)
+                .onChange(of: highlighted) { _, i in if let i, list.indices.contains(i) { proxy.scrollTo(list[i].id) } }
             }
-            .frame(maxHeight: 320)
         }
         .padding(10)
         .frame(width: 270)
@@ -279,9 +296,11 @@ struct MovePicker: View {
 
 // MARK: Tags
 
+/// Type to filter the tags or make one. ↑ and ↓ then Return add a tag, or take away one that's ticked.
 struct TagPicker: View {
     let model: WindowModel
     @State private var newTag = ""
+    @State private var highlighted: Int?
     @FocusState private var focused: Bool
 
     private var library: Library { model.library }
@@ -289,34 +308,57 @@ struct TagPicker: View {
     var body: some View {
         let targets = model.targets.compactMap(library.snapshot.todo)
         let all = Array(Set(library.allTags + targets.flatMap(\.tags))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        let rows = Self.rows(typed: newTag, all: all)
         VStack(alignment: .leading, spacing: 6) {
             TextField("New Tag", text: $newTag)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
-                .onSubmit {
-                    let t = newTag.trimmingCharacters(in: .whitespaces)
-                    guard !t.isEmpty else { return }
-                    model.applyTags([all.first { $0.caseInsensitiveCompare(t) == .orderedSame } ?? t], adding: true)
-                    newTag = ""
-                }
+                .modifier(PickerKeys(highlighted: $highlighted, count: rows.count))
+                .onSubmit { if let i = highlighted, rows.indices.contains(i) { take(rows[i], targets) } }
+                .onChange(of: newTag) { _, t in highlighted = t.trimmingCharacters(in: .whitespaces).isEmpty ? nil : 0 }
             if all.isEmpty {
                 Text("Type a tag and press Return.").foregroundStyle(.secondary).padding(6)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(all.filter { newTag.isEmpty || $0.localizedCaseInsensitiveContains(newTag) }, id: \.self) { tag in
-                        let on = !targets.isEmpty && targets.allSatisfy { $0.tags.contains(tag) }
-                        PickerRow(title: tag, symbol: on ? "checkmark" : "tag", tint: on ? .accentColor : .secondary) {
-                            model.applyTags([tag], adding: !on)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element) { i, row in
+                            let on = isOn(row.tag, targets)
+                            PickerRow(title: row.isNew ? "New Tag “\(row.tag)”" : row.tag, symbol: row.isNew ? "plus" : on ? "checkmark" : "tag",
+                                      tint: on ? .accentColor : .secondary, highlighted: i == highlighted) { take(row, targets) }
                         }
                     }
                 }
+                .frame(maxHeight: 260)
+                .onChange(of: highlighted) { _, i in if let i, rows.indices.contains(i) { proxy.scrollTo(rows[i]) } }
             }
-            .frame(maxHeight: 260)
         }
         .padding(10)
         .frame(width: 220)
         .onAppear { focused = true }
+    }
+
+    struct Row: Hashable {
+        var tag: String
+        var isNew = false
+    }
+
+    /// The tag typed comes first, an existing one or a new one to make, then the others containing what's typed.
+    static func rows(typed: String, all: [String]) -> [Row] {
+        let t = typed.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return all.map { Row(tag: $0) } }
+        let same = all.first { $0.caseInsensitiveCompare(t) == .orderedSame }
+        return [same.map { Row(tag: $0) } ?? Row(tag: t, isNew: true)]
+            + all.filter { $0 != same && $0.localizedCaseInsensitiveContains(t) }.map { Row(tag: $0) }
+    }
+
+    private func isOn(_ tag: String, _ targets: [Todo]) -> Bool { !targets.isEmpty && targets.allSatisfy { $0.tags.contains(tag) } }
+
+    private func take(_ row: Row, _ targets: [Todo]) {
+        // Typing a tag's name out adds it, even if it's there already.
+        let typedOut = row.tag.caseInsensitiveCompare(newTag.trimmingCharacters(in: .whitespaces)) == .orderedSame
+        model.applyTags([row.tag], adding: typedOut || !isOn(row.tag, targets))
+        newTag = ""
     }
 }
 

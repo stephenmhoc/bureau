@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 
 /// A system-wide shortcut, registered with `RegisterEventHotKey` so it works without Accessibility permission.
 final class HotKey {
@@ -31,6 +32,24 @@ final class HotKey {
             self.init(keyCode: UInt32(event.keyCode), modifiers: m)
         }
 
+        /// The same shortcut for a menu item. Nil for a key menus have no character for.
+        var menuShortcut: KeyboardShortcut? {
+            var m: SwiftUI.EventModifiers = []
+            if modifiers & UInt32(controlKey) != 0 { m.insert(.control) }
+            if modifiers & UInt32(optionKey) != 0 { m.insert(.option) }
+            if modifiers & UInt32(shiftKey) != 0 { m.insert(.shift) }
+            if modifiers & UInt32(cmdKey) != 0 { m.insert(.command) }
+            switch Int(keyCode) {
+            case kVK_Space: return KeyboardShortcut(.space, modifiers: m)
+            case kVK_Return: return KeyboardShortcut(.return, modifiers: m)
+            case kVK_Tab: return KeyboardShortcut(.tab, modifiers: m)
+            default:
+                let name = Self.keyName(keyCode).lowercased()
+                guard Self.specialKeys[Int(keyCode)] == nil, name.count == 1, let c = name.first, name != "?" else { return nil }
+                return KeyboardShortcut(KeyEquivalent(c), modifiers: m)
+            }
+        }
+
         var display: String {
             var s = ""
             if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
@@ -40,14 +59,28 @@ final class HotKey {
             return s + Self.keyName(keyCode)
         }
 
+        /// Keys whose character isn't one to show.
+        private static let specialKeys: [Int: String] = [
+            kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_Home: "↖", kVK_End: "↘",
+            kVK_PageUp: "⇞", kVK_PageDown: "⇟", kVK_ANSI_KeypadEnter: "⌤",
+            kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6", kVK_F7: "F7", kVK_F8: "F8",
+            kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12", kVK_F13: "F13", kVK_F14: "F14", kVK_F15: "F15",
+            kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20",
+        ]
+
         static func keyName(_ code: UInt32) -> String {
             switch Int(code) {
             case kVK_Space: return "Space"
             case kVK_Return: return "↩"
             case kVK_Tab: return "⇥"
             default:
-                guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-                      let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return "?" }
+                if let name = specialKeys[Int(code)] { return name }
+                // An input method for Chinese or Japanese may have no layout of its own.
+                let sources = [TISCopyCurrentKeyboardLayoutInputSource(), TISCopyCurrentASCIICapableKeyboardLayoutInputSource()]
+                    .compactMap { $0?.takeRetainedValue() }
+                // The layout's data is only there while its source is.
+                defer { withExtendedLifetime(sources) {} }
+                guard let data = sources.lazy.compactMap({ TISGetInputSourceProperty($0, kTISPropertyUnicodeKeyLayoutData) }).first else { return "?" }
                 let layout = unsafeBitCast(data, to: CFData.self)
                 var dead: UInt32 = 0
                 var chars = [UniChar](repeating: 0, count: 4)
