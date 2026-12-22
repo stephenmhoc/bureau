@@ -47,6 +47,8 @@ struct BureauMacApp: App {
                         Text(reason)
                     } actions: {
                         Button("Try Again", action: model.reopen)
+                        // The way out when trying again doesn't help: disconnecting is there, under Sync.
+                        SettingsLink { Text("Settings…") }
                     }
                         .frame(minWidth: 600, minHeight: 420)
                 }
@@ -54,7 +56,6 @@ struct BureauMacApp: App {
             .environment(model)
             .environment(quickEntry)
         }
-        .onChange(of: model.attachments == nil) { _, gone in if gone { NoteOpened.clear() } }
         .onChange(of: model.reminders.revealing) { _, id in
             guard id != nil else { return }
             // A reminder was clicked with no window open. A click that launched Bureau may still get the one SwiftUI opens.
@@ -104,8 +105,6 @@ struct BureauMacApp: App {
             SettingsView()
                 .environment(model)
                 .environment(quickEntry)
-                // Disconnecting can happen here with no other window open.
-                .onChange(of: model.attachments == nil) { _, gone in if gone { NoteOpened.clear() } }
         }
     }
 

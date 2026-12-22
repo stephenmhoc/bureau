@@ -1,0 +1,207 @@
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// An agent's daily limits, from Settings › Devices.
+struct AgentLimitsSheet: View {
+    let agent: AgentInfo
+    let admin: DeviceAdmin
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var limits: AgentLimits
+    @State private var isSaving = false
+    @State private var error: String?
+
+    init(agent: AgentInfo, admin: DeviceAdmin) {
+        (self.agent, self.admin) = (agent, admin)
+        _limits = State(initialValue: agent.limits ?? .standard)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    row("Suggestions", $limits.suggestions, .suggestions)
+                    row("Needs you", $limits.needsYou, .needsYou)
+                } footer: {
+                    Text("How many to-dos \(agent.name) may suggest, and how many it may say need you, in a day. With 0 it can’t at all.")
+                }
+                if let error { Text(error).foregroundStyle(Palette.due) }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Daily Limits")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(isSaving) }
+                ToolbarItem(placement: .confirmationAction) {
+                    if isSaving { ProgressView().controlSize(.small) } else { Button("Save", action: save).disabled(limits == agent.limits) }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(width: 440, height: 270)
+        #else
+        .presentationDetents([.medium, .large])
+        #endif
+        .interactiveDismissDisabled(isSaving)
+    }
+
+    private func row(_ title: String, _ value: Binding<Int>, _ kind: AgentLimits.Kind) -> some View {
+        LabeledContent {
+            HStack(spacing: 10) {
+                LimitField(title: title, value: value)
+                Stepper(title, value: value, in: 0...1000).labelsHidden()
+            }
+        } label: {
+            Text(title)
+            if let today = Self.used(agent, kind) { Text(today).font(PublishForm.detail).foregroundStyle(Palette.muted) }
+        }
+    }
+
+    /// "7 today, 2 refused"
+    static func used(_ agent: AgentInfo, _ kind: AgentLimits.Kind) -> String? {
+        guard let today = agent.today else { return nil }
+        let refused = kind == .suggestions ? today.blockedSuggestions : today.blockedNeedsYou
+        return "\(today[kind]) today" + (refused > 0 ? ", \(refused) refused" : "")
+    }
+
+    private func save() {
+        (isSaving, error) = (true, nil)
+        Task {
+            do { try await admin.setLimits(limits, of: agent, app); dismiss() } catch { self.error = DeviceAdmin.describe(error) }
+            isSaving = false
+        }
+    }
+}
+
+/// A number typed digit by digit, so Save has what's there without the field being left first.
+private struct LimitField: View {
+    let title: String
+    @Binding var value: Int
+    @State private var text = ""
+    /// The last number there was, which is what it still is when the field is emptied.
+    @State private var before = 0
+    @ScaledMetric private var width = 52
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(title, text: $text).labelsHidden().focused($focused)
+            .multilineTextAlignment(.trailing).monospacedDigit().frame(width: width)
+            #if os(iOS)
+            .keyboardType(.numberPad)
+            #endif
+            .onAppear { (text, before) = (String(value), value) }
+            .onChange(of: text) {
+                let typed = String(text.filter { "0"..."9" ~= $0 }.prefix(4)), digits = Int(typed).map { String(min(1000, $0)) } ?? ""
+                value = Int(digits) ?? before
+                if digits != text { text = digits }
+            }
+            .onChange(of: value) { before = value; if Int(text) != value, !(focused && text.isEmpty) { text = String(value) } }
+            .onChange(of: focused) { if !focused { text = String(value) } }
+    }
+}
+
+/// The time zone agents' days go by, in Settings › Devices. It syncs: the server and every device use the same one.
+struct AgentTimeZoneSection: View {
+    let library: Library
+    @State private var isChoosing = false
+    @State private var failed = false
+    /// Shown once the sheet has gone, or the alert wouldn't come up.
+    @State private var willFail = false
+
+    var body: some View {
+        let zone = library.chosenTimeZone
+        Section {
+            Button { isChoosing = true } label: {
+                LabeledContent("Time zone") {
+                    HStack(spacing: 6) {
+                        Text(zone.map(ZoneName.city) ?? "Not set")
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // On the row: on the section, its header and footer would each present it too.
+            .sheet(isPresented: $isChoosing, onDismiss: { (failed, willFail) = (willFail, false) }) {
+                TimeZoneSheet(chosen: zone) { new in
+                    willFail = !library.setHomeTimeZone(new)
+                    isChoosing = false
+                }
+            }
+            .alert("The time zone couldn’t be changed", isPresented: $failed) {}
+        } header: {
+            Text("Agents’ Days")
+        } footer: {
+            Text((zone == nil ? "Until you choose one, your server goes by its own. " : "")
+                 + "Daily limits start over at midnight there, and Nightly’s entry is due at \(Nightly.dueHour)am.")
+        }
+    }
+}
+
+private struct TimeZoneSheet: View {
+    let chosen: TimeZone?
+    let choose: (TimeZone) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    var body: some View {
+        let found = ZoneName.matching(query)
+        NavigationStack {
+            List {
+                if query.isEmpty { Section("On \(thisDevice)") { row(.current) } }
+                Section { ForEach(found, id: \.identifier) { row($0) } }
+            }
+            .overlay { if found.isEmpty { ContentUnavailableView.search(text: query) } }
+            .navigationTitle("Time Zone")
+            #if os(macOS)
+            .searchable(text: $query, placement: .toolbar, prompt: "City")
+            #else
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "City")
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        #if os(macOS)
+        .frame(width: 440, height: 460)
+        #endif
+    }
+
+    private func row(_ zone: TimeZone) -> some View {
+        Button { choose(zone) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(ZoneName.city(zone)).foregroundStyle(Palette.ink)
+                    Text(ZoneName.detail(zone)).font(PublishForm.detail).foregroundStyle(Palette.muted)
+                }
+                Spacer(minLength: 8)
+                if zone.identifier == chosen?.identifier { Image(systemName: "checkmark").foregroundStyle(Palette.textButton).accessibilityLabel("Chosen") }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+enum ZoneName {
+    /// "America/Argentina/Buenos_Aires" → "Buenos Aires"
+    static func city(_ zone: TimeZone) -> String {
+        (zone.identifier.split(separator: "/").last.map(String.init) ?? zone.identifier).replacingOccurrences(of: "_", with: " ")
+    }
+
+    /// "Central Time, America"
+    static func detail(_ zone: TimeZone) -> String {
+        let parts = zone.identifier.split(separator: "/")
+        return ([zone.localizedName(for: .generic, locale: .current)] + [parts.count > 1 ? String(parts[0]) : nil]).compactMap(\.self).joined(separator: ", ")
+    }
+
+    /// With the words each is found by, which are slow to make.
+    private static let all = TimeZone.knownTimeZoneIdentifiers.compactMap(TimeZone.init(identifier:)).map { (zone: $0, city: city($0), detail: detail($0)) }.sorted { $0.city < $1.city }
+
+    static func matching(_ query: String) -> [TimeZone] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return all.filter { q.isEmpty || $0.city.localizedStandardContains(q) || $0.detail.localizedStandardContains(q) }.map(\.zone)
+    }
+}

@@ -107,11 +107,12 @@ final class SystemIntegration: ReplicaHost {
         isDirty = false
         WidgetCenter.shared.reloadAllTimelines()
         let snapshot = app.library?.snapshot
+        let isNow = spotlightNow || snapshot == nil
+        // First, so the app knows there's something left to do if it goes to the background meanwhile.
+        if !isNow { spotlight.updateSoon { [weak self] in self?.app.library?.snapshot } }
         await app.reminders.flush()
         await Badge.update(snapshot)
-        if spotlightNow || snapshot == nil { await spotlight.update(snapshot) } else {
-            spotlight.updateSoon { [weak self] in self?.app.library?.snapshot }
-        }
+        if isNow { await spotlight.update(snapshot) }
     }
 
     private static var sharesSample: Bool {

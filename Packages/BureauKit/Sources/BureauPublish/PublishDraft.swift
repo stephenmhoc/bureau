@@ -22,6 +22,8 @@ public final class PublishDraft: Identifiable {
     public private(set) var body: String
     private var textChecks: [PublishCheck] = []
     private var html = PublishChecks.HTML("")
+    /// What Micro.blog could make of the whole text, or of the first paragraph when only that goes.
+    private var raw = (whole: PublishText.Raw(""), start: PublishText.Raw(""))
     private var digest = ""
     /// The note's images, copied as soon as the sheet opens, so a picture that can't be had is known before anything is sent.
     private enum Picture { case loading, ready(WebImage), failed(String) }
@@ -82,6 +84,7 @@ public final class PublishDraft: Identifiable {
         let images = publishing.images
         textChecks = PublishChecks.run(title: title, body: body) { images?.kind(of: $0) ?? .missing }
         html = PublishChecks.HTML(body)
+        raw = (PublishText.Raw(PublishText.withoutOwnImages(body)), PublishText.Raw(PublishText.withoutOwnImages(PublishText.firstParagraph(body))))
         digest = Publication.digest(title: "", body: body)
         loadPictures()
     }
@@ -134,9 +137,10 @@ public final class PublishDraft: Identifiable {
             case nil: publishing.images?.kind(of: $0) == .image ? .loading : nil
             }
         }
-        let note = current
+        let note = current, blog = blog
+        let leads = blog?.leadsToBureau == true && !textChecks.contains { $0.result == .blocked }
         return PublishChecks.review(unreviewed: note?.unreviewed ?? 0, conflicts: note?.conflicts ?? 0)
-            + html.checks(isAllowed: allowsActiveHTML, agent: agent) + textChecks + PublishChecks.images(states)
+            + html.checks(isAllowed: allowsActiveHTML, agent: agent, raw: blog, isRawAllowed: allowsRaw) + textChecks + (leads ? [PublishChecks.rawBureau] : []) + PublishChecks.images(states)
     }
 
     /// The agent whose changes are in the text, if one's are still to review or it wrote last.
@@ -145,11 +149,20 @@ public final class PublishDraft: Identifiable {
         return current.updatedBy.agentName ?? (current.unreviewed > 0 ? "An agent" : nil)
     }
 
-    private var allowsActiveHTML: Bool { allowed == digest }
+    /// What Micro.blog would get, if it goes there.
+    private var blog: PublishText.Raw? { makeJobs(date: .now).first(where: \.isSentAsMarkdown).map(raw(for:)) }
+    private func raw(for job: PublishJob) -> PublishText.Raw { job.form == .whole ? raw.whole : raw.start }
+
+    private static let rawMark = "+markdown"
+    private var allowsActiveHTML: Bool { allowed == digest || allowsRaw }
+    /// Also what only Micro.blog might run.
+    private var allowsRaw: Bool { allowed == digest + Self.rawMark }
 
     /// Lets the scripts in this text out. A change to it, whoever makes it, asks again.
     public func allowActiveHTML() {
-        allowed = digest
+        // Only what was shown: first what's in the note anywhere, then what Micro.blog may make of the rest.
+        let raw = blog?.active, isBoth = raw != nil && (html.active == nil || html.active == raw || allowsActiveHTML)
+        allowed = isBoth ? digest + Self.rawMark : digest
         var all = defaults.dictionary(forKey: Self.allowedKey) as? [String: String] ?? [:]
         all[note.uuidString] = allowed
         defaults.set(all, forKey: Self.allowedKey)
@@ -289,7 +302,6 @@ public final class PublishDraft: Identifiable {
             var job = PublishJob(note: note, site: d.site, title: title, body: body, status: d.existing == nil ? status(d) : statuses[d.id],
                                  tags: keepsTags && d.existing != nil ? nil : typed, date: date)
             (job.post, job.version) = (d.existing?.post, d.existing?.version)
-            job.allowsActiveHTML = allowsActiveHTML
             if d.site.kind == .ghost {
                 // Left alone unless changed here: Ghost makes its own from the title and the first words.
                 if !slug.isEmpty, slug != d.existing?.slug { job.slug = slug }
@@ -298,6 +310,7 @@ public final class PublishDraft: Identifiable {
                 if sendsToPublicGhost, let ghost = jobs.first(where: { job in ready.contains { $0.id == job.site && $0.site.kind == .ghost && status($0) == .published } }) { job.form = .linkAfter(ghost.id) }
                 else if let linkTarget { job.form = .link(linkTarget) }
             }
+            job.allowsActiveHTML = job.isSentAsMarkdown && raw(for: job).active != nil ? allowsRaw : allowsActiveHTML
             jobs.append(job)
         }
         return jobs

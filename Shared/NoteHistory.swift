@@ -67,6 +67,12 @@ nonisolated struct NoteHistory {
         redos = []
         if name == Self.typing, isOpen, changes.count == 1, var last = undos.last, last.name == Self.typing, last.changes.count == 1,
            let joined = Self.join(last.changes[0], changes[0]) {
+            // Typed and deleted again: there's nothing to take back.
+            guard !joined.removed.isEmpty || !joined.inserted.isEmpty else {
+                undos.removeLast()
+                isOpen = false
+                return
+            }
             last.changes[0] = joined
             last.after = after
             undos[undos.count - 1] = last

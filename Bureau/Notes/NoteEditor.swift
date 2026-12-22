@@ -27,6 +27,8 @@ final class NoteEditor: NSObject {
     @ObservationIgnored private var styler: NoteStyler
     /// The text view's text as it was last handed to the session: behind only while a word is being composed.
     @ObservationIgnored private var synced = ""
+    /// The title's, likewise.
+    @ObservationIgnored private var syncedTitle = ""
     /// What Undo takes back: only what was done here.
     @ObservationIgnored private(set) var steps = NoteHistory()
     /// The selection before what's being typed.
@@ -73,7 +75,8 @@ final class NoteEditor: NSObject {
         }
         view.title.text = session.title
         view.text = session.text
-        synced = session.text
+        (synced, syncedTitle) = (session.text, session.title)
+        settled = view.selectedRange
         restyle()
         view.delegate = self
         view.title.delegate = self
@@ -131,9 +134,13 @@ final class NoteEditor: NSObject {
     /// Shows what's new in the session as small edits, so the cursor, the scroll position and undo stay good. Not while a word is
     /// being composed, which it would end: `typed` comes back to it.
     func pull() {
+        titleTyped()
         if view.title.markedTextRange == nil, view.title.text != session.title {
             let caret = view.title.selectedRange
             view.title.text = session.title
+            syncedTitle = session.title
+            // The text view's own steps would replay on a title that's no longer there.
+            view.title.undoManager?.removeAllActions()
             view.title.selectedRange = NSRange(location: min(caret.location, session.title.utf16.count), length: 0)
             titleChanged()
         }
@@ -226,17 +233,20 @@ final class NoteEditor: NSObject {
         activate()
     }
 
-    private func titleTyped() { if view.title.markedTextRange == nil { session.edit(title: view.title.text) } }
+    /// Hands over the title, unless it's as it was: then a change from elsewhere that came meanwhile stands.
+    private func titleTyped() {
+        guard view.title.markedTextRange == nil, view.title.text != syncedTitle else { return }
+        syncedTitle = view.title.text
+        session.edit(title: syncedTitle)
+    }
 
     /// Ends a word being composed as it stands, so what's saved has all that was typed: the app may not come back.
     func finishComposing() {
-        if view.title.markedTextRange != nil {
-            view.title.unmarkText()
-            titleTyped()
-        }
-        guard view.markedTextRange != nil else { return }
-        view.unmarkText()
-        typed()
+        if view.title.markedTextRange != nil { view.title.unmarkText() }
+        titleTyped()
+        if view.markedTextRange != nil { view.unmarkText() }
+        // Also a word that was just accepted, which `composed` hasn't got to.
+        if !isApplying, !view.text.utf16.elementsEqual(synced.utf16) { typed() }
     }
 
     // MARK: Undo
@@ -280,6 +290,7 @@ final class NoteEditor: NSObject {
     /// Puts back what I'd typed over the version that's showing.
     func keepMine() {
         finishComposing()
+        pull()
         session.keepMine()
         replace(with: session.text, name: "Keep Mine")
         pull()
@@ -298,6 +309,7 @@ final class NoteEditor: NSObject {
     func use(_ text: String) {
         guard !isReadOnly else { return }
         finishComposing()
+        pull()
         session.edit(text: text)
         replace(with: text, name: "Use This Version")
         session.save()
@@ -654,7 +666,7 @@ final class NoteEditor: NSObject {
     /// Makes an edit as if it had been typed: one step of undo.
     func apply(_ e: TextEdit, name: String = NoteHistory.typing) {
         // What was typed until now is a step before this one.
-        if view.markedTextRange == nil, !view.text.utf16.elementsEqual(synced.utf16) { typed() }
+        finishComposing()
         guard !put([e]).isEmpty else { return }
         if let s = e.selection { selectApplied(s) }
         lastCaret = view.selectedRange.location

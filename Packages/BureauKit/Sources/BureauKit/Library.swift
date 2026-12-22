@@ -569,7 +569,7 @@ public final class Library {
     /// has changed it since, it goes to the Trash like anything else.
     public func takeBack(_ ref: RecordRef, undo: UndoManager? = nil) {
         guard let s = try? store.record(ref) else { return }
-        if Self.untouched(s) || isOnlyMine(s) { discard(ref, undo: undo) } else { setDeleted(true, [ref], undo: undo) }
+        if s.createdBy == store.actor ? isOnlyMine(s) : Self.untouched(s) { discard(ref, undo: undo) } else { setDeleted(true, [ref], undo: undo) }
     }
 
     /// Takes away something blank that was made here, unless someone else has changed it since.
@@ -579,7 +579,10 @@ public final class Library {
         discard(ref)
     }
 
-    private func isOnlyMine(_ s: RecordState) -> Bool { s.createdBy == store.actor && Set(s.writers.map(\.node)).count <= 1 }
+    /// Made here, and written by this device alone: `_deleted` still has the clock it was made with, or that of an undo here.
+    private func isOnlyMine(_ s: RecordState) -> Bool {
+        s.createdBy == store.actor && Set((s.writers.union([s.clocks[Schema.deleted]].compactMap(\.self))).map(\.node)).count <= 1
+    }
 
     /// Whether a note's text is still `body`, without decoding the record: it's asked at every save while typing.
     func isStored(body: String, of ref: RecordRef) throws -> Bool {

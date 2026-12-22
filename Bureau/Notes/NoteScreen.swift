@@ -228,7 +228,7 @@ private struct NoteHeader: View {
 
     /// Who wrote it or last changed it, and what's left to look at, which opens History.
     @ViewBuilder private func badges(_ note: Note) -> some View {
-        let _ = history?.items, left = library.toReview(note)
+        let left = library.toReview(note)
         if left.edits + left.conflicts == 0 {
             if let agent = note.agentName { AgentBadge(name: agent) }
         } else {
@@ -236,8 +236,11 @@ private struct NoteHeader: View {
             Button(action: review) {
                 FlowLayout(spacing: 10, minLineHeight: 22) {
                     if let editor { AgentBadge(name: editor, label: left.edits > 0 && note.updatedBy.agentName != nil ? "Edited by \(editor)" : nil) }
-                    Text(left.edits == 0 ? "Changed in two places" : left.edits == 1 ? "1 edit to review" : "\(left.edits) edits to review")
-                        .fontWeight(.semibold).foregroundStyle(editor.map(AgentStyle.text) ?? Palette.textButton)
+                    // Where the whole of it would be cut off, one count.
+                    ViewThatFits(in: .horizontal) {
+                        ForEach([false, true], id: \.self) { Text(HistoryWords.toReview(left, short: $0) ?? "") }
+                    }
+                    .fontWeight(.semibold).foregroundStyle(editor.map(AgentStyle.text) ?? Palette.textButton)
                 }
                 .contentShape(Rectangle().inset(by: -10))
             }

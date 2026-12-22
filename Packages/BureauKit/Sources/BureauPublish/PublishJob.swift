@@ -142,8 +142,13 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     /// The images that go with it: all of the note's, or for a link only those in the first paragraph.
     var images: [UUID] {
         guard action == .post else { return [] }
-        return PublishText.attachments(in: form == .whole ? body : PublishText.firstParagraph(body))
+        return PublishText.attachments(in: sentText)
     }
+
+    /// The part of the text that goes.
+    var sentText: String { form == .whole ? body : PublishText.firstParagraph(body) }
+    /// The site gets that as Markdown and makes the page itself. Ghost gets the page.
+    var isSentAsMarkdown: Bool { action == .post && !site.hasPrefix("ghost:") }
 
     /// The title and Markdown that go to the site.
     func content() -> (title: String, markdown: String) {

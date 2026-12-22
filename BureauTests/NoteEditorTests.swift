@@ -163,6 +163,32 @@ struct NoteEditorTests {
         #expect(library.snapshot.note(id)?.body == "oneにほ\n")
     }
 
+    /// Accepting a word as it stands is heard of a moment later, which may be too late.
+    @Test func aWordJustAcceptedIsKeptWhenLeavingAtOnce() throws {
+        let e = try open("one\n"), id = e.id
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        e.view.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0))
+        e.view.unmarkText()
+        e.view.title.setMarkedText("旅", selectedRange: NSRange(location: 1, length: 0))
+        e.view.title.unmarkText()
+        model.closeNote()
+        let kept = library.snapshot.note(id)
+        #expect(kept?.body == "one日本\n" && kept?.title.contains("旅") == true)
+    }
+
+    @Test func undoingInTheTitleLeavesATitleFromElsewhereAlone() async throws {
+        let e = try open("one\n")
+        e.view.title.becomeFirstResponder()
+        e.view.title.selectedRange = NSRange(location: 4, length: 0)
+        e.view.title.insertText(" to Rome")
+        #expect(e.session.title == "Trip to Rome" && e.view.title.undoManager?.canUndo == true)
+        e.session.save()
+        library.set(RecordRef(.note, e.id), ["title": "Summer holiday"])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.title.text == "Summer holiday" && e.view.title.undoManager?.canUndo == false)
+    }
+
     @Test func aTitleBeingComposedIsntSavedUntilItsDone() async throws {
         let e = try open("one\n")
         e.view.title.becomeFirstResponder()

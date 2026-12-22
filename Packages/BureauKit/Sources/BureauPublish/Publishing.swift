@@ -237,9 +237,9 @@ public final class Publishing {
                 guard !job.title.allSatisfy(\.isWhitespace) || !job.body.allSatisfy(\.isWhitespace) else { throw Refusal.empty }
                 let own = PublishText.attachments(in: job.body)
                 if own.contains(where: { self.images?.kind(of: $0) == .file }) { throw Refusal.file }
-                let nowhere = URL(string: "https://example.com")!
-                guard !PublishText.leadsToBureau(PublishText.replacingImages(Dictionary(uniqueKeysWithValues: own.map { ($0, nowhere) }), in: job.body)) else { throw Refusal.leadsToBureau }
-                guard job.allowsActiveHTML || PublishText.activeHTML(in: job.body) == nil else { throw Refusal.activeHTML }
+                let raw = job.isSentAsMarkdown ? PublishText.Raw(PublishText.withoutOwnImages(job.sentText)) : nil
+                guard !PublishText.leadsToBureau(PublishText.withoutOwnImages(job.body)), raw?.leadsToBureau != true else { throw Refusal.leadsToBureau }
+                guard job.allowsActiveHTML || (PublishText.activeHTML(in: job.body) == nil && raw?.active == nil) else { throw Refusal.activeHTML }
                 let there = uploads(of: job.note, to: job.site)
                 for id in job.images {
                     job.uploaded[id] = there[id]

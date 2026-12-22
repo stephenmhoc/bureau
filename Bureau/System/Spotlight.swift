@@ -41,7 +41,8 @@ final class SpotlightIndex {
         waiting = Task {
             try? await Task.sleep(for: Self.pause)
             // None is either disconnecting, which clears it at once, or a copy that can't be read for now.
-            guard !Task.isCancelled, let now = snapshot() else { return }
+            guard !Task.isCancelled else { return }
+            guard let now = snapshot() else { waiting = nil; return }
             await update(now)
         }
     }
@@ -75,6 +76,8 @@ final class SpotlightIndex {
     @concurrent private nonisolated static func notes(_ s: LibrarySnapshot, since written: [UUID: Note], renamed: Set<UUID>) async -> (all: [UUID: Note], changed: [Note]) {
         let wanted = notes(s)
         let changed = wanted.filter { n in written[n.id] != n || (n.project ?? n.area).map(renamed.contains) ?? false }
+        // Worked out here once, and kept for the entities.
+        for n in changed { _ = n.displayTitle }
         return (Dictionary(uniqueKeysWithValues: wanted.map { ($0.id, $0) }), changed)
     }
 
@@ -87,6 +90,7 @@ final class SpotlightIndex {
             return todos[t.id] != t || home.map { newNames[$0] != names[$0] } ?? false
         }
         let changedLists = wantedLists.filter { e in lists[e.id].map { $0.name != e.name || $0.area != e.area } ?? true }
+        indexed = last
         let renamed = Set(newNames.filter { names[$0.key] != $0.value }.keys).union(names.keys.filter { newNames[$0] == nil })
         let (wantedNotes, changedNotes) = await Self.notes(s, since: notes, renamed: renamed)
         let now = Indexed(todos: Set(wantedTodos.map(\.id)), lists: Set(wantedLists.map(\.id)), notes: Set(wantedNotes.keys))

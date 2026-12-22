@@ -10,6 +10,7 @@ struct DevicesView: View {
     @State private var isAdding = false
     @State private var approving: PendingDeviceInfo?
     @State private var revoking: Revocable?
+    @State private var limiting: AgentInfo?
 
     private enum Revocable {
         case device(DeviceInfo), agent(AgentInfo)
@@ -44,7 +45,7 @@ struct DevicesView: View {
                         let isThis = d.id == list.you
                         row(d.name, "\(DeviceAdmin.scopeText(d.scope, in: app.library)), \(DeviceAdmin.lastSeen(isThis ? .now : d.lastSeen).lowercasedFirst)",
                             DeviceAdmin.symbol(d.platform)) {
-                            if isThis { Text(thisDevice.capitalizedFirst).foregroundStyle(.secondary) } else { more(d.name) { revoking = .device(d) } }
+                            if isThis { Text(thisDevice.capitalizedFirst).foregroundStyle(.secondary) } else { more(d.name) { EmptyView() } revoke: { revoking = .device(d) } }
                         }
                     }
                 } header: { Text("Devices") }
@@ -53,11 +54,15 @@ struct DevicesView: View {
                         ForEach(list.agents) { a in
                             row(a.name + (a.paused ? " (paused)" : ""),
                                 "\(DeviceAdmin.scopeText(a.scope, in: app.library)), \(DeviceAdmin.lastSeen(a.lastUsed, prefix: "Last used").lowercasedFirst)", "sparkles") {
-                                more(a.name) { revoking = .agent(a) }
+                                more(a.name) {
+                                    // A server from before limits has none to set.
+                                    if a.limits != nil { Button("Daily Limits…", systemImage: "gauge.with.dots.needle.33percent") { limiting = a } }
+                                } revoke: { revoking = .agent(a) }
                             }
                         }
                     }
                 }
+                if let library = app.library { AgentTimeZoneSection(library: library) }
             } else if admin.error == nil {
                 HStack(spacing: 10) { ProgressView(); Text("Loading…").foregroundStyle(.secondary) }
             }
@@ -73,6 +78,7 @@ struct DevicesView: View {
         .refreshable { await admin.reload(app) }
         .onChange(of: isAdding) { admin.isAdding = isAdding }
         .sheet(isPresented: $isAdding) { AddDeviceView(admin: admin) }
+        .sheet(item: $limiting) { AgentLimitsSheet(agent: $0, admin: admin) }
         .sheet(item: $approving) { p in 
             NavigationStack {
                 ApproveView(pending: p, admin: admin) { approving = nil }
@@ -90,8 +96,8 @@ struct DevicesView: View {
         } message: { Text($0.consequence) }
     }
 
-    private func more(_ name: String, _ revoke: @escaping () -> Void) -> some View {
-        Menu { Button("Revoke…", systemImage: "xmark.circle", role: .destructive, action: revoke) } label: {
+    private func more(_ name: String, @ViewBuilder _ items: () -> some View, revoke: @escaping () -> Void) -> some View {
+        Menu { items(); Button("Revoke…", systemImage: "xmark.circle", role: .destructive, action: revoke) } label: {
             Image(systemName: "ellipsis").foregroundStyle(Palette.metaIcon).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("More for \(name)")

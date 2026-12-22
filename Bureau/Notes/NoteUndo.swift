@@ -19,11 +19,15 @@ final class NoteUndo: UndoManager {
     override var redoMenuItemTitle: String { redoMenuTitle(forUndoActionName: redoActionName) }
 
     override func undo() {
+        guard canUndo else { return }
         editor?.undo()
         NotificationCenter.default.post(name: .NSUndoManagerDidUndoChange, object: self)
     }
 
+    override func undoNestedGroup() { undo() }
+
     override func redo() {
+        guard canRedo else { return }
         editor?.redo()
         NotificationCenter.default.post(name: .NSUndoManagerDidRedoChange, object: self)
     }

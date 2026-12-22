@@ -107,6 +107,8 @@ final class AppModel {
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "app")
 
     var library: Library? { if case .ready(let l) = state { l } else { nil } }
+    /// Why the library didn't open.
+    var failure: String? { if case .failed(let why) = state { why } else { nil } }
 
     /// Where this app keeps it: on the iPhone, where its extensions can read it too.
     #if os(iOS)
@@ -127,6 +129,8 @@ final class AppModel {
             publishing.attach(library, outbox: nil)
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "BureauSampleData") { SamplePublishing.fill(publishing, library, attachments) }
+            // `-BureauSampleFailed YES`: as when the library doesn't open.
+            if UserDefaults.standard.bool(forKey: "BureauSampleFailed") { state = .failed("Bureau couldn’t open its database: the disk is full.") }
             #endif
             // The sample library is in memory and not real: it only notifies with `-BureauSampleNotify YES`.
             if UserDefaults.standard.bool(forKey: "BureauSampleNotify") { reminders.attach(library) }
@@ -148,7 +152,12 @@ final class AppModel {
 
     /// Tries again after a failure. On the iPhone, launched in the background before the first unlock, the Keychain and
     /// the database can't be read.
-    func reopen() { if case .failed = state { openSaved() } }
+    func reopen() {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "BureauSampleFailed") { return }
+        #endif
+        if case .failed = state { openSaved() }
+    }
 
     private func openSaved() {
         do {
@@ -268,6 +277,14 @@ final class AppModel {
     private static let platform = DevicePlatform.iphone
     #endif
 
+    /// Whether Settings › Devices has a server to ask.
+    var hasDevices: Bool {
+        #if DEBUG
+        if connection == nil, library != nil, UserDefaults.standard.bool(forKey: "BureauSampleData") { return true }
+        #endif
+        return connection != nil
+    }
+
     /// A client with this Mac's token, for the Devices pane.
     func adminClient() throws -> SealedClient {
         guard let connection else { throw ConnectError.notConnected }
@@ -307,7 +324,8 @@ final class AppModel {
     }
 
     /// Forgets the server and the token. The replica is deleted too when `eraseLocalData`, so another device name can
-    /// start clean; changes not yet sent are lost. Returns false, changing nothing, when the token can't be removed.
+    /// start clean; changes not yet sent are lost. Returns false, changing nothing, when the token can't be removed, or
+    /// when the saved connection can't be read and so doesn't say which copy to erase. `disconnectProblem` says which.
     @discardableResult
     func disconnect(eraseLocalData: Bool) -> Bool {
         #if os(iOS)
@@ -319,11 +337,25 @@ final class AppModel {
         #endif
         library?.saveNotes()
         // Asked of the Keychain when the copy never opened, so it can still be erased.
-        let saved = connection ?? (try? keychain.load())
+        var saved = connection
+        if saved == nil {
+            do { saved = try keychain.load() } catch {
+                if eraseLocalData {
+                    disconnectProblem = "The Keychain couldn’t be read, so Bureau can’t tell which copy to erase. Try again, or disconnect and keep the copy."
+                    return false
+                }
+            }
+        }
         do { try keychain.delete() } catch {
             Self.log.error("Couldn't remove the saved connection: \(String(describing: error), privacy: .private)")
+            disconnectProblem = "Its token couldn’t be deleted from the Keychain, so \(thisDevice) is still connected. Try again."
             return false
         }
+        #if os(iOS)
+        NoteFile.tidy()
+        #else
+        NoteQuickLook.shared.end()
+        #endif
         let old = engine, previous = engineHandoff, replica = eraseLocalData ? saved.map(Self.replicaURL) : nil, files = attachments
         attachments = nil
         engineHandoff = Task {
@@ -340,8 +372,8 @@ final class AppModel {
         statusTask?.cancel()
         syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
         if let replica { Self.erase(replica) }
+        if eraseLocalData { NightlyDraft.kept = nil }
         #if os(iOS)
-        NoteFile.tidy()
         if eraseLocalData { DraftBackup.entries = [:] }
         #endif
         connection = nil
@@ -350,6 +382,16 @@ final class AppModel {
         publishing.detach(erase: eraseLocalData)
         if eraseLocalData, let saved { publishing.erase(Self.outboxURL(saved)) }
         return true
+    }
+
+    static let blogsProblem = "The keys of your blogs couldn’t be deleted from the Keychain, so nothing was disconnected. Try again."
+    /// Why `disconnect` last returned false.
+    @ObservationIgnored private(set) var disconnectProblem = ""
+
+    /// What disconnecting loses or leaves behind, for the question before it.
+    var disconnectWarning: String {
+        (failure == nil ? syncStatus.erasingLoses : "Bureau can’t tell whether everything here has reached the server. Erasing loses what hasn’t.")
+            + publishing.erasingKeeps
     }
 
     private static func erase(_ replica: URL) {

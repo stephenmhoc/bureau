@@ -47,7 +47,7 @@ struct IncrementalSnapshotTests {
         let word = words.randomElement(using: &random)!
         let areas = s.areas.map(\.ref), projects = s.projects.map(\.ref), headings = s.headings.map(\.ref)
         let all = areas + projects + headings + s.todos.map(\.ref) + s.notes.map(\.ref)
-        switch Int.random(in: 0..<18, using: &random) {
+        switch Int.random(in: 0..<19, using: &random) {
         case 0: l.addArea("Area \(word)", undo: undo); return "add area"
         case 1: l.addProject("Project \(word)", area: areas.randomElement(using: &random)?.id, undo: undo); return "add project"
         case 2:
@@ -91,9 +91,24 @@ struct IncrementalSnapshotTests {
             guard let r = all.randomElement(using: &random), r.type != .note else { return "nothing" }
             l.rename(r, "Renamed \(word)", undo: undo)
             return "rename a \(r.type)"
-        case 16: if undo.canUndo { undo.undo() }; return "undo"
+        case 16:
+            guard let link = s.links.randomElement(using: &random) else { return "nothing" }
+            l.unlink(link.from, link.to, undo: undo)
+            return "unlink"
+        case 17: if undo.canUndo { undo.undo() }; return "undo"
         default: if undo.canRedo { undo.redo() }; return "redo"
         }
+    }
+
+    @Test func whatWasRolledBackNeverShows() throws {
+        struct Stop: Error {}
+        let l = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+        l.addTodo("Milk", at: .inbox)
+        #expect(throws: Stop.self) { try l.store.db.write { db in try db.execute(sql: "DELETE FROM view"); throw Stop() } }
+        l.reload()
+        #expect(l.snapshot.todos.map(\.title) == ["Milk"])
+        l.addTodo("Bread", at: .inbox)
+        #expect(l.snapshot == Library(store: l.store).snapshot)
     }
 
     /// Another process, such as the CLI, writes to the same file on a connection of its own.

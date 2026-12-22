@@ -16,6 +16,7 @@ struct NoteListScreen: View {
     @Environment(\.colorScheme) private var scheme
     @State private var query = ""
     @State private var showsTitle = false
+    @State private var isLeavingNote = false
     @State private var bottomGap: CGFloat = 0
     @FocusState private var searching: Bool
     @Namespace private var glass
@@ -27,6 +28,7 @@ struct NoteListScreen: View {
         let sections = q.isEmpty ? library.snapshot.noteSections(in: list, today: library.today, calendar: library.calendar) : found(q)
         List(selection: Binding(get: { isBeside ? model.noteID : nil }, set: { if isBeside, let id = $0 { model.openNote(id) } })) {
             ListHeader(model: model, list: list).padding(.top, fillsWindow ? 0 : 8).modifier(PlainRow()).selectionDisabled()
+            if isNight, q.isEmpty { NightlyNoteRow { isLeavingNote = true }.padding(.top, 10).modifier(PlainRow()).selectionDisabled() }
             ForEach(sections) { section in
                 if !section.title.isEmpty {
                     Text(section.title).font(.body.bold()).foregroundStyle(Palette.ink)
@@ -58,6 +60,7 @@ struct NoteListScreen: View {
         .environment(\.colorScheme, isNight ? .dark : scheme).environment(\.isNight, isNight)
         .toolbarVisibility(.hidden, for: .navigationBar)
         .background { SwipeBackEnabler(isNight: isNight) }
+        .sheet(isPresented: $isLeavingNote) { NightlyNoteForm(library: library) { isLeavingNote = false } }
     }
 
     private func found(_ q: String) -> [NoteSection] {
@@ -97,7 +100,11 @@ struct NoteListScreen: View {
     }
 
     @ViewBuilder private func empty(_ q: String) -> some View {
-        if q.isEmpty { EmptyList(list: list) } else {
+        if q.isEmpty, isNight {
+            // Under the row for a note to Nightly, which is what there is to do here before the first entry.
+            Text("What Nightly writes at night will appear here.").font(.subheadline).foregroundStyle(Palette.muted)
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.top, 48)
+        } else if q.isEmpty { EmptyList(list: list) } else {
             Text("No notes match “\(q)”").foregroundStyle(Palette.muted).frame(maxWidth: .infinity).padding(.top, 60)
         }
     }

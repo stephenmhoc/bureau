@@ -96,6 +96,18 @@ struct DiscardTests {
         #expect(onMac.snapshot.todo(id)?.notes == "Two bottles")
     }
 
+    /// Another device wrote all of it anew at once, so its own clock is the only one left on the fields.
+    @Test func undoingWhatAnotherDeviceRewrotePutsItInTheTrash() async throws {
+        let undo = UndoManager()
+        let id = try #require(onMac.addArea("Home", undo: undo)), ref = RecordRef(.area, id)
+        await sync(mac, phone)
+        let fields = try #require(try phone.store.record(ref)).fields
+        onPhone.set(ref, fields.merging(["title": "House"]) { $1 })
+        await sync(phone, mac)
+        undo.undo()
+        #expect(onMac.trashCount == 1)
+    }
+
     @Test(arguments: [true, false]) func undoingATodoAnotherDeviceIsChangingKeepsItInTheTrash(phoneFirst: Bool) async throws {
         let undo = UndoManager()
         let id = try #require(onMac.addTodo("Milk", at: .inbox, undo: undo))
