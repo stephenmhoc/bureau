@@ -36,7 +36,7 @@ enum Main {
 
     static func report(_ error: CLIError, json: Bool) {
         FileHandle.standardError.write(Data("bureau: \(error.message)\n".utf8))
-        if json {
+        if json, !error.printedJSON {
             print(JSONOutput.string(["error": ["code": error.code.rawValue, "message": error.message]]))
         }
     }
@@ -111,7 +111,7 @@ func ambiguous(_ candidates: [Candidate], json: Bool) throws -> Never {
         out("That matches several lists:")
         for c in candidates { out("  \(c.shortId)  \(c.title)  (\(c.kind))") }
     }
-    throw CLIError(.ambiguous, "That name matches several lists; use more of the name or an id.")
+    throw CLIError(.ambiguous, "That name matches several lists; use more of the name or an id.", printedJSON: json)
 }
 
 struct Ambiguity<C: Encodable>: Encodable {
@@ -183,7 +183,7 @@ struct Add: ParsableCommand, Runnable {
     @Option(help: "A project or area (name or id), or inbox.")
     var list: String?
 
-    @Option(help: "When: today, tonight, tomorrow 9am, fri, someday, 2027-01-05, or anytime for none.")
+    @Option(help: "When: today, tonight, tomorrow 9am, fri, someday, 2027-01-05, or anytime for no date.")
     var when: String?
 
     @Option(help: "Deadline: fri, dec 24, 2027-01-05, or none.")
@@ -244,7 +244,7 @@ struct Done: ParsableCommand, Runnable {
                 out("That matches \(todos.count) to-dos; nothing was changed:")
                 out(todos.map { "  " + p.line($0) }.joined(separator: "\n"))
             }
-            throw CLIError(.ambiguous, "That matches several to-dos; use an id or more words.")
+            throw CLIError(.ambiguous, "That matches several to-dos; use an id or more words.", printedJSON: common.json)
         case .one(let t):
             if t.isDone {
                 if common.json { out(JSONOutput.string(p.json(t))) } else { out("Already done: " + p.line(t)) }
@@ -278,8 +278,8 @@ struct Find: ParsableCommand, Runnable {
 
     @MainActor func execute() async throws {
         let session = try await openAndSync(common)
-        let found = session.library.search(words.joined(separator: " "), limit: limit)
-            .filter { $0.state != .dismissed }
+        let found = Array(session.library.search(words.joined(separator: " "), limit: .max)
+            .filter { $0.state != .dismissed }.prefix(limit))
         let p = printer(session)
         if common.json {
             out(JSONOutput.string(found.map(p.json)))
@@ -324,7 +324,7 @@ struct Status: ParsableCommand, Runnable {
         let session: Session
         do { session = try Session.open(common.environment) } catch let e as CLIError where e.code == .notConnected {
             if common.json { out(JSONOutput.string(StatusJSON(connected: false))) } else { out("Not connected.") }
-            throw e
+            throw CLIError(e.code, e.message, printedJSON: common.json)
         }
         let outcome = await session.sync()
         let c = session.connection

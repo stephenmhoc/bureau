@@ -199,7 +199,8 @@ struct CLITests {
         #expect(p.fields["tags"] == .array([.string("Errand"), .string("phone")]))
 
         let anytime = try plan(AddRequest(text: "Read tomorrow", when: "anytime"))
-        #expect(anytime.fields["when"] == nil)
+        #expect(anytime.fields["when"] == "anytime" && anytime.placement == .inbox, "in Anytime, not the Inbox")
+        #expect(try plan(AddRequest(text: "Read tomorrow", when: "none")).fields["when"] == nil)
         let inbox = try plan(AddRequest(text: "Thing #Work", list: "inbox"))
         #expect(inbox.placement == .inbox)
         let someday = try plan(AddRequest(text: "Learn Welsh", when: "someday"))
