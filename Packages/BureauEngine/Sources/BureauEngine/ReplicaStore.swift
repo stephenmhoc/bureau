@@ -713,6 +713,16 @@ public final class ReplicaStore: @unchecked Sendable {
                 try db.execute(sql: "DELETE FROM resync_seen")
                 try db.execute(sql: "DELETE FROM meta WHERE key = 'resync'")
             }
+            // Taken from here, and then moved out of sight before it ever came back.
+            if !pull.more, !rejoining, pull.scope?.everything == false {
+                for row in try Row.fetchAll(db, sql: """
+                    SELECT DISTINCT type, id FROM outbox o WHERE acked_seq <= ? AND NOT EXISTS (SELECT 1 FROM snapshot s WHERE s.type = o.type AND s.id = o.id)
+                    """, arguments: [pull.cursor]) {
+                    guard let type = RecordType(rawValue: row["type"]), let id = UUID(uuidString: row["id"]) else { continue }
+                    try dropHidden(RecordRef(type, id), db)
+                    touched.insert(RecordRef(type, id))
+                }
+            }
             if !pull.more {
                 try db.execute(sql: "DELETE FROM meta WHERE key = 'started_at'")
             } else if let head = pull.head {

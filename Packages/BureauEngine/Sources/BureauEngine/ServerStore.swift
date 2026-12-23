@@ -226,8 +226,13 @@ public final class ServerStore: Sendable {
             // Each time this was restored from a backup: the last sequence number that backup had, and where it went on from.
             // `noticed` when nobody said so and a device gave it away, maybe some changes later.
             try db.execute(sql: "CREATE TABLE restored (start INTEGER PRIMARY KEY, after INTEGER NOT NULL, noticed INTEGER NOT NULL DEFAULT 0)")
+        }
+        m.registerMigration("v8 device pulls") { db in
             // What each device's pulls go by: the scope they began from zero with, and the last restore they went on from.
             try db.execute(sql: "CREATE TABLE device_pull (device TEXT PRIMARY KEY, scope TEXT NOT NULL, start INTEGER NOT NULL) WITHOUT ROWID")
+            // Those that were here before go by the scope they have now.
+            guard try db.tableExists("device") else { return }
+            try db.execute(sql: "INSERT INTO device_pull (device, scope, start) SELECT name, scope, 0 FROM device WHERE revoked_at IS NULL")
         }
         return m
     }
@@ -302,30 +307,44 @@ public final class ServerStore: Sendable {
         return LostHistory()
     }
 
-    /// The same for a caller that says only where its pull goes on from, as apps up to 0.2.0 do.
+    /// Apps up to 0.2.0 don't say what they've seen, only where a pull goes on from, and a change the server took from one may
+    /// be newer than that. So after a restore each of them stops, holding what it has, until it's updated. One that's new goes on.
     private func checkOldPull(_ request: PullRequest, as principal: Principal) throws -> PullResponse? {
-        guard request.seen == nil, try lost(seen: request.since, as: principal) != nil else { return nil }
-        guard principal.actor.isAgent else { throw PullError.updateRequired }
-        // It holds nothing of its own to send back.
-        return PullResponse(records: [], cursor: request.since, more: false, resyncRequired: true)
+        guard request.seen == nil else { return nil }
+        guard case .device(let name, _) = principal else {
+            // An agent holds nothing of its own to send back.
+            guard try lost(seen: request.since, as: principal) != nil else { return nil }
+            return PullResponse(records: [], cursor: request.since, more: false, resyncRequired: true)
+        }
+        let isBehind = try db.read { db in
+            try isBehind(name, db) && (request.since > 0 || Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM device_pull WHERE device = ?)", arguments: [name]) ?? false)
+        }
+        if try isBehind || lost(seen: request.since, as: principal) != nil { throw PullError.updateRequired }
+        return nil
     }
 
-    /// A push doesn't say where a device is. Taken from one that hasn't pulled since the restore, it would be answered with a
-    /// number from after it, and the device couldn't tell any more that it had seen what was lost.
-    private func checkOldPush(_ request: PushRequest, as principal: Principal) throws {
-        guard request.seen == nil, case .device(let name, _) = principal else { return }
-        let isBehind = try db.read { db in
-            if try Bool.fetchOne(db, sql: """
-                SELECT MAX(start) > COALESCE((SELECT start FROM device_pull WHERE device = ?), 0) FROM restored
-                """, arguments: [name]) ?? false { return true }
-            // Nobody said this was restored, but only a server gives a note's revision, and this one hasn't got that far.
-            return try request.ops.contains { op in
+    /// Whether a device hasn't pulled since this was last restored.
+    private func isBehind(_ device: String, _ db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT MAX(start) > COALESCE((SELECT start FROM device_pull WHERE device = ?), 0) FROM restored", arguments: [device]) ?? false
+    }
+
+    /// A push says even less, and its answer would carry a number from after the restore: the device couldn't tell any more
+    /// that it had seen what was lost.
+    private func checkOldPush(_ request: PushRequest, as principal: Principal, now: Date = Date()) throws {
+        guard request.seen == nil, case .device(let name, let scope) = principal else { return }
+        if try db.read({ try isBehind(name, $0) }) { throw PullError.updateRequired }
+        // Nobody said this was restored, but only a server gives a note's revision, and this one hasn't got that far. A device
+        // that doesn't see everything isn't told: it would learn how often a note it can't see was changed.
+        guard scope.everything else { return }
+        try db.write { db in
+            let isAhead = try request.ops.contains { op in
                 guard case .noteEdit(let base, _, _) = op.kind, base > 0 else { return false }
                 let note = try load(op.record, db)
                 return note?.purged != true && base > note?.revision ?? 0
             }
+            if isAhead { try beginAfterRestore(noticed: true, now: now, db) }
         }
-        if isBehind { throw PullError.updateRequired }
+        if try db.read({ try isBehind(name, $0) }) { throw PullError.updateRequired }
     }
 
     /// Notes what a device pulls by. False when its scope has changed since it began: it has to start again, which gives it

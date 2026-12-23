@@ -303,10 +303,10 @@ sequence numbers out again: a device whose cursor is past the backup's last one 
 - **A device with part of the library** isn't told which records left its sight since the backup. It sends them back like the
   rest, and drops those the server says it already has elsewhere.
 - **Images and files** the device has are offered again; the server takes those it lacks.
-- **Old and new.** Apps up to 0.2.0 send no `seen`, only where a pull goes on from. If that's inside a gap, they're told to
-  update (426), which stops them with everything they hold, and the updated app then does the above. A push doesn't say
-  where its device is, and its answer would carry a number from after the restore, so theirs are refused the same way until
-  the device has pulled since (`device_pull`). Agents hold nothing and start again. Older servers ignore `seen`.
+- **Old and new.** Apps up to 0.2.0 send no `seen`, only where a pull goes on from, and a change the server took from one may
+  be newer than that. So each that was there before the restore is told to update (426), for pushes too, until it has pulled
+  as a newer app (`device_pull`). That stops it with everything it holds, and the updated app does the above. Agents hold
+  nothing and start again. Older servers ignore `seen`.
 - **Thinning** keeps the revision a note had in each restored backup, for devices that come back later.
 - `RestoreTests` restores servers in the middle of random histories.
 

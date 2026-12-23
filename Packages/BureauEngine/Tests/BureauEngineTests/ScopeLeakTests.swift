@@ -314,4 +314,25 @@ import Testing
             #expect(try !server.pull(laptop.store.nextPull(), as: laptop.principal).resyncRequired, "once")
         }
     }
+
+    /// Taken from here and never come back, then out of sight: the pull that starts again doesn't bring it, and it's dropped.
+    @Test func whatNeverCameBackIsDroppedWithTheScope() throws {
+        let work = UUID.v7(), home = UUID.v7(), t = RecordRef(.todo, .v7()), server = try ServerStore(), mac = try Device("mac")
+        for id in [work, home] { try mac.store.perform(.create(["title": "A"]), on: RecordRef(.area, id)) }
+        try mac.sync(with: server)
+        var laptop = try Device("laptop", scope: Scope(areas: [work, home]))
+        try laptop.sync(with: server)
+        try laptop.store.perform(.create(["title": "T", "state": "open", "area": .ref(home)]), on: t)
+        try laptop.push(to: server)
+        laptop.principal = .device(name: "laptop", scope: Scope(areas: [work]))
+        try laptop.sync(with: server)
+        #expect(try laptop.store.record(t) == nil && laptop.store.unconfirmedCount() == 0)
+        // Nor on its first pull.
+        let new = try Device("new", scope: Scope(areas: [work])), u = RecordRef(.todo, .v7())
+        try new.store.perform(.create(["title": "U", "state": "open", "area": .ref(work)]), on: u)
+        try new.push(to: server)
+        try mac.sync(with: server); try mac.store.perform(.set(["area": .ref(home)]), on: u); try mac.sync(with: server)
+        try new.sync(with: server)
+        #expect(try new.store.record(u) == nil && new.store.unconfirmedCount() == 0)
+    }
 }

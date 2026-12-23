@@ -123,6 +123,21 @@ func get(_ url: URL) async throws -> (Int, String?, Data) {
         }
     }
 
+    /// A device from before pulls were noted, whose scope is changed before its next one, still starts again.
+    @Test func aScopeChangedRightAfterAnUpgradeIsNoticed() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "bureau-\(UUID().uuidString).sqlite")
+        defer { for s in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + s) } }
+        let work = Scope(areas: [.v7()])
+        do {
+            let old = try ServerStore(path: url.path)
+            _ = try AuthStore(db: old.db).newDeviceToken(name: "laptop", scope: .all)
+            try old.db.write { try $0.execute(sql: "DROP TABLE device_pull; DELETE FROM grdb_migrations WHERE identifier = 'v8 device pulls'") }
+        }
+        let store = try ServerStore(path: url.path)
+        #expect(try !store.pull(PullRequest(since: 5, seen: 0), as: .device(name: "laptop", scope: .all)).resyncRequired)
+        #expect(try store.pull(PullRequest(since: 5, seen: 0), as: .device(name: "laptop", scope: work)).resyncRequired)
+    }
+
     @Test func tamperedEnvelopeIsRejected() async throws {
         let h = try Harness()
         try await h.run { url in
