@@ -99,6 +99,7 @@ struct NoteStyleItems: View {
             case "l": .block(.check)
             case "7": .block(.bullet)
             case "9": .block(.number)
+            case "u": .tick
             default: nil
             }
         case .command:
@@ -109,6 +110,13 @@ struct NoteStyleItems: View {
             case "'": .block(.quote)
             case "]": .indent
             case "[": .outdent
+            default: nil
+            }
+        case [.command, .option]: key == "t" ? .table : nil
+        case [.command, .control]:
+            switch event.specialKey {
+            case .upArrow: .move(up: true)
+            case .downArrow: .move(up: false)
             default: nil
             }
         default: nil

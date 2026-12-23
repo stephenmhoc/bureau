@@ -22,14 +22,15 @@ enum NoteTables {
     ///   - range: where the text was just styled; every table it touches is looked at again.
     ///   - room: how wide the page is.
     ///   - fits: on paper, where a table can't be scrolled.
+    ///   - isGrid: that it's one already, so there's no need to read the note to see that it isn't in a code block.
     ///   - writing: where the cursor is in the text itself. A table's dashes being typed by hand aren't taken away from under it.
-    static func style(_ storage: NSTextStorage, around range: NSRange, styler: NoteStyler, room: CGFloat, isNight: Bool = false, fits: Bool = false, writing: Int? = nil) {
+    static func style(_ storage: NSTextStorage, around range: NSRange, styler: NoteStyler, room: CGFloat, isNight: Bool = false, fits: Bool = false, isGrid: Bool = false, writing: Int? = nil) {
         let s = storage.string as NSString
         guard s.length > 0, room > 0 else { return }
         var at = s.lineRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
         let end = min(s.length, NSMaxRange(range) + 1)
         // Finding the code blocks reads the whole note, so only if there's a table to ask about.
-        var code: [NSRange]?, used = Set<ObjectIdentifier>(), began = false
+        var code: [NSRange]? = isGrid ? [] : nil, used = Set<ObjectIdentifier>(), began = false
         defer { if began { storage.endEditing() } }
         while at < end {
             var line = s.lineRange(for: NSRange(location: at, length: 0))
@@ -43,7 +44,7 @@ enum NoteTables {
                 while NSMaxRange(line) < s.length, case let l = s.lineRange(for: NSRange(location: NSMaxRange(line), length: 0)), isRow(s, l) { line = NSUnionRange(line, l) }
                 var was = false
                 storage.enumerateAttribute(.noteTable, in: line) { value, _, stop in if value != nil { was = true; stop.pointee = true } }
-                if was { styler.style(storage, around: NSRange(location: line.location, length: line.length - 1), active: writing.map { NSRange(location: $0, length: 0) }) }
+                if was { storage.removeAttribute(.noteTable, range: line); styler.style(storage, around: NSRange(location: line.location, length: line.length - 1), active: writing.map { NSRange(location: $0, length: 0) }) }
                 at = NSMaxRange(line)
                 continue
             }

@@ -155,10 +155,12 @@ final class NoteStyler {
 
     private func styleLine(_ storage: NSTextStorage, _ s: NSString, _ l: NSRange, active: Bool, inCode: Bool) {
         guard l.length > 0 else { return }
-        storage.setAttributes(base, range: l)
         var end = l.length
         while end > 0, Self.isLineEnd(s.character(at: l.location + end - 1)) { end -= 1 }
         let text = s.substring(with: NSRange(location: l.location, length: end)), line = MarkdownLine(text)
+        // `NoteTables`, which comes after this, has the lines that are in a grid already.
+        if !inCode, line.kind == .table, storage.attribute(.noteTable, at: l.location, effectiveRange: nil) != nil { return }
+        storage.setAttributes(base, range: l)
         let mark = NSRange(location: l.location, length: line.prefix)
         func hide(_ r: NSRange) {
             storage.addAttributes(active ? [.foregroundColor: Self.quiet] : [.font: fonts["none"]!, .foregroundColor: PlatformColor.clear], range: r)

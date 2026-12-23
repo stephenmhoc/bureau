@@ -183,6 +183,8 @@ final class NoteTextView: UITextView {
                   let at = NoteTables.table(at: manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location), in: textStorage) else { return }
             show(row.grid, at.range.location, frame.minY - (row.index.map(row.grid.lineTop) ?? row.grid.lineHeight(0)))
         }
+        // The cell being written in goes with its table, or it would lose the keyboard.
+        if let grid = openTable()?.grid, let now = shown.first(where: { $0.grid === grid }), old.contains(where: { $0.scroller === cell.superview }) { now.scroller.addSubview(cell) }
         for view in old { view.removeFromSuperview() }
         tables = shown
     }

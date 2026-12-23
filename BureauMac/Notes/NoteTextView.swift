@@ -109,7 +109,7 @@ final class NoteTextView: NSTextView {
     // MARK: The page
 
     /// The title and what's around it sit inside the text view, where accessibility wouldn't look.
-    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + [above, title, below].compactMap { $0 } + boxElements() + fileElements() + tableElements() }
+    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []).filter { ($0 as AnyObject) !== cell } + [above, title, below].compactMap { $0 } + boxElements() + fileElements() + tableElements() }
 
     /// Only while the page is in a window: the views hold the editor, which holds this, and nothing else would let go.
     private func updateSurroundings() {

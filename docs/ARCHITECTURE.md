@@ -320,6 +320,7 @@ The app writes each local change to its replica and its outbox in one GRDB trans
   - The Markdown is in the text view, hidden, on lines as tall as the grid's rows. The cursor never stops in it, and a selection has all of a table or none.
   - One real text view (`NoteCellView`) sits over the cell being written in. `NoteTableEditor`, shared by the Mac and iOS, writes each keystroke into the note as an ordinary edit, and finds the cell again when the table changes from elsewhere.
   - `MarkdownTable` makes the edits. It rewrites only the lines it has to, since notes merge by line. A line break in a cell is `<br>`.
+  - Pasted tables and rows fill cells, and any other formatted text stays in its cell. Move Up and Move Down move the row, or a whole table past or among the lines.
 - **Review an agent edit.**
   - Every change an agent makes to a note's text starts `unreviewed`, and the text it began a note with has nothing to review. The note carries the count (`unreviewed`), and that of conflict copies I haven't dealt with (`conflicts`), so lists can show them.
   - **Keep** marks the revision `kept`. On a conflict copy it means I've dealt with it.

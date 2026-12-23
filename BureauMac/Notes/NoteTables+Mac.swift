@@ -26,6 +26,7 @@ extension NoteEditor: NoteTableHost {
     func removeCell() { page.removeCell(); tableClosed() }
 
     func leaveTable(selecting range: NSRange) {
+        let length = tableText.length, range = NSMaxRange(range) <= length ? range : NSRange(location: length, length: 0)
         page.setSelectedRange(range)
         page.focusWhenReady()
         page.scrollRangeToVisible(range)
@@ -43,6 +44,7 @@ extension NoteEditor: NoteTableHost {
         return min(max(start, part > 0.5 ? NSMaxRange(storage.mutableString.rangeOfComposedCharacterSequence(at: min(i, contents - 1))) : i), contents)
     }
 
+    var textSelection: NSRange { page.selectedRange() }
     func leaveTableAtTop() { page.title.focusAtEnd() }
 }
 
@@ -106,7 +108,7 @@ extension NoteTextView {
 
     /// The table under a point, or beside it on one of its rows.
     func tableHit(at point: NSPoint) -> NoteTableHit? {
-        guard let textContainer, let storage = textStorage, storage.length > 0 else { return nil }
+        guard let textContainer, let storage = textStorage, storage.length > 0, marks.numberOfGlyphs > 0 else { return nil }
         let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         let glyph = marks.glyphIndex(for: p, in: textContainer), line = marks.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         guard line.minY <= p.y, p.y < line.maxY, let (range, grid) = NoteTables.table(at: min(marks.characterIndexForGlyph(at: glyph), storage.length - 1), in: storage),
@@ -122,9 +124,10 @@ extension NoteTextView {
             return true
         }
         guard isEditable, let editor else { return false }
+        let scroll = hit.grid.scroll
         editor.tables.open(hit.grid.place(at: hit.point), at: hit.location, .point(hit.point))
-        // Dragging and double-clicking go on in the cell.
-        if window?.firstResponder === cell, hit.grid.contains(hit.point) { cell.mouseDown(with: event) }
+        // Dragging and double-clicking go on in the cell, unless it has moved from under the pointer to be seen whole.
+        if window?.firstResponder === cell, hit.grid.scroll == scroll, hit.grid.contains(hit.point) { cell.mouseDown(with: event) }
         return true
     }
 
@@ -147,6 +150,23 @@ extension NoteTextView {
     }
 
     // MARK: VoiceOver
+
+    /// The text without the tables' Markdown, whose cells are read from the grid. As long as it was, so that places in it stay right.
+    private func spoken(_ range: NSRange) -> NSAttributedString? {
+        guard let storage = textStorage, NSMaxRange(range) <= storage.length else { return nil }
+        let out = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+        out.enumerateAttribute(.noteTable, in: NSRange(location: 0, length: out.length)) { value, r, _ in
+            if value != nil { out.mutableString.replaceOccurrences(of: "[^\\r\\n]", with: " ", options: .regularExpression, range: r) }
+        }
+        return out
+    }
+
+    override func accessibilityValue() -> String? { spoken(NSRange(location: 0, length: textStorage?.length ?? 0))?.string ?? super.accessibilityValue() }
+    override func accessibilityString(for range: NSRange) -> String? { spoken(range)?.string }
+    override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
+        let isInTable = textStorage.map { s in NSMaxRange(range) <= s.length && (0..<range.length).contains { s.attribute(.noteTable, at: range.location + $0, effectiveRange: nil) != nil } } ?? false
+        return isInTable ? spoken(range) : super.accessibilityAttributedString(for: range)
+    }
 
     /// The tables on screen, cell by cell, which are only drawn.
     func tableElements() -> [Any] {

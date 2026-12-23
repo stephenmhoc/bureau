@@ -47,11 +47,12 @@ struct NoteTableTests {
     private func open(_ e: NoteEditor, _ row: Int, _ column: Int, _ caret: NoteTableEditor.Caret = .end) {
         e.tables.open(Place(row, column), at: (e.page.string as NSString).range(of: "|").location, caret)
     }
-    private func paste(_ s: String, _ e: NoteEditor) {
+    private func paste(_ s: String, html: String? = nil, _ e: NoteEditor) {
         let board = NSPasteboard.general, was = board.string(forType: .string)
         board.clearContents()
         board.setString(s, forType: .string)
-        e.page.cell.paste(nil)
+        if let html { board.setString(html, forType: .html) }
+        if e.tables.isOpen { e.page.cell.paste(nil) } else { e.page.paste(nil) }
         board.clearContents()
         if let was { board.setString(was, forType: .string) }
     }
@@ -287,6 +288,121 @@ struct NoteTableTests {
         }
     }
 
+    @Test func formattedTextIsPastedInCellsAndCopiedFromThem() async throws {
+        try await withNote(Self.simple) { e, window in
+            let table = "<table><tr><td><b>1</b></td><td>2 | 2</td></tr><tr><td>3</td><td><i>4</i></td></tr></table>"
+            open(e, 1, 0)
+            paste("1\t2", html: table, e)
+            #expect(e.page.string.contains("| 1 | 2 \\| 2 |\n| 3 | *4* |\nbelow") || e.page.string.contains("| **1** | 2 \\| 2 |\n| 3 | *4* |\nbelow"), "\(e.page.string)")
+            #expect(e.history.undos.last?.name == "Paste")
+            e.page.undo(nil)
+            #expect(e.page.string == Self.simple)
+            open(e, 1, 1)
+            type("x ", e)
+            paste("bold", html: "<b>bold</b>", e)
+            type("!", e)
+            #expect(e.page.string.contains("| dx **bold**! |"))
+            // Each is a step of its own.
+            e.page.undo(nil)
+            #expect(e.page.cell.string == "dx **bold**")
+            e.page.undo(nil)
+            #expect(e.page.string.contains("| dx |"))
+            type("**b**", e)
+            e.page.cell.setSelectedRange(NSRange(location: 0, length: e.page.cell.string.utf16.count))
+            let board = NSPasteboard(name: .init("NoteTableTests"))
+            defer { board.releaseGlobally() }
+            #expect(e.page.cell.writeSelection(to: board, types: [.string, .html]))
+            #expect(board.string(forType: .html)?.contains("<b>b</b>") == true || board.string(forType: .html)?.contains("<strong>b</strong>") == true)
+            // On the page a table is a grid at once, and under another it stays another.
+            e.tables.leave(above: false)
+            e.page.setSelectedRange(NSRange(location: 0, length: e.page.string.utf16.count))
+            paste("x", html: table, e)
+            let first = e.page.string
+            #expect(e.tableRange(at: 3) != nil && first.contains("| 3 | *4* |"))
+            #expect(e.tables.isOpen || window.firstResponder === e.page)
+        }
+    }
+
+    @Test func movingUpAndDownMovesTheRowAndPassesTablesWhole() async throws {
+        try await withNote(Self.simple) { e, _ in
+            open(e, 1, 1)
+            e.perform(.move(up: true))
+            #expect(e.page.string.hasPrefix("above\n| c | d |\n|---|---|\n| a | b |") && e.tables.place == Place(0, 1))
+            e.perform(.move(up: true))
+            e.perform(.block(.check))
+            e.perform(.tick)
+            e.page.undo(nil)
+            #expect(e.page.string == Self.simple && !e.history.canUndo)
+            e.tables.leave(above: true)
+            e.perform(.move(up: false))
+            #expect(e.page.string == "| a | b |\n|---|---|\n| c | d |\nabove\nbelow\n" && !e.tables.isOpen)
+            #expect(e.tableRange(at: 3) == NSRange(location: 0, length: 30))
+            e.page.undo(nil)
+            #expect(e.page.string == Self.simple && e.tableRange(at: 10) != nil)
+        }
+    }
+
+    /// What's being composed in one cell goes in before another opens, wherever that moves it to.
+    @Test func composingInOneTableThenClickingAnother() async throws {
+        try await withNote(Self.simple + "\n| x | y |\n|---|---|\n| z | w |\n") { e, _ in
+            open(e, 0, 0)
+            e.page.cell.setMarkedText("にほんご", selectedRange: NSRange(location: 4, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            e.tables.open(Place(1, 1), at: (e.page.string as NSString).range(of: "| x").location, .end)
+            #expect(e.page.cell.string == "w" && e.tables.place == Place(1, 1))
+            type("!", e)
+            #expect(e.page.string == Self.simple.replacingOccurrences(of: "| a ", with: "| aにほんご ") + "\n| x | y |\n|---|---|\n| z | w! |\n")
+        }
+    }
+
+    @Test func changesAllAroundATableLeaveItsCellAndGridAlone() async throws {
+        let cells = (1...12).map { "column number \($0)" }.joined(separator: " | "), dashes = "|" + String(repeating: "---|", count: 12)
+        try await withNote("one\n| \(cells) |\n\(dashes)\n| \(cells) |\ntwo\n") { e, window in
+            open(e, 1, 11)
+            type(" ", e)
+            let grid = try #require(e.tables.grid), scroll = grid.scroll
+            #expect(scroll > 0)
+            e.flush()
+            try arrive(e.id, "ONE\n| \(cells) |\n\(dashes)\n| new |\n| \(cells) |\nTWO\n")
+            try await settle()
+            #expect(e.tables.grid === grid && grid.scroll == scroll && e.tables.place == Place(2, 11) && window.firstResponder === e.page.cell)
+            // The space that only the cell has stays for the next word.
+            type("x", e)
+            #expect(e.page.string.contains("column number 12 x |\nTWO"))
+        }
+    }
+
+    @Test func aCellThatGoesFromTheNotesEndLeavesTheCursorOutside() async throws {
+        try await withNote("top\n| a | b |\n|---|---|\n| c | d |") { e, window in
+            open(e, 1, 1)
+            try arrive(e.id, "top\n| a |\n|---|\n| c |")
+            try await settle()
+            #expect(!e.tables.isOpen && e.page.selectedRange() == NSRange(location: 3, length: 0) && window.firstResponder === e.page)
+        }
+    }
+
+    @Test func undoFromTheTextGoesToTheCellItWasIn() async throws {
+        try await withNote(Self.simple) { e, _ in
+            open(e, 0, 0)
+            type("x", e)
+            e.tables.leave(above: false)
+            e.page.setSelectedRange(NSRange(location: e.page.string.utf16.count - 2, length: 0))
+            e.page.undo(nil)
+            #expect(e.page.string == Self.simple && e.tables.place == Place(0, 0))
+        }
+    }
+
+    @Test func deletingAWordStopsAtATable() async throws {
+        try await withNote(Self.simple) { e, _ in
+            e.page.setSelectedRange((e.page.string as NSString).range(of: "below"))
+            e.page.setSelectedRange(NSRange(location: e.page.selectedRange().location, length: 0))
+            e.page.deleteWordBackward(nil)
+            #expect(e.page.string == Self.simple)
+            e.page.setSelectedRange(NSRange(location: 5, length: 0))
+            e.page.deleteWordForward(nil)
+            #expect(e.page.string == Self.simple)
+        }
+    }
+
     /// Dashes typed by hand stay where they are until they're finished.
     @Test func aTableTypedAsMarkdownBecomesAGrid() async throws {
         try await withNote("") { e, _ in
@@ -348,17 +464,22 @@ struct NoteTableTests {
             #expect(cells[3].accessibilityValue() as? String == "d")
             #expect(cells[3].accessibilityPerformPress() && e.tables.place == Place(1, 1))
             #expect(e.page.cell.accessibilityLabel() == "b, Row 2, Column 2")
+            // The text is read without the Markdown, and a place in it is where it was.
+            let value = try #require(e.page.accessibilityValue())
+            #expect(value.utf16.count == e.page.string.utf16.count && value.hasPrefix("above\n") && value.hasSuffix("\nbelow\n") && !value.contains("|"))
+            #expect(e.page.accessibilityString(for: NSRange(location: 6, length: 9)) == String(repeating: " ", count: 9))
+            #expect(e.page.accessibilityChildren()?.filter { ($0 as AnyObject) === e.page.cell }.isEmpty == true)
         }
     }
 
     /// Whatever is done in whatever order while others change the table, the page, the note and the open cell agree.
-    @Test(arguments: [11, 22, 24, 33]) func anythingAtAllKeepsThePageTheNoteAndTheCellTheSame(_ seed: Int) async throws {
+    @Test(arguments: [11, 17, 24, 41]) func anythingAtAllKeepsThePageTheNoteAndTheCellTheSame(_ seed: Int) async throws {
         try await withNote("top\n" + Self.simple + "\n| x |\n|---|\n| y |\nend") { e, window in
             var random = Seeded(state: UInt64(seed))
             let page = e.page
             for step in 0..<400 {
                 let s = page.string as NSString, tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }
-                switch Int.random(in: 0..<16, using: &random) {
+                switch Int.random(in: 0..<17, using: &random) {
                 case 0, 1: if let t = tables.randomElement(using: &random) { e.tables.open(Place(.random(in: 0..<4, using: &random), .random(in: 0..<4, using: &random)), at: t, .end) }
                 case 2, 3, 4: if e.tables.isOpen { type(["a", "|", "\\", "**b", " "].randomElement(using: &random)!, e) }
                 case 5: if e.tables.isOpen { page.cell.insertNewlineIgnoringFieldEditor(nil) }
@@ -376,6 +497,7 @@ struct NoteTableTests {
                     try arrive(e.id, lines.joined(separator: "\n"))
                     e.pull()
                 case 14: if !e.tables.isOpen { page.setSelectedRange(NSRange(location: .random(in: 0...s.length, using: &random), length: 0)) } else { page.cell.moveUp(nil) }
+                case 15: if e.tables.isOpen || window.firstResponder === page { e.perform(.move(up: Bool.random(using: &random))) }
                 default: if e.tables.isOpen { _ = e.tables.paste("1\t2\n3") } else { page.deleteBackward(nil) }
                 }
                 #expect(page.string == e.session.text, "after step \(step)")

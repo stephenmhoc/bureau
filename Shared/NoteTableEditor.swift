@@ -37,6 +37,8 @@ protocol NoteTableHost: AnyObject {
     func removeCell()
     /// Gives the text the keyboard, with a selection outside any table.
     func leaveTable(selecting: NSRange)
+    /// The selection in the text, moved along with whatever has been merged since it was set.
+    var textSelection: NSRange { get }
     /// The place on the line above or below a table that's nearest a cell's cursor, `x` across the page.
     func location(besideTable range: NSRange, above: Bool, x: CGFloat) -> Int
     /// Up from a table that nothing comes before.
@@ -129,6 +131,8 @@ final class NoteTableEditor {
     /// The field's words as they were last heard of.
     private var heard = ""
     private var isBusy = false
+    /// The place in the text that's about to be opened, moved along while the last cell's words go in.
+    private var target: Int?
 
     init(_ host: any NoteTableHost) { self.host = host }
 
@@ -158,8 +162,13 @@ final class NoteTableEditor {
 
     /// Starts writing in a cell of the table at a place in the text.
     func open(_ p: Place, at location: Int, _ caret: Caret) {
-        guard host.canEditTables, let t = table(at: location), let grid = NoteTables.table(at: location, in: host.tableText)?.grid else { return }
-        if isOpen, p != place || t.start != seen?.start { settle() }
+        guard host.canEditTables, let old = table(at: location) else { return }
+        // What was being composed goes in first, and can move this table.
+        target = old.start
+        if isOpen, p != place || old.start != seen?.start { settle() }
+        let location = target ?? old.start
+        target = nil
+        guard let t = table(at: location), let grid = NoteTables.table(at: location, in: host.tableText)?.grid else { return }
         let p = Place(min(max(0, p.row), t.rowCount - 1), min(max(0, p.column), t.columns - 1))
         if let old = shown, old !== grid {
             old.open = nil
@@ -213,6 +222,8 @@ final class NoteTableEditor {
         defer { isBusy = false }
         let field = host.cellField
         field.show(grid.styled(text, place, active: selection), label: grid.label(place))
+        // An empty cell has no words to have the type that's to be written in.
+        field.restyle { grid.style($0, place, active: selection) }
         field.wordsSelection = selection
         heard = text
         grid.open = (place, field.styledWords)
@@ -260,7 +271,8 @@ final class NoteTableEditor {
     func isUpToDate(_ words: String) -> Bool { words == heard }
 
     /// Something was typed in the field, or its selection moved.
-    func fieldChanged() {
+    /// - Parameter name: the step's in Undo, for a command. Typing goes on in the last one.
+    func fieldChanged(_ name: String = NoteHistory.typing) {
         guard isOpen, !isBusy, let place, let grid else { return }
         let field = host.cellField, isTyping = field.words != heard
         if !field.isComposing {
@@ -274,41 +286,52 @@ final class NoteTableEditor {
             return host.placeCell(revealing: true)
         }
         // What was typed may only have been a space at the end, which the text goes without.
-        if !isTyping || !write() { host.restyleTable(at: mark) }
+        if !isTyping || !write(name) { host.restyleTable(at: mark) }
         if let seen, let place = self.place { host.tableCursorMoved(to: seen.location(place, offset: field.wordsSelection.location), byTyping: isTyping) }
         host.placeCell(revealing: isTyping)
     }
 
     /// Whether there was anything new.
     @discardableResult
-    private func write() -> Bool {
+    private func write(_ name: String = NoteHistory.typing) -> Bool {
         guard let place, let t = table(at: mark), t.has(place), !host.cellField.isComposing else { return false }
         let words = host.cellField.words
         heard = words
         guard MarkdownTable.encoded(words) != MarkdownTable.encoded(t.text(place)), let edit = t.setting(place, to: words),
               let new = t.applying(edit, to: host.tableText.mutableString) else { return false }
         (seen, mark) = (new, new.location(place, offset: 0))
+        if let at = target { target = NoteHistory.Change(location: edit.range.location, removed: host.tableText.mutableString.substring(with: edit.range), inserted: edit.text).moved(at) }
         // Something may have arrived meanwhile and be merged with it, and then `follow` has been called by the time this is done.
-        host.applyFromTable(edit, name: NoteHistory.typing, selecting: new.location(place, offset: host.cellField.wordsSelection.location))
+        host.applyFromTable(edit, name: name, selecting: new.location(place, offset: host.cellField.wordsSelection.location))
         return true
     }
 
     // MARK: Changes from elsewhere
 
     /// The text changed other than from the cell. Call for each change, in order, then `follow`.
-    func moved(over change: NoteHistory.Change) { if isOpen { mark = change.moved(mark) } }
+    func moved(over change: NoteHistory.Change) {
+        if isOpen { mark = change.moved(mark) }
+        target = target.map(change.moved)
+    }
 
     /// Finds the cell again. If it's gone, writing in it is over; everything typed in it was in the text already.
     func follow() {
         guard let old = place, let was = seen else { return }
         guard let t = table(at: mark), let p = t.place(of: old, in: was, near: mark) else {
-            let after = table(at: mark).map { NSMaxRange($0.range) } ?? min(mark, host.tableText.length)
+            let rest = table(at: mark), after = rest.map { NSMaxRange($0.range) } ?? min(mark, host.tableText.length)
             end()
+            // With nothing after what's left of the table, on the line before it.
+            if let rest, table(at: after) != nil {
+                guard rest.start > 0 else { return host.leaveTableAtTop() }
+                return host.leaveTable(selecting: NSRange(location: lineEnd(before: rest.start), length: 0))
+            }
             return host.leaveTable(selecting: NSRange(location: after, length: 0))
         }
         (place, seen, mark) = (p, t, t.location(p, offset: 0))
-        let field = host.cellField, text = t.text(p), selection = field.wordsSelection
-        if MarkdownTable.encoded(field.words) != MarkdownTable.encoded(text) || p != old {
+        let field = host.cellField, isSame = MarkdownTable.encoded(field.words) == MarkdownTable.encoded(t.text(p)), selection = field.wordsSelection
+        // A space typed at the end is in the field alone.
+        let text = isSame ? field.words : t.text(p)
+        if !isSame || p != old {
             // The cursor stays with the words before it.
             let keep = (field.words as NSString).substring(to: min(selection.location, field.words.utf16.count)), length = text.utf16.count
             let at = text.hasPrefix(keep) ? keep.utf16.count : max(0, length - max(0, field.words.utf16.count - selection.location))
@@ -368,15 +391,19 @@ final class NoteTableEditor {
             end()
             return host.leaveTableAtTop()
         }
-        let end = NSMaxRange(t.range), isLast = t.contents.length == t.length
-        if !above, isLast {
-            host.applyFromTable(TextEdit(NSRange(location: end, length: 0), "\n"), name: NoteHistory.typing, selecting: end + 1)
-        }
+        let end = NSMaxRange(t.range)
         self.end()
-        let s = host.tableText.mutableString
+        if !above, t.contents.length == t.length {
+            host.applyFromTable(TextEdit(NSRange(location: end, length: 0), t.ending), name: NoteHistory.typing, selecting: end + t.ending.utf16.count)
+            return host.leaveTable(selecting: host.textSelection)
+        }
+        host.leaveTable(selecting: NSRange(location: location ?? (above ? lineEnd(before: t.start) : end), length: 0))
+    }
+
+    private func lineEnd(before start: Int) -> Int {
         var line = 0
-        if above { s.getLineStart(nil, end: nil, contentsEnd: &line, for: NSRange(location: t.start - 1, length: 0)) }
-        host.leaveTable(selecting: NSRange(location: location ?? (above ? line : end + (isLast ? 1 : 0)), length: 0))
+        host.tableText.mutableString.getLineStart(nil, end: nil, contentsEnd: &line, for: NSRange(location: start - 1, length: 0))
+        return line
     }
 
     // MARK: Commands
@@ -433,12 +460,13 @@ final class NoteTableEditor {
     }
 
     /// Pasted rows and columns, or several lines, go into cells from this one on. False for what's only words for this cell.
-    func paste(_ text: String) -> Bool {
+    /// - Parameter cells: the table it is, if that's known.
+    func paste(_ text: String, cells: [[String]]? = nil) -> Bool {
         settle()
         let field = host.cellField, length = field.words.utf16.count
-        guard let p = place, let t = table(at: mark), let block = MarkdownTable.block(from: text) else { return false }
+        guard let p = place, let t = table(at: mark), let block = cells ?? MarkdownTable.block(from: text) else { return false }
         // Lines in the middle of a cell's words stay with them.
-        let isLines = block.allSatisfy { $0.count == 1 }
+        let isLines = cells == nil && block.allSatisfy { $0.count == 1 }
         if isLines, block.count == 1 || field.wordsSelection.length < length { return false }
         change(t.filling(block, at: p), "Paste", to: Place(p.row + block.count - 1, p.column + (block.last?.count ?? 1) - 1), .end)
         return true
@@ -451,7 +479,7 @@ final class NoteTableEditor {
         guard let new else {
             end()
             host.applyFromTable(edit, name: name, selecting: edit.selection?.location ?? t.start)
-            return host.leaveTable(selecting: edit.selection ?? NSRange(location: t.start, length: 0))
+            return host.leaveTable(selecting: host.textSelection)
         }
         grid?.open = nil
         (place, seen, mark) = (p, new, new.location(p, offset: 0))

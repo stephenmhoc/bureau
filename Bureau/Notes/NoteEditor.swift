@@ -46,6 +46,8 @@ final class NoteEditor: NSObject {
     @ObservationIgnored private var isApplying = false
     /// One made in a table's cell, which follows it by itself.
     @ObservationIgnored private var isCellEdit = false
+    /// And it's only words, so that its line is still the row it was.
+    @ObservationIgnored private var isInRow = false
     /// Where the selection was before it last moved.
     @ObservationIgnored private var lastSelection = NSRange()
     @ObservationIgnored private var isClosed = false
@@ -470,11 +472,11 @@ final class NoteEditor: NSObject {
     }
 
     /// Makes tables grids that fit the page. Without a range, all of them, as when the page's width changes.
-    private func setTables(around range: NSRange? = nil) {
+    private func setTables(around range: NSRange? = nil, isGrid: Bool = false) {
         let storage = view.textStorage, room = view.room, writing = view.isFirstResponder && view.selectedRange.length == 0 ? view.selectedRange.location : nil
         // Even an edit that changes nothing has the text laid out again.
         guard room > 0, view.markedTextRange == nil, storage.mutableString.range(of: "|", options: .literal).location != NSNotFound else { return }
-        NoteTables.style(storage, around: range ?? NSRange(location: 0, length: storage.length), styler: styler, room: room, writing: writing)
+        NoteTables.style(storage, around: range ?? NSRange(location: 0, length: storage.length), styler: styler, room: room, isGrid: isGrid, writing: writing)
         if range == nil { tables.look() }
     }
 
@@ -486,7 +488,7 @@ final class NoteEditor: NSObject {
 
     private func styleEdited() {
         let new = activeLines, storage = view.textStorage
-        if let edited {
+        if let edited, isInRow { setTables(around: edited, isGrid: true) } else if let edited {
             style(edited)
             // The line that was active too, unless that did it. Not what's between them, which can be most of a long note.
             let done = storage.mutableString.lineRange(for: NSIntersectionRange(edited, NSRange(location: 0, length: storage.length)))
@@ -735,15 +737,18 @@ final class NoteEditor: NSObject {
         let board = UIPasteboard.general, at = view.selectedRange, text: String = view.text
         if !isPlain, !MarkdownEditing.isLiteral(text, at: at.location),
            let rich = RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) {
-            apply(rich.insertion(into: text, at: at), name: Self.paste)
+            apply(besideTables(rich.insertion(into: text, at: at)), name: Self.paste)
             return true
         }
         guard let words = board.string, !words.isEmpty else { return false }
         // Text from another note may show its images, which this one then needs for itself.
         let own = files?.adopt(words, into: id) ?? words
-        if !typeBeside(at, own) { apply(TextEdit(at, own, selection: NSRange(location: at.location + own.utf16.count, length: 0)), name: Self.paste) }
+        if !typeBeside(at, own) { apply(besideTables(TextEdit(at, own, selection: NSRange(location: at.location + own.utf16.count, length: 0))), name: Self.paste) }
         return true
     }
+
+    /// The same, but kept from running into a table above or below it.
+    private func besideTables(_ edit: TextEdit) -> TextEdit { MarkdownTable.protecting(view.textStorage.mutableString, edit.range, edit.text, table: { tableRange(at: $0) }) ?? edit }
 
     /// Makes an edit as if it had been typed: one step of undo.
     func apply(_ e: TextEdit, name: String = NoteHistory.typing) {
@@ -819,8 +824,9 @@ extension NoteEditor: NoteTableHost {
     func applyFromTable(_ edit: TextEdit, name: String, selecting location: Int) {
         guard !isReadOnly else { return }
         isCellEdit = true
-        defer { isCellEdit = false }
+        defer { (isCellEdit, isInRow) = (false, false) }
         guard let change = put([edit]).first else { return }
+        isInRow = tables.isOpen && !(change.removed + change.inserted).contains(where: \.isNewline)
         selectApplied(NSRange(location: min(location, view.textStorage.length), length: 0))
         lastCaret = view.selectedRange.location
         typed(name, change)
@@ -836,7 +842,7 @@ extension NoteEditor: NoteTableHost {
     }
 
     func restyleTable(at location: Int) {
-        setTables(around: NSRange(location: min(location, view.textStorage.length), length: 0))
+        setTables(around: NSRange(location: min(location, view.textStorage.length), length: 0), isGrid: tableRange(at: location) != nil)
         view.setNeedsLayout()
     }
 
@@ -854,6 +860,7 @@ extension NoteEditor: NoteTableHost {
     func removeCell() { view.removeCell() }
 
     func leaveTable(selecting range: NSRange) {
+        let length = view.textStorage.length, range = NSMaxRange(range) <= length ? range : NSRange(location: length, length: 0)
         selectApplied(range)
         (settled, lastCaret, lastSelection) = (range, range.location, range)
         view.becomeFirstResponder()
@@ -868,6 +875,7 @@ extension NoteEditor: NoteTableHost {
         return min(max(start, view.offset(from: view.beginningOfDocument, to: p)), contents)
     }
 
+    var textSelection: NSRange { view.selectedRange }
     func leaveTableAtTop() { view.title.becomeFirstResponder() }
 }
 
@@ -900,7 +908,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         guard !isApplying, view.markedTextRange == nil else { return true }
         // Text from another note may show its images, which this one then needs for itself.
         if let files, new.utf16.count > 36, case let own = files.adopt(new, into: id), own != new {
-            if !typeBeside(range, own) { apply(TextEdit(range, own, selection: NSRange(location: range.location + own.utf16.count, length: 0))) }
+            if !typeBeside(range, own) { apply(besideTables(TextEdit(range, own, selection: NSRange(location: range.location + own.utf16.count, length: 0)))) }
             return false
         }
         if new == "\n" { return !newline(range) }
@@ -931,9 +939,10 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         // A word was being composed when something arrived.
         if edited == nil, view.text != session.text { pull() }
         keepCaretOffMarks()
+        // Before looking for a table: leaving dashes typed by hand makes one.
+        activate()
         keepOutOfTables()
         (lastCaret, lastSelection) = (view.selectedRange.location, view.selectedRange)
-        activate()
     }
 
     /// The cursor never stops in a table's Markdown: it goes into the cell it's come to. A selection has all of a table or none.
@@ -945,7 +954,12 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
             let whole = NoteTables.whole(r, from: lastSelection, in: storage)
             if whole != r { isApplying = true; view.selectedRange = whole; isApplying = false }
         } else if !isReadOnly, view.isFirstResponder, tableRange(at: r.location) != nil {
-            // From a selected table the cursor goes to one side of it, and from the next line but one it goes straight there.
+            // From a selected table the cursor goes to either side of it.
+            if lastSelection.length > 0, let t = tableRange(at: r.location), lastSelection.location <= t.location, NSMaxRange(lastSelection) >= NSMaxRange(t) - 1 {
+                let to = r.location == t.location ? t.location > 0 ? MarkdownEditing.endOfLine(before: t.location, in: view.text) : nil : NSMaxRange(t) > r.location ? NSMaxRange(t) : nil
+                if let to { return selectApplied(NSRange(location: to, length: 0)) }
+            }
+            // From the next line but one it goes straight there.
             var x: CGFloat?
             if abs(r.location - lastCaret) != 1, let old = view.position(from: view.beginningOfDocument, offset: min(lastCaret, storage.length)) { x = view.caretRect(for: old).midX - view.textContainerInset.left }
             _ = tables.enter(r.location, from: lastCaret, x: x)

@@ -184,7 +184,11 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         }
         history.record(changes, name: name, before: selectionBefore, after: editSelection ?? page.selectedRange())
         text = numbers.isEmpty ? now : String(decoding: Array(page.string.utf16), as: UTF16.self)
-        style(around: styled)
+        // Typing in a cell leaves its line the row it was.
+        if let cellEdit, tables.isOpen, !(cellEdit.removed + cellEdit.inserted).contains(where: \.isNewline), let storage = page.textStorage {
+            styleTables(storage, around: styled, isGrid: true)
+            styleFiles(around: styled)
+        } else { style(around: styled) }
         if cellEdit == nil { tables.follow() }
         session.edit(text: text, from: base)
         if session.text != text { pull() }
@@ -301,7 +305,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         }
         // From a selected table the cursor goes to either side of it.
         if old.length > 0, let t = tableRange(at: new.location), old.location <= t.location, NSMaxRange(old) >= NSMaxRange(t) - 1 {
-            if new.location == t.location, t.location > 0 { return NSRange(location: t.location - 1, length: 0) }
+            if new.location == t.location, t.location > 0 { return NSRange(location: MarkdownEditing.endOfLine(before: t.location, in: view.string), length: 0) }
             if new.location > t.location, NSMaxRange(t) > new.location { return NSRange(location: NSMaxRange(t), length: 0) }
         }
         guard let end = endOfHiddenMark(at: new.location) else { return new }
@@ -464,9 +468,9 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         tables.look()
     }
 
-    private func styleTables(_ storage: NSTextStorage, around range: NSRange) {
+    private func styleTables(_ storage: NSTextStorage, around range: NSRange, isGrid: Bool = false) {
         let room = page.textContainer?.size.width ?? 0
-        NoteTables.style(storage, around: range, styler: styler, room: room > 0 ? room : NoteTextView.measure(styler.size), isNight: isNight,
+        NoteTables.style(storage, around: range, styler: styler, room: room > 0 ? room : NoteTextView.measure(styler.size), isNight: isNight, isGrid: isGrid,
                          writing: hasKeyboard && isEditable && page.selectedRange().length == 0 ? page.selectedRange().location : nil)
     }
 
@@ -564,9 +568,9 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         text = String(decoding: Array(page.string.utf16), as: UTF16.self)
         session.edit(text: text, from: base)
         let length = page.textStorage?.length ?? 0, selection = NSMaxRange(selection) <= length ? selection : NSRange(location: length, length: 0)
-        let wasInTable = tables.isOpen
+        let wasInTable = tables.isOpen, isHere = wasInTable || page.window?.firstResponder === page
         tables.follow()
-        if wasInTable, let t = tableRange(at: selection.location), selection.length < t.length - 1 { tables.open(at: selection) } else {
+        if isHere, let t = tableRange(at: selection.location), selection.length < t.length - 1 { tables.open(at: selection) } else {
             if wasInTable { tables.close() }
             page.setSelectedRange(selection)
             if wasInTable { page.focusWhenReady() }
@@ -674,7 +678,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
                 do { made.append(try await item.add(to: store, note: id)) } catch { why = error is NoteFileProblem ? "Folders can’t be added to a note." : (error as? AttachmentStore.Failure)?.description ?? "That couldn’t be added." }
             }
             // An input method's text isn't disturbed.
-            while page.hasMarkedText() { try? await Task.sleep(for: .milliseconds(100)) }
+            while page.hasMarkedText() || tables.isComposing { try? await Task.sleep(for: .milliseconds(100)) }
             if page.string != text { typed() }
             if !made.isEmpty, note != nil {
                 let isFiles = made.allSatisfy { !$0.isImage }
@@ -701,7 +705,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         let at = page.selectedRange()
         guard isEditable, !MarkdownEditing.isLiteral(text, at: at.location),
               let rich = RichPaste.read(html: pasteboard.data(forType: .html), rtf: pasteboard.data(forType: .rtf)) else { return false }
-        apply(rich.insertion(into: text, at: at), name: Self.paste)
+        apply(besideTables(rich.insertion(into: text, at: at)), name: Self.paste)
         page.scrollRangeToVisible(page.selectedRange())
         return true
     }
@@ -709,8 +713,11 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     private func insertWords(_ new: String, at range: NSRange, name: String) {
         if tableRange(at: range.location) != nil { return insertLines(new, at: range, name: name) }
         let at = min(range.location, text.utf16.count), length = min(range.length, text.utf16.count - at)
-        put(TextEdit(NSRange(location: at, length: length), new, selection: NSRange(location: at + new.utf16.count, length: 0)), at: range, name: name)
+        put(besideTables(TextEdit(NSRange(location: at, length: length), new, selection: NSRange(location: at + new.utf16.count, length: 0))), at: range, name: name)
     }
+
+    /// The same, but kept from running into a table above or below it.
+    private func besideTables(_ edit: TextEdit) -> TextEdit { MarkdownTable.protecting(tableText.mutableString, edit.range, edit.text, table: { tableRange(at: $0) }) ?? edit }
 
     /// On lines of their own, going on below.
     private func insertLines(_ new: String, at range: NSRange, name: String) {
@@ -808,7 +815,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         case .move(let up): (MarkdownEditing.move(text, selection, up: up), up ? "Move Up" : "Move Down")
         }
         if let edit { apply(edit, name: name) }
-        page.focusWhenReady()
+        // A line moved into a table has gone on in a cell.
+        if !tables.isOpen { page.focusWhenReady() }
         page.scrollRangeToVisible(page.selectedRange())
     }
 
@@ -912,6 +920,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         selectionBefore = page.selectedRange()
         isApplying = true
         storage.replaceCharacters(in: edit.range, with: edit.text)
+        page.setSelectedRange(NSRange(location: min(location, storage.length), length: 0))
         isApplying = false
         typed()
         if name != NoteHistory.typing { history.close() }
@@ -926,12 +935,13 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         isApplying = true
         page.setSelectedRange(NSRange(location: min(location, page.textStorage?.length ?? 0), length: 0))
         isApplying = false
+        lastSelection = page.selectedRange()
         updateFormat()
     }
 
     func restyleTable(at location: Int) {
         guard let storage = page.textStorage else { return }
-        styleTables(storage, around: NSRange(location: min(location, storage.length), length: 0))
+        styleTables(storage, around: NSRange(location: min(location, storage.length), length: 0), isGrid: tableRange(at: location) != nil)
         page.needsDisplay = true
     }
 

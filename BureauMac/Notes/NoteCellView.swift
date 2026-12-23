@@ -108,10 +108,13 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
         typingAttributes = base
     }
 
+    /// The step in Undo that a command makes.
+    private var editName: String?
+
     // Composing isn't reported as a change until it's done, but the cell has to grow meanwhile.
     override func didChangeText() {
         super.didChangeText()
-        if !isShowing { tables?.fieldChanged() }
+        if !isShowing { tables?.fieldChanged(editName ?? NoteHistory.typing) }
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -199,7 +202,9 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
 
     private var caretX: CGFloat {
         guard let layoutManager, let textContainer else { return 0 }
+        layoutManager.ensureLayout(for: textContainer)
         let at = selectedRange().location, length = string.utf16.count
+        guard layoutManager.numberOfGlyphs > 0 else { return 0 }
         if at < length { return layoutManager.location(forGlyphAt: layoutManager.glyphIndexForCharacter(at: at)).x }
         return layoutManager.extraLineFragmentTextContainer != nil || length == 0 ? 0 : layoutManager.lineFragmentUsedRect(forGlyphAt: layoutManager.numberOfGlyphs - 1, effectiveRange: nil).maxX - textContainer.lineFragmentPadding
     }
@@ -213,24 +218,26 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
 
     // MARK: Commands
 
-    /// Bold, a link and so on, in the cell.
+    /// Bold, a link and so on, in the cell. Moving up and down moves its row.
     func perform(_ command: NoteEditor.Command) {
         guard !hasMarkedText() else { return }
         let selection = selectedRange()
-        let edit: TextEdit? = switch command {
-        case .bold: MarkdownEditing.wrap("**", string, selection)
-        case .italic: MarkdownEditing.wrap("*", string, selection)
-        case .strikethrough: MarkdownEditing.wrap("~~", string, selection)
-        case .code: MarkdownEditing.wrap("`", string, selection)
-        case .link: MarkdownEditing.link(string, selection, to: selection.length > 0 ? NoteLinks.copied ?? "" : "")
-        default: nil
+        let (edit, name): (TextEdit?, String) = switch command {
+        case .bold: (MarkdownEditing.wrap("**", string, selection), "Bold")
+        case .italic: (MarkdownEditing.wrap("*", string, selection), "Italic")
+        case .strikethrough: (MarkdownEditing.wrap("~~", string, selection), "Strikethrough")
+        case .code: (MarkdownEditing.wrap("`", string, selection), "Code")
+        case .link: (MarkdownEditing.link(string, selection, to: selection.length > 0 ? NoteLinks.copied ?? "" : ""), "Add Link")
+        default: (nil, "")
         }
-        if let edit { apply(edit) }
+        if case .move(let up) = command { tables?.perform(up ? .moveRowUp : .moveRowDown) }
+        if let edit { apply(edit, name: name) }
     }
 
-    private func apply(_ edit: TextEdit) {
+    private func apply(_ edit: TextEdit, name: String) {
         guard shouldChangeText(in: edit.range, replacementString: edit.text) else { return }
-        editor?.endTyping()
+        editName = name
+        defer { editName = nil }
         isShowing = true
         textStorage?.replaceCharacters(in: edit.range, with: edit.text)
         if let selection = edit.selection { setSelectedRange(selection) }
@@ -241,19 +248,38 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
     override func paste(_ sender: Any?) {
         guard let page, !hasMarkedText() else { return }
         if page.pasteFiles(from: .general) { return }
-        guard let pasted = NSPasteboard.general.string(forType: .string) else { return }
-        if tables?.paste(pasted) == true { return }
-        let selected = selectedRange(), one = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
-        if selected.length > 0, NoteLinks.isAddress(one), !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
-            return apply(MarkdownEditing.link(string, selected, to: one))
+        let board = NSPasteboard.general, selected = selectedRange(), isCode = MarkdownEditing.isLiteral(string, at: selected.location)
+        let one = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if selected.length > 0, !isCode, NoteLinks.isAddress(one), !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
+            return apply(MarkdownEditing.link(string, selected, to: one), name: "Add Link")
         }
-        insertText(pasted.trimmingCharacters(in: .newlines), replacementRange: selected)
+        if !isCode, let rich = RichPaste.read(html: board.data(forType: .html), rtf: board.data(forType: .rtf)) { put(rich.cellWords(), cells: rich.tableCells) }
+        else { pasteAsPlainText(sender) }
     }
 
-    override func pasteAsPlainText(_ sender: Any?) { paste(sender) }
+    /// The words as they came. Rows and columns still go into cells.
+    override func pasteAsPlainText(_ sender: Any?) {
+        guard !hasMarkedText(), let pasted = NSPasteboard.general.string(forType: .string) else { return }
+        // Text from another note may show its images, which this one then needs for itself.
+        put(editor.flatMap { $0.files.store?.adopt(pasted, into: $0.id) } ?? pasted)
+    }
 
-    @objc func undo(_ sender: Any?) { page?.undo(sender) }
-    @objc func redo(_ sender: Any?) { page?.redo(sender) }
+    private func put(_ words: String, cells: [[String]]? = nil) {
+        if tables?.paste(words, cells: cells) == true { return }
+        let new = words.trimmingCharacters(in: .newlines), at = selectedRange()
+        apply(TextEdit(at, new, selection: NSRange(location: at.location + new.utf16.count, length: 0)), name: NoteEditor.paste)
+    }
+
+    /// As from the text: the words as they're written, and the same formatted.
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { super.writablePasteboardTypes + [.html] }
+
+    override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type == .html else { return super.writeSelection(to: pasteboard, type: type) }
+        return selectedRange().length > 0 && pasteboard.setString(MarkdownEditing.formatted(string, selectedRange()), forType: .html)
+    }
+
+    @objc func undo(_ sender: Any?) { if !hasMarkedText() { page?.undo(sender) } }
+    @objc func redo(_ sender: Any?) { if !hasMarkedText() { page?.redo(sender) } }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {

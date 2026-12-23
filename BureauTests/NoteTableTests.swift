@@ -209,6 +209,87 @@ struct NoteTableTests {
         #expect(e.view.text.contains("| done line |"))
     }
 
+    @Test func formattedTextIsPastedInCells() async throws {
+        let e = try open(Self.simple), board = UIPasteboard.general
+        defer { board.items = [] }
+        enter(e, 1, 0)
+        board.setItems([["public.html": Data("<table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td><i>4 | 5</i></td></tr></table>".utf8), "public.utf8-plain-text": "x"]])
+        e.view.cell.paste(nil)
+        #expect(e.view.text.contains("| 1 | 2 |\n| 3 | *4 \\| 5* |\nbelow") && e.steps.undos.last?.name == "Paste")
+        type("!", e)
+        e.view.undo.undo()
+        e.view.undo.undo()
+        #expect(e.view.text == Self.simple)
+        enter(e, 1, 0)
+        board.setItems([["public.html": Data("<b>bold</b>".utf8), "public.utf8-plain-text": "bold"]])
+        e.view.cell.paste(nil)
+        #expect(e.view.text.contains("| c**bold** |"))
+        e.view.cell.selectedRange = NSRange(location: 0, length: 9)
+        e.view.cell.cut(nil)
+        #expect(e.view.text.contains("|  | d |") && board.string == "c**bold**")
+    }
+
+    @Test func movingUpAndDownMovesTheRow() async throws {
+        let e = try open(Self.simple)
+        enter(e, 1, 1)
+        e.format(.move(up: true))
+        #expect(e.view.text.hasPrefix("above\n| c | d |\n|---|---|\n| a | b |") && e.tables.place == Place(0, 1))
+        e.format(.tick)
+        e.view.undo.undo()
+        #expect(e.view.text == Self.simple)
+    }
+
+    @Test func changesAllAroundATableLeaveItsCellTheKeyboard() async throws {
+        let e = try open(Self.simple)
+        enter(e, 1, 1)
+        e.view.layoutIfNeeded()
+        type(" ", e)
+        e.session.save()
+        try arrive(e.id, "ABOVE\n| a | n | b |\n|---|---|---|\n| c | m | d |\nBELOW\n")
+        try await settle(200)
+        #expect(e.tables.place == Place(1, 2) && e.view.cell.isFirstResponder)
+        type("x", e)
+        #expect(e.view.text.contains("| c | m | d x |"))
+    }
+
+    /// What's being composed in one cell goes in before another opens, and deleting it lets in what was waiting.
+    @Test func composingInOneTableThenTappingAnother() async throws {
+        let more = "\n| x | y |\n|---|---|\n| z | w |\n", e = try open(Self.simple + more)
+        enter(e, 0, 0)
+        e.view.cell.setMarkedText("にほんご", selectedRange: NSRange(location: 4, length: 0))
+        e.tables.open(Place(1, 1), at: (e.view.text! as NSString).range(of: "| x").location, .end)
+        type("!", e)
+        let now = Self.simple.replacingOccurrences(of: "| a ", with: "| aにほんご ") + more.replacingOccurrences(of: "w", with: "w!")
+        #expect(e.view.text == now)
+        e.session.save()
+        e.view.cell.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        try arrive(e.id, "top\n" + now)
+        try await settle()
+        #expect(e.view.text == now)
+        e.view.cell.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+        try await settle()
+        #expect(e.view.text == "top\n" + now && e.tables.place == Place(1, 1))
+    }
+
+    @Test func leavingDashesTypedByHandGoesIntoTheGrid() async throws {
+        let e = try open("")
+        e.view.becomeFirstResponder()
+        for c in "| a | b |\n|---|---|" { e.view.insertText(String(c)) }
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        #expect(e.tables.isOpen && e.tables.place?.row == 0)
+    }
+
+    @Test func aSelectedTableIsLeftOnEitherSide() async throws {
+        let e = try open(Self.simple), table = NSRange(location: 6, length: 29)
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = table
+        e.view.selectedRange = NSRange(location: 35, length: 0)
+        #expect(!e.tables.isOpen && e.view.selectedRange.location == 36)
+        e.view.selectedRange = table
+        e.view.selectedRange = NSRange(location: 6, length: 0)
+        #expect(!e.tables.isOpen && e.view.selectedRange.location == 5)
+    }
+
     @Test func aTableTypedAsMarkdownBecomesAGrid() async throws {
         let e = try open("")
         e.view.becomeFirstResponder()
@@ -266,7 +347,7 @@ struct NoteTableTests {
     /// A key takes about as long in a cell as in the text. The limit only catches it becoming slow to type in.
     @Test(arguments: ["300 rows", "100 KB"]) func aCellTakesKeysQuickly(_ size: String) async throws {
         let row = "| some words here | and more of them, which wrap when it's narrow | 12 | the end |\n", table = "| a | b | c | d |\n|---|---|---|---|\n"
-        let e = try open(size == "300 rows" ? table + String(repeating: row, count: 300) : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "\n" + table + String(repeating: row, count: 10))
+        let e = try open(size == "300 rows" ? table + String(repeating: row, count: 300) : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "```\nlet code\n```\n" + table + String(repeating: row, count: 10))
         enter(e, 5, 1)
         try await settle(300)
         let clock = ContinuousClock()

@@ -181,7 +181,7 @@ struct MarkdownTableTests {
 
     @Test func aTableIsKeptWhole() {
         func protect(_ s: String, _ range: NSRange, _ new: String) -> String {
-            let e = MarkdownTable.protecting(s as NSString, range, new) { at in MarkdownTable(s, at: at).flatMap { at <= NSMaxRange($0.contents) ? $0.range : nil } }
+            let e = MarkdownTable.protecting(s as NSString, range, new) { at in MarkdownTable(s, at: at).flatMap { at < NSMaxRange($0.range) || $0.length == $0.contents.length ? $0.range : nil } }
             return (s as NSString).replacingCharacters(in: e?.range ?? range, with: e?.text ?? new)
         }
         let t = Self.simple
@@ -193,6 +193,34 @@ struct MarkdownTableTests {
         #expect(protect(t, NSRange(location: 30, length: 0), "\n") == t + "\n")
         #expect(protect(t + "more", NSRange(location: 30, length: 0), "x") == t + "xmore")
         #expect(protect("one", NSRange(location: 1, length: 1), "") == "oe")
+        // Deleting a word at a time, or a line, stops at the table.
+        let row = (t as NSString).range(of: "d |\n")
+        #expect(protect(t + "below", row, "") == t + "below")
+        #expect(protect(t + "below", NSRange(location: row.location, length: 6), "") == t + "low")
+        #expect(protect("above\n" + t, NSRange(location: 5, length: 5), "") == "above\n" + t)
+        #expect(protect("above\n" + t, NSRange(location: 3, length: 7), "") == "abo\n" + t)
+        // An empty line after it goes, and what's found in a cell can be replaced, even in a row that isn't closed.
+        #expect(protect(t + "\nbelow", NSRange(location: 29, length: 1), "") == t + "below")
+        #expect(protect("| a |\n|---|\n| c", NSRange(location: 14, length: 1), "x") == "| a |\n|---|\n| x")
+        // Another table stays another one, and Windows line endings stay what they are.
+        #expect(protect(t, NSRange(location: 30, length: 0), t) == t + "\n" + t)
+        #expect(protect(t, NSRange(location: 0, length: 0), "x\r\n") == "x\r\n" + t)
+        #expect(protect("| a |\r\n|---|\r\n", NSRange(location: 14, length: 0), "x") == "| a |\r\n|---|\r\n\r\nx")
+        #expect(protect("one\r\n| a |\r\n|---|\r\n", NSRange(location: 5, length: 12), "") == "one\r\n\r\n")
+    }
+
+    @Test func spacesOfOtherKindsAreTheCellsOwn() throws {
+        let s = "| \u{A0}hello | \u{3000} |\n|---|---|\n"
+        #expect(try apply(table(s).setting(.init(0, 0), to: "world"), to: s) == "| world | \u{3000} |\n|---|---|\n")
+        #expect(try table(s).text(0, 0) == "\u{A0}hello" && words(s, table(s).range(0, 0)) == "\u{A0}hello")
+    }
+
+    @Test func richTextIsReadForCells() throws {
+        #expect(MarkdownTable.block(from: " \n ") == nil)
+        let table = try #require(RichText(html: Data("<table><tr><td>a | b</td><td>c<br>d</td></tr><tr><td></td><td><b>e</b></td></tr></table>".utf8)))
+        #expect(table.tableCells == [["a | b", "c\nd"], ["", "**e**"]])
+        let words = try #require(RichText(html: Data("<h2>One</h2><p>two <i>three</i></p><ul><li>four</li></ul>".utf8)))
+        #expect(words.tableCells == nil && words.cellWords() == "One\ntwo *three*\n• four")
     }
 
     /// Longer than anyone's, and still nothing to wait for.

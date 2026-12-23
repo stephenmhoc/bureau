@@ -156,8 +156,9 @@ public struct MarkdownTable: Hashable, Sendable {
     private static func isBlank(_ c: Character) -> Bool { c == " " || c == "\t" }
 
     private static func trimmed(_ s: String) -> String {
-        guard s.first.map({ $0.isWhitespace }) == true || s.last.map({ $0.isWhitespace }) == true else { return s }
-        return s.trimmingCharacters(in: .whitespaces)
+        // Only what lays the Markdown out: a wide space, or one that doesn't break, is one of the cell's characters.
+        guard s.first.map(isBlank) == true || s.last.map(isBlank) == true else { return s }
+        return s.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
     }
 
     /// A cell's words, or nothing where a short row has none.
@@ -271,7 +272,7 @@ public struct MarkdownTable: Hashable, Sendable {
     }
 
     private func blank(_ count: Int) -> Line { Line(indent: rows[rows.count - 1].indent, spans: Array(repeating: "  ", count: count), ending: ending) }
-    private var ending: String { rows[0].ending.isEmpty ? "\n" : rows[0].ending }
+    public var ending: String { rows[0].ending.isEmpty ? "\n" : rows[0].ending }
 
     /// Adds an empty row that will be the `at`th. Before the header, it's the new header.
     public func insertingRow(at: Int) -> TextEdit? {
@@ -420,7 +421,10 @@ public struct MarkdownTable: Hashable, Sendable {
         let text = pasted.trimmingCharacters(in: .newlines)
         if let t = MarkdownTable(text, at: 0), t.length == text.utf16.count { return (0..<t.rowCount).map { r in (0..<t.columns).map { t.text(r, $0) } } }
         guard text.contains(where: { $0.isNewline || $0 == "\t" }) else { return nil }
-        guard text.contains("\t") else { return text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }.map { [String($0)] } }
+        guard text.contains("\t") else {
+            let lines = text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }.map { [String($0)] }
+            return lines.isEmpty ? nil : lines
+        }
         var rows: [[String]] = [[]], cell = "", i = text.startIndex
         while i < text.endIndex {
             // A spreadsheet puts quotes round a cell that has line breaks or tabs in it.
@@ -484,23 +488,35 @@ public extension MarkdownTable {
     /// The edit to make instead of one that would run words into a table, or nil when there's no harm in it.
     /// - Parameter table: the table a place in the text is in, if it's in one.
     static func protecting(_ s: NSString, _ range: NSRange, _ new: String, table: (Int) -> NSRange?) -> TextEdit? {
-        let end = NSMaxRange(range)
+        let end = NSMaxRange(range), eol = MarkdownEditing.lineEnding(s, at: range.location)
+        // Its end or its start is in a table, as when a whole word before the cursor is deleted: the table's part stays.
+        func lastLineEnd(_ t: NSRange) -> Int { t.location + s.substring(with: t).trimmingCharacters(in: .newlines).utf16.count }
+        if range.length > 0 {
+            var from = range.location, to = end
+            // An empty line after it just goes.
+            if let t = table(from), from > t.location, case let last = lastLineEnd(t), end > last, from < last || end < s.length && ![10, 13].contains(s.character(at: end)) { from = NSMaxRange(t) }
+            if let t = table(to), range.location < t.location, to > t.location, to < lastLineEnd(t) { to = t.location }
+            if from != range.location || to != end {
+                let rest = NSRange(location: from, length: max(0, to - from))
+                return protecting(s, rest, new, table: table) ?? TextEdit(rest, new, selection: NSRange(location: rest.location + new.utf16.count, length: 0))
+            }
+        }
         func isLineStart(_ at: Int) -> Bool { at == 0 || at <= s.length && [10, 13].contains(s.character(at: at - 1)) }
         // In a table, but not all of it: this belongs after it.
         if range.length == 0, let t = table(range.location) {
             // Pasted in front of the first line of the note.
-            if new.hasSuffix("\n"), range.location == t.location { return nil }
-            let after = t.location + s.substring(with: t).trimmingCharacters(in: .newlines).utf16.count
-            return TextEdit(NSRange(location: after, length: 0), "\n\n" + new, selection: NSRange(location: after + 2 + new.utf16.count, length: 0))
+            if new.last?.isNewline == true, range.location == t.location { return nil }
+            let after = lastLineEnd(t)
+            return TextEdit(NSRange(location: after, length: 0), eol + eol + new, selection: NSRange(location: after + 2 * eol.utf16.count + new.utf16.count, length: 0))
         }
         // Joining the line above to it would break its first row.
-        if range.length > 0, end < s.length, let t = table(end), t.location == end, !new.hasSuffix("\n"), !(new.isEmpty && isLineStart(range.location)) {
-            return TextEdit(range, new + "\n", selection: NSRange(location: range.location + new.utf16.count, length: 0))
+        if range.length > 0, end < s.length, let t = table(end), t.location == end, new.last?.isNewline != true, !(new.isEmpty && isLineStart(range.location)) {
+            return TextEdit(range, new + eol, selection: NSRange(location: range.location + new.utf16.count, length: 0))
         }
-        // Words on the line right under it would be another row to anything else that reads Markdown.
-        if range.length == 0, !new.isEmpty, !new.hasPrefix("|"), !new.allSatisfy(\.isNewline), range.location > 0, isLineStart(range.location),
+        // Words on the line right under it would be another row to anything else that reads Markdown, and so would another table.
+        if range.length == 0, !new.isEmpty, !new.hasPrefix("|") || MarkdownTable(new, at: 0) != nil, !new.allSatisfy(\.isNewline), range.location > 0, isLineStart(range.location),
            range.location == s.length || [10, 13].contains(s.character(at: range.location)), table(range.location - 1) != nil {
-            return TextEdit(range, "\n" + new, selection: NSRange(location: range.location + 1 + new.utf16.count, length: 0))
+            return TextEdit(range, eol + new, selection: NSRange(location: range.location + eol.utf16.count + new.utf16.count, length: 0))
         }
         return nil
     }

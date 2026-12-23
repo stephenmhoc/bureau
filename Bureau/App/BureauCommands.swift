@@ -62,8 +62,6 @@ struct BureauCommands: Commands {
                 }
                 Button("Move Up") { editor?.format(.move(up: true)) }.keyboardShortcut(.upArrow, modifiers: [.command, .control])
                 Button("Move Down") { editor?.format(.move(up: false)) }.keyboardShortcut(.downArrow, modifiers: [.command, .control])
-                Divider()
-                Button("Table") { editor?.format(.table) }
             }
             .disabled(editor == nil)
         }

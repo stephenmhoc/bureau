@@ -2,6 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// A table on the page, over the room its hidden Markdown leaves. One that's wider than the page scrolls sideways. A tap starts
 /// writing in a cell.
@@ -101,6 +102,14 @@ final class NoteTableView: UIView, UIScrollViewDelegate, UIGestureRecognizerDele
         return out
     }
 
+    fileprivate var isEditable: Bool { page?.isEditable == true }
+
+    /// Scrolls a wide table to a cell that VoiceOver has come to.
+    fileprivate func reveal(_ p: MarkdownTable.Place) {
+        guard grid.has(p), grid.overflow > 0 else { return }
+        scroller.scrollRectToVisible(grid.frame(p), animated: false)
+    }
+
     fileprivate func open(_ p: MarkdownTable.Place) -> Bool {
         guard let page, page.isEditable else { return false }
         page.onOpenCell(p, location, .end)
@@ -132,7 +141,8 @@ private final class NoteCellElement: UIAccessibilityElement {
     override var accessibilityLabel: String? { get { grid?.label(place) } set {} }
     override var accessibilityValue: String? { get { grid?.value(place) } set {} }
     override var accessibilityTraits: UIAccessibilityTraits { get { place.row == 0 ? .header : .staticText } set {} }
-    override var accessibilityHint: String? { get { "Double tap to edit" } set {} }
+    override var accessibilityHint: String? { get { table?.isEditable == true ? "Double tap to edit" : nil } set {} }
+    override func accessibilityElementDidBecomeFocused() { table?.reveal(place) }
     override var accessibilityFrame: CGRect {
         get {
             guard let table, let grid else { return .zero }
@@ -253,8 +263,18 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
         tables?.fieldChanged()
     }
 
+    /// Deleting what was being composed ends it too.
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        super.setMarkedText(markedText, selectedRange: selectedRange)
+        if markedTextRange == nil { composingEnded() }
+    }
+
     override func unmarkText() {
         super.unmarkText()
+        composingEnded()
+    }
+
+    private func composingEnded() {
         // After the event that did it: the text view may be halfway through putting the word in.
         Task {
             guard markedTextRange == nil else { return }
@@ -328,10 +348,11 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(toggleBoldface(_:)) || action == #selector(toggleItalics(_:)) { return isFirstResponder }
         if action == #selector(paste(_:)), isFirstResponder, UIPasteboard.general.hasImages { return true }
+        if action == #selector(pasteAndMatchStyle(_:)) { return isFirstResponder && UIPasteboard.general.hasStrings }
         return super.canPerformAction(action, withSender: sender)
     }
 
-    /// Bold, a link and so on, in the cell.
+    /// Bold, a link and so on, in the cell. Moving up and down moves its row.
     func format(_ format: NoteFormat) {
         guard markedTextRange == nil else { return }
         let edit: TextEdit? = switch format {
@@ -339,31 +360,54 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
         case .link: MarkdownEditing.link(text, selectedRange)
         default: nil
         }
-        if let edit { apply(edit) }
+        if case .move(let up) = format { tables?.perform(up ? .moveRowUp : .moveRowDown) }
+        if let edit { apply(edit, name: format == .link ? "Add Link" : "Format") }
     }
 
-    private func apply(_ edit: TextEdit) {
+    private func apply(_ edit: TextEdit, name: String) {
         guard let from = position(from: beginningOfDocument, offset: edit.range.location), let to = position(from: from, offset: edit.range.length), let range = textRange(from: from, to: to) else { return }
-        editor?.endTyping()
         isShowing = true
         replace(range, withText: edit.text)
         if let s = edit.selection { selectedRange = s }
         isShowing = false
-        tables?.fieldChanged()
+        tables?.fieldChanged(name)
     }
 
     override func paste(_ sender: Any?) {
         guard markedTextRange == nil, let editor else { return }
-        let board = UIPasteboard.general
-        if selectedRange.length > 0, board.hasURLs, let url = board.url, NoteEditor.isLink(url.absoluteString) { return apply(MarkdownEditing.link(text, selectedRange, to: url.absoluteString)) }
+        let board = UIPasteboard.general, isCode = MarkdownEditing.isLiteral(text, at: selectedRange.location)
+        if selectedRange.length > 0, !isCode, board.hasURLs, let url = board.url, NoteEditor.isLink(url.absoluteString) {
+            return apply(MarkdownEditing.link(text, selectedRange, to: url.absoluteString), name: "Add Link")
+        }
         if editor.pasteFiles() { return }
-        if let pasted = board.string { put(pasted) }
+        if !isCode, let rich = RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) { put(rich.cellWords(), cells: rich.tableCells) }
+        else { pasteAndMatchStyle(sender) }
     }
 
-    func put(_ pasted: String) {
-        if tables?.paste(pasted) == true { return }
-        let new = pasted.trimmingCharacters(in: .newlines), at = selectedRange
-        apply(TextEdit(at, new, selection: NSRange(location: at.location + new.utf16.count, length: 0)))
+    /// The words as they came. Rows and columns still go into cells.
+    override func pasteAndMatchStyle(_ sender: Any?) {
+        // Text from another note may show its images, which this one then needs for itself.
+        if markedTextRange == nil, let editor, let pasted = UIPasteboard.general.string { put(editor.files?.adopt(pasted, into: editor.id) ?? pasted) }
+    }
+
+    func put(_ words: String, cells: [[String]]? = nil) {
+        if tables?.paste(words, cells: cells) == true { return }
+        let new = words.trimmingCharacters(in: .newlines), at = selectedRange
+        apply(TextEdit(at, new, selection: NSRange(location: at.location + new.utf16.count, length: 0)), name: NoteEditor.paste)
+    }
+
+    override func copy(_ sender: Any?) { if let items = copied() { UIPasteboard.general.setItems([items]) } }
+
+    override func cut(_ sender: Any?) {
+        guard markedTextRange == nil, let items = copied() else { return }
+        UIPasteboard.general.setItems([items])
+        apply(TextEdit(selectedRange, "", selection: NSRange(location: selectedRange.location, length: 0)), name: "Cut")
+    }
+
+    /// As from the text: the words as they're written, and the same formatted.
+    private func copied() -> [String: Any]? {
+        guard selectedRange.length > 0, let text else { return nil }
+        return [UTType.utf8PlainText.identifier: (text as NSString).substring(with: selectedRange), UTType.html.identifier: Data(MarkdownEditing.formatted(text, selectedRange).utf8)]
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
