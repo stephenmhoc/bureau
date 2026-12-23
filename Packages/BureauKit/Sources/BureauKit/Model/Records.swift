@@ -58,9 +58,12 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var tags: [String]
     public var completedAt: Date?
     public var completedBy: Actor?
+    /// Where it came from, for what was brought in from elsewhere.
+    public var source: String?
     public var createdBy: Actor
     public var updatedBy: Actor
 
+    public var createdAt: Date { id.madeAt ?? .distantPast }
     public var ref: RecordRef { RecordRef(.todo, id) }
     public var isOpen: Bool { state == .open }
     public var isDone: Bool { state == .completed || state == .canceled }
@@ -101,6 +104,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
         tags = (f["tags"].flatMap { if case .array(let a) = $0 { a.compactMap(\.string) } else { nil } }) ?? []
         completedAt = f["completedAt"]?.string.flatMap(ISO.date)
         completedBy = f["completedBy"]?.string.flatMap(Actor.init)
+        source = f["source"]?.string
         createdBy = s.createdBy
         updatedBy = s.updatedBy
     }

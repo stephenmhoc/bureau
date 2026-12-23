@@ -52,7 +52,7 @@ enum NoteFileMaker {
             return (url, page.missing)
         case .markdown:
             let markdown = await NoteExport.markdown(note, files: files)
-            guard !AttachmentLink.ids(in: note.body).isEmpty else {
+            guard !note.attachments.isEmpty else {
                 try await write(Data(markdown.text.utf8), to: url)
                 return (url, markdown.missing)
             }

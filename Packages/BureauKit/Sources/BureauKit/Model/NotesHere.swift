@@ -5,13 +5,16 @@ import Observation
 
 /// The order of a list of notes, as Apple Notes offers it. Pinned ones always come first.
 public struct NoteOrder: Codable, Hashable, Sendable {
-    public enum Key: String, Codable, CaseIterable, Sendable { case edited, created, title }
+    public enum Key: String, Codable, CaseIterable, Sendable { case edited, created, title, notebook }
     public var by: Key
-    /// Under Today, Yesterday and so on. By title there are no dates to group by.
+    /// Under Today, Yesterday and so on. By title there are no dates to group by, and notebooks are groups of their own.
     public var groups: Bool
     public init(by: Key = .edited, groups: Bool = true) { (self.by, self.groups) = (by, groups) }
 
-    public var isGrouped: Bool { groups && by != .title }
+    public var isGrouped: Bool { by == .notebook || groups && by != .title }
+
+    /// Handwritten pages go by when they were written: they're brought in many at a time, which is their last edit.
+    public static func usual(for list: ListID) -> NoteOrder { NoteOrder(by: list == .handwritten ? .created : .edited) }
 }
 
 /// A place in a text that can still be found when the text has changed elsewhere: where its line was, and a sum of the line,
@@ -93,10 +96,10 @@ public final class NotesHere {
 
     private func save(_ value: some Encodable, _ key: String) { defaults?.set(try? JSONEncoder().encode(value), forKey: key) }
 
-    public func order(of list: ListID) -> NoteOrder { orders[Self.key(list)] ?? NoteOrder() }
+    public func order(of list: ListID) -> NoteOrder { orders[Self.key(list)] ?? .usual(for: list) }
 
     public func setOrder(_ order: NoteOrder, of list: ListID) {
-        orders[Self.key(list)] = order == NoteOrder() ? nil : order
+        orders[Self.key(list)] = order == .usual(for: list) ? nil : order
         save(orders, Self.ordersKey)
     }
 

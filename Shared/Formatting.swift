@@ -28,6 +28,11 @@ nonisolated enum DayText {
         }
     }
 
+    /// When a page was written, which is only ever a day.
+    static func written(_ date: Date, today: Day, calendar: Calendar) -> String {
+        Day(date, calendar: calendar) >= today ? "Today" : edited(date, today: today, calendar: calendar)
+    }
+
     /// A deadline badge, as in the mockups: "Today", "Tomorrow", "Yesterday", a weekday within the week ("Fri"),
     /// otherwise the date ("Jan 9", with the year when it isn't this one).
     static func deadline(_ day: Day, today: Day, calendar: Calendar) -> String {
