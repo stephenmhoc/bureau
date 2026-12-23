@@ -185,6 +185,40 @@ final class Device {
         #expect(d.posts(id).first?.status == .published)
     }
 
+    /// A proxy gave up waiting, or went on to another page, though the site had made the post.
+    @Test(arguments: both, [408, 499, 303, 502]) func anUnclearAnswerNeverPostsTwice(_ site: PublishSite, _ status: Int) async throws {
+        let d = Device("mac", sites), id = d.note()
+        sites.failNext(.lostStatus(status), \.isMake)
+        try d.publish(id, to: site)
+        await d.settle()
+        #expect(made(site) == 1 && d.publishing.jobs.first?.mayHaveLanded == true)
+        d.time += 3600
+        if let job = d.publishing.jobs.first { d.publishing.retry(job.id) }
+        await d.settle(3)
+        #expect(made(site) == 1 && d.publishing.jobs.isEmpty && d.posts(id).count == 1)
+    }
+
+    /// Tried before, so it has a time of its own from then, which passed while it waits for another post.
+    @Test func aLinkWaitingForAPostSetsNoTimer() async throws {
+        let d = Device("mac", sites), id = d.note(), micro = FakeSites.microSite
+        sites.failNext(.lostReply, \.isMake)
+        try d.publish(id, to: micro)
+        await d.settle()
+        let first = try #require(d.publishing.jobs.first)
+        #expect(d.publishing.cancel(first.id) && d.publishing.cancel(first.id), "remembered")
+        sites.failNext(.status(401))
+        let ghost = PublishJob(note: id, site: FakeSites.ghostSite, title: "Why", body: "One.", date: d.time)
+        var link = PublishJob(note: id, site: micro, title: "Why", body: "One.", date: d.time)
+        link.form = .linkAfter(ghost.id)
+        try d.publishing.publish([ghost, link])
+        d.time += 3600
+        await d.settle()
+        let waiting = try #require(d.publishing.job(for: id, on: micro.id))
+        #expect(waiting.isWaiting && waiting.notBefore.map { $0 < d.time } == true)
+        #expect(d.publishing.job(for: id, on: FakeSites.ghostSite.id)?.problem == .key)
+        #expect(d.publishing.nextDue == nil)
+    }
+
     @Test(arguments: both) func aCrashBeforeTheAnswerNeverPostsTwice(_ site: PublishSite) async throws {
         let d = Device("mac", sites), id = d.note()
         sites.failNext(.lostReply, \.isMake)
@@ -772,6 +806,35 @@ final class Device {
         #expect(s.publish() && d.publishing.jobs.map(\.tags) == [["c"], ["c"]])
     }
 
+    /// Another Ghost site's address and excerpt aren't this one's.
+    @Test func eachGhostSiteKeepsItsOwnAddressAndExcerpt() async throws {
+        let one = FakeSites.ghostSite, two = PublishSite(kind: .ghost, name: "Other", address: URL(string: "https://other.example.com")!, key: one.key)
+        let d = Device("mac", sites, blogs: [one, two]), id = d.note()
+        let posts = zip([one, two], ["a", "b"]).map { site, name in
+            var p = Publication(site: site.id, post: "post\(name)", status: .published, at: d.time)
+            (p.slug, p.excerpt) = ("slug-\(name)", "About \(name)")
+            return p
+        }
+        try d.library.recordPublished(posts, on: id)
+        func jobs(_ s: PublishDraft) -> [PublishJob] {
+            #expect(s.publish())
+            defer { for job in d.publishing.jobs { d.publishing.cancel(job.id) } }
+            return d.publishing.jobs
+        }
+        let both = try sheet(d, id, on: [one, two])
+        #expect(both.slug.isEmpty && both.excerpt.isEmpty && both.slugsDiffer && both.excerptsDiffer)
+        let untouched = jobs(both)
+        #expect(untouched.map(\.post) == ["posta", "postb"] && untouched.allSatisfy { $0.slug == nil && $0.excerpt == nil })
+        let second = try sheet(d, id, on: [two])
+        #expect(second.slug == "slug-b" && second.excerpt == "About b" && !second.slugsDiffer, "shows the one it goes to")
+        second.excerpt = ""
+        #expect(jobs(second).map(\.excerpt) == [""], "taken out there")
+        both.slug = "new"
+        #expect(jobs(both).map(\.slug) == ["new", "new"], "said for both")
+        both.slug = ""
+        #expect(jobs(both).allSatisfy { $0.slug == nil })
+    }
+
     @Test func actionTitlesSayWhatHappens() async throws {
         let d = Device("mac", sites), id = d.note(), s = try sheet(d, id)
         #expect(s.actionTitle == "Publish Now" && s.summary(s.destinations[1]) == "Not published there")
@@ -809,6 +872,37 @@ final class Device {
         d.library.reload()
         let after = try open()
         #expect(!after.canPublish && after.checks.first { $0.id == "html" }?.detail?.contains("Claude Code changed this text.") == true)
+    }
+
+    @Test func titlesAreCheckedToo() async throws {
+        let d = Device("mac", sites), micro = FakeSites.microSite
+        for (title, isOnlyMicro) in [("Why <script>x()</script>", false), ("`<img src=x onerror=x()>`", false), ("Why {{< youtube x >}}", true)] {
+            let id = d.note(title, "Fine.")
+            for site in [FakeSites.ghostSite, micro] where site == micro || !isOnlyMicro {
+                let s = try sheet(d, id, on: [site])
+                #expect(!s.canPublish && s.checks.first { $0.id == "html" }?.remedy == .allow, "\(title)")
+                #expect(throws: Publishing.Refusal.activeHTML, "\(title)") { try d.publish(id, to: site) }
+                s.allowActiveHTML()
+                #expect(s.canPublish, "\(title)")
+            }
+        }
+        for title in ["[x](bureau://note/1)", AttachmentLink.url(UUID()), "<a href='bureau:note/1'>x</a>"] {
+            let id = d.note(title, "Fine.")
+            #expect(try sheet(d, id).checks.contains { $0.id == "title" && $0.result == .blocked }, "\(title)")
+            #expect(throws: Publishing.Refusal.leadsToBureau, "\(title)") { try d.publish(id) }
+        }
+        for title in ["Bureau: a review", "a < b, and <b> is bold", "On = off", "<https://a.example/online=1>", "The bureau:// scheme"] {
+            #expect(try sheet(d, d.note(title, "Fine."), on: Self.both).canPublish, "\(title)")
+        }
+        // Allowed for that title, not for the next.
+        let id = d.note("<script>x()</script>", "Fine."), s = try sheet(d, id)
+        s.allowActiveHTML()
+        d.library.saveNotes()
+        _ = try d.library.store.perform(.set(["title": .string("<script>y()</script>")]), on: .init(.note, id))
+        d.library.reload()
+        s.useNewText()
+        #expect(!s.canPublish)
+        #expect(sites.requests.isEmpty)
     }
 
     /// It gets the Markdown and makes the page itself, by rules that aren't quite ours.
@@ -1489,7 +1583,7 @@ final class Device {
                      "<a href='&#98;ureau://note/1'>x</a>", "[x](bureau&#58;//note/1)", "<img srcset='https://a.example/1.png 1x, bureau://note/1 2x'>",
                      "[x](bureau:note/1)", "<a href='bureau:note/1'>x</a>", "<a href=' Bureau&colon;note/1'>x</a>", "<img srcset='https://a.example/1.png 1x, bureau:note/1 2x'>",
                      "[a](example.com) then [x](bureau://note/1)", "[half](https://a.example then [x](bureau://note/1)", "![](a.png) <a href='bureau:note/1'>x</a>",
-                     "<blockquote title='\n\n' cite='bureau://note/1'"] {
+                     "<blockquote title='\n\n' cite='bureau://note/1'", "<div>\n<https:// href='bureau://note/1'>x\n</div>"] {
             d.edit(id, body)
             let s = try sheet(d, id)
             #expect(s.checks.contains { $0.result == .blocked } && !s.canPublish, "\(body)")
@@ -1570,11 +1664,13 @@ final class Device {
                     "<div srcdoc='x'></div>", "<SCRIPT SRC=//x></SCRIPT>", "<svg><script>x</script></svg>", "<object data=x></object>", "<div x=\"\n\nand <b title='\" onclick=x() '>b</b>", "<a href='data:text/html,x'>b</a>", "<a href='data:application/xhtml+xml,x'>b</a>",
                     "<style>p{}</style>", "<button formaction='https://x.example'>b</button>",
                     "<svg><a xlink:href='https://x.example'>b</a></svg>", "a <math><mi>x</mi></math>", "<details open title='\n\n' ontoggle='x()' x='a'",
-                    "<img srcset='https://a.example/1.png 1x, data:image/svg+xml,x 2x'>"] {
+                    "<img srcset='https://a.example/1.png 1x, data:image/svg+xml,x 2x'>",
+                    "<div>\n<https:// tabindex=0 autofocus onfocus=x()>\n</div>", "<div>\n<https://tabindex/autofocus/onfocus=x()>\n</div>", "<div>\n<HTTP://a onclick='x()'>b\n</div>"] {
+            #expect(PublishText.Raw(bad).active != nil || !bad.contains("//"), "\(bad)")
             #expect(PublishText.activeHTML(in: bad) != nil, "\(bad)")
             #expect(PublishChecks.HTML(bad).checks(isAllowed: false, agent: nil).map(\.result) == [.blocked], "\(bad)")
         }
-        for fine in ["`<script>`", "```\n<script>x</script>\n```", "on = off", "the javascript: scheme", "<b>on</b>", "<img src=\"a.png\" alt=\"one = two\">", "<p class=\"on\">a</p>", "![a](data:image/png;base64,AA)"] {
+        for fine in ["`<script>`", "```\n<script>x</script>\n```", "on = off", "the javascript: scheme", "<b>on</b>", "<img src=\"a.png\" alt=\"one = two\">", "<p class=\"on\">a</p>", "<https://a.example/onclick=x>", "<div>\n<https://a.example/b=c>\n</div>", "![a](data:image/png;base64,AA)"] {
             #expect(PublishText.activeHTML(in: fine) == nil, "\(fine)")
         }
         #expect(PublishChecks.HTML("<b>x</b>").checks(isAllowed: false, agent: "Claude Code").first?.detail == "“<b>” goes out as it is, not as words. Claude Code changed this text.")

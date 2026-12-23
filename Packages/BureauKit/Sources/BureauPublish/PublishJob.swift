@@ -147,6 +147,8 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
 
     /// The part of the text that goes.
     var sentText: String { form == .whole ? body : PublishText.firstParagraph(body) }
+    /// That and the title, when it goes too, as a site that makes the page itself would read them.
+    var rawText: String { PublishText.withoutOwnImages(form == .whole ? title + "\n\n" + body : sentText) }
     /// The site gets that as Markdown and makes the page itself. Ghost gets the page.
     var isSentAsMarkdown: Bool { action == .post && !site.hasPrefix("ghost:") }
 

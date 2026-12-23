@@ -144,9 +144,9 @@ struct PublishForm: View {
             }
             if draft.hasGhost {
                 PublishDivider()
-                field("Address", "Made from the title", $draft.slug, isLiteral: true, isLong: false)
+                field("Address", draft.slugsDiffer ? "Each post keeps its own" : "Made from the title", $draft.slug, isLiteral: true, isLong: false)
                 PublishDivider()
-                field("Excerpt", "The first words", $draft.excerpt)
+                field("Excerpt", draft.excerptsDiffer ? "Each post keeps its own" : "The first words", $draft.excerpt)
             }
         }
     }

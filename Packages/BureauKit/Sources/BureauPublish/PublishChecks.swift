@@ -31,6 +31,9 @@ public enum PublishChecks {
         if title.allSatisfy(\.isWhitespace), body.allSatisfy(\.isWhitespace) {
             out.append(PublishCheck(id: "empty", title: "There’s nothing to publish yet", result: .blocked))
         }
+        if PublishText.titleLeadsToBureau(title) {
+            out.append(PublishCheck(id: "title", title: "The title opens your Bureau", detail: "Nobody else can go there. Take the address out of the title to publish the rest.", result: .blocked))
+        }
         out += tables(body, outline)
         out += links(outline)
         out += attachments(body, outline, kind)
@@ -55,8 +58,8 @@ public enum PublishChecks {
         let active: String?
         private let first: String?
 
-        public init(_ body: String) {
-            active = PublishText.activeHTML(in: body)
+        public init(_ body: String, title: String = "") {
+            active = PublishText.activeHTML(in: body) ?? PublishText.activeHTML(inTitle: title)
             let all = MarkdownOutline(body).html
             first = (all.first { !$0.hasPrefix("<!--") } ?? all.first)?.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").first
                 .map { $0.count > 40 ? $0.prefix(40) + "…" : String($0) }
