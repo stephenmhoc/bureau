@@ -42,6 +42,11 @@ final class NoteEditor: NSObject {
     /// An edit made here, not by typing.
     @ObservationIgnored private var isApplying = false
     @ObservationIgnored private var isClosed = false
+    /// For where this device left each note.
+    @ObservationIgnored let library: Library
+    /// Where to go once the page is laid out: see `NoteArrival`.
+    @ObservationIgnored var arrival: NoteArrival?
+    @ObservationIgnored var settling: Task<Void, Never>?
 
     /// The images and files in notes. nil only when their folder can't be opened.
     @ObservationIgnored var files: AttachmentStore? { didSet { if files !== oldValue { filesChanged() } } }
@@ -59,8 +64,9 @@ final class NoteEditor: NSObject {
 
     var id: UUID { session.id }
 
-    init(_ session: NoteSession, isJournal: Bool) {
+    init(_ session: NoteSession, isJournal: Bool, in library: Library) {
         self.session = session
+        self.library = library
         session.opened()
         isReadOnly = isJournal
         styler = NoteStyler(size: Self.size(view.traitCollection))
@@ -177,17 +183,17 @@ final class NoteEditor: NSObject {
         return e.range.location + min(n, p - e.range.location)
     }
 
-    private struct Anchor { var location: Int; var y: CGFloat }
+    struct Anchor { var location: Int; var y: CGFloat }
 
     /// The first line in sight, to keep it where it is. nil at the top, where there's nothing above to move it.
-    private func anchor() -> Anchor? {
+    func anchor() -> Anchor? {
         guard view.window != nil, view.contentOffset.y > -view.contentInset.top + 1 else { return nil }
         let top = CGPoint(x: view.textContainerInset.left + 1, y: view.contentOffset.y + view.contentInset.top)
         guard top.y > view.textContainerInset.top, let p = view.closestPosition(to: top) else { return nil }
         return Anchor(location: view.offset(from: view.beginningOfDocument, to: p), y: view.caretRect(for: p).minY - view.contentOffset.y)
     }
 
-    private func restore(_ anchor: Anchor, at location: Int) {
+    func restore(_ anchor: Anchor, at location: Int) {
         view.layoutIfNeeded()
         guard let p = view.position(from: view.beginningOfDocument, offset: location) else { return }
         let y = view.caretRect(for: p).minY - anchor.y
@@ -320,6 +326,7 @@ final class NoteEditor: NSObject {
     func close() {
         guard !isClosed else { return }
         finishComposing()
+        keepReadingPlace()
         isClosed = true
         stopEditing()
         if adding == 0 { session.close() }
@@ -885,6 +892,7 @@ final class NotePage: UIView {
         view.verticalScrollIndicatorInsets = insets
         if atTop { view.contentOffset.y = -insets.top }
         editor?.scrollViewDidScroll(view)
+        editor?.settle()
         if bottom > old.bottom { revealCaret() }
     }
 
@@ -929,6 +937,7 @@ final class NotePage: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window != nil { editor?.settle() }
         if window != nil, wanted != nil { Task { take() } }
     }
 

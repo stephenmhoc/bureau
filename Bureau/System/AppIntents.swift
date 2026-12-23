@@ -148,8 +148,11 @@ struct NoteEntity: IndexedEntity {
     /// The project, or else the area, it's in.
     @Property(title: "List") var list: String?
     @Property(title: "Edited") var edited: Date
+    /// The text as it reads, without its Markdown, for Spotlight.
+    var plain: String?
 
-    init(_ n: Note, in s: LibrarySnapshot) {
+    init(_ n: Note, in s: LibrarySnapshot, plain: String? = nil) {
+        self.plain = plain
         id = n.id
         title = n.displayTitle
         text = n.body
@@ -165,8 +168,10 @@ struct NoteEntity: IndexedEntity {
         let a = defaultAttributeSet
         a.title = title
         a.displayName = title
-        a.contentDescription = String(text.prefix(300))
-        a.textContent = String(text.prefix(20_000))
+        // A note Shortcuts gives to Spotlight hasn't been read yet.
+        let words = plain ?? ""
+        a.contentDescription = String(words.prefix(300)).replacing("\n", with: " ")
+        a.textContent = words
         a.contentModificationDate = edited
         return a
     }

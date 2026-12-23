@@ -15,6 +15,7 @@ struct NoteListScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @State private var query = ""
+    @State private var search = NoteSearch()
     @State private var showsTitle = false
     @State private var isLeavingNote = false
     @State private var bottomGap: CGFloat = 0
@@ -25,9 +26,11 @@ struct NoteListScreen: View {
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let sections = q.isEmpty ? library.snapshot.noteSections(in: list, today: library.today, calendar: library.calendar) : found(q)
-        List(selection: Binding(get: { isBeside ? model.noteID : nil }, set: { if isBeside, let id = $0 { model.openNote(id) } })) {
+        let sections = q.isEmpty ? model.noteSections(in: list) : search.found.isEmpty ? [] : [NoteSection(id: "found", title: "", notes: search.found.map(\.note))]
+        let tags = isNight || !q.isEmpty ? [] : library.noteTags(in: list)
+        List(selection: Binding(get: { isBeside ? model.noteID : nil }, set: { if isBeside, let id = $0 { open(id) } })) {
             ListHeader(model: model, list: list).padding(.top, fillsWindow ? 0 : 8).modifier(PlainRow()).selectionDisabled()
+            if !tags.isEmpty { NoteTagFilter(tags: tags, selection: Binding(get: { model.activeNoteTag }, set: { model.noteTag = $0 })).modifier(PlainRow()).selectionDisabled() }
             if isNight, q.isEmpty { NightlyNoteRow { isLeavingNote = true }.padding(.top, 10).modifier(PlainRow()).selectionDisabled() }
             ForEach(sections) { section in
                 if !section.title.isEmpty {
@@ -38,8 +41,12 @@ struct NoteListScreen: View {
                 }
                 ForEach(section.notes) { row($0) }
             }
-            if sections.isEmpty { empty(q).modifier(PlainRow()).selectionDisabled() }
+            if sections.isEmpty, q.isEmpty || search.query == q { empty(q).modifier(PlainRow()).selectionDisabled() }
         }
+        #if DEBUG
+        .onAppear { if query.isEmpty { query = SampleLaunchOptions.query } }
+        #endif
+        .task(id: [q, library.version]) { await search.update(q, in: list, library: library) }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 1)
         .scrollContentBackground(.hidden)
@@ -63,26 +70,18 @@ struct NoteListScreen: View {
         .sheet(isPresented: $isLeavingNote) { NightlyNoteForm(library: library) { isLeavingNote = false } }
     }
 
-    private func found(_ q: String) -> [NoteSection] {
-        let all = library.searchNotes(q).filter { n in
-            switch list {
-            case .journal: n.kind == .journal
-            case .handwritten: n.kind == .handwritten
-            default: n.kind == .note || n.kind == .handwritten
-            }
-        }
-        return all.isEmpty ? [] : [NoteSection(id: "found", title: "", notes: all)]
-    }
+    /// At what was searched for, when it was found by searching.
+    private func open(_ id: UUID) { model.openNote(id, finding: query.isEmpty ? nil : SearchWords(query)) }
 
     private func row(_ note: Note) -> some View {
         let selected = isBeside && model.noteID == note.id
-        return NoteRow(note: note)
+        return NoteRow(note: note, found: query.isEmpty ? nil : search.found.first { $0.id == note.id })
             .padding(10)
             .modifier(PlainRow(isSelected: selected))
             .contentShape(Rectangle())
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .onTapGesture { searching = false; model.openNote(note.id) }
-            .accessibilityAction { model.openNote(note.id) }
+            .onTapGesture { searching = false; open(note.id) }
+            .accessibilityAction { open(note.id) }
             .accessibilityAddTraits(selected ? .isSelected : [])
             .tag(note.id)
             .swipeActions(edge: .leading) {
@@ -120,6 +119,11 @@ struct NoteListScreen: View {
                     GlassButton(title: "Lists", symbol: "sidebar.left") { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = true } }
                 }
                 Spacer(minLength: 0)
+                if !isNight {
+                    Menu { NoteOrderItems(library: library, list: list) } label: { GlassCircle(symbol: "ellipsis") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Sort Notes")
+                }
             }
             .frame(minHeight: 46)
         }
@@ -167,6 +171,35 @@ struct NoteListScreen: View {
         .padding(.leading, isBeside ? 14 : 22).padding(.trailing, isBeside ? 14 : 26)
         .frame(maxWidth: 700)
         .padding(.bottom, bottomGap)
+    }
+}
+
+/// All, then the tags on a list's notes, to show only those with one.
+private struct NoteTagFilter: View {
+    let tags: [String]
+    @Binding var selection: String?
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                chip("All", on: selection == nil) { selection = nil }
+                ForEach(tags, id: \.self) { tag in chip(tag, on: selection == tag) { selection = selection == tag ? nil : tag } }
+            }
+            .padding(.horizontal, 10)
+        }
+        .scrollIndicators(.never)
+        .padding(.top, 10).padding(.bottom, 2)
+    }
+
+    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button { ScreenModel.animated(action) } label: {
+            Text(title).type(15).fontWeight(.medium).foregroundStyle(on ? .white : Palette.muted)
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Capsule().fill(on ? Palette.metaIcon : Palette.pill))
+                .contentShape(Capsule().inset(by: -4))
+        }
+        .buttonStyle(ChipStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -253,7 +286,7 @@ struct NotesPane: View {
             .onChange(of: beside, initial: true) { _, on in
                 model.showsNotesBeside = on
                 // Something to read, rather than an empty half.
-                if on, model.note == nil, let first = model.library.snapshot.noteSections(in: list, today: model.library.today).first?.notes.first { model.openNote(first.id) }
+                if on, model.note == nil, let first = model.noteSections(in: list).first?.notes.first { model.openNote(first.id) }
             }
             // Going from one notes list to another, the next has appeared already.
             .onDisappear { if model.shown?.isNotes != true { model.showsNotesBeside = false } }

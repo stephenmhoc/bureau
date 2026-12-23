@@ -167,7 +167,7 @@ final class NotePDF: NSObject, WKNavigationDelegate {
         }
     }
     #else
-    private final class Paper: UIPrintPageRenderer {
+    private nonisolated final class Paper: UIPrintPageRenderer {
         private let paper: CGRect
         init(_ paper: CGRect) { self.paper = paper }
         override var paperRect: CGRect { paper }

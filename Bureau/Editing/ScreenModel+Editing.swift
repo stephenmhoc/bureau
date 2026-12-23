@@ -22,6 +22,8 @@ extension ScreenModel {
                                  rule: d.rule, isRepeating: d.rule != nil)]
         }
         let s = library.snapshot
+        // A note has only tags of what's picked here.
+        if let first = request.todos.first, s.note(first) != nil { return request.todos.compactMap { s.note($0) }.map { EditorValues(tags: $0.tags, place: .inbox) } }
         return request.todos.compactMap(s.todo).map { t in
             let place: TodoPlacement = if let p = s.projectID(of: t) { .project(p, heading: t.heading) }
                 else if let a = t.area { .area(a) } else { t.inInbox ? .inbox : .anytime }
@@ -107,7 +109,7 @@ extension ScreenModel {
         } else {
             // The picker stays open for more, so a selection stays too.
             change("Change Tags", request.todos, finishes: false) { ids in
-                for t in ids.compactMap(library.snapshot.todo) { library.setTags(t.id, with(t.tags), undo: undo) }
+                for id in ids { if let tags = library.snapshot.todo(id)?.tags ?? library.snapshot.note(id)?.tags { library.setTags(id, with(tags), undo: undo) } }
             }
         }
     }

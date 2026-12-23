@@ -18,6 +18,9 @@ struct BureauCommands: Commands {
     private var isInNotes: Bool { screen.map { $0.note != nil || $0.shown?.isNotes ?? false } ?? false }
     private var editor: NoteEditor? { screen?.note.flatMap { $0.isInText ? $0 : nil } }
 
+    /// The open note, unless it's the journal's.
+    private var taggable: UUID? { screen?.note.flatMap { $0.isReadOnly ? nil : $0.id } }
+
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("New To-Do") { screen?.newTodo() }
@@ -55,7 +58,12 @@ struct BureauCommands: Commands {
             Group {
                 Button("When…") { screen?.edit(.when) }.keyboardShortcut("s")
                 Button("Move…") { screen?.edit(.move) }.keyboardShortcut("m", modifiers: [.command, .shift])
-                Button("Tags…") { screen?.edit(.tags) }.keyboardShortcut("t", modifiers: [.command, .shift])
+            }
+            .disabled(!canEdit)
+            Button("Tags…") { if let screen { if let taggable { screen.editTags(ofNotes: [taggable]) } else { screen.edit(.tags) } } }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(!canEdit && taggable == nil)
+            Group {
                 Button("Deadline…") { screen?.edit(.deadline) }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Repeat…") { screen?.edit(.repeatRule) }.keyboardShortcut("r", modifiers: [.command, .shift])
             }

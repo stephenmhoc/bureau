@@ -117,9 +117,7 @@ struct NoteFindingTests {
     /// Pictures for looking at, when a folder is asked for: `TEST_RUNNER_BUREAU_LOOK=YES`, into the sandbox's temporary folder.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BUREAU_LOOK"] != nil)) func look() async throws {
         SampleData.fill(library)
-        let offsite = library.snapshot.notes.first { $0.title == "Offsite" }!.id, reading = library.snapshot.notes.first { $0.title == "Reading list" }!.id
-        library.setTags(offsite, ["work", "travel"])
-        library.setTags(reading, ["home"])
+        let offsite = library.snapshot.notes.first { $0.title == "Offsite" }!.id
         let folder = FileManager.default.temporaryDirectory.appending(path: "look")
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -8,9 +8,13 @@ import UIKit
 /// `-BureauSampleLandscape YES` (iPad). Notes: `-BureauSampleNote Offsite` opens one, with `-BureauSampleTyping YES` for the
 /// keyboard and `-BureauSampleScroll 300`; `-BureauSampleBody One/nTwo_words` gives it that text, `-BureauSampleLong 100` makes it that many KB, `-BureauSampleNewNote YES`,
 /// `-BureauSampleImages YES` adds a photo and a file to it, `-BureauSampleHistory YES|many|offline|old|loading|empty` opens History, `-BureauSampleConflict YES`, `-BureauSampleGone YES` (deleted elsewhere), `-BureauSampleNoNotes YES` and
+/// `-BureauSampleFind review` (opened by a search), `-BureauSampleTags YES` (its Tags), `-BureauSampleQuery review` (typed in Search or a list of notes),
 /// `-BureauSamplePublish YES` (its publish sheet; the blogs are `SamplePublishing`'s).
 @MainActor
 enum SampleLaunchOptions {
+    /// What's typed in a search field as it appears.
+    static var query: String { UserDefaults.standard.bool(forKey: "BureauSampleData") ? UserDefaults.standard.string(forKey: "BureauSampleQuery") ?? "" : "" }
+
     static func apply(to model: ScreenModel) {
         let d = UserDefaults.standard
         guard d.bool(forKey: "BureauSampleData") else { return }
@@ -60,7 +64,7 @@ enum SampleLaunchOptions {
             session.edit(text: String(repeating: note.body + "\n", count: kilobytes * 1024 / max(1, note.body.utf8.count)))
             session.save()
         }
-        model.reveal(note: note.id)
+        model.reveal(note: note.id, finding: d.string(forKey: "BureauSampleFind").map { SearchWords($0) })
         guard let editor = model.note else { return }
         if d.bool(forKey: "BureauSampleImages") { SamplePictures.add(to: editor, library) }
         if d.bool(forKey: "BureauSampleTyping") { editor.page.focus(editor.view) }
@@ -72,6 +76,7 @@ enum SampleLaunchOptions {
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             if d.bool(forKey: "BureauSamplePublish") { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
+            if d.bool(forKey: "BureauSampleTags") { model.editTags(ofNotes: [note.id]) }
             if y > 0 { editor.view.setContentOffset(CGPoint(x: 0, y: y), animated: false) }
             if d.bool(forKey: "BureauSampleGone") { library.deleteNotes([note.id]) }
         }

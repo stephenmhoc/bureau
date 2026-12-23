@@ -105,8 +105,21 @@ final class NoteTextView: UITextView {
             placeholder.frame = CGRect(x: side, y: y, width: width, height: placeholder.font.lineHeight)
         }
         super.layoutSubviews()
+        if contentSize.height < textHeight { contentSize.height = textHeight }
         layoutChecks()
         layoutPictures()
+    }
+
+    /// UIKit can hold on to the size the page had before its text was laid out, a line or two. A long note then doesn't scroll, and
+    /// jumps back to its top. So it's never less than the text laid out so far.
+    override var contentSize: CGSize {
+        get { super.contentSize }
+        set { super.contentSize = CGSize(width: newValue.width, height: max(newValue.height, textHeight)) }
+    }
+
+    private var textHeight: CGFloat {
+        guard let height = textLayoutManager?.usageBoundsForTextContainer.maxY, height.isFinite else { return 0 }
+        return ceil(height + textContainerInset.top + textContainerInset.bottom)
     }
 
     /// The paragraphs on screen, with where they are in the page.

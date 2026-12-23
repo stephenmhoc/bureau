@@ -27,6 +27,7 @@ final class ScreenModel {
         didSet {
             guard shown != oldValue else { return }
             closeNote()
+            noteTag = nil
             commitDraft()
             closeCard()
             stopSelecting()
@@ -45,6 +46,10 @@ final class ScreenModel {
     /// Whether the notes have room to show their list and the open one together.
     @ObservationIgnored var showsNotesBeside = false
     var noteRequest: NoteRequest?
+    /// A note on its way out of Bureau.
+    var noteShare: NoteShare?
+    /// The tag a list of notes is filtered by. See `activeNoteTag`.
+    var noteTag: String?
     private(set) var isSelecting = false
     var selection: Set<UUID> = []
     var editor: EditorRequest?
@@ -139,18 +144,20 @@ final class ScreenModel {
     // MARK: The open note
 
     /// Opens a note over the list shown, or beside it. A new one starts with the cursor in its title.
-    func openNote(_ id: UUID, isNew: Bool = false) {
+    /// - Parameter words: what a search found it by, to go to.
+    func openNote(_ id: UUID, isNew: Bool = false, finding words: SearchWords? = nil) {
+        if note?.id == id, let words { note?.find(words) }
         guard note?.id != id, let n = library.snapshot.note(id), let session = library.noteSession(id) else { return }
         if shown == nil { shown = n.kind == .journal ? .journal : .notes }
         commitDraft()
         stopSelecting()
         withAnimation(cardAnimation) { _ = closeCard() }
         let last = note
-        let editor = NoteEditor(session, isJournal: n.kind == .journal)
+        let editor = NoteEditor(session, isJournal: n.kind == .journal, in: library)
         note = editor
         last?.close()
         library.markRead(id)
-        if isNew { editor.startEditing() }
+        if isNew { editor.startEditing() } else if let words { editor.find(words) } else { editor.arrive() }
     }
 
     func closeNote() {
@@ -215,6 +222,7 @@ final class ScreenModel {
     func flushEdits() {
         _ = card?.save()
         note?.session.save()
+        note?.keepReadingPlace()
     }
 
     /// Saves everything being typed, for when the app may not come back. A new to-do becomes a real one, still open.
