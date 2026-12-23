@@ -76,6 +76,22 @@ struct MarkdownTableTests {
         #expect(t.cell(at: 0).place == .init(0, 0) && t.cell(at: NSMaxRange(t.contents)).place == .init(1, 1))
     }
 
+    /// What's typed in a cell comes back, backslashes too, and its row keeps its cells.
+    @Test func aBackslashBeforeAPipeIsKept() throws {
+        let s = "| h | i |\n|---|---|\n| a | z |\n", t = try table(s), p = MarkdownTable.Place(1, 0)
+        func check(_ words: String) throws {
+            let out = apply(t.setting(p, to: words), to: s), now = try table(out)
+            #expect(now.text(p) == words, "\(words)")
+            #expect(now.columns == 2 && now.text(1, 1) == "z", "\(words)")
+            for offset in 0...words.utf16.count { #expect(now.cell(at: now.location(p, offset: offset)).offset == offset, "\(words) at \(offset)") }
+        }
+        #expect(apply(t.setting(p, to: "grep a\\|b"), to: s).contains("| grep a\\\\\\|b | z |"))
+        // Also a pipe with an accent on it.
+        for words in ["\\|", "\\\\|", "a\\\\\\|b", "`a\\|b`", "|\u{301}", "\\|\\|", "a|\\b", "x\\"] { try check(words) }
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<500 { try check("a" + String((0..<Int.random(in: 1...8, using: &random)).map { _ in "\\|\\|b\n".randomElement(using: &random)! }) + "c") }
+    }
+
     @Test func rows() throws {
         let s = "x\n| a | b |\n|---|---|\n| c | d |\n| e | f |", t = try table(s, at: 3)
         #expect(apply(t.insertingRow(at: 1), to: s) == "x\n| a | b |\n|---|---|\n|  |  |\n| c | d |\n| e | f |")

@@ -138,19 +138,38 @@ public struct MarkdownTable: Hashable, Sendable {
 
     // MARK: Cells
 
-    /// How a cell's words are written in Markdown: a pipe is `\|`, and a line break `<br>`.
+    /// How a cell's words are written in Markdown: a pipe is `\|`, and a line break `<br>`. Backslashes right before a pipe are
+    /// doubled, so that they're still there when it's read again.
     public static func encoded(_ text: String) -> String {
-        var out = "", backslashes = 0
-        for c in trimmed(text) {
-            if c.isNewline { out += "<br>" } else if c == "|" { out += backslashes.isMultiple(of: 2) ? "\\|" : "|" } else { out.append(c) }
+        var out = "", backslashes = 0, last: Unicode.Scalar?
+        // By scalar, as a pipe with an accent on it ends a cell too.
+        for c in trimmed(text).unicodeScalars {
+            if CharacterSet.newlines.contains(c) { if c != "\n" || last != "\r" { out += "<br>" } } else {
+                if c == "|" { out += String(repeating: "\\", count: backslashes + 1) }
+                out.unicodeScalars.append(c)
+            }
             backslashes = c == "\\" ? backslashes + 1 : 0
+            last = c
         }
         return out
     }
 
     public static func decoded(_ raw: String) -> String {
-        guard raw.contains("|") || raw.contains("<") else { return raw }
-        return raw.replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive]).replacingOccurrences(of: "\\|", with: "|")
+        guard raw.utf8.contains(where: { $0 == 124 || $0 == 60 }) else { return raw }
+        var out = String.UnicodeScalarView(), backslashes = 0
+        for c in raw.replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive]).unicodeScalars {
+            if c == "|" { out.removeLast(backslashes - backslashes / 2) }
+            out.append(c)
+            backslashes = c == "\\" ? backslashes + 1 : 0
+        }
+        return String(out)
+    }
+
+    /// Whether the backslashes a place in some text is after, or among, are a pipe's.
+    private static func isBeforePipe(_ s: NSString, _ at: Int) -> Bool {
+        var i = at
+        while i < s.length, s.character(at: i) == 92 { i += 1 }
+        return i < s.length && s.character(at: i) == 124
     }
 
     private static func isBlank(_ c: Character) -> Bool { c == " " || c == "\t" }
@@ -193,13 +212,16 @@ public struct MarkdownTable: Hashable, Sendable {
         let count = max(1, rows[row].spans.count)
         let column = (0..<count).first { location <= NSMaxRange(range(row, $0)) } ?? count - 1
         let r = range(row, column), into = min(max(0, location - r.location), r.length)
-        return (Place(row, column), Self.decoded((raw(row, column) as NSString).substring(to: into)).utf16.count)
+        // Read with the pipe that's coming, or its backslashes would count twice.
+        let raw = raw(row, column) as NSString, isPipe = Self.isBeforePipe(raw, into)
+        return (Place(row, column), Self.decoded(raw.substring(to: into) + (isPipe ? "|" : "")).utf16.count - (isPipe ? 1 : 0))
     }
 
     /// Where a place among a cell's words is in the text.
     public func location(_ p: Place, offset: Int) -> Int {
         let r = range(p.row, p.column), words = text(p) as NSString
-        let raw = Self.encoded("." + words.substring(to: min(max(0, offset), words.length)) + ".").utf16.count - 2
+        let offset = min(max(0, offset), words.length), isPipe = Self.isBeforePipe(words, offset)
+        let raw = Self.encoded("." + words.substring(to: offset) + (isPipe ? "|" : ".")).utf16.count - (isPipe ? 3 : 2)
         return r.location + min(raw, r.length)
     }
 
