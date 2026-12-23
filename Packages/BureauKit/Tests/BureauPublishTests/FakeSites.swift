@@ -11,6 +11,8 @@ final class FakeSites: @unchecked Sendable {
         /// The site does what was asked, and the answer is lost on the way back.
         case lostReply
         case status(Int, String? = nil)
+        /// The site does what was asked, and something in front of it answers this instead.
+        case lostStatus(Int)
     }
 
     struct Request: Sendable {
@@ -91,6 +93,7 @@ final class FakeSites: @unchecked Sendable {
             case .unreachable: return .failure(.notConnectedToInternet)
             case .status(let code, let body): return .reply(code, Data((body ?? #"{"errors":[{"message":"No."}]}"#).utf8), [:])
             case .lostReply: _ = passingThrough ? pass(r) : handle(r); return .failure(.networkConnectionLost)
+            case .lostStatus(let code): _ = passingThrough ? pass(r) : handle(r); return .reply(code, Data(), [:])
             case nil: return passingThrough ? pass(r) : handle(r)
             }
         }

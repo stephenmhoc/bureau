@@ -471,6 +471,7 @@ struct NotesTests {
         let n = try #require(library.snapshot.note(id))
         #expect(n.displayTitle == "Offsite")
         #expect(n.preview == "Book a room at the inn")
+        #expect(Note.plainText("a \\*b\\* *c*") == "a *b* c")
     }
 }
 

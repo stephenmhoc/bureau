@@ -47,9 +47,9 @@ private struct GeneralSettings: View {
                     ForEach(QuickEntryDestination.allCases, id: \.self) { Text($0.title) }
                 }
             } header: {
-                Text("Quick Entry")
+                Text("Quick Entry and Quick Note")
             } footer: {
-                Text("Opens a small window over any app to add a to-do. Type a date, #list, @tag or !deadline right in the title.")
+                Text("Quick Entry opens a small window over any app to add a to-do. Type a date, #list, @tag or !deadline right in the title.")
             }
             if model.reminders.permission == .denied {
                 Section {

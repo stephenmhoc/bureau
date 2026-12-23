@@ -29,6 +29,7 @@ struct BureauCommands: Commands {
         }
         CommandMenu("Format") {
             Group {
+                Button("Title") { editor?.format(.block(.title)) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("t", modifiers: [.command, .shift]))
                 Button("Heading") { editor?.format(.block(.heading)) }.keyboardShortcut("h", modifiers: [.command, .shift])
                 Button("Subheading") { editor?.format(.block(.subheading)) }.keyboardShortcut("j", modifiers: [.command, .shift])
                 Button("Body") { editor?.format(.block(.body)) }.keyboardShortcut("b", modifiers: [.command, .shift])
@@ -36,13 +37,30 @@ struct BureauCommands: Commands {
                 Button("Checklist") { editor?.format(.block(.check)) }.keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Bulleted List") { editor?.format(.block(.bullet)) }.keyboardShortcut("7", modifiers: [.command, .shift])
                 Button("Numbered List") { editor?.format(.block(.number)) }.keyboardShortcut("9", modifiers: [.command, .shift])
+                Button("Quote") { editor?.format(.block(.quote)) }.keyboardShortcut("'")
                 Divider()
                 Button("Bold") { editor?.format(.wrap("**")) }.keyboardShortcut("b")
                 Button("Italic") { editor?.format(.wrap("*")) }.keyboardShortcut("i")
+                Button("Strikethrough") { editor?.format(.wrap("~~")) }.keyboardShortcut("x", modifiers: [.command, .shift])
+                Button("Code") { editor?.format(.wrap("`")) }
                 Button("Add Link") { editor?.format(.link) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("k"))
                 Divider()
                 Button("Indent") { editor?.format(.indent(1)) }.keyboardShortcut("]")
                 Button("Outdent") { editor?.format(.indent(-1)) }.keyboardShortcut("[")
+            }
+            .disabled(editor == nil)
+            Divider()
+            Group {
+                Button("Check Item") { editor?.format(.tick) }.keyboardShortcut("u", modifiers: [.command, .shift])
+                Menu("Checklist Items") {
+                    Button("Check All") { editor?.format(.tickAll(true)) }
+                    Button("Uncheck All") { editor?.format(.tickAll(false)) }
+                    Button("Move Checked to Bottom") { editor?.format(.moveTicked) }
+                }
+                Button("Move Up") { editor?.format(.move(up: true)) }.keyboardShortcut(.upArrow, modifiers: [.command, .control])
+                Button("Move Down") { editor?.format(.move(up: false)) }.keyboardShortcut(.downArrow, modifiers: [.command, .control])
+                Divider()
+                Button("Table") { editor?.format(.table) }
             }
             .disabled(editor == nil)
         }
@@ -55,7 +73,7 @@ struct BureauCommands: Commands {
             Group {
                 Button("When…") { screen?.edit(.when) }.keyboardShortcut("s")
                 Button("Move…") { screen?.edit(.move) }.keyboardShortcut("m", modifiers: [.command, .shift])
-                Button("Tags…") { screen?.edit(.tags) }.keyboardShortcut("t", modifiers: [.command, .shift])
+                Button("Tags…") { screen?.edit(.tags) }.keyboardShortcut(editor == nil ? KeyboardShortcut("t", modifiers: [.command, .shift]) : nil)
                 Button("Deadline…") { screen?.edit(.deadline) }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Repeat…") { screen?.edit(.repeatRule) }.keyboardShortcut("r", modifiers: [.command, .shift])
             }

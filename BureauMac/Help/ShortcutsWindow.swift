@@ -6,7 +6,7 @@ struct ShortcutsWindow: View {
 
     private let groups: [(String, [(String, String)])] = [
         ("Create", [("New To-Do", "⌘N"), ("New To-Do Below Selection", "Space"), ("New Heading", "⇧⌘N"),
-                    ("New Heading with Selection", "⌥⇧⌘N"), ("New Project", "⌥⌘N"), ("New Note", "⌘N in Notes, ⌃⌥⌘N"), ("New Window", "⌃⌘N")]),
+                    ("New Heading with Selection", "⌥⇧⌘N"), ("New Project", "⌥⌘N"), ("New Note", "⌘N in Notes, ⌃⌥⌘N"), ("Quick Note", "⌃⌥N"), ("New Window", "⌃⌘N")]),
         ("Edit", [("Open", "Return"), ("Close", "Esc"), ("Complete", "⌘K"), ("Cancel", "⌥⌘K"), ("Duplicate", "⌘D"),
                   ("Delete", "⌫ or ⌘⌫"), ("Move Up / Down", "⌘↑ / ⌘↓"), ("Log Completed", "⇧⌘Y"), ("Empty Trash", "⇧⌘⌫"), ("Undo / Redo", "⌘Z / ⇧⌘Z")]),
         ("Dates", [("When", "⌘S"), ("Start Today", "⌘T"), ("Start This Evening", "⌘E"), ("Clear When", "⌘R"),

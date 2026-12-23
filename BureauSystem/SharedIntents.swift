@@ -46,6 +46,18 @@ struct NewTodoIntent: AppIntent {
     }
 }
 
+/// Opens Bureau on a new note, from the same places.
+struct NewNoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "New Note"
+    static let description = IntentDescription("Opens Bureau ready to write a new note.", categoryName: "Notes")
+    static let supportedModes: IntentModes = .foreground(.immediate)
+
+    func perform() async throws -> some IntentResult {
+        await MainActor.run { AppRouter.shared.open(.newNote) }
+        return .result()
+    }
+}
+
 /// Which list a widget shows.
 struct ListWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Choose List"

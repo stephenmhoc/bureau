@@ -86,6 +86,11 @@ final class NoteEditor: NSObject {
         view.onTab = { [weak self] in self?.tab($0) }
         view.onWrap = { [weak self] in self?.format(.wrap($0)) }
         view.onPasteLink = { [weak self] in self?.pasteLink($0) ?? false }
+        view.onPaste = { [weak self] in self?.paste(isPlain: $0) ?? false }
+        view.title.onTab = { [weak self] in
+            guard let self else { return }
+            page.focus(view)
+        }
         view.onReturn = { [weak self] in self?.newline($0) ?? false }
         view.onDeleteMark = { [weak self] in self?.deleteMark($0) ?? false }
         // After the event that did it: the text view may be halfway through putting the word in.
@@ -212,13 +217,28 @@ final class NoteEditor: NSObject {
     private func typed(_ name: String = NoteHistory.typing) {
         view.placeholder.isHidden = !view.text.isEmpty
         guard view.markedTextRange == nil else { return }
-        styleEdited()
-        let new: String = view.text, base = synced
+        var new: String = view.text
+        let base = synced
         // Composing that was given up changes nothing, and what arrived meanwhile can go in.
-        guard let change = NoteHistory.Change(from: base, to: new) else { return pull() }
+        guard let change = NoteHistory.Change(from: base, to: new) else {
+            styleEdited()
+            return pull()
+        }
+        // A list's numbers follow its items, as part of the same step.
+        let numbers = MarkdownEditing.renumbering(from: base, to: new, change: change.removedRange, length: change.inserted.utf16.count,
+                                                  isCommand: ![NoteHistory.typing, Self.paste].contains(name), isPaste: name == Self.paste)
+        var changes = [change]
+        if !numbers.isEmpty {
+            let selection = numbers.reduce(view.selectedRange) { Self.moved($0, by: $1) }
+            changes += put(numbers)
+            selectApplied(selection)
+            lastCaret = selection.location
+            new = view.text
+        }
+        styleEdited()
         if name != NoteHistory.typing || Date().timeIntervalSince(lastTyped) > 4 { steps.close() }
         lastTyped = Date()
-        steps.record([change], name: name, before: settled, after: view.selectedRange)
+        steps.record(changes, name: name, before: settled, after: view.selectedRange)
         if name != NoteHistory.typing { steps.close() }
         (synced, settled) = (new, view.selectedRange)
         view.undo.changed()
@@ -484,14 +504,18 @@ final class NoteEditor: NSObject {
     func format(_ format: NoteFormat) {
         guard !isReadOnly, view.markedTextRange == nil else { return }
         let text: String = view.text, selection = view.selectedRange
-        let edit: TextEdit? = switch format {
-        case .block(let b): MarkdownEditing.toggle(b, text, selection)
-        case .wrap(let mark): MarkdownEditing.wrap(mark, text, selection)
-        case .indent(let n): MarkdownEditing.indent(text, selection, by: n)
-        case .link: MarkdownEditing.link(text, selection)
-        case .table: Self.table(text, selection)
+        let (edit, name): (TextEdit?, String) = switch format {
+        case .block(let b): (MarkdownEditing.toggle(b, text, selection), "Format")
+        case .wrap(let mark): (MarkdownEditing.wrap(mark, text, selection), "Format")
+        case .indent(let n): (MarkdownEditing.indent(text, selection, by: n), n > 0 ? "Indent" : "Outdent")
+        case .link: (MarkdownEditing.link(text, selection), "Add Link")
+        case .table: (Self.table(text, selection), "Insert Table")
+        case .tick: (MarkdownEditing.tick(text, selection), "Check Item")
+        case .tickAll(let done): (MarkdownEditing.tickAll(done, text, selection), done ? "Check All" : "Uncheck All")
+        case .moveTicked: (MarkdownEditing.moveTickedDown(text, selection), "Move Checked to Bottom")
+        case .move(let up): (MarkdownEditing.move(text, selection, up: up), up ? "Move Up" : "Move Down")
         }
-        if let edit { apply(edit, name: "Format") }
+        if let edit { apply(edit, name: name) }
     }
 
     /// Two columns and a row to fill in, on lines of their own, with the first heading selected.
@@ -505,13 +529,16 @@ final class NoteEditor: NSObject {
     }
 
     private func tab(_ levels: Int) {
-        if let edit = MarkdownEditing.indent(view.text, view.selectedRange, by: levels) { apply(edit) }
-        else if levels > 0, !lineIsList { view.insertText("\t") }
+        if let edit = MarkdownEditing.indent(view.text, view.selectedRange, by: levels) { apply(edit, name: levels > 0 ? "Indent" : "Outdent") }
+        else if !lineIsList || MarkdownEditing.isInCode(view.text, at: view.selectedRange.location) {
+            if levels > 0 { view.insertText("\t") } else { page.focus(view.title) }
+        }
     }
 
     private func newline(_ range: NSRange) -> Bool {
         guard !isApplying, let edit = MarkdownEditing.newline(view.text, range) else { return false }
-        apply(edit)
+        // On an empty item it's no new line, but one level out, or the end of the list.
+        apply(edit, name: edit.text.contains(where: \.isNewline) ? NoteHistory.typing : "Outdent")
         return true
     }
 
@@ -520,7 +547,7 @@ final class NoteEditor: NSObject {
         let l = line(at: caret)
         if deletePicture(caret, l.range) { return true }
         guard !isApplying, l.line.isList, caret == l.range.location + l.line.prefix, !MarkdownEditing.isInCode(view.text, at: caret) else { return false }
-        apply(TextEdit(NSRange(location: l.range.location, length: l.line.prefix), "", selection: NSRange(location: l.range.location, length: 0)))
+        apply(TextEdit(NSRange(location: l.range.location, length: l.line.prefix), "", selection: NSRange(location: l.range.location, length: 0)), name: "Remove List")
         return true
     }
 
@@ -658,8 +685,28 @@ final class NoteEditor: NSObject {
 
     private func pasteLink(_ url: String) -> Bool {
         guard let scheme = URL(string: url)?.scheme?.lowercased(), Self.schemes.contains(scheme),
-              !(view.textStorage.string as NSString).substring(with: view.selectedRange).contains("\n") else { return false }
+              !MarkdownEditing.isLiteral(view.text, at: view.selectedRange.location),
+              !view.textStorage.mutableString.substring(with: view.selectedRange).contains(where: \.isNewline) else { return false }
         apply(MarkdownEditing.link(view.text, view.selectedRange, to: url))
+        return true
+    }
+
+    static let paste = "Paste"
+
+    /// Words from the pasteboard, as one step. Formatted ones become Markdown unless the plain ones are what's wanted, as in code
+    /// or for Paste and Match Style. Plain ones go in exactly as they came.
+    private func paste(isPlain: Bool) -> Bool {
+        guard !isReadOnly, view.markedTextRange == nil else { return false }
+        let board = UIPasteboard.general, at = view.selectedRange, text: String = view.text
+        if !isPlain, !MarkdownEditing.isLiteral(text, at: at.location),
+           let rich = RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) {
+            apply(rich.insertion(into: text, at: at), name: Self.paste)
+            return true
+        }
+        guard let words = board.string, !words.isEmpty else { return false }
+        // Text from another note may show its images, which this one then needs for itself.
+        let own = files?.adopt(words, into: id) ?? words
+        if !typeBeside(at, own) { apply(TextEdit(at, own, selection: NSRange(location: at.location + own.utf16.count, length: 0)), name: Self.paste) }
         return true
     }
 
@@ -768,7 +815,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         let l = line(at: r.location), words = l.range.location + l.line.prefix
         guard l.line.isList, r.location < words, !MarkdownEditing.isInCode(view.text, at: r.location) else { return }
         let back = lastCaret == words && r.location == words - 1 && l.range.location > 0
-        view.selectedRange = NSRange(location: back ? l.range.location - 1 : words, length: 0)
+        view.selectedRange = NSRange(location: back ? MarkdownEditing.endOfLine(before: l.range.location, in: view.text) : words, length: 0)
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {

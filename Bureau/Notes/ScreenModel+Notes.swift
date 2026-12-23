@@ -78,16 +78,3 @@ extension Note {
         return nil
     }
 }
-
-extension DayText {
-    /// When a note was last edited, on its row: a time today, a weekday this week, otherwise the date.
-    nonisolated static func edited(_ date: Date, today: Day, calendar: Calendar) -> String {
-        let day = Day(date, calendar: calendar)
-        return switch day.days(until: today, calendar: calendar) {
-        case ...0: time(date)
-        case 1: "Yesterday"
-        case 2...6: date.formatted(.dateTime.weekday(.wide))
-        default: date.formatted(day.year == today.year ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated).day().year())
-        }
-    }
-}

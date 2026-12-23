@@ -72,6 +72,8 @@ public final class AttachmentStore {
     public struct Configuration: Sendable {
         /// How much of the folder downloads and sent files may take. What's waiting to be sent never counts.
         public var maxCacheBytes = 500_000_000
+        /// In an extension, which has little memory: big pictures are kept smaller.
+        public var sparesMemory = false
         /// Between tries, while something waits.
         public var firstRetry = Duration.seconds(2)
         public var lastRetry = Duration.seconds(60)
@@ -97,6 +99,9 @@ public final class AttachmentStore {
     @ObservationIgnored private var fetching: [UUID: Task<Data, any Error>] = [:]
     @ObservationIgnored private let thumbnails = NSCache<NSString, CGImage>()
 
+    /// Where the images and files of a replica are kept, encrypted, beside it.
+    public nonisolated static func folder(beside replica: URL) -> URL { replica.deletingPathExtension().appendingPathExtension("files") }
+
     /// - Parameters:
     ///   - folder: this connection's own, somewhere the system doesn't empty: what's waiting to be sent is only here.
     ///   - transport: nil when there's no server, as with sample data.
@@ -116,7 +121,8 @@ public final class AttachmentStore {
     /// - Returns: the attachment, and the Markdown that shows it: insert that in the note.
     public func addImage(_ data: Data, to note: UUID, alt: String = "") async throws -> (attachment: Attachment, markdown: String) {
         let image: ImagePreparation.Prepared
-        do { image = try await Self.offMain { try ImagePreparation.prepare(data) } } catch ImagePreparation.Failure.tooLarge {
+        let sparingly = configuration.sparesMemory
+        do { image = try await Self.offMain { try ImagePreparation.prepare(data, sparingly: sparingly) } } catch ImagePreparation.Failure.tooLarge {
             throw Failure.tooLarge
         } catch { throw Failure.notAnImage }
         let added = try await add(image.data, mime: image.mime, size: (image.width, image.height), to: note)
@@ -179,8 +185,8 @@ public final class AttachmentStore {
 
     public func state(of id: UUID) -> State { states[id] ?? .stored }
 
-    /// How many images and files are only on this device so far, those that couldn't be sent included.
-    public var unsent: Int { states.count }
+    /// How many images and files are only on this device so far, those that couldn't be sent and the share sheet's included.
+    public var unsent: Int { states.count + files.waiting().count { states[$0] == nil && attachment($0) != nil } }
     /// Whether any of them could go now, or once the server can be reached.
     public var isSending: Bool { states.values.contains { $0 == .waiting || $0 == .uploading } }
 
@@ -195,6 +201,8 @@ public final class AttachmentStore {
             guard let transport else { throw Failure.offline }
             let ciphertext: Data
             do { ciphertext = try await transport.download(attachment: id) } catch { throw Self.failure(error) }
+            // The share sheet's too: until they're sent, they're only here.
+            takeMarks()
             let keep = Set(states.keys.compactMap { attachment($0)?.blob })
             return try await Self.offMain {
                 guard let data = try? Blob.open(ciphertext, id: a.blob, key: a.key) else { throw Failure.damaged }
@@ -238,7 +246,7 @@ public final class AttachmentStore {
         // Never a guess: without the records there's no telling what's needed.
         guard let records = try? library.store.records(.attachment) else { return kick() }
         let live = Dictionary(records.compactMap(Attachment.init).map { ($0.id, $0.blob) }) { a, _ in a }
-        for id in states.keys where live[id] == nil { forget(id) }
+        for id in states.keys where live[id] == nil { forget(id, unlessNew: true) }
         let files = files, limit = configuration.maxCacheBytes
         let used = Set(live.values), keep = Set(states.keys.compactMap { live[$0] })
         Task { try? await Self.offMain { files.removeAll(except: used); files.trim(to: limit, keeping: keep) } }
@@ -248,8 +256,10 @@ public final class AttachmentStore {
     /// Tries now what's waiting. Call when the network comes back or a sync finishes; otherwise it tries again by
     /// itself, less and less often, up to once a minute.
     public func kick() {
+        guard transport != nil else { return }
         checkAfterRestore()
-        guard transport != nil, states.values.contains(.waiting) else { return }
+        takeMarks()
+        guard states.values.contains(.waiting) else { return }
         // Never restarts what's being sent.
         kicked = true
         pausing?.cancel()
@@ -278,6 +288,11 @@ public final class AttachmentStore {
             states[a.id] = .waiting
         }
         try? library.store.filesChecked()
+    }
+
+    /// What another process added here, as the share sheet does. One whose record isn't there yet is still being added.
+    private func takeMarks() {
+        for id in files.waiting() where states[id] == nil && attachment(id) != nil { states[id] = .waiting }
     }
 
     /// Tries again something that failed.
@@ -321,7 +336,7 @@ public final class AttachmentStore {
         // Gone, or what it belongs to was deleted for good before it was sent. If they can't be read now, it waits.
         let a: Attachment, owner: RecordState?
         do {
-            guard let found = try library.store.record(RecordRef(.attachment, id)).flatMap(Attachment.init) else { return forget(id) }
+            guard let found = try library.store.record(RecordRef(.attachment, id)).flatMap(Attachment.init) else { return forget(id, unlessNew: true) }
             (a, owner) = (found, try library.store.record(found.owner))
         } catch { return }
         guard let owner, !owner.purged else { return forget(id) }
@@ -359,9 +374,11 @@ public final class AttachmentStore {
     }
 
     /// It needs nothing more sent.
-    private func forget(_ id: UUID) {
+    /// - Parameter unlessNew: keeps the mark of one made in the last hour: another process may be about to make its record.
+    private func forget(_ id: UUID, unlessNew: Bool = false) {
         states[id] = nil
         retrying.removeValue(forKey: id)?.cancel()
+        if unlessNew, files.marked(id).map({ $0 > Date() - 3600 }) == true { return }
         try? files.setWaiting(id, false)
     }
 
@@ -432,6 +449,11 @@ struct AttachmentFiles: Sendable {
 
     func waiting() -> [UUID] {
         ((try? FileManager.default.contentsOfDirectory(atPath: waitingFolder.path)) ?? []).compactMap(UUID.init(uuidString:))
+    }
+
+    /// When one was marked.
+    func marked(_ id: UUID) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: waitingFolder.appending(path: id.uuidString).path))?[.modificationDate] as? Date
     }
 
     func setWaiting(_ id: UUID, _ waiting: Bool) throws {

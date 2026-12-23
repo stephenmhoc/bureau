@@ -5,11 +5,12 @@ import SwiftUI
 /// The menus for notes: Format, View › Zoom, and what the File, Edit and Items menus do to notes. Shortcuts follow Apple
 /// Notes. Those Things uses for to-dos, such as ⌘K and ⇧⌘T, are the note's only while its text has the keyboard.
 struct NoteCommands: Commands {
+    let quickNote: QuickNoteController
     @FocusedValue(\.noteHost) private var focused
     /// Read so the items follow the size.
     @AppStorage(NoteZoom.key) private var zoom = Double(NoteZoom.normal)
 
-    private var host: (any NoteHost)? { focused?.host }
+    private var host: (any NoteHost)? { (quickNote.host ?? focused)?.host }
     /// The note being written in, or nil.
     private var editor: NoteEditor? { host?.noteEditor.flatMap { $0.isEditable && $0.isFocused ? $0 : nil } }
 
@@ -58,10 +59,51 @@ struct NoteStyleItems: View {
         block(.number, "9", [.command, .shift])
         block(.quote, "'")
         Divider()
+        item("Check Item", .tick, "u", [.command, .shift]).disabled(editor.map { $0.block != .check } ?? true)
+        Menu("Checklist Items") {
+            item("Check All", .tickAll(true))
+            item("Uncheck All", .tickAll(false))
+            item("Move Checked to Bottom", .moveTicked)
+        }
+        .disabled(editor.map { $0.block != .check } ?? true)
+        item("Move Up", .move(up: true), .upArrow, [.command, .control])
+        item("Move Down", .move(up: false), .downArrow, [.command, .control])
+        Divider()
         item("Table", .table)
         Divider()
         item("Indent", .indent, "]").disabled(editor.map { !$0.isInList } ?? true)
         item("Outdent", .outdent, "[").disabled(editor.map { !$0.isInList } ?? true)
+    }
+
+    /// The same shortcuts for a key press, where the menu bar can't be relied on: see `QuickNotePanel`.
+    static func command(for event: NSEvent) -> NoteEditor.Command? {
+        // As the menus match them: by the letter, whatever Shift makes of it.
+        guard let key = event.characters(byApplyingModifiers: [])?.lowercased() else { return nil }
+        return switch event.modifierFlags.intersection([.command, .shift, .option, .control]) {
+        case [.command, .shift]:
+            switch key {
+            case "t": .block(.title)
+            case "h": .block(.heading)
+            case "j": .block(.subheading)
+            case "b": .block(.body)
+            case "x": .strikethrough
+            case "l": .block(.check)
+            case "7": .block(.bullet)
+            case "9": .block(.number)
+            default: nil
+            }
+        case .command:
+            switch key {
+            case "b": .bold
+            case "i": .italic
+            case "k": .link
+            case "'": .block(.quote)
+            case "]": .indent
+            case "[": .outdent
+            default: nil
+            }
+        default: nil
+        }
     }
 
     private func block(_ b: MarkdownEditing.Block, _ key: KeyEquivalent, _ modifiers: EventModifiers = .command) -> some View {

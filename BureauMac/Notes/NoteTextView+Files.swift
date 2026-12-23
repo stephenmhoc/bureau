@@ -119,6 +119,27 @@ extension NoteTextView {
         }
     }
 
+    /// The checkboxes on screen, which are only drawn too.
+    func boxElements() -> [Any] {
+        guard let window, let storage = textStorage, shownCharacters.length > 0 else { return [] }
+        let s = string as NSString
+        var out: [Any] = []
+        storage.enumerateAttribute(.noteMark, in: s.lineRange(for: shownCharacters)) { value, range, _ in
+            guard case .check(let done)? = value as? NoteMark, let rect = marks.checkbox(at: range.location) else { return }
+            var contents = 0
+            s.getLineStart(nil, end: nil, contentsEnd: &contents, for: range)
+            let e = NoteBoxElement(at: range.location, in: self)
+            e.setAccessibilityParent(self)
+            e.setAccessibilityRole(.checkBox)
+            e.setAccessibilityLabel(Note.plainText(s.substring(with: NSRange(location: NSMaxRange(range), length: max(0, contents - NSMaxRange(range))))) ?? "Empty Item")
+            e.setAccessibilityValue(done ? 1 : 0)
+            e.setAccessibilityEnabled(isEditable)
+            e.setAccessibilityFrame(window.convertToScreen(convert(place(rect), to: nil)))
+            out.append(e)
+        }
+        return out
+    }
+
     func pressFile(_ spot: NoteFileSpot) {
         if editor?.files.problem(spot.id) != nil { editor?.files.retry(spot.id) } else { quickLook(spot) }
     }
@@ -453,6 +474,29 @@ nonisolated final class NoteFileElement: NSAccessibilityElement {
     }
     override func isEqual(_ other: Any?) -> Bool { (other as? NoteFileElement).map { $0.id == id && $0.location == location } ?? false }
     override var hash: Int { id.hashValue }
+}
+
+/// A checkbox as VoiceOver finds it: pressing it ticks it. Known by its place, as it's made each time it's asked for.
+nonisolated final class NoteBoxElement: NSAccessibilityElement {
+    private let location: Int
+    private let press: @MainActor @Sendable () -> Bool
+
+    @MainActor init(at location: Int, in page: NoteTextView) {
+        self.location = location
+        press = { [weak page] in
+            guard let page, page.isEditable, !page.hasMarkedText() else { return false }
+            page.editor?.tick(at: location)
+            return true
+        }
+        super.init()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let press = press
+        return MainActor.assumeIsolated { press() }
+    }
+    override func isEqual(_ other: Any?) -> Bool { (other as? NoteBoxElement).map { $0.location == location } ?? false }
+    override var hash: Int { location }
 }
 
 /// What Quick Look's panel is showing.

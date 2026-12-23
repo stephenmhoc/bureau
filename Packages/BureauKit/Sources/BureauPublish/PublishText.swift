@@ -28,6 +28,9 @@ enum PublishText {
             || leadsToBureau(tags(in: EntryBuilder.html(fromMarkdown: markdown))) || !attachments(in: markdown).isEmpty
     }
 
+    /// The same for a title, which a site may put on its page as it is.
+    static func titleLeadsToBureau(_ title: String) -> Bool { Raw(title).leadsToBureau || !attachments(in: title).isEmpty }
+
     private static func leadsToBureau(_ tags: [Tag]) -> Bool {
         tags.contains { $0.attributes.contains { name, value in
             let value = squeezed(value)
@@ -50,7 +53,7 @@ enum PublishText {
 
         /// - Parameter markdown: without its own images.
         init(_ markdown: String) {
-            let tags = PublishText.tags(in: markdown)
+            let tags = PublishText.tags(in: markdown, isMarkdown: true)
             // Without the backslashes, which may be escapes.
             let targets = squeezed(markdown.replacingOccurrences(of: "\\", with: "")).matches(of: /(?:\]\(|\]:|<)<?((?:javascript|vbscript|data|bureau):[^)>"']*)/).map { String($0.output.1) }
             // A shortcode, which can bring in a player or a page from elsewhere.
@@ -70,6 +73,9 @@ enum PublishText {
         for html in outline.html + [EntryBuilder.html(fromMarkdown: markdown)] { if let found = active(tags(in: html)) { return found } }
         return (outline.links + outline.images).lazy.compactMap { activeScheme(squeezed($0.url)) }.first
     }
+
+    /// The same for a title: some themes don't make words of what's in one.
+    static func activeHTML(inTitle title: String) -> String? { active(tags(in: title)) }
 
     private static func active(_ tags: [Tag]) -> String? {
         for tag in tags {
@@ -99,7 +105,8 @@ enum PublishText {
     /// The tags in a bit of HTML with their attributes, as a browser would take them apart. One inside another's attribute counts too.
     /// Where one runs on into what an earlier one had already, those attributes are only listed for the first, so a long text
     /// with many a "<" and no end to them is still read once.
-    private static func tags(in html: String) -> [Tag] {
+    /// - Parameter isMarkdown: <https://example.com> may be a link still. In HTML it's a tag like any other.
+    private static func tags(in html: String, isMarkdown: Bool = false) -> [Tag] {
         // Without control characters, which a browser may skip.
         let c = html.unicodeScalars.map { $0.value < 32 ? " " : $0 }
         func isSpace(_ i: Int) -> Bool { c[i] == " " }
@@ -113,8 +120,9 @@ enum PublishText {
             scalars.append(contentsOf: c[i..<min(ends[i], i + 64)])
             let name = String(scalars).lowercased()
             i = ends[i]
-            // <https://example.com/a=b> is a link in anyone's Markdown.
-            if ["http:", "https:"].contains(name), i + 1 < c.count, c[i] == "/", c[i + 1] == "/" { continue }
+            // <https://example.com/a=b> is a link in anyone's Markdown, but a tag inside a block of HTML. One with a space is always that.
+            let isLink = isMarkdown && ["http:", "https:"].contains(name) && c[i...].prefix(2).elementsEqual("//".unicodeScalars)
+                && c[i...].prefix(2048).first { $0 == " " || $0 == ">" } == ">"
             func take(until stop: (Int) -> Bool) -> String {
                 var s = String.UnicodeScalarView()
                 while i < c.count, !stop(i) { s.append(c[i]); i += 1 }
@@ -140,7 +148,8 @@ enum PublishText {
                 }
                 attributes.append((key, value))
             }
-            out.append((name, attributes))
+            // What could run in it either way.
+            out.append((name, isLink ? attributes.filter { $0.0.hasPrefix("on") } : attributes))
         }
         return out
     }

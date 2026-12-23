@@ -102,6 +102,14 @@ enum SampleLaunchOptions {
                 }
             }
         }
+        // `-BureauSampleQuickNote YES`: Quick Note, with something in it. `blank` for an empty one.
+        if let quick = d.string(forKey: "BureauSampleQuickNote") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(800))
+                if quick == "blank" { MacAppDelegate.quickNote?.newNote(); return }
+                _ = MacAppDelegate.quickNote?.newNote(NoteCapture(text: "Call with the venue\nThe **Old Lifeboat House** has the week after Easter.\n\n- [x] Ask about the deposit\n- [ ] Send the dates to Priya\n- [ ] Book the train"))
+            }
+        }
         if d.bool(forKey: "BureauSampleDark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
         if let size = d.string(forKey: "BureauSampleSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             // For screenshots beside the mockups: the window at an exact size.
