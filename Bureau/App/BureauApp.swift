@@ -17,6 +17,7 @@ struct BureauApp: App {
     private static func model() -> AppModel {
         #if DEBUG
         let d = UserDefaults.standard
+        if d.bool(forKey: "BureauSampleKeyboard") { SampleKeyboard.connect() }
         if d.object(forKey: "BureauSampleShared") != nil || SharedSample.exists, let library = SampleData.sharedLibrary() { return AppModel(library: library) }
         if d.bool(forKey: "BureauSampleData"), let library = SampleData.library() { return AppModel(library: library) }
         #endif

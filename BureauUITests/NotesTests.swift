@@ -178,6 +178,10 @@ final class NotesTests: XCTestCase {
 
     func testTheArrowKeysGoThroughTheList() throws {
         try XCTSkipIf(isPhone)
+        // Without it the keyboard comes and goes with each key, and the list's focus with it.
+        app.launchArguments += ["-BureauSampleKeyboard", "YES"]
+        app.launch()
+        XCTAssert(row("Reading list").waitForExistence(timeout: 10))
         let titles = ["Reading list", "Bread", "Offsite", "Page speed"].map { ($0, cell($0).frame.minY) }.sorted { $0.1 < $1.1 }.map(\.0)
         cell(titles[0]).tap()
         pause()
@@ -188,6 +192,9 @@ final class NotesTests: XCTestCase {
         app.typeKey(.upArrow, modifierFlags: [])
         pause()
         XCTAssert(cell(titles[1]).isSelected, "up didn't come back")
+        for _ in 0..<2 { app.typeKey(.downArrow, modifierFlags: []) }
+        pause()
+        XCTAssert(cell(titles[3]).isSelected, "down stopped before the last note")
     }
 
     /// An agent's edit, looked at from the badge under the title and kept.

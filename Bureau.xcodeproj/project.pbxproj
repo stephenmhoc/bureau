@@ -68,6 +68,7 @@
 		2D76704BE95D4397F7A959F8 /* Glyph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1623B6237052A2DD6D32C026 /* Glyph.swift */; };
 		2E6BDE75601BC649CE61901E /* NoteImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFE6FE3039FC8E157DD206C2 /* NoteImages.swift */; };
 		2EB5E93E625E52F9722C004C /* BureauTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEF6C91AC33F36C6C80E877B /* BureauTests.swift */; };
+		2EEBB9D2C7BD48E72A8A7C33 /* SampleKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F510A7DAF53905726BB8B156 /* SampleKeyboard.swift */; };
 		3102FF4AEE53D2F6F6EA4617 /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3861D9C9EC47C6AE77CDE70 /* Palette.swift */; };
 		32641652391D61FFD859B068 /* ShortcutsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CC1960371563968C19ADD7A /* ShortcutsWindow.swift */; };
 		32F370A318EA88EB96F969D5 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = ED7EAF0B2C07395254B7B605 /* PrivacyInfo.xcprivacy */; };
@@ -586,6 +587,7 @@
 		F2F14537786B609442E6127B /* EditingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditingTests.swift; sourceTree = "<group>"; };
 		F364933A1A4908B42CF6DADD /* QuickEntryShortcutRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickEntryShortcutRows.swift; sourceTree = "<group>"; };
 		F42663A2564794A5803B526B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		F510A7DAF53905726BB8B156 /* SampleKeyboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleKeyboard.swift; sourceTree = "<group>"; };
 		F57F5FE3606728E0870D0AA4 /* ListsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsView.swift; sourceTree = "<group>"; };
 		F9F6456E9C3BB9A3DDF8B8DE /* OpenedSetupLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenedSetupLink.swift; sourceTree = "<group>"; };
 		FA0DAEEB6608A94C416820AF /* Bureau.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Bureau.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1100,6 +1102,7 @@
 		DC7C9C30E3921F1240C85A5D /* Debug */ = {
 			isa = PBXGroup;
 			children = (
+				F510A7DAF53905726BB8B156 /* SampleKeyboard.swift */,
 				BEF091C6BD9781DB5C2B6DFF /* SampleLaunchOptions.swift */,
 				16BFE0C7DC51096082B5C83A /* SamplePictures.swift */,
 				1BAB105DE2F26E1E9634B5D2 /* SharedSampleData.swift */,
@@ -1575,6 +1578,7 @@
 				60C2608F820A4210C4639241 /* RowDrag.swift in Sources */,
 				2BBDD10FF6D187676A231850 /* SampleData.swift in Sources */,
 				D949011944CD9082E75DFE56 /* SampleHistory.swift in Sources */,
+				2EEBB9D2C7BD48E72A8A7C33 /* SampleKeyboard.swift in Sources */,
 				95FDC4DD8BFBA82FACD4B056 /* SampleLaunchOptions.swift in Sources */,
 				5E6A52AC02AECAB5AF7DCED7 /* SamplePictures.swift in Sources */,
 				A5174188F5E9A49D3FA07102 /* SamplePublishing.swift in Sources */,
