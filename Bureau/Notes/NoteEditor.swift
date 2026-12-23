@@ -168,7 +168,11 @@ final class NoteEditor: NSObject {
         for change in put(edits) { steps.rebase(over: change) }
         view.undo.changed()
         // Whatever the text's selection is by now, the cell's is what counts.
-        defer { tables.follow() }
+        defer {
+            tables.follow()
+            // What arrived can have made a table of the line the cursor is on.
+            if !tables.isOpen, view.isFirstResponder, !isReadOnly, view.selectedRange.length == 0, tableRange(at: view.selectedRange.location) != nil { goOn(at: view.selectedRange) }
+        }
         let start = moved(selection.location), end = moved(NSMaxRange(selection))
         view.selectedRange = NSRange(location: start, length: max(0, end - start))
         lastCaret = start

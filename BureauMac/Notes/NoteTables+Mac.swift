@@ -134,8 +134,6 @@ extension NoteTextView {
         else if let url = NoteLinks.url(link) { NoteLinks.open(url) }
     }
 
-    override class var isCompatibleWithResponsiveScrolling: Bool { true }
-
     override func scrollWheel(with event: NSEvent) {
         if event.phase == .began || event.phase == .mayBegin || event.phase == [] && event.momentumPhase == [] { scrolling = .undecided }
         if case .undecided = scrolling, event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {

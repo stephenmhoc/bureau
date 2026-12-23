@@ -133,6 +133,9 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         text = session.text
         tables.follow()
         selectionMoved()
+        // What arrived can have made a table of the line the cursor is on.
+        let selection = page.selectedRange()
+        if !tables.isOpen, isEditable, page.window?.firstResponder === page, selection.length == 0, tableRange(at: selection.location) != nil { tables.open(at: selection) }
     }
 
     /// Puts the page and the session in step, whichever has changed.

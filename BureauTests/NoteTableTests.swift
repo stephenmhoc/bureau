@@ -157,6 +157,16 @@ struct NoteTableTests {
         #expect(!e.tables.isOpen && e.view.text == "top\nabove\nbelow\n" && e.view.isFirstResponder)
     }
 
+    @Test func aLineThatBecomesATableElsewherePutsTheCursorInItsCell() async throws {
+        let e = try open("one\n| a | b |\ntwo\n")
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 7, length: 0)
+        #expect(!e.tables.isOpen)
+        try arrive(e.id, "one\n| a | b |\n|---|---|\n| c | d |\ntwo\n")
+        try await settle()
+        #expect(e.tables.place == Place(0, 0) && e.view.cell.isFirstResponder)
+    }
+
     @Test func aWordBeingComposedInACellIsLeftAloneAndKept() async throws {
         let e = try open(Self.simple)
         enter(e, 1, 0)

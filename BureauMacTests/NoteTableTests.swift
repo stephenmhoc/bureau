@@ -350,4 +350,54 @@ struct NoteTableTests {
             #expect(e.page.cell.accessibilityLabel() == "b, Row 2, Column 2")
         }
     }
+
+    /// Whatever is done in whatever order while others change the table, the page, the note and the open cell agree.
+    @Test(arguments: [11, 22, 24, 33]) func anythingAtAllKeepsThePageTheNoteAndTheCellTheSame(_ seed: Int) async throws {
+        try await withNote("top\n" + Self.simple + "\n| x |\n|---|\n| y |\nend") { e, window in
+            var random = Seeded(state: UInt64(seed))
+            let page = e.page
+            for step in 0..<400 {
+                let s = page.string as NSString, tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }
+                switch Int.random(in: 0..<16, using: &random) {
+                case 0, 1: if let t = tables.randomElement(using: &random) { e.tables.open(Place(.random(in: 0..<4, using: &random), .random(in: 0..<4, using: &random)), at: t, .end) }
+                case 2, 3, 4: if e.tables.isOpen { type(["a", "|", "\\", "**b", " "].randomElement(using: &random)!, e) }
+                case 5: if e.tables.isOpen { page.cell.insertNewlineIgnoringFieldEditor(nil) }
+                case 6: if e.tables.isOpen { page.cell.insertTab(nil) }
+                case 7: if e.tables.isOpen { page.cell.insertNewline(nil) }
+                case 8: if e.tables.isOpen { page.cell.deleteBackward(nil) }
+                case 9, 10: if let c = NoteTableCommand.allCases.filter({ $0 != .deleteTable && $0 != .convertToText || step % 9 == 0 }).randomElement(using: &random) { e.tables.perform(c) }
+                case 11: e.undo()
+                case 12: e.redo()
+                case 13:
+                    var lines = e.session.text.components(separatedBy: "\n")
+                    let i = Int.random(in: 0..<lines.count, using: &random)
+                    if Bool.random(using: &random) { lines.insert(["| n | m |", "words", ""].randomElement(using: &random)!, at: i) } else { lines.remove(at: i) }
+                    e.flush()
+                    try arrive(e.id, lines.joined(separator: "\n"))
+                    e.pull()
+                case 14: if !e.tables.isOpen { page.setSelectedRange(NSRange(location: .random(in: 0...s.length, using: &random), length: 0)) } else { page.cell.moveUp(nil) }
+                default: if e.tables.isOpen { _ = e.tables.paste("1\t2\n3") } else { page.deleteBackward(nil) }
+                }
+                #expect(page.string == e.session.text, "after step \(step)")
+                if let p = e.tables.place {
+                    #expect(e.tables.grid?.table.text(p) == MarkdownTable.decoded(MarkdownTable.encoded(page.cell.string)), "after step \(step)")
+                    #expect(window.firstResponder === page.cell)
+                } else if window.firstResponder === page, page.selectedRange().length == 0 {
+                    #expect(e.tableRange(at: page.selectedRange().location) == nil, "the cursor is in the Markdown after step \(step)")
+                }
+                if step % 40 == 0 { try await settle(20) }
+            }
+        }
+    }
+
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
 }
