@@ -62,16 +62,76 @@ final class NotesTests: XCTestCase {
         pause()
         XCTAssertFalse(row("Camping").exists)
 
-        button("Lists").tap()
+        // The widest iPad has them beside the notes all along.
+        if button("Lists").exists { button("Lists").tap() }
         pause()
         button("Trash").tap()
         XCTAssert(row("Camping").waitForExistence(timeout: 3), "it isn't in the Trash")
         button("Put Back").tap()
         pause()
-        button("Lists").tap()
+        if button("Lists").exists { button("Lists").tap() }
         pause()
         row("All Notes").tap()
         XCTAssert(row("Camping").waitForExistence(timeout: 3), "it didn't come back")
+    }
+
+    /// A table made from the bar over the keyboard and filled by hand: its cells, never its Markdown.
+    func testMakingAndFillingATable() {
+        button("New Note").tap()
+        XCTAssert(app.textViews["Title"].waitForExistence(timeout: 3))
+        pause()
+        app.typeText("Rents\n")
+        pause()
+        app.typeText("Flats:")
+        // At the bar's end, which a phone has to scroll to.
+        if !button("Table").isHittable {
+            // Well past the button it starts on, which a short swipe would press.
+            let from = button("Italic").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: -200, dy: 0)), withVelocity: 600, thenHoldForDuration: 0.1)
+        }
+        pause()
+        button("Table").tap()
+        let cell = app.textViews["noteCell"].firstMatch
+        XCTAssert(cell.waitForExistence(timeout: 3), "no cell to write in")
+        pause()
+        app.typeText("Place")
+        button("Next Cell").tap()
+        app.typeText("Rent\n")
+        pause()
+        XCTAssertEqual(cell.label, "Rent, Row 2, Column 2")
+        app.typeText("1200\n")
+        pause()
+        XCTAssertEqual(cell.label, "Rent, Row 3, Column 2", "Return in the last row didn't add one")
+        app.typeText("1450")
+
+        // Another cell by tapping it, and its row's menu.
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Place, Row 2, Column 1")).firstMatch
+        XCTAssert(first.waitForExistence(timeout: 3))
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        pause()
+        XCTAssertEqual(cell.label, "Place, Row 2, Column 1")
+        app.typeText("Mill Road")
+        button("Row").tap()
+        XCTAssert(button("Move Row Down").waitForExistence(timeout: 3))
+        shot("menu")
+        button("Move Row Down").tap()
+        pause()
+        XCTAssertEqual(cell.label, "Place, Row 3, Column 1")
+        XCTAssertEqual(cell.value as? String, "Mill Road")
+        shot("editing")
+        button("Hide Keyboard").tap()
+        pause()
+        XCTAssertFalse(cell.exists)
+        XCTAssertEqual(text, "Flats:\n\nTable, 3 rows, 2 columns\n")
+        let filled = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Rent, Row 3, Column 2")).firstMatch
+        XCTAssertEqual(filled.value as? String, "1200", "the row didn't move whole")
+    }
+
+    /// Kept with the results, to look at.
+    private func shot(_ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        (a.name, a.lifetime) = ("table-\(name)", .keepAlways)
+        add(a)
     }
 
     func testPinningWithASwipeAndGoingBackWithOne() throws {

@@ -111,6 +111,29 @@ public struct RichText: Hashable, Sendable {
         })
     }
 
+    /// The rows and columns it is, if a table of more than one cell is all it is, as `MarkdownTable` puts words in cells.
+    public var tableCells: [[String]]? {
+        let some = blocks.filter { !$0.isBlank }
+        guard some.count == 1, case .table(let rows) = some[0].kind, rows.count > 1 || rows.first?.count ?? 0 > 1 else { return nil }
+        return rows.map { $0.map { Self.lines($0).joined(separator: "\n") } }
+    }
+
+    /// The words for a cell being written in, a line for each paragraph or item. What only a line of a note can be, such as a
+    /// heading, is its words.
+    public func cellWords() -> String {
+        blocks.filter { !$0.isBlank }.flatMap { b -> [String] in
+            switch b.kind {
+            case .table(let rows): return rows.map { $0.map { Self.line($0) }.joined(separator: " ") }
+            case .code: return b.runs.map(\.text).joined().split(whereSeparator: \.isNewline).map { Self.inline([Run(String($0), Style(code: true))]) }
+            case .rule: return []
+            case .item(let mark, _):
+                let sign = switch mark { case .bullet: "• "; case .number(let n): "\(n). "; case .check(let done): done ? "☑ " : "☐ " }
+                return [sign + Self.lines(b.runs).joined(separator: "\n")]
+            default: return [Self.lines(b.runs).joined(separator: "\n")]
+            }
+        }.joined(separator: "\n")
+    }
+
     private static func cell(_ runs: [Run]) -> String { escaping("|", in: line(runs)) }
 
     private static func escaping(_ marks: String, in words: String) -> String {

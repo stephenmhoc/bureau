@@ -45,6 +45,9 @@ struct BureauCommands: Commands {
                 Button("Code") { editor?.format(.wrap("`")) }
                 Button("Add Link") { editor?.format(.link) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("k"))
                 Divider()
+                Button("Insert Table") { editor?.format(.table) }.keyboardShortcut("t", modifiers: [.command, .option])
+                TableItems(editor: editor)
+                Divider()
                 Button("Indent") { editor?.format(.indent(1)) }.keyboardShortcut("]")
                 Button("Outdent") { editor?.format(.indent(-1)) }.keyboardShortcut("[")
             }
@@ -59,8 +62,6 @@ struct BureauCommands: Commands {
                 }
                 Button("Move Up") { editor?.format(.move(up: true)) }.keyboardShortcut(.upArrow, modifiers: [.command, .control])
                 Button("Move Down") { editor?.format(.move(up: false)) }.keyboardShortcut(.downArrow, modifiers: [.command, .control])
-                Divider()
-                Button("Table") { editor?.format(.table) }
             }
             .disabled(editor == nil)
         }
@@ -110,5 +111,19 @@ struct BureauCommands: Commands {
 
     private func act(_ body: (ScreenModel, [UUID]) -> Void) {
         if let screen { body(screen, screen.targets) }
+    }
+}
+
+/// What can be done to the table being written in.
+private struct TableItems: View {
+    let editor: NoteEditor?
+
+    var body: some View {
+        Menu("Table") {
+            ForEach(NoteTableCommand.row + NoteTableCommand.column + [NoteTableCommand.align] + NoteTableCommand.table, id: \.self) { group in
+                Section { ForEach(group, id: \.self) { command in Button(command.alignment == nil ? command.title : "Align \(command.title)") { editor?.tables.perform(command) } } }
+            }
+        }
+        .disabled(editor?.isInCell != true)
     }
 }

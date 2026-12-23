@@ -105,9 +105,9 @@ Bureau notes are stored as Markdown (CommonMark + GFM tables and task lists). Fo
 - [ ] Insert table ⌥⌘T → md: GFM table — not yet compared
 - [ ] Tab moves to next cell; Tab in the last cell adds a row (verify) — not yet compared
 - [ ] Add/delete rows and columns via handles or context menu — not yet compared
-- [ ] Drag rows/columns to reorder — not yet compared
+- [ ] Drag rows/columns to reorder — not yet compared (on iPhone and iPad the menus move them; there's no dragging)
 - [ ] Cell text formatting (bold, italic, links) → md: inline formatting inside cells — not yet compared
-- [ ] Multi-line content in a cell → md: none (GFM cells are single-line; `<br>` workaround) — not yet compared
+- [ ] Multi-line content in a cell → md: none (GFM cells are single-line, so a break is `<br>`: ⌥Return, or Line Break in the bar over the keyboard) — not yet compared
 - [ ] Convert table to text — not yet compared
 - [ ] Table scrolls horizontally when wider than the note — not yet compared
 
