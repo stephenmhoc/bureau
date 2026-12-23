@@ -254,8 +254,10 @@ struct NotesTests {
 
     /// Typing, saving, syncing and the other device's edits in any order. When the two write in different paragraphs there's
     /// never a question; when they may write in the same ones, nothing typed is gone without one, or a copy beside the note.
-    @Test(arguments: [false, true]) func anyOrderOfTypingSavingAndArriving(clashing: Bool) throws {
+    @Test(arguments: [false, true]) func anyOrderOfTypingSavingAndArriving(clashing: Bool) async throws {
         for seed in 1...150 as ClosedRange<UInt64> {
+            // Others need the main actor too, some within a time.
+            await Task.yield()
             var rng = SplitMix(state: seed &* 0x9E37_79B9_7F4A_7C15)
             let library = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac")), pair = Pair(library)
             let id = try #require(library.addNote("N", body: "a0\n\nfixed\n\nb0\n"))
