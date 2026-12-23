@@ -89,6 +89,42 @@ func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false
         #expect(throws: ImagePreparation.Failure.notAnImage) { try ImagePreparation.prepare(Data("hello".utf8)) }
     }
 
+    /// Leaving the app: what waits goes in the time there is, and if it can't, that's known at once.
+    @Test func flushingSendsWhatWaitsAndReturns() async throws {
+        server.fail(URLError(.notConnectedToInternet))
+        let store = try open { $0.firstRetry = .seconds(600); $0.lastRetry = .seconds(600) }
+        for _ in 0..<3 { _ = try await store.addImage(picture(30, 20, .png), to: note) }
+        await store.flush()
+        #expect(store.isSending && store.unsent == 3)
+        server.fail(nil)
+        await store.flush()
+        #expect(!store.isSending && store.unsent == 0 && server.state.withLock { $0.blobs.count } == 3)
+        await store.flush()   // nothing to do
+        // One that can't go is still only here.
+        server.fail(SealedClient.Failure.server(status: 507, error: nil))
+        _ = try await store.addImage(picture(30, 20, .png), to: note)
+        await store.flush()
+        #expect(!store.isSending && store.unsent == 1)
+        await store.stop()
+    }
+
+    /// The server was restored from a backup, maybe without the files too.
+    @Test func filesAreOfferedAgainAfterARestore() async throws {
+        let store = try open()
+        let id = try await store.addImage(picture(30, 20, .png), to: note).attachment.id
+        await store.flush()
+        server.state.withLock { $0.blobs = [:] }
+        store.kick()
+        #expect(store.unsent == 0)
+        try library.store.rejoin(LostHistory())
+        store.kick()
+        #expect(store.unsent == 0, "not before it's known what the server has")
+        try library.store.apply(PullResponse(records: [], cursor: 5, more: false))
+        await store.flush()
+        #expect(server.state.withLock { $0.blobs[id] != nil } && store.unsent == 0)
+        #expect(try !library.store.needsFileCheck())
+    }
+
     @Test func addedOfflineItIsSentLaterEvenAfterARestart() async throws {
         server.fail(URLError(.notConnectedToInternet))
         let image = picture(300, 200, .png)

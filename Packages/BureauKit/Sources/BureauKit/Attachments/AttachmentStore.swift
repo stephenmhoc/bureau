@@ -90,6 +90,8 @@ public final class AttachmentStore {
     /// The pause between tries, which `kick()` cuts short.
     @ObservationIgnored private var pausing: Task<Void, any Error>?
     @ObservationIgnored private var kicked = false
+    /// Those waiting in `flush()`.
+    @ObservationIgnored private var flushing: [CheckedContinuation<Void, Never>] = []
     /// What an older server couldn't take, until it's tried again.
     @ObservationIgnored private var retrying: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var fetching: [UUID: Task<Data, any Error>] = [:]
@@ -177,7 +179,9 @@ public final class AttachmentStore {
 
     public func state(of id: UUID) -> State { states[id] ?? .stored }
 
-    /// Whether anything is still to be sent, for a "don't quit yet" or a sync indicator.
+    /// How many images and files are only on this device so far, those that couldn't be sent included.
+    public var unsent: Int { states.count }
+    /// Whether any of them could go now, or once the server can be reached.
     public var isSending: Bool { states.values.contains { $0 == .waiting || $0 == .uploading } }
 
     /// The image or file itself, from this device or else from the server.
@@ -244,11 +248,36 @@ public final class AttachmentStore {
     /// Tries now what's waiting. Call when the network comes back or a sync finishes; otherwise it tries again by
     /// itself, less and less often, up to once a minute.
     public func kick() {
+        checkAfterRestore()
         guard transport != nil, states.values.contains(.waiting) else { return }
         // Never restarts what's being sent.
         kicked = true
         pausing?.cancel()
         if sending == nil { sending = Task { await sendAll() } }
+    }
+
+    /// Tries once now to send everything that's waiting, and returns when it has. For the time iOS gives an app that's been left.
+    public func flush() async {
+        kick()
+        guard sending != nil else { return }
+        await withCheckedContinuation { flushing.append($0) }
+    }
+
+    private func flushed() {
+        for f in flushing { f.resume() }
+        flushing = []
+    }
+
+    /// A server restored from a backup may have lost files with the rest, so it's offered all that are here again. It
+    /// says so when it has one already.
+    private func checkAfterRestore() {
+        guard transport != nil, (try? library.store.needsFileCheck()) == true, (try? library.store.isRejoining()) == false,
+              let records = try? library.store.records(.attachment) else { return }
+        for a in records.compactMap(Attachment.init) where states[a.id] == nil && files.has(a.blob) {
+            guard (try? files.setWaiting(a.id, true)) != nil else { return }
+            states[a.id] = .waiting
+        }
+        try? library.store.filesChecked()
     }
 
     /// Tries again something that failed.
@@ -268,7 +297,7 @@ public final class AttachmentStore {
     }
 
     private func sendAll() async {
-        defer { sending = nil }
+        defer { sending = nil; flushed() }
         var pause = configuration.firstRetry
         while !Task.isCancelled {
             kicked = false
@@ -278,6 +307,7 @@ public final class AttachmentStore {
             }
             guard states.values.contains(.waiting) else { return }
             if kicked { pause = configuration.firstRetry; continue }
+            flushed()
             let nap = Task { [pause] in try await Task.sleep(for: pause) }
             pausing = nap
             await withTaskCancellationHandler { _ = await nap.result } onCancel: { nap.cancel() }
