@@ -58,5 +58,13 @@ public extension AttachmentStore {
         let data = try await data(for: id)
         do { return try await Task.detached(priority: .userInitiated) { try WebImage.make(data) }.value } catch { throw Failure.damaged }
     }
+
+    /// The same, no larger than `maxPixels` on its longest side, for a page to print or share.
+    func webImage(for id: UUID, maxPixels: Int) async throws -> WebImage {
+        guard let image = try await thumbnail(for: id, maxPixels: maxPixels) else { throw Failure.notAnImage }
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        guard let data = await Task.detached(priority: .userInitiated, operation: { ImagePreparation.encode(image, as: opaque ? .jpeg : .png) }).value else { throw Failure.damaged }
+        return WebImage(data: data, mime: opaque ? "image/jpeg" : "image/png")
+    }
 }
 #endif

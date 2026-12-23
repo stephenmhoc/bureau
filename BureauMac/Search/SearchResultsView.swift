@@ -7,10 +7,11 @@ import SwiftUI
 struct SearchResultsView: View {
     @Bindable var model: WindowModel
     @Environment(Library.self) private var library
+    @State private var search = NoteSearch()
 
     var body: some View {
         let groups = SearchGroup.make(library.search(model.searchText), library: library)
-        let notes = library.searchNotes(model.searchText).filter { $0.kind != .nightlyNote }
+        let notes = search.found
         GeometryReader { geo in
             let inset = TodoListView.leading - 8
             let trail = TodoListView.trailing(width: geo.size.width)
@@ -24,7 +25,7 @@ struct SearchResultsView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                 .plainRow()
 
-                if groups.isEmpty, notes.isEmpty {
+                if groups.isEmpty, notes.isEmpty, search.query == model.searchText.trimmingCharacters(in: .whitespaces) {
                     EmptySearch()
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
@@ -51,7 +52,7 @@ struct SearchResultsView: View {
                         .listRowInsets(EdgeInsets(top: 0, leading: inset + 8, bottom: 0, trailing: trail))
                         .plainRow()
                     ForEach(notes) { n in
-                        NoteResultRow(note: n, selected: model.selection.contains(n.id))
+                        NoteResultRow(found: n, selected: model.selection.contains(n.id))
                             .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                             .listRowSeparator(.hidden)
                     }
@@ -70,27 +71,33 @@ struct SearchResultsView: View {
             }
         }
         .modifier(RowPopoverHost(model: model))
+        .task(id: [model.searchText, library.version]) { await search.update(model.searchText, library: library) }
     }
 
-    private func show(_ id: UUID) { if library.snapshot.note(id) != nil { model.revealNote(id) } else { model.reveal(id) } }
+    private func show(_ id: UUID) { if library.snapshot.note(id) != nil { model.revealNote(id, finding: SearchWords(model.searchText)) } else { model.reveal(id) } }
 }
 
 private struct NoteResultRow: View {
-    let note: Note
+    let found: FoundNote
     let selected: Bool
     @Environment(Library.self) private var library
 
     var body: some View {
+        let note = found.note
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: note.kind == .journal ? "moon" : "note.text").font(.system(size: 13)).foregroundStyle(note.kind == .journal ? Palette.journal : Palette.note)
                 .frame(width: 18, height: 20)
             VStack(alignment: .leading, spacing: 3) {
-                Text(note.displayTitle).font(.system(size: 14)).foregroundStyle(Palette.ink).frame(minHeight: 20)
-                HStack(spacing: 10) {
-                    if let place = library.snapshot.place(of: note) { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon) }
-                    Text(note.preview)
+                Text(found.title.attributed).font(.system(size: 14)).foregroundStyle(Palette.ink).frame(minHeight: 20)
+                Text(found.excerpt.attributed).font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(2)
+                let place = library.snapshot.place(of: note)
+                if place != nil || !note.tags.isEmpty {
+                    HStack(spacing: 8) {
+                        if let place { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon) }
+                        ForEach(note.tags, id: \.self) { TagChip(tag: $0) }
+                    }
+                    .font(.system(size: 11)).foregroundStyle(Palette.muted)
                 }
-                .font(.system(size: 11)).foregroundStyle(Palette.muted)
             }
             Spacer(minLength: 0)
         }

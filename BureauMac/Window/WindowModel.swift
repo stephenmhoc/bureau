@@ -97,6 +97,8 @@ final class WindowModel {
     @ObservationIgnored var lastNotes: [ListID: UUID] = [:]
     /// The Move picker over several notes.
     var isMovingNotes = false
+    /// The Tags picker, over these notes.
+    var taggingNotes: [UUID] = []
     /// Bumped to ask the column for the keyboard.
     var noteListFocusRequest = 0
     /// A new note is about to take the keyboard, so the column mustn't.
@@ -338,6 +340,7 @@ final class WindowModel {
         closeNote()
         noteSelection = []
         isMovingNotes = false
+        taggingNotes = []
         openLastNote()
     }
 
@@ -597,16 +600,8 @@ final class WindowModel {
     }
 
     func applyTags(_ tags: [String], adding: Bool) {
-        let todos = commandTargets().compactMap(library.snapshot.todo)
-        group("Change Tags") {
-            for t in todos {
-                var mine = t.tags
-                for tag in tags {
-                    if adding { if !mine.contains(tag) { mine.append(tag) } } else { mine.removeAll { $0 == tag } }
-                }
-                library.setTags(t.id, mine, undo: undo)
-            }
-        }
+        let ids = commandTargets()
+        session.perform { library.changeTags(ids, tags, adding: adding, undo: undo) }
     }
 
     func setDeadline(_ day: Day?) {

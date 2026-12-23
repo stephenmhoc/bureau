@@ -1,0 +1,68 @@
+import AppKit
+import BureauKit
+
+/// Where a note opens: at the words a search found, or where I left it on this Mac. The page is put there as soon as it's laid
+/// out, and again as the height of what's above the text comes in, until I scroll or a moment has passed.
+struct NoteArrival {
+    enum Place { case left(ReadingPlace), match(NSRange) }
+    var place: Place
+    var began: Date?
+    /// The match has been pointed out.
+    var isShown = false
+}
+
+extension NoteEditor {
+    /// To where I left it, which is only the start for a note never opened here.
+    func arrive() {
+        guard let place = library.notesHere.place(in: id) else { return }
+        page.setSelectedRange(NSRange(location: place.cursor.location(in: text), length: 0))
+        arrival = NoteArrival(place: .left(place))
+    }
+
+    /// To the first match of a search, pointed out as Find does, with Find Next going on from there. A note found by its title
+    /// or a tag opens at the top.
+    func find(_ words: SearchWords) {
+        guard let match = words.place(in: text) else {
+            arrival = nil
+            page.setSelectedRange(NSRange(location: 0, length: 0))
+            return page.scroll(NSPoint(x: 0, y: -scroll.contentInsets.top))
+        }
+        page.setSelectedRange(match)
+        page.find(.setSearchString)
+        page.setSelectedRange(NSRange(location: NSMaxRange(match), length: 0))
+        arrival = NoteArrival(place: .match(match))
+        settle()
+    }
+
+    func settle() {
+        guard var now = arrival, page.window != nil, (page.textContainer?.size.width ?? 0) > 0, page.visibleRect.height > 0 else { return }
+        if let began = now.began, Date().timeIntervalSince(began) > 1 { arrival = nil; return }
+        if now.began == nil { now.began = Date() }
+        switch now.place {
+        case .left(let place):
+            if let top = place.top { scroll(to: top.location(in: text), offset: place.offset) }
+        case .match(let range):
+            guard NSMaxRange(range) <= page.string.utf16.count else { arrival = nil; return }
+            // A third of the way down, where the eye is.
+            scroll(to: range.location, offset: (page.visibleRect.height / 3).rounded())
+            if !now.isShown {
+                now.isShown = true
+                Task { [weak self] in
+                    // Once the page is still, or it would point at where the words were.
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard let self, page.window != nil, case .match(let same)? = arrival?.place, same == range else { return }
+                    page.showFindIndicator(for: range)
+                }
+            }
+        }
+        arrival = now
+    }
+
+    /// Remembers where I am, for the next time it's opened on this Mac.
+    func keepReadingPlace() {
+        // Not there yet, so this isn't where I left it.
+        guard page.window != nil, note != nil, arrival == nil || arrival?.began != nil else { return }
+        let top = firstLineShown()
+        library.leave(id, at: ReadingPlace(top: top.map { TextSpot(at: $0.character, in: text) }, offset: Double(top?.offset ?? 0), cursor: TextSpot(at: page.selectedRange().location, in: text)))
+    }
+}

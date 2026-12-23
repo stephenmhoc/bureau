@@ -111,6 +111,9 @@ private struct MainWindowContent: View {
                 }
             }
             .overlay(alignment: .bottom) { SelectionBar(model: model) }
+            .popover(isPresented: Binding(get: { !model.taggingNotes.isEmpty }, set: { if !$0 { model.taggingNotes = [] } }), attachmentAnchor: .point(.top), arrowEdge: .bottom) {
+                TagPicker(ids: model.taggingNotes, library: model.library, undo: model.undo)
+            }
             .frame(minWidth: model.list.isNotes && !model.isSearching ? NotesView.minWidth : 460)
             .background(Palette.pane.ignoresSafeArea())
             .toolbar { toolbar }
@@ -226,7 +229,10 @@ private struct MainWindowContent: View {
             ToolbarItemGroup(placement: .primaryAction) { NoteHistoryButton(host: model) }
             ToolbarSpacer(.fixed)
             if editor.isEditable {
-                ToolbarItem(placement: .primaryAction) { PublishButton(editor: editor) }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    NoteShareButton(editor: editor)
+                    PublishButton(editor: editor)
+                }
                 ToolbarSpacer(.fixed)
             }
         }

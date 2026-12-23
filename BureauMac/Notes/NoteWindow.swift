@@ -29,7 +29,10 @@ struct NoteWindow: View {
                         ToolbarItemGroup(placement: .primaryAction) { if let model { NoteHistoryButton(host: model) } }
                         if editor.isEditable {
                             ToolbarSpacer(.fixed)
-                            ToolbarItem(placement: .primaryAction) { PublishButton(editor: editor) }
+                            ToolbarItemGroup(placement: .primaryAction) {
+                                NoteShareButton(editor: editor)
+                                PublishButton(editor: editor)
+                            }
                         }
                     }
             } else {
@@ -102,6 +105,7 @@ final class NoteWindowModel: NoteHost {
     }
 
     func moveNotes() { noteEditor?.isMoving = true }
+    func tagNotes() { noteEditor?.isTagging = true }
 }
 
 /// The key window's notes, for the menus.

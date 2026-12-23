@@ -651,6 +651,17 @@ public final class Library {
         set(ref, ["tags": tags.isEmpty ? .null : .array(tags.map { .string($0) })], undo: undo, action: "Change Tags")
     }
 
+    /// Adds tags to several notes or to-dos, or takes them away, as one step.
+    public func changeTags(_ ids: [UUID], _ tags: [String], adding: Bool, undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName("Change Tags") }
+        for id in ids {
+            guard let old = snapshot.todo(id)?.tags ?? snapshot.note(id)?.tags else { continue }
+            let new = adding ? old + tags.filter { !old.contains($0) } : old.filter { !tags.contains($0) }
+            if new != old { setTags(id, new, undo: undo) }
+        }
+    }
+
     /// Every tag in use, on to-dos and notes, for completion.
     public var allTags: [String] { Array(Set(snapshot.todos.flatMap(\.tags) + snapshot.notes.flatMap(\.tags))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
 

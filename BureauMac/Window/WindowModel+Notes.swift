@@ -20,8 +20,12 @@ extension WindowModel: NoteHost {
     /// The column's notes, top to bottom.
     var orderedNotes: [Note] {
         guard list.isNotes else { return [] }
-        return library.snapshot.noteSections(in: list, today: library.today, calendar: library.calendar).flatMap(\.notes)
+        return noteSections.flatMap(\.notes)
     }
+    /// In the order chosen for the list, and with only the tag it's filtered by.
+    var noteSections: [NoteSection] { library.noteSections(in: list, tag: activeNoteTag) }
+    /// One no note has any more filters nothing.
+    var activeNoteTag: String? { tagFilter.flatMap { tag in library.noteTags(in: list).first { $0.caseInsensitiveCompare(tag) == .orderedSame } } }
     var orderedNoteSelection: [UUID] { orderedNotes.map(\.id).filter(noteSelection.contains) }
 
     /// Notes are what's in front: ⌘N makes one.
@@ -91,15 +95,17 @@ extension WindowModel: NoteHost {
     }
 
     /// Opens a note over the list shown, or selects it when that's a list of notes.
-    func openNoteOverList(_ id: UUID) {
+    /// - Parameter words: what a search found it by, to go to.
+    func openNoteOverList(_ id: UUID, finding words: SearchWords? = nil) {
         guard library.snapshot.note(id) != nil else { return }
-        if list.isNotes, !isSearching { return revealNote(id) }
+        if list.isNotes, !isSearching { return revealNote(id, finding: words) }
         saveEdits()
         expanded = nil
         popover = nil
         selection = []
         searchText = ""
         showNote(id)
+        if let words { noteEditor?.find(words) }
     }
 
     /// Back to the list from a note opened over it.
@@ -110,15 +116,18 @@ extension WindowModel: NoteHost {
     }
 
     /// Shows a note in All Notes, or in the journal.
-    func revealNote(_ id: UUID) {
+    func revealNote(_ id: UUID, finding words: SearchWords? = nil) {
         guard let note = library.snapshot.note(id) else { return }
         let home: ListID = note.kind == .journal ? .journal : .notes
         if isSearching || !list.isNotes || !orderedNotes.contains(where: { $0.id == id }) {
             // Going there opens the last one read, which must be this one: opening a journal entry marks it read.
             lastNotes[home] = id
+            // It may be only the filter that hides it.
+            tagFilter = nil
             go(to: home)
         }
         noteSelection = [id]
+        if let words, noteEditor?.id == id { noteEditor?.find(words) }
     }
 
     /// Esc in the text: to the column, or back to the list the note was opened over.
@@ -149,7 +158,10 @@ extension WindowModel: NoteHost {
         }
         // One just made and still blank is as good as another.
         if let editor = noteEditor, editor.isEditable, editor.session.title.isEmpty, editor.session.text.isEmpty { return editor.focus() }
+        let tag = list == .notes ? activeNoteTag : nil
         guard let id = session.perform({ library.addNote(in: place) }) else { return }
+        // In a list filtered by a tag it gets it, or it would vanish at once.
+        if let tag { session.perform { library.setTags(id, [tag]) } }
         wantsNoteFocus = true
         if place == NotePlace() { revealNote(id) } else { openNoteOverList(id) }
         noteEditor?.focus()
@@ -175,6 +187,14 @@ extension WindowModel: NoteHost {
     func moveNotes() {
         guard !pinnable.isEmpty else { return }
         if noteTargets.count == 1, let noteEditor { noteEditor.isMoving = true } else { isMovingNotes = true }
+    }
+
+    /// ⇧⌘T on notes, likewise.
+    func tagNotes() { tagNotes(pinnable.map(\.id)) }
+
+    func tagNotes(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        if let noteEditor, ids == [noteEditor.id] { noteEditor.isTagging = true } else { taggingNotes = ids }
     }
 
     /// ⌘C in the column: the notes' text, for anywhere else.

@@ -107,7 +107,7 @@ final class NoteTextView: NSTextView {
             [above, below].forEach { $0?.removeFromSuperview() }
             (above, below) = (nil, nil)
         } else if above == nil {
-            setSurroundings(above: NoteContextLine(editor: editor).environment(editor.library), below: NoteLinkedTodos(editor: editor).environment(editor.library))
+            setSurroundings(above: NoteContextLine(editor: editor).environment(editor.library), below: NoteTagsAndTodos(editor: editor).environment(editor.library))
         }
     }
 
@@ -164,6 +164,8 @@ final class NoteTextView: NSTextView {
 
     func layOutPage() {
         guard let editor, bounds.width > 0 else { return }
+        // What's above the text has its height a moment later, which moves the text.
+        defer { editor.settle() }
         // Centred whenever there's room, with a margin that never goes below the minimum.
         let measure = Self.measure(editor.styler.size)
         let side = max(Self.margin, ((bounds.width - measure) / 2).rounded()), width = min(measure, bounds.width - side * 2)
@@ -249,6 +251,7 @@ final class NoteTextView: NSTextView {
         updateSurroundings()
         if window == nil { editor?.files.release() }
         if let window { NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: window) }
+        editor?.settle()
         guard let window, wantsFocus else { return }
         wantsFocus = false
         // After the view it's in has finished appearing.

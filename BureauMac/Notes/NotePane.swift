@@ -30,6 +30,9 @@ struct NotePane: View {
                         Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isMoving, arrowEdge: .bottom) {
                             NotePlacePicker(ids: [editor.id], library: editor.library, undo: editor.undoManager()) { editor.isMoving = false }
                         }
+                        Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isTagging, arrowEdge: .bottom) {
+                            TagPicker(ids: [editor.id], library: editor.library, undo: editor.undoManager())
+                        }
                         Color.clear.frame(width: 1, height: 1).popover(isPresented: $editor.isLinking, arrowEdge: .bottom) {
                             LinkPicker(from: editor.session.ref, to: .todo, library: editor.library, undo: editor.undoManager()) { editor.isLinking = false }
                         }
@@ -190,6 +193,59 @@ struct NoteContextLine: View {
             }
             if let note, let publishing = editor.publishing { PublishStatusLine(note: note, publishing: publishing, size: 11.5) { editor.publish() } }
             if note?.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon).help("Pinned") }
+        }
+    }
+}
+
+/// Below the title: the note's tags, then its to-dos.
+struct NoteTagsAndTodos: View {
+    let editor: NoteEditor
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let tags = library.snapshot.note(editor.id)?.tags ?? []
+        VStack(alignment: .leading, spacing: 6) {
+            if !tags.isEmpty {
+                NoteTagLine {
+                    ForEach(tags, id: \.self) { tag in
+                        Button { editor.isTagging = true } label: { TagChip(tag: tag) }
+                            .buttonStyle(.plain)
+                            .help("Tags (⇧⌘T in the list)")
+                            .contextMenu {
+                                Button("Remove “\(tag)”") { library.changeTags([editor.id], [tag], adding: false, undo: editor.undoManager()) }
+                            }
+                    }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Tags")
+            }
+            NoteLinkedTodos(editor: editor)
+        }
+    }
+}
+
+/// Tags one after another, on as many lines as they need.
+struct NoteTagLine: Layout {
+    private let gap: CGFloat = 6
+
+    private func places(_ width: CGFloat, _ views: Subviews) -> (points: [CGPoint], size: CGSize) {
+        var out: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for v in views {
+            let s = v.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0, x + s.width > width { (x, y, line) = (0, y + line + gap, 0) }
+            out.append(CGPoint(x: x, y: y))
+            (x, line, widest) = (x + s.width + gap, max(line, s.height), max(widest, x + s.width))
+        }
+        return (out, CGSize(width: widest, height: y + line))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { places(proposal.width ?? .infinity, subviews).size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (v, p) in zip(subviews, places(bounds.width, subviews).points) {
+            v.place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), proposal: ProposedViewSize(width: bounds.width, height: nil))
         }
     }
 }

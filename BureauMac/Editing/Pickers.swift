@@ -302,16 +302,31 @@ struct MovePicker: View {
 
 /// Type to filter the tags or make one. ↑ and ↓ then Return add a tag, or take away one that's ticked.
 struct TagPicker: View {
-    let model: WindowModel
+    let library: Library
+    /// The tags of each thing it's for, now.
+    let tagged: () -> [[String]]
+    let apply: (_ tags: [String], _ adding: Bool) -> Void
     @State private var newTag = ""
     @State private var highlighted: Int?
     @FocusState private var focused: Bool
 
-    private var library: Library { model.library }
+    /// For the to-dos a command acts on.
+    init(model: WindowModel) {
+        library = model.library
+        tagged = { model.targets.compactMap { model.library.snapshot.todo($0)?.tags } }
+        apply = model.applyTags
+    }
+
+    /// For notes.
+    init(ids: [UUID], library: Library, undo: UndoManager?) {
+        self.library = library
+        tagged = { ids.compactMap { library.snapshot.note($0)?.tags } }
+        apply = { library.changeTags(ids, $0, adding: $1, undo: undo) }
+    }
 
     var body: some View {
-        let targets = model.targets.compactMap(library.snapshot.todo)
-        let all = Array(Set(library.allTags + targets.flatMap(\.tags))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        let targets = tagged()
+        let all = Array(Set(library.allTags + targets.flatMap(\.self))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
         let rows = Self.rows(typed: newTag, all: all)
         VStack(alignment: .leading, spacing: 6) {
             TextField("New Tag", text: $newTag)
@@ -356,12 +371,12 @@ struct TagPicker: View {
             + all.filter { $0 != same && $0.localizedCaseInsensitiveContains(t) }.map { Row(tag: $0) }
     }
 
-    private func isOn(_ tag: String, _ targets: [Todo]) -> Bool { !targets.isEmpty && targets.allSatisfy { $0.tags.contains(tag) } }
+    private func isOn(_ tag: String, _ targets: [[String]]) -> Bool { !targets.isEmpty && targets.allSatisfy { $0.contains(tag) } }
 
-    private func take(_ row: Row, _ targets: [Todo]) {
+    private func take(_ row: Row, _ targets: [[String]]) {
         // Typing a tag's name out adds it, even if it's there already.
         let typedOut = row.tag.caseInsensitiveCompare(newTag.trimmingCharacters(in: .whitespaces)) == .orderedSame
-        model.applyTags([row.tag], adding: typedOut || !isOn(row.tag, targets))
+        apply([row.tag], typedOut || !isOn(row.tag, targets))
         newTag = ""
     }
 }

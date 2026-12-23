@@ -864,8 +864,8 @@ private struct ProjectStatusIcon: View {
     }
 }
 
-/// Today's tag filter, as in Things: All, then a chip per tag on the list's rows.
-private struct TagFilterBar: View {
+/// The tag filter of Today and of notes, as in Things: All, then a chip per tag on the list's rows.
+struct TagFilterBar: View {
     let tags: [String]
     @Binding var selection: String?
 
