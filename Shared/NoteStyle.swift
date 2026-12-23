@@ -32,7 +32,9 @@ final class NoteStyler {
     /// The body's size: New York at 17 points on the Mac times its zoom, and Dynamic Type's on the iPhone and iPad.
     let size: CGFloat
     private let fonts: [String: PlatformFont]
-    private var fences = 0
+    /// What opens each block of code, and whether it ends.
+    private struct Fence: Hashable { var fence: MarkdownFence, isClosed: Bool }
+    private var fences: [Fence] = []
 
     /// - Parameter isCell: for a table's cells, which are set in the interface's face rather than the page's.
     init(size: CGFloat, isCell: Bool = false) {
@@ -85,14 +87,15 @@ final class NoteStyler {
     func style(_ storage: NSTextStorage, around range: NSRange? = nil, active: NSRange?) -> NSRange {
         let s = storage.string as NSString, whole = NSRange(location: 0, length: s.length)
         // Opening or closing a code block changes every line after it.
-        let (codeLines, count) = Self.codeLines(s)
+        let blocks = MarkdownFence.blocks(s), now = blocks.map { Fence(fence: $0.fence, isClosed: $0.isClosed) }
+        let codeLines = blocks.reduce(into: IndexSet()) { $0.insert(integersIn: Range($1.range)!) }
         // Not `NSIntersectionRange`, which moves an empty range, such as a blank line's, to the start.
         var target = range.map { r in
             let from = min(max(0, r.location), s.length)
             return NSRange(location: from, length: min(r.length, s.length - from))
         } ?? whole
-        if count != fences { target = whole }
-        fences = count
+        if now != fences { target = whole }
+        fences = now
         target = s.lineRange(for: target)
         storage.beginEditing()
         defer { storage.endEditing() }
@@ -128,30 +131,6 @@ final class NoteStyler {
     }
 
     private static func isLineEnd(_ c: unichar) -> Bool { c == 10 || c == 13 || c == 0x2028 || c == 0x2029 || c == 0x85 }
-
-    /// Where the fenced code blocks are, and how many fences there are. This reads the whole note at every keystroke, so it
-    /// goes over the characters once, looking only at how each line starts.
-    private static func codeLines(_ s: NSString) -> (lines: IndexSet, fences: Int) {
-        var text = [unichar](repeating: 0, count: s.length)
-        s.getCharacters(&text, range: NSRange(location: 0, length: s.length))
-        var lines = IndexSet(), fences = 0, open: Int?
-        text.withUnsafeBufferPointer { t in
-            var i = 0
-            while i < t.count {
-                let start = i
-                while i < t.count, t[i] == 32 || t[i] == 9 { i += 1 }
-                let isFence = i + 2 < t.count && (t[i] == 96 || t[i] == 126) && t[i + 1] == t[i] && t[i + 2] == t[i]
-                while i < t.count, !isLineEnd(t[i]) { i += 1 }
-                if i + 1 < t.count, t[i] == 13, t[i + 1] == 10 { i += 1 }
-                i = min(i + 1, t.count)
-                guard isFence else { continue }
-                fences += 1
-                if let from = open { lines.insert(integersIn: from..<i); open = nil } else { open = start }
-            }
-            if let from = open { lines.insert(integersIn: from..<t.count) }
-        }
-        return (lines, fences)
-    }
 
     private func styleLine(_ storage: NSTextStorage, _ s: NSString, _ l: NSRange, active: Bool, inCode: Bool) {
         guard l.length > 0 else { return }

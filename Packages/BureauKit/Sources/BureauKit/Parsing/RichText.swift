@@ -87,7 +87,7 @@ public struct RichText: Hashable, Sendable {
                 let text = b.runs.map(\.text).joined(), longest = text.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
                 // The fence has to be longer than any in the code itself.
                 let fence = String(repeating: "`", count: max(3, longest + 1))
-                add([fence + language] + text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) + [fence])
+                add([fence + language] + text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init) + [fence])
             case .rule: add(["---"])
             case .table(let rows):
                 let columns = rows.map(\.count).max() ?? 0
@@ -265,7 +265,7 @@ public struct RichText: Hashable, Sendable {
     /// A note's own text, as the page shows it: every line its own.
     public init(markdown: String) {
         blocks = []
-        var code: (language: String, lines: [String], quote: Int)?, table: [[[Run]]] = [], levels: [Int] = []
+        var code: (fence: MarkdownFence, language: String, lines: [String], quote: Int)?, table: [[[Run]]] = [], levels: [Int] = []
         func endTable(_ blocks: inout [Block]) {
             if !table.isEmpty { blocks.append(Block(.table(table))) }
             table = []
@@ -273,7 +273,7 @@ public struct RichText: Hashable, Sendable {
         for whole in markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             var text = String(whole), line = MarkdownLine(text), quote = 0
             if let open = code {
-                if line.kind == .fence {
+                if MarkdownFence(text)?.ends(open.fence) == true {
                     blocks.append(Block(.code(language: open.language), [Run(open.lines.joined(separator: "\n"))], quote: open.quote))
                     code = nil
                 } else { code?.lines.append(text) }
@@ -288,7 +288,7 @@ public struct RichText: Hashable, Sendable {
             let runs = Self.runs(text, from: line.prefix)
             switch line.kind {
             case .fence:
-                code = (text.drop { $0 == " " || $0 == "\t" || $0 == "`" || $0 == "~" }.trimmingCharacters(in: .whitespaces), [], quote)
+                code = MarkdownFence(text).map { ($0, text.drop { $0 == " " || $0 == "\t" || $0 == "`" || $0 == "~" }.trimmingCharacters(in: .whitespaces), [], quote) }
             case .rule: blocks.append(Block(.rule, quote: quote))
             case .heading(let n): blocks.append(Block(.heading(n), runs, quote: quote))
             case .table:

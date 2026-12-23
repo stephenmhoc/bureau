@@ -67,14 +67,16 @@ struct StyledLine {
     /// The edits, first to last, that give some of the pieces a style or take it off them, and change nothing else. nil if
     /// Markdown can't say that.
     /// - Parameters:
+    ///   - whole: what may be written again: the line, or one of a table's cells.
     ///   - first: edits to make if they do just that.
     ///   - read: the styles in the line once it's changed.
-    func setting(_ style: Style, _ isOn: Bool, on touched: [Int], first: [TextEdit], read: (String) -> [MarkdownInline.Span]) -> [TextEdit]? {
+    func setting(_ style: Style, _ isOn: Bool, on touched: [Int], in whole: NSRange, first: [TextEdit], read: (String) -> [MarkdownInline.Span]) -> [TextEdit]? {
         guard let a = touched.first, let b = touched.last else { return nil }
         var new = pieces
         for i in touched { if isOn { new[i].style.insert(style) } else { new[i].style.remove(style) } }
         let expected = Self.seen(new)
         func isRight(_ edits: [TextEdit]) -> Bool {
+            guard zip(edits, edits.dropFirst()).allSatisfy({ NSMaxRange($0.range) <= $1.range.location }) else { return false }
             let out = NSMutableString(string: line)
             for e in edits.reversed() { out.replaceCharacters(in: e.range, with: e.text) }
             return MarkdownLine(out as String).kind != .rule && Self.seen(StyledLine(out, from: from, spans: read(out as String)).pieces) == expected
@@ -82,7 +84,7 @@ struct StyledLine {
         // Beside words that have it already, it's one stretch with them.
         let joins = isOn && (pieces[..<a].last { !$0.isSpace }?.style.contains(style) == true || pieces[(b + 1)...].first { !$0.isSpace }?.style.contains(style) == true)
         if !joins, isRight(first) { return first }
-        // Everything the words are in or right beside is written again, or failing that the whole line.
+        // Everything the words are in or right beside is written again, or failing that all of it.
         var part = NSUnionRange(pieces[a].range, pieces[b].range), was = NSRange()
         while part != was {
             was = part
@@ -91,7 +93,7 @@ struct StyledLine {
                 if Style(x.kind) != nil ? isNear : NSIntersectionRange(x.outer, part).length > 0 { part = NSUnionRange(part, x.outer) }
             }
         }
-        for part in [part, NSRange(location: 0, length: line.length)] {
+        for part in [part, whole] {
             for escapes in [false, true] {
                 for order in [[Style.bold, .italic, .strike], [.italic, .bold, .strike]] {
                     var choice = 0, choices = 1

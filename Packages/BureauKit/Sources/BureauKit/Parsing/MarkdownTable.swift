@@ -116,25 +116,8 @@ public struct MarkdownTable: Hashable, Sendable {
         }
     }
 
-    /// The fenced code blocks, where pipes are only text. Any fence closes the one before it, as in `NoteStyler`.
-    public static func codeBlocks(_ s: NSString) -> [NSRange] {
-        guard ["```", "~~~"].contains(where: { s.range(of: $0, options: .literal).location != NSNotFound }) else { return [] }
-        var text = [unichar](repeating: 0, count: s.length)
-        s.getCharacters(&text, range: NSRange(location: 0, length: s.length))
-        var out: [NSRange] = [], open: Int?, i = 0
-        while i < text.count {
-            let start = i
-            while i < text.count, text[i] == 32 || text[i] == 9 { i += 1 }
-            let isFence = i + 2 < text.count && (text[i] == 96 || text[i] == 126) && text[i + 1] == text[i] && text[i + 2] == text[i]
-            // `\r\n` is two of these, and the empty line between them does no harm.
-            while i < text.count, ![10, 13, 0x85, 0x2028, 0x2029].contains(text[i]) { i += 1 }
-            i = min(i + 1, text.count)
-            guard isFence else { continue }
-            if let from = open { out.append(NSRange(location: from, length: i - from)); open = nil } else { open = start }
-        }
-        if let from = open { out.append(NSRange(location: from, length: text.count - from)) }
-        return out
-    }
+    /// The fenced code blocks, where pipes are only text.
+    public static func codeBlocks(_ s: NSString) -> [NSRange] { MarkdownFence.blocks(s).map(\.range) }
 
     // MARK: Cells
 
@@ -286,10 +269,7 @@ public struct MarkdownTable: Hashable, Sendable {
             line.spans[column] = "  "
         } else {
             let lead = old.prefix(while: isBlank)
-            var end = String(old.dropFirst(lead.count).dropFirst(words.count))
-            // The pipe after it mustn't be taken for one of its characters.
-            if end.isEmpty, !raw.reversed().prefix(while: { $0 == "\\" }).count.isMultiple(of: 2) { end = " " }
-            line.spans[column] = lead + raw + end
+            line.spans[column] = lead + raw + old.dropFirst(lead.count).dropFirst(words.count)
         }
     }
 
@@ -395,6 +375,10 @@ public struct MarkdownTable: Hashable, Sendable {
         var old = rows, new = new
         old.insert(divider, at: 1)
         new.insert(dashes, at: 1)
+        // A backslash that ended a row without its last pipe mustn't take the one that comes after it now.
+        for i in new.indices {
+            for j in new[i].spans.indices where (new[i].isClosed || j < new[i].spans.count - 1) && !new[i].spans[j].utf16.reversed().prefix(while: { $0 == 92 }).count.isMultiple(of: 2) { new[i].spans[j] += " " }
+        }
         // Whichever line is last now ends as the last one did.
         for i in new.indices.dropLast() where new[i].ending.isEmpty { new[i].ending = ending }
         new[new.count - 1].ending = lastEnding

@@ -189,6 +189,8 @@ public enum MarkdownInline {
     /// nothing else does.
     public static func literal(_ words: String) -> String {
         guard words.utf16.contains(where: { marks.contains($0) || $0 == 60 }) else { return words }
+        // What comes after isn't known here, and a `<` or a backslash at the end could make something of it.
+        let end = words.utf16.last == 60 ? 1 : words.utf16.reversed().prefix { $0 == 92 }.count % 2
         var at = Set<Int>()
         let s = words as NSString
         for span in spans(words) {
@@ -208,6 +210,7 @@ public enum MarkdownInline {
         for i in 0..<max(0, s.length - 1) where s.character(at: i) == 60 {
             if let c = Unicode.Scalar(s.character(at: i + 1)), CharacterSet.letters.contains(c) || "/!?".unicodeScalars.contains(c) { at.insert(i) }
         }
+        if end == 1 { at.insert(s.length - 1) }
         guard !at.isEmpty else { return words }
         let out = NSMutableString(string: words)
         for i in at.sorted(by: >) { out.insert("\\", at: i) }
