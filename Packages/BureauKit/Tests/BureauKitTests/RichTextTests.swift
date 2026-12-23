@@ -119,6 +119,38 @@ struct RichTextTests {
         }
     }
 
+    @Test func pastesGoWhereTheyFit() throws {
+        func insert(_ html: String, _ text: String) throws -> String {
+            let at = text.components(separatedBy: "|"), old = at.joined(), r = NSRange(location: at[0].utf16.count, length: at.count > 2 ? at[1].utf16.count : 0)
+            let e = try #require(RichText(html: Data(html.utf8))).insertion(into: old, at: r)
+            let new = NSMutableString(string: old)
+            new.replaceCharacters(in: e.range, with: e.text)
+            new.insert("|", at: try #require(e.selection).location)
+            return new as String
+        }
+        let list = "<ul><li>a</li><li>b</li></ul>"
+        #expect(try insert("<b>x</b>", "one |two| three") == "one **x**| three")
+        #expect(try insert(list, "") == "- a\n- b|")
+        #expect(try insert(list, "words| more") == "words\n\n- a\n- b|\n more")
+        #expect(try insert(list, "- z\n  - |") == "- z\n  - a\n  - b|")
+        #expect(try insert(list, "- z|\n- y") == "- z\n- a\n- b|\n- y")
+        #expect(try insert("<h1>T</h1><p>x</p>", "a\r\n|\r\n") == "a\r\n# T\r\n\r\nx|\r\n")
+        #expect(MarkdownEditing.isLiteral("a `b c` d", at: 4) && !MarkdownEditing.isLiteral("a `b c` d", at: 1) && MarkdownEditing.isLiteral("```\n\n```", at: 4))
+    }
+
+    @Test func partOfANoteIsCopiedWithItsLook() {
+        func copy(_ s: String) -> (plain: String, body: String) {
+            let p = s.components(separatedBy: "|"), text = p.joined(), r = MarkdownEditing.copied(text, NSRange(location: p[0].utf16.count, length: p[1].utf16.count))
+            return ((text as NSString).substring(with: r), String(MarkdownEditing.formatted(text, r).split(separator: "<body>")[1].dropLast(14)))
+        }
+        #expect(copy("a **b|ol|d** c") == ("ol", "<b>ol</b>"))
+        #expect(copy("a **|bold|** c") == ("bold", "<b>bold</b>"))
+        #expect(copy("a |b **bo|ld** c") == ("b **bo", "b <b>bo</b>"))
+        #expect(copy("- [ ] |a\n- [x] b|") == ("- [ ] a\n- [x] b", "<ul style=\"list-style-type:none\"><li>\u{2610} a</li><li>\u{2611} b</li></ul>"))
+        #expect(copy("[w|or|d](https://a.com)") == ("or", "<a href=\"https://a.com\">or</a>"))
+        #expect(copy("```\n|a *b* c|\n```") == ("a *b* c", "<pre><code>a *b* c</code></pre>"))
+    }
+
     @Test func marksInLinesAreFoundOnce() {
         func kinds(_ s: String) -> [String] { MarkdownInline.spans(s).map { "\($0.kind)".prefix { $0 != "(" } + ":" + (s as NSString).substring(with: $0.inner) } }
         #expect(kinds("https://en.wikipedia.org/wiki/Foo_(bar)_baz, _x_") == ["address:https://en.wikipedia.org/wiki/Foo_(bar)_baz", "emphasis:x"])

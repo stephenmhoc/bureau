@@ -211,6 +211,31 @@ public struct RichText: Hashable, Sendable {
         return around(words, fence + pad, pad + fence)
     }
 
+    /// The edit that puts it in a note in place of a selection. A few words go in the line; what can't, such as a heading or a
+    /// table, gets lines of its own.
+    public func insertion(into text: String, at selection: NSRange) -> TextEdit {
+        let s = text as NSString, first = MarkdownEditing.line(s, at: selection.location), last = MarkdownEditing.line(s, at: NSMaxRange(selection)), ending = MarkdownEditing.lineEnding(s, at: selection.location)
+        func edit(_ r: NSRange, _ new: String, _ after: String = "") -> TextEdit {
+            let new = ending == "\n" ? new : new.replacingOccurrences(of: "\n", with: ending)
+            return TextEdit(r, new + after, selection: NSRange(location: r.location + new.utf16.count, length: 0))
+        }
+        if first.line.kind == .table, first.range.location < selection.location { return edit(selection, oneLine()) }
+        let some = blocks.filter { !$0.isBlank }, new = markdown()
+        func isWords(_ b: Block?) -> Bool { b.map { $0.kind == .text && $0.quote == 0 } ?? true }
+        func isItem(_ b: Block?) -> Bool { b?.isListed ?? false }
+        let before = s.substring(with: NSRange(location: first.range.location, length: selection.location - first.range.location))
+        let after = s.substring(with: NSRange(location: NSMaxRange(selection), length: max(0, NSMaxRange(last.range) - NSMaxRange(selection)))).trimmingCharacters(in: .whitespaces)
+        let tail = after.isEmpty || isWords(some.last) ? "" : isItem(some.last) ? ending : ending + ending
+        if isWords(some.first) { return edit(selection, new, tail) }
+        if before.allSatisfy(\.isWhitespace) { return edit(selection, new, tail) }
+        // Items pasted on an empty one take its place, at its level.
+        if isItem(some.first), first.line.isList, before.utf16.count == first.line.prefix, after.isEmpty {
+            let lead = String(before.prefix { $0 == " " || $0 == "\t" })
+            return edit(NSRange(location: first.range.location, length: NSMaxRange(selection) - first.range.location), new.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? "" : lead + $0 }.joined(separator: "\n"))
+        }
+        return edit(selection, (isItem(some.first) && first.line.isList ? "\n" : "\n\n") + new, tail)
+    }
+
     // MARK: From Markdown
 
     /// A note's own text, as the page shows it: every line its own.

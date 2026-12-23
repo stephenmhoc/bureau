@@ -120,7 +120,8 @@ extension MarkdownEditing {
     ///   - change: what was replaced in `old`.
     ///   - length: how long what's there in `new` is.
     ///   - isCommand: whether a command did it, such as Indent, rather than typing or a paste.
-    public static func renumbering(from old: String, to new: String, change: NSRange, length: Int, isCommand: Bool) -> [TextEdit] {
+    ///   - isPaste: whether it was pasted. A list that comes with it keeps the numbers it came with.
+    public static func renumbering(from old: String, to new: String, change: NSRange, length: Int, isCommand: Bool, isPaste: Bool = false) -> [TextEdit] {
         let a = old as NSString, b = new as NSString, delta = b.length - a.length
         guard NSMaxRange(change) <= a.length, change.location + length <= b.length else { return [] }
         func hasBreak(_ s: NSString, _ r: NSRange) -> Bool { s.rangeOfCharacter(from: .newlines, options: .literal, range: r).location != NSNotFound }
@@ -151,10 +152,12 @@ extension MarkdownEditing {
             l.start < from ? wentOn.contains(l.start) : l.start >= newEnd ? wentOn.contains(l.start - delta) : l.number == last + 1
         }
 
-        var next: [Int: Int] = [:], wrong: [Int: Int] = [:]
+        var next: [Int: Int] = [:], wrong: [Int: Int] = [:], pasted = Set<Int>()
         for (i, n) in now.enumerated() {
             let number: Int
-            if !n.isFirst { number = next[n.list] ?? n.line.number } else {
+            if isPaste, n.isFirst, isTouched(n.line, newEnd) { pasted.insert(n.list) }
+            if pasted.contains(n.list), isTouched(n.line, newEnd) { number = n.line.number }
+            else if !n.isFirst { number = next[n.list] ?? n.line.number } else {
                 let mine = earlier(n.line)
                 let gone = was.first { $0.isFirst && isTouched($0.line, oldEnd) && $0.line.isLevel(with: n.line) }
                 let pushed = now[(i + 1)...].lazy.filter { $0.list == n.list }.compactMap { earlier($0.line) }.first { $0.isFirst }

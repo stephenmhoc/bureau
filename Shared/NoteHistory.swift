@@ -48,13 +48,19 @@ nonisolated struct NoteHistory {
         var name: String
         var before: NSRange
         var after: NSRange
+        /// When it was last added to, to tell which came first of this and what the window can undo.
+        var at: UInt64 = 0
     }
+
+    static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 
     private(set) var undos: [Step] = []
     private(set) var redos: [Step] = []
     /// Whether the next keystroke may join the last step.
     private var isOpen = false
     static let typing = "Typing"
+    /// When the last step was made that can't be taken back any more. Nothing older should be undone in its place.
+    private(set) var lost: UInt64 = 0
 
     var canUndo: Bool { !undos.isEmpty }
     var canRedo: Bool { !redos.isEmpty }
@@ -75,10 +81,11 @@ nonisolated struct NoteHistory {
             }
             last.changes[0] = joined
             last.after = after
+            last.at = Self.now()
             undos[undos.count - 1] = last
         } else {
-            undos.append(Step(changes: changes, name: name, before: before, after: after))
-            if undos.count > 500 { undos.removeFirst() }
+            undos.append(Step(changes: changes, name: name, before: before, after: after, at: Self.now()))
+            if undos.count > 500 { lost = max(lost, undos.removeFirst().at) }
         }
         // A new line starts a new step, so undoing a page of writing goes a paragraph at a time.
         isOpen = name == Self.typing && !(changes.last?.inserted.contains(where: \.isNewline) ?? false)
@@ -112,7 +119,9 @@ nonisolated struct NoteHistory {
     /// Text from elsewhere went in: moves every step to where its words are now. A step whose words were changed can't be
     /// taken back any more, nor can those before it, which were made on text that's gone.
     mutating func rebase(over remote: Change) {
+        let was = undos
         undos = Self.rebase(undos, over: remote, undoing: true)
+        if undos.count < was.count { lost = max(lost, was[was.count - undos.count - 1].at) }
         redos = Self.rebase(redos, over: remote, undoing: false)
         isOpen = false
     }

@@ -399,6 +399,34 @@ public enum MarkdownEditing {
         return out
     }
 
+    /// What a copy takes for a selection. Several lines from the first one's words are taken with its mark, such as a box, since
+    /// the cursor can't go before it.
+    public static func copied(_ text: String, _ selection: NSRange) -> NSRange {
+        let s = text as NSString, l = line(s, at: selection.location)
+        guard NSMaxRange(selection) > NSMaxRange(l.range), l.line.prefix > 0, selection.location == l.range.location + l.line.prefix, !isInCode(text, at: selection.location) else { return selection }
+        return NSRange(location: l.range.location, length: NSMaxRange(selection) - l.range.location)
+    }
+
+    /// Part of a note as HTML, for other apps. Words from the middle of something bold are bold.
+    public static func formatted(_ text: String, _ range: NSRange) -> String {
+        let s = text as NSString, words = s.substring(with: range)
+        if isInCode(text, at: range.location) { return RichText([.init(.code(language: ""), [.init(words)])]).html() }
+        func cut(_ at: Int) -> [MarkdownInline.Span] {
+            let l = line(s, at: at), at = at - l.range.location
+            return MarkdownInline.spans(l.text, from: l.line.prefix).filter { x in
+                switch x.kind { case .escape, .address, .image: false; default: x.inner.location <= at && at <= NSMaxRange(x.inner) }
+            }
+        }
+        func mark(_ x: MarkdownInline.Span, _ at: Int, open: Bool) -> String {
+            let l = line(s, at: at).text as NSString, from = open ? x.outer.location : NSMaxRange(x.inner)
+            return l.substring(with: NSRange(location: from, length: (open ? x.inner.location : NSMaxRange(x.outer)) - from))
+        }
+        // Only what starts before the selection, or ends after it.
+        let open = cut(range.location).filter { NSMaxRange($0.inner) + line(s, at: range.location).range.location > range.location }.sorted { $0.outer.location < $1.outer.location }
+        let close = cut(NSMaxRange(range)).filter { $0.inner.location + line(s, at: NSMaxRange(range)).range.location < NSMaxRange(range) }.sorted { $0.outer.location > $1.outer.location }
+        return RichText(markdown: open.map { mark($0, range.location, open: true) }.joined() + words + close.map { mark($0, NSMaxRange(range), open: false) }.joined()).html()
+    }
+
     /// Puts a link round the selection; without an address, the cursor goes where it's typed.
     public static func link(_ text: String, _ selection: NSRange, to url: String = "") -> TextEdit {
         let url = MarkdownInline.destination(url)
