@@ -105,6 +105,24 @@ func get(_ url: URL) async throws -> (Int, String?, Data) {
         }
     }
 
+    /// 0.2.0 stops at a 426 with everything it holds; anything else and it would go on, or start again and drop it.
+    @Test func anAppThatDoesntKnowOfRestoresIsToldToUpdate() async throws {
+        let h = try Harness(), todo = RecordRef(.todo, .v7())
+        try await h.run { url in
+            let phone = try Harness.replica("phone"), client = h.client(url, device: "phone")
+            try phone.perform(.create(["title": "Milk", "state": "open"]), on: todo)
+            try await sync(phone, client)
+            try h.parts.store.beginAfterRestore()
+            // As if it had seen one change more than the backup had.
+            let seen = try phone.cursor() + 1
+            await #expect(throws: SealedClient.Failure.server(status: 426, error: "update Bureau")) { _ = try await client.pull(PullRequest(since: seen)) }
+            let op = try phone.perform(.set(["title": "Oat milk"]), on: todo)
+            await #expect(throws: SealedClient.Failure.server(status: 426, error: "update Bureau")) { _ = try await client.push(PushRequest(ops: [op])) }
+            #expect(try h.parts.store.record(todo)?.fields["title"] == "Milk")
+            #expect(try await client.pull(PullRequest(since: seen, seen: seen)).lost != nil)
+        }
+    }
+
     @Test func tamperedEnvelopeIsRejected() async throws {
         let h = try Harness()
         try await h.run { url in

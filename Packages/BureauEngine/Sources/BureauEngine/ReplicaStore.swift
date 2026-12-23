@@ -137,6 +137,8 @@ public final class ReplicaStore: @unchecked Sendable {
             try db.execute(sql: "CREATE TABLE lost (type TEXT NOT NULL, id TEXT NOT NULL, state TEXT NOT NULL, restore INTEGER, PRIMARY KEY (type, id)) WITHOUT ROWID")
             // Whether the server set aside some of a note edit it took: that wasn't in the note's text then.
             try db.execute(sql: "ALTER TABLE outbox ADD COLUMN clashed INTEGER NOT NULL DEFAULT 0")
+            // Nobody noted it before.
+            try db.execute(sql: "UPDATE outbox SET clashed = 1 WHERE acked_seq IS NOT NULL")
         }
         return m
     }

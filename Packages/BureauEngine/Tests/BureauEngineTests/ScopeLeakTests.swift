@@ -271,4 +271,47 @@ import Testing
         #expect(answer.resyncRequired && answer.hidden.isEmpty && answer.records.isEmpty)
         #expect(try !server.pull(PullRequest(since: 0, limit: 1000), as: scout).resyncRequired)
     }
+
+    /// Its own new record, moved out of its sight before it has pulled that back: it made it, so it can be told.
+    @Test(arguments: [true, false]) func whatADeviceMadeItselfIsDroppedWhenItGoes(purged: Bool) throws {
+        let work = UUID.v7(), home = UUID.v7(), t = RecordRef(.todo, .v7())
+        let mac = try Device("mac"), scoped = try Device("work", scope: Scope(areas: [work])), server = try ServerStore()
+        for id in [work, home] { try mac.store.perform(.create(["title": "A"]), on: RecordRef(.area, id)) }
+        try mac.sync(with: server); try scoped.sync(with: server)
+        try scoped.store.perform(.create(["title": "Mine", "state": "open", "area": .ref(work)]), on: t)
+        try scoped.push(to: server)
+        try mac.sync(with: server)
+        if purged { try mac.store.perform(.delete, on: t); try mac.store.perform(.purge, on: t) } else { try mac.store.perform(.set(["area": .ref(home)]), on: t) }
+        try mac.sync(with: server)
+        let pull = try server.pull(scoped.store.nextPull(), as: scoped.principal)
+        #expect(pull.hidden == [t])
+        // Nobody else hears of it.
+        #expect(try server.pull(PullRequest(since: 2), as: .device(name: "other", scope: Scope(areas: [work]))).hidden.isEmpty)
+        try scoped.sync(with: server)
+        #expect(try scoped.store.record(t) == nil && scoped.store.unconfirmedCount() == 0 && scoped.store.rejected().isEmpty)
+    }
+
+    /// A device's scope is changed: it starts again, so it has what it may see now and nothing else, and hears no ids.
+    @Test(arguments: [true, false]) func aChangedScopeStartsAgain(asBefore: Bool) throws {
+        let work = UUID.v7(), home = UUID.v7(), private_ = UUID.v7(), server = try ServerStore(), mac = try Device("mac")
+        var laptop = try Device("laptop", scope: Scope(areas: [work, home]))
+        var todos: [UUID: RecordRef] = [:]
+        for id in [work, home, private_] {
+            todos[id] = RecordRef(.todo, .v7())
+            try mac.store.perform(.create(["title": "A"]), on: RecordRef(.area, id))
+            try mac.store.perform(.create(["title": "T", "state": "open", "area": .ref(id)]), on: todos[id]!)
+        }
+        func sync() throws { if asBefore { try laptop.syncAsBefore(with: server) } else { try laptop.sync(with: server) } }
+        func held() throws -> Set<RecordRef> { try Set(laptop.store.records().filter { $0.ref.type == .todo }.map(\.ref)) }
+        try mac.sync(with: server); try sync()
+        #expect(try held() == [todos[work]!, todos[home]!])
+        for areas in [[work], [work, private_], [home]] {
+            laptop.principal = .device(name: "laptop", scope: Scope(areas: Set(areas)))
+            let pull = try server.pull(laptop.store.nextPull(), as: laptop.principal)
+            #expect(pull.resyncRequired && pull.hidden.isEmpty && pull.records.isEmpty)
+            try sync()
+            #expect(try held() == Set(areas.map { todos[$0]! }))
+            #expect(try !server.pull(laptop.store.nextPull(), as: laptop.principal).resyncRequired, "once")
+        }
+    }
 }
