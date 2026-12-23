@@ -81,6 +81,11 @@ final class SpotlightIndex {
         return (Dictionary(uniqueKeysWithValues: wanted.map { ($0.id, $0) }), changed)
     }
 
+    /// Notes as Spotlight reads them. Taking the Markdown out of thousands takes a while.
+    @concurrent private nonisolated static func entities(_ notes: ArraySlice<Note>, in s: LibrarySnapshot) async -> [NoteEntity] {
+        notes.map { NoteEntity($0, in: s, plain: $0.plainBody(limit: 20_000)) }
+    }
+
     private func write(_ s: LibrarySnapshot) async {
         let (wantedTodos, wantedLists) = Self.contents(s)
         let last = indexed ?? UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Indexed.self, from: $0) } ?? Indexed()
@@ -102,7 +107,10 @@ final class SpotlightIndex {
             if !goneTodos.isEmpty { try await index.deleteAppEntities(identifiedBy: Array(goneTodos), ofType: TodoEntity.self) }
             if !goneLists.isEmpty { try await index.deleteAppEntities(identifiedBy: Array(goneLists), ofType: ListEntity.self) }
             if !goneNotes.isEmpty { try await index.deleteAppEntities(identifiedBy: Array(goneNotes), ofType: NoteEntity.self) }
-            if !changedNotes.isEmpty { try await index.indexAppEntities(changedNotes.map { NoteEntity($0, in: s) }) }
+            // A few hundred at a time, or every note would be in memory twice at the first launch.
+            for start in stride(from: 0, to: changedNotes.count, by: 200) {
+                try await index.indexAppEntities(await Self.entities(changedNotes[start..<min(start + 200, changedNotes.count)], in: s))
+            }
             if !changedTodos.isEmpty { try await index.indexAppEntities(changedTodos.map { TodoEntity($0, in: s) }) }
             if !changedLists.isEmpty { try await index.indexAppEntities(changedLists) }
             save(now)

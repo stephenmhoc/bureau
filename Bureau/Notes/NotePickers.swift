@@ -15,11 +15,13 @@ struct NotePresenter: ViewModifier {
                 switch request.kind {
                 case .move: NoteMovePicker(notes: request.notes, model: model)
                 case .link: NoteLinkPicker(note: request.notes[0], model: model)
+                case .tags: TagPicker(request: EditorRequest(kind: .tags, todos: request.notes), model: model, inPopover: false)
                 case .publish: PublishSheet(note: request.notes[0], library: model.library) { review = request.notes[0]; model.noteRequest = nil }
                 }
             }
             .environment(model.library)
         }
+        .modifier(NoteSharer(model: model))
     }
 
     private func showHistory() {

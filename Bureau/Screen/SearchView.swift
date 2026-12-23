@@ -7,6 +7,7 @@ struct SearchView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var searching = true
+    @State private var search = NoteSearch()
 
     var body: some View {
         let library = model.library, q = query.trimmingCharacters(in: .whitespaces)
@@ -23,10 +24,9 @@ struct SearchView: View {
                     }
                 }
                 if !q.isEmpty {
-                    let notes = library.searchNotes(q, limit: 50).filter { $0.kind != .nightlyNote }
-                    if !notes.isEmpty {
+                    if !search.found.isEmpty {
                         Section("Notes") {
-                            ForEach(notes) { n in Button { model.reveal(note: n.id) } label: { NoteRow(note: n) } }
+                            ForEach(search.found) { n in Button { model.reveal(note: n.id, finding: SearchWords(q)) } label: { NoteRow(note: n.note, found: n) } }
                         }
                     }
                     Section("To-Dos") {
@@ -41,6 +41,10 @@ struct SearchView: View {
                     }
                 }
             }
+            #if DEBUG
+            .onAppear { if query.isEmpty { query = SampleLaunchOptions.query } }
+            #endif
+            .task(id: q.isEmpty ? [] : [q, library.version]) { await search.update(q, library: library) }
             .searchable(text: $query, isPresented: $searching, prompt: "Quick Find")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
             .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)

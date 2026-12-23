@@ -39,6 +39,10 @@ public final class Library {
     }
     public static let loggedThroughKey = "logbookLoggedThrough"
 
+    /// How this device shows notes: the order of its lists, and where I was in each note. Never synced.
+    public let notesHere = NotesHere()
+    @ObservationIgnored let titleOrder = TitleOrder()
+
     public let store: ReplicaStore
     /// Called after every local change, so sync pushes it promptly.
     @ObservationIgnored public var onLocalChange: @MainActor () -> Void = {}
@@ -134,6 +138,7 @@ public final class Library {
         decoded = next
         let shown = LibrarySnapshot(next.values.map(\.state))
         if shown != snapshot { snapshot = shown }
+        forgetPurgedPlaces()
     }
 
     /// Brings in only the records that changed: `rows` has those that show, and what's in `changed` alone doesn't any more.
@@ -152,6 +157,7 @@ public final class Library {
         // Lists changed, and with them where other things show.
         case nil: snapshot = LibrarySnapshot(decoded.values.map(\.state))
         }
+        if changed.contains(where: { $0.hasPrefix("note/") && decoded[$0] == nil }) { forgetPurgedPlaces() }
     }
 
     /// The notes open in any window, one session each, so two windows on a note edit the same text.
@@ -576,6 +582,7 @@ public final class Library {
         let inTrash = refs.filter { ref in (try? store.record(ref)).map { $0.deleted && !$0.purged } ?? false }
         guard !inTrash.isEmpty else { return }
         _ = run { for ref in inTrash { try store.perform(.purge, on: ref) } }
+        if inTrash.contains(where: { $0.type == .note }) { forgetPurgedPlaces() }
     }
 
     /// Takes back something just made here, or a repeat's unused next copy, without it reaching the Trash. If someone else
@@ -653,13 +660,26 @@ public final class Library {
         set(t.ref, ["checklist": ChecklistItem.value(items)], undo: undo, action: "Change Checklist")
     }
 
+    /// Sets the tags of a to-do or a note.
     public func setTags(_ id: UUID, _ tags: [String], undo: UndoManager? = nil) {
-        guard let t = snapshot.todo(id) else { return }
-        set(t.ref, ["tags": tags.isEmpty ? .null : .array(tags.map { .string($0) })], undo: undo, action: "Change Tags")
+        guard let ref = snapshot.todo(id)?.ref ?? snapshot.note(id)?.ref else { return }
+        set(ref, ["tags": tags.isEmpty ? .null : .array(tags.map { .string($0) })], undo: undo, action: "Change Tags")
     }
 
-    /// Every tag in use, for completion.
-    public var allTags: [String] { Array(Set(snapshot.todos.flatMap(\.tags))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
+    /// Adds tags to several notes or to-dos, or takes them away, as one step. "Work" and "work" are one.
+    public func changeTags(_ ids: [UUID], _ tags: [String], adding: Bool, undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName("Change Tags") }
+        for id in ids {
+            guard let old = snapshot.todo(id)?.tags ?? snapshot.note(id)?.tags else { continue }
+            func has(_ all: [String], _ tag: String) -> Bool { all.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
+            let new = adding ? old + tags.filter { !has(old, $0) } : old.filter { !has(tags, $0) }
+            if new != old { setTags(id, new, undo: undo) }
+        }
+    }
+
+    /// Every tag in use, on to-dos and notes, for completion.
+    public var allTags: [String] { Array(Set(snapshot.todos.flatMap(\.tags) + snapshot.notes.flatMap(\.tags))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
 
     // MARK: Areas, projects, headings
 

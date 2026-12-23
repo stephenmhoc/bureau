@@ -366,7 +366,12 @@ final class AppModel {
         statusTask?.cancel()
         syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
         if let replica { Self.erase(replica) }
-        if eraseLocalData { NightlyDraft.kept = nil }
+        if eraseLocalData {
+            NightlyDraft.kept = nil
+            // Windows still to close would leave where they were.
+            library?.notesHere.forgetPlaces()
+            library?.notesHere.defaults = nil
+        }
         #if os(iOS)
         if eraseLocalData { DraftBackup.entries = [:] }
         #endif
@@ -528,6 +533,7 @@ final class AppModel {
             let library = Library(store: store)
             // Where Logbook logging got to, so Daily and Manually keep checked rows across launches.
             library.logbookDefaults = .standard
+            library.notesHere.defaults = .standard
             self.connection = connection
             self.store = store
             state = .ready(library)

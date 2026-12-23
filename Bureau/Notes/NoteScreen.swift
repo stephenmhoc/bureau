@@ -220,6 +220,13 @@ private struct NoteHeader: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    if note.kind == .journal { ForEach(note.tags, id: \.self) { TagChip(tag: $0) } }
+                    else { ForEach(note.tags, id: \.self) { tag in
+                        Button { model.editTags(ofNotes: [note.id]) } label: { TagChip(tag: tag).contentShape(Rectangle().inset(by: -10)) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens Tags")
+                            .contextMenu { Button("Remove “\(tag)”", systemImage: "xmark") { library.changeTags([note.id], [tag], adding: false, undo: model.undo) } }
+                    } }
                     if note.pinned { Image(systemName: "pin.fill").imageScale(.small).foregroundStyle(Palette.note).accessibilityLabel("Pinned") }
                     PublishStatusLine(note: note, publishing: app.publishing, size: 14) { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
                 }

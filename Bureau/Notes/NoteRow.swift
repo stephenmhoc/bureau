@@ -4,6 +4,10 @@ import SwiftUI
 /// A note in a list: its title, when it was edited and its first words, and where it's kept.
 struct NoteRow: View {
     let note: Note
+    /// The list it's in, whose order says which date it shows.
+    var list: ListID?
+    /// What a search found it by.
+    var found: FoundNote?
     /// Not inside the area or project itself.
     var showsHome = true
     @Environment(Library.self) private var library
@@ -17,18 +21,19 @@ struct NoteRow: View {
                     Circle().fill(Color(light: Palette.journal, dark: Color(hex: 0x8F8BF0))).frame(width: 9, height: 9)
                         .transition(.scale.combined(with: .opacity)).accessibilityLabel("Unread")
                 }
-                Text(note.displayTitle).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(big ? 3 : 1)
+                Text(found?.title.attributed ?? AttributedString(note.displayTitle)).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(big ? 3 : 1)
             }
-            let date = DayText.edited(note.kind == .journal ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar)
-            Text("\(Text(date).foregroundStyle(Palette.ink.opacity(0.8)))  \(note.preview)")
-                .type(15).foregroundStyle(Palette.muted).lineLimit(big ? 3 : 1)
+            let date = DayText.edited(note.kind == .journal || list.map { library.notesHere.order(of: $0).by == .created } ?? false ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar)
+            Text("\(Text(date).foregroundStyle(Palette.ink.opacity(0.8)))  \(Text(found?.excerpt.attributed ?? AttributedString(note.preview)))")
+                .type(15).foregroundStyle(Palette.muted).lineLimit(big ? 4 : found == nil ? 1 : 2)
             let home = showsHome ? note.home(in: s) : nil
-            if home != nil || note.agentName != nil {
+            if home != nil || note.agentName != nil || !note.tags.isEmpty {
                 FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
                     if let agent = note.agentName { AgentBadge(name: agent) }
                     if let home {
                         HStack(spacing: 5) { Glyph(home.symbol, size: 14).foregroundStyle(Palette.metaIcon); Text(home.title) }
                     }
+                    ForEach(note.tags, id: \.self) { TagChip(tag: $0) }
                 }
                 .type(14).foregroundStyle(Palette.muted).lineLimit(1)
             }
@@ -49,13 +54,17 @@ struct NoteMenu: View {
         if note.kind != .journal {
             Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { model.togglePin(note.id) }
             Button("Move…", systemImage: "arrow.right") { model.noteRequest = NoteRequest(kind: .move, notes: [note.id]) }
+            Button("Tags…", systemImage: "tag") { model.editTags(ofNotes: [note.id]) }
             Button("Link to To-Do…", systemImage: "checkmark.square") { model.noteRequest = NoteRequest(kind: .link, notes: [note.id]) }
             Button("Publish…", systemImage: "paperplane") { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
         }
-        ShareLink(item: ([note.title, RecordLink.outside(note.body)].filter { !$0.isEmpty }).joined(separator: "\n\n"), subject: Text(note.displayTitle)) {
-            Label("Share", systemImage: "square.and.arrow.up")
+        Menu("Share", systemImage: "square.and.arrow.up") {
+            Button("Text", systemImage: "text.alignleft") { model.share(note.id, as: .text) }
+            Button("PDF", systemImage: "doc.richtext") { model.share(note.id, as: .pdf) }
+            Button("Markdown", systemImage: "number") { model.share(note.id, as: .markdown) }
         }
         Button("Copy Link", systemImage: "link") { NoteLinker.copy(note.id, in: model.library.snapshot) }
+        Button("Print…", systemImage: "printer") { model.share(note.id, as: .print) }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { model.deleteNote(note.id) }
     }

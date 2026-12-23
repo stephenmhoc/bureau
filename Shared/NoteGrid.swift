@@ -209,6 +209,13 @@ final class NoteGrid {
         return Place(max(0, (tops.dropLast().lastIndex { $0 <= point.y }) ?? 0), max(0, (edges.dropLast().lastIndex { $0 <= x }) ?? 0))
     }
 
+    /// Scrolls a table that's wider than the page to a cell.
+    func reveal(_ p: Place) {
+        guard overflow > 0, has(p) else { return }
+        let f = frame(p)
+        if f.minX < scroll || f.maxX > scroll + room { scroll = min(f.minX, f.maxX - room / 2) }
+    }
+
     func contains(_ point: CGPoint) -> Bool { point.x >= 0 && point.x < min(room, width - scroll) && point.y >= tops[0] && point.y < tops[tops.count - 1] }
 
     /// The letter in a cell nearest a point.

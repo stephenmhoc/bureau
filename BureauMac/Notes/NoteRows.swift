@@ -42,6 +42,7 @@ protocol NoteHost: AnyObject {
     var showsNoteHistory: Bool { get set }
     func deleteNotes(_ ids: [UUID])
     func moveNotes()
+    func tagNotes()
 }
 
 extension NoteHost {
@@ -65,10 +66,14 @@ struct NoteContextMenu: View {
         let notes = ids.compactMap { library.snapshot.note($0) }, mine = notes.filter { $0.kind != .journal }
         if !notes.isEmpty {
             Button("Open in New Window") { for n in notes { openWindow(id: NoteWindow.sceneID, value: n.id) } }
-            if notes.count == 1 { Button("Copy Link") { NoteLinks.copy(notes[0].id, in: library.snapshot) } }
+            if notes.count == 1, let note = notes.first {
+                Button("Copy Link") { NoteLinks.copy(note.id, in: library.snapshot) }
+                NoteShareMenu { NoteSharing.share($0, note, app: model.app, window: model.window) }
+            }
             if !mine.isEmpty {
                 Divider()
                 Button(mine.allSatisfy(\.pinned) ? "Unpin" : "Pin") { library.setPinned(mine.map(\.id), !mine.allSatisfy(\.pinned), undo: model.undo) }
+                Button("Tags…") { model.tagNotes(mine.map(\.id)) }
                 Menu("Move to") {
                     ForEach(NotePlacePicker.destinations(library.snapshot)) { d in
                         Button { library.moveNotes(mine.map(\.id), to: d.place, undo: model.undo) } label: { Label(d.title, systemImage: d.symbol) }
@@ -95,6 +100,7 @@ struct ListNoteRow: View {
                 Text(note.displayTitle).font(.system(size: 14)).foregroundStyle(Palette.ink).layoutPriority(1)
                 Text(note.preview).font(.system(size: 12)).foregroundStyle(Palette.muted)
                 Spacer(minLength: 8)
+                ForEach(note.tags.prefix(3), id: \.self) { TagChip(tag: $0) }.font(.system(size: 11)).foregroundStyle(Palette.muted)
                 if note.pinned { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon) }
                 if let agent = note.agentName { AgentBadge(name: agent).font(.system(size: 11)) }
                 Text(NoteDates.row(note.editedAt, today: library.today, calendar: library.calendar))

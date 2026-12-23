@@ -1,4 +1,5 @@
 import AppKit
+import BureauKit
 import SwiftUI
 
 /// The few keys and clicks Things handles that SwiftUI can't see reliably, because a text field or the table has them
@@ -71,7 +72,7 @@ extension WindowModel {
                 return true
             }
             if isSearching, selection.count == 1, let id = selection.first, library.snapshot.note(id) != nil {
-                revealNote(id)
+                revealNote(id, finding: SearchWords(searchText))
                 return true
             }
             guard orderedSelection.count == 1, let id = orderedSelection.first else { return false }

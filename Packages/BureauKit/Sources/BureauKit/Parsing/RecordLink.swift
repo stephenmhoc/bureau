@@ -60,6 +60,54 @@ public enum RecordLink {
         return out as String
     }
 
+    /// Any address of Bureau's own, which may hold an id or a key. Not the full stop after it.
+    private static let address = #"bureau://[^\s<>()\[\]"'`|\\]*[^\s<>()\[\]"'`|\\.,;:!?*_~]"#
+    private static let addresses = try! NSRegularExpression(pattern: "<?" + address + ">?", options: .caseInsensitive)
+    /// But for the links to a note's own images and files, which whoever sends it out puts something in place of.
+    private static let others = try! NSRegularExpression(pattern: #"(?:(?<!\]\()(?<!\]\(<)(?<!\]: )|(?=<?bureau://(?!attachment/)))<?"# + address + ">?", options: .caseInsensitive)
+
+    /// `outside`, without the addresses that are only typed there either: for sharing, exporting and printing.
+    public static func shareable(_ markdown: String) -> String {
+        guard markdown.range(of: "bureau://", options: .caseInsensitive) != nil else { return markdown }
+        // Links to other things here, or written wrong, are their words too.
+        return remove(others, from: outside(markdown).replacingOccurrences(of: #"\[([^\]\n]*)\]\(<?bureau://(?!attachment/)[^)\s]*\)"#, with: "$1", options: [.regularExpression, .caseInsensitive]))
+    }
+
+    /// Words without any address of Bureau's own.
+    public static func withoutAddresses(_ words: String) -> String { remove(addresses, from: words) }
+
+    /// The same for a line's runs, as one address may be in several: the server's in a setup link is a link itself.
+    static func withoutAddresses(_ runs: [RichText.Run]) -> [RichText.Run] {
+        let gone = places(of: addresses, in: runs.map(\.text).joined())
+        guard !gone.isEmpty else { return runs }
+        var at = 0
+        return runs.compactMap { run in
+            let text = NSMutableString(string: run.text), here = NSRange(location: at, length: text.length)
+            at += here.length
+            for r in gone.reversed() {
+                let part = NSIntersectionRange(r, here)
+                if part.length > 0 { text.deleteCharacters(in: NSRange(location: part.location - here.location, length: part.length)) }
+            }
+            return text.length > 0 ? RichText.Run(text as String, run.style) : nil
+        }
+    }
+
+    private static func remove(_ what: NSRegularExpression, from s: String) -> String {
+        let out = NSMutableString(string: s)
+        for r in places(of: what, in: s).reversed() { out.deleteCharacters(in: r) }
+        return out as String
+    }
+
+    private static func places(of what: NSRegularExpression, in s: String) -> [NSRange] {
+        guard s.range(of: "bureau://", options: .caseInsensitive) != nil else { return [] }
+        let s = s as NSString
+        return what.matches(in: s as String, range: NSRange(location: 0, length: s.length)).map { m in
+            // And one of the spaces it was between.
+            let end = NSMaxRange(m.range), isBetween = m.range.location > 0 && s.character(at: m.range.location - 1) == 32 && end < s.length && s.character(at: end) == 32
+            return NSRange(location: m.range.location, length: m.range.length + (isBetween ? 1 : 0))
+        }
+    }
+
     private static func each(_ markdown: String, _ body: (_ outer: NSRange, _ inner: NSRange, UUID) -> Void) {
         let s = markdown as NSString, code = MarkdownEditing.codeBlocks(markdown)
         var at = 0

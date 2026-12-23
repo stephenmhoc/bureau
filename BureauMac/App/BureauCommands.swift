@@ -93,13 +93,14 @@ struct BureauCommands: Commands {
             // While a note is being read or written, ⌘F looks in it.
             if let editor = noteHost?.host.noteEditor, model?.isSearching != true, editor.isFocused || editor.isFinding || quickFind == nil {
                 Button("Find in Note…") { editor.showFind() }.keyboardShortcut("f")
-                Button("Find Next") { editor.page.find(.nextMatch) }.keyboardShortcut("g")
-                Button("Find Previous") { editor.page.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift])
+                FindAgainItems(editor: editor)
                 Button("Quick Find") { quickFind?.show() }.disabled(quickFind == nil)
             } else {
                 Button("Quick Find") { quickFind?.show() }
                     .keyboardShortcut("f")
                     .disabled(quickFind == nil)
+                // From the list too, such as after opening what a search found.
+                FindAgainItems(editor: model?.isSearching == true ? nil : noteHost?.host.noteEditor)
             }
             Button("Search") { run { $0.searchPresented = true } }
                 .keyboardShortcut("f", modifiers: [.command, .option])
@@ -113,9 +114,9 @@ struct BureauCommands: Commands {
             Button("Move…") { if notes.isEmpty { model?.show(.move) } else { noteHost?.host.moveNotes() } }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
                 .disabled(!canAct && (noteHost?.host.pinnable.isEmpty ?? true))
-            Button("Tags…") { model?.show(.tags) }
+            Button("Tags…") { if notes.isEmpty { model?.show(.tags) } else { noteHost?.host.tagNotes() } }
                 .keyboardShortcut(isWriting ? nil : KeyboardShortcut("t", modifiers: [.command, .shift]))
-                .disabled(!canAct)
+                .disabled(!canAct && (noteHost?.host.pinnable.isEmpty ?? true))
             Button("Deadline…") { model?.show(.deadline) }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(!canAct)
@@ -268,5 +269,15 @@ struct BureauCommands: Commands {
     private var allDone: Bool {
         guard let model, model.hasTargets else { return false }
         return model.targets.compactMap(model.library.snapshot.todo).allSatisfy(\.isDone)
+    }
+}
+
+/// ⌘G and ⇧⌘G in the note showing, whether or not its text has the keyboard.
+private struct FindAgainItems: View {
+    let editor: NoteEditor?
+
+    var body: some View {
+        Button("Find Next") { editor?.page.find(.nextMatch) }.keyboardShortcut("g").disabled(editor == nil)
+        Button("Find Previous") { editor?.page.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(editor == nil)
     }
 }

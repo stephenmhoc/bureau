@@ -64,13 +64,24 @@ private struct NotesColumn: View {
     @State private var isLeavingNote = false
 
     var body: some View {
-        let sections = library.snapshot.noteSections(in: model.list, today: library.today, calendar: library.calendar)
+        let sections = model.noteSections, tags = model.list == .journal ? [] : library.noteTags(in: model.list)
         let chosen = sections.flatMap(\.notes).map(\.id).filter(model.noteSelection.contains)
         ScrollViewReader { proxy in
             List(selection: $model.noteSelection) {
                 HStack(spacing: 8) {
                     Image(systemName: model.list.titleSymbol).font(.system(size: 16, weight: .medium)).foregroundStyle(model.list == .journal ? Palette.evening : model.list.tint)
                     Text(model.list.title(in: library.snapshot)).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if model.list != .journal {
+                        Menu {
+                            NoteOrderItems(library: library, list: model.list)
+                        } label: {
+                            Label("Sort Notes", systemImage: "ellipsis").labelStyle(.iconOnly).font(.system(size: 13, weight: .medium)).frame(width: 24, height: 24).contentShape(Rectangle())
+                        }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        .foregroundStyle(Palette.muted)
+                        .help("Sort Notes")
+                    }
                 }
                 .background(TableHighlightOff())
                 .padding(.top, 12).padding(.bottom, 2)
@@ -84,6 +95,13 @@ private struct NotesColumn: View {
                         .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
                         .plainRow()
                 }
+                if !tags.isEmpty {
+                    ScrollView(.horizontal) { TagFilterBar(tags: tags, selection: Binding(get: { model.activeNoteTag }, set: { model.tagFilter = $0 })).padding(.horizontal, 20) }
+                        .scrollIndicators(.never)
+                        .padding(.top, 8)
+                        .listRowInsets(EdgeInsets())
+                        .plainRow()
+                }
                 if sections.isEmpty {
                     EmptyListView(list: model.list).frame(maxWidth: .infinity).padding(.top, 90).plainRow()
                 }
@@ -91,6 +109,7 @@ private struct NotesColumn: View {
                     Text(section.title)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Palette.muted)
+                        .frame(height: section.title.isEmpty ? 0 : nil)
                         .padding(.top, 14).padding(.bottom, 3)
                         .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
                         .plainRow()
@@ -169,18 +188,19 @@ private struct NoteRow: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
-                Text(NoteDates.row(note.kind == .journal ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar))
+                Text(NoteDates.row(note.kind == .journal || library.notesHere.order(of: list).by == .created ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar))
                     .foregroundStyle(lit ? .white : Palette.ink).fixedSize()
                 Text(note.preview.isEmpty ? "No more text" : note.preview)
             }
             .font(.system(size: 12))
             .foregroundStyle(quiet)
             let place = library.snapshot.place(of: note)
-            if place != nil || note.agentName != nil || (note.kind == .handwritten && list != .handwritten) {
+            if place != nil || note.agentName != nil || !note.tags.isEmpty || (note.kind == .handwritten && list != .handwritten) {
                 HStack(spacing: 8) {
                     if let place { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }
                     if note.kind == .handwritten, list != .handwritten { Label("Handwritten", systemImage: "pencil").labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }
                     if let agent = note.agentName { if lit { Text(agent).fontWeight(.semibold) } else { AgentBadge(name: agent) } }
+                    ForEach(note.tags, id: \.self) { TagChip(tag: $0) }
                 }
                 .font(.system(size: 11))
                 .foregroundStyle(quiet)

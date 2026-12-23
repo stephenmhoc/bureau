@@ -19,7 +19,7 @@ enum NotePrint {
             // Closed while the images loaded.
             if hasWindow, window?.isVisible != true { return }
             let op = NSPrintOperation(view: view(for: note, width: width, files: files), printInfo: info)
-            op.jobTitle = note.displayTitle
+            op.jobTitle = NoteFileMaker.title(of: note)
             if let window { op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil) } else { op.run() }
         }
     }
@@ -28,7 +28,7 @@ enum NotePrint {
     static func view(for note: Note, width: CGFloat, files: NoteFiles? = nil) -> NSTextView {
         // Without the blank lines at the end: one after an image would be as tall as the image.
         // On paper or in a PDF a link into Bureau goes nowhere, and a PDF would keep its address.
-        let body = String(RecordLink.outside(note.body).reversed().drop(while: \.isWhitespace).reversed())
+        let body = String(RecordLink.shareable(note.body).reversed().drop(while: \.isWhitespace).reversed())
         let size: CGFloat = 12, marks = NoteLayoutManager(), storage = NSTextStorage(string: body)
         let container = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
@@ -47,12 +47,13 @@ enum NotePrint {
         styler.style(storage, active: nil)
         NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), styler: styler, room: width, fits: true)
         if let files { NoteImages.style(storage, around: NSRange(location: 0, length: storage.length), active: nil, styler: styler, skipping: .noteTable, shape: files.shape) }
-        if !note.title.isEmpty {
+        let title = RecordLink.withoutAddresses(note.title)
+        if !title.isEmpty {
             var d = NSFont.systemFont(ofSize: 21, weight: .semibold).fontDescriptor
             d = d.withDesign(.serif) ?? d
             let paragraph = NSMutableParagraphStyle()
             paragraph.paragraphSpacing = 10
-            storage.insert(NSAttributedString(string: note.title + "\n", attributes: [
+            storage.insert(NSAttributedString(string: title + "\n", attributes: [
                 .font: NSFont(descriptor: d, size: 21) ?? .systemFont(ofSize: 21, weight: .semibold), .foregroundColor: NSColor.black, .paragraphStyle: paragraph,
             ]), at: 0)
         }

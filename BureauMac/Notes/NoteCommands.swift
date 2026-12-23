@@ -25,9 +25,24 @@ struct NoteCommands: Commands {
         CommandGroup(after: .importExport) {
             Button("Insert Image…") { host?.noteEditor?.choose(images: true) }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
             Button("Insert File…") { host?.noteEditor?.choose(images: false) }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
+            Divider()
+            Menu("Export as") {
+                ForEach(NoteFileKind.allCases, id: \.self) { kind in
+                    Button(kind.name + "…") { if let host { NoteSharing.export(kind, host) } }
+                }
+            }
+            .disabled(!showsNote)
+            NoteShareMenu { kind in if let editor = host?.noteEditor { NoteSharing.share(kind, editor) } }.disabled(!showsNote)
             Button("Publish…") { host?.noteEditor?.publish() }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
         }
         CommandGroup(before: .sidebar) {
+            if let model = host as? WindowModel, model.list.isNotes, model.list != .journal, !model.isSearching {
+                NoteOrderItems(library: model.library, list: model.list)
+            } else {
+                Menu("Sort Notes By") {}.disabled(true)
+                Button("Group Notes by Date") {}.disabled(true)
+            }
+            Divider()
             Button("Zoom In") { NoteZoom.step(1) }.keyboardShortcut("+").disabled(!showsNote || !NoteZoom.canStep(1))
             Button("Zoom Out") { NoteZoom.step(-1) }.keyboardShortcut("-").disabled(!showsNote || !NoteZoom.canStep(-1))
             Button("Actual Size") { NoteZoom.set(NoteZoom.normal) }.keyboardShortcut("0").disabled(!showsNote)

@@ -40,6 +40,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// The popovers for linking a to-do and for moving the note.
     var isLinking = false
     var isMoving = false
+    var isTagging = false
     /// The publish sheet, while it's open, and what it publishes with. Set by the window.
     var publishDraft: PublishDraft?
     var publishing: Publishing?
@@ -73,6 +74,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     @ObservationIgnored private(set) var arrived = Date.distantPast
     /// Places in the text to come back to, such as where an image goes once it's ready, which move as it changes.
     @ObservationIgnored private var places: [UUID: NSRange] = [:]
+    /// Where to go once the page is laid out: see `NoteArrival`.
+    @ObservationIgnored var arrival: NoteArrival?
     private static let open = NSHashTable<NoteEditor>.weakObjects()
 
     var id: UUID { session.id }
@@ -100,12 +103,14 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         page.string = text
         page.title.show(session.title)
         page.setSelectedRange(NSRange(location: 0, length: 0))
+        arrive()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = true
         scroll.documentView = page
         if isNight { scroll.appearance = NSAppearance(named: .darkAqua) }
+        scroll.onScroll = { [weak self] in self?.arrival = nil }
         scroll.onFindBar = { [weak self] in self?.isFinding = $0 }
         restyle()
         updateFormat()
@@ -158,6 +163,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// The page's text changed here: typing, a paste, a correction, a command.
     private func typed() {
         let now = String(decoding: Array(page.string.utf16), as: UTF16.self)
+        arrival = nil
         // Nothing new after all, such as composing that was given up: what arrived meanwhile can go in now.
         guard let change = cellEdit ?? NoteHistory.Change(from: text, to: now) else { return pull() }
         if Date().timeIntervalSince(lastTyped) > 4 || max(UndoTimes.made(undoManager() ?? page.window?.undoManager), UndoTimes.made(page.title.undo)) > history.made { history.close() }
@@ -231,7 +237,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     }
 
     /// The first character on screen and how far below the top it is, to keep the page still as text above it changes.
-    private func firstLineShown() -> (character: Int, offset: CGFloat)? {
+    func firstLineShown() -> (character: Int, offset: CGFloat)? {
         guard let container = page.textContainer, page.window != nil, (page.textStorage?.length ?? 0) > 0 else { return nil }
         let shown = page.visibleRect.minY - page.textContainerOrigin.y
         guard shown > 0 else { return nil }
@@ -239,7 +245,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         return (page.marks.characterIndexForGlyph(at: glyph), page.marks.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY - shown)
     }
 
-    private func scroll(to character: Int, offset: CGFloat) {
+    func scroll(to character: Int, offset: CGFloat) {
         let length = page.textStorage?.length ?? 0
         guard length > 0 else { return }
         page.marks.ensureLayout(forCharacterRange: NSRange(location: 0, length: min(character + 1, length)))
@@ -247,7 +253,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         let clip = scroll.contentView, y = line.minY - offset + page.textContainerOrigin.y
         let delta = y - page.visibleRect.minY
         guard abs(delta) > 0.5 else { return }
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + delta))
+        // Not above the top. The bottom is left alone: the page may still be growing.
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(clip.bounds.minY + delta, -scroll.contentInsets.top)))
         scroll.reflectScrolledClipView(clip)
     }
 
@@ -260,6 +267,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     func flush() {
         handOver()
         session.save()
+        keepReadingPlace()
     }
 
     private func handOver() {
@@ -362,6 +370,21 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         if editSelection != nil { tables.open(at: selection) }
         else if selection.length == 0 { _ = tables.enter(selection.location, from: lastSelection.location, x: page.movingFrom) }
         else if !isFinding, let t = NoteTables.table(at: selection.location, in: storage)?.range, NSMaxRange(selection) < NSMaxRange(t) - 1 || selection.location > t.location { tables.open(at: selection) }
+    }
+
+    /// Lets what `body` selects be some words in a table's cell, as Find does.
+    func finding(_ body: () -> Void) {
+        let was = isFinding
+        isFinding = true
+        body()
+        isFinding = was
+    }
+
+    /// The cell isn't pointed out any longer.
+    func clearFound() {
+        guard let found, !isFinding else { return }
+        found.found = nil
+        page.needsDisplay = true
     }
 
     private func showFound(_ selection: NSRange) {
@@ -1031,6 +1054,11 @@ struct NoteCellState: Equatable {
 /// Says when the find bar opens and closes, however that happens.
 final class NoteScrollView: NSScrollView {
     var onFindBar: (Bool) -> Void = { _ in }
+    var onScroll: () -> Void = {}
+    override func scrollWheel(with event: NSEvent) {
+        onScroll()
+        super.scrollWheel(with: event)
+    }
     override var isFindBarVisible: Bool { didSet { if isFindBarVisible != oldValue { onFindBar(isFindBarVisible) } } }
 }
 

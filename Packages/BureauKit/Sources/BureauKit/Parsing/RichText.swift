@@ -400,7 +400,7 @@ public struct RichText: Hashable, Sendable {
             }
             switch b.kind {
             case .heading(let n): out += "<h\(n)>\(Self.html(b.runs))</h\(n)>"
-            case .code: out += "<pre><code>\(Self.escaped(b.runs.map(\.text).joined()))</code></pre>"
+            case .code: out += "<pre><code>\(Self.escaped(RecordLink.withoutAddresses(b.runs.map(\.text).joined())))</code></pre>"
             case .rule: out += "<hr>"
             case .table(let rows):
                 out += "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\" style=\"border-collapse:collapse\">"
@@ -422,7 +422,7 @@ public struct RichText: Hashable, Sendable {
     }
 
     private static func html(_ runs: [Run]) -> String {
-        runs.map { r in
+        RecordLink.withoutAddresses(runs).map { r in
             var s = escaped(r.text)
             if r.style.code { s = "<code>\(s)</code>" }
             if r.style.strike { s = "<s>\(s)</s>" }

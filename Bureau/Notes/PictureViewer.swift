@@ -206,6 +206,13 @@ enum NoteFile {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    /// A folder of its own for a file being made, for a `Copy` of it.
+    static func newFolder() throws -> URL {
+        let new = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        return new
+    }
+
     /// The file, there for as long as something holds this.
     final class Copy {
         nonisolated let url: URL

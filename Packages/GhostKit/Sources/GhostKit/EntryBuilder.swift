@@ -54,6 +54,11 @@ public enum EntryBuilder {
             .replacingOccurrences(of: "</del>", with: "</s>")
     }
 
+    /// HTML for reading, printing or sharing a text whoever wrote it.
+    public static func inertHTML(fromMarkdown markdown: String, target: (InertTarget.Source) -> InertTarget) -> String {
+        MarkdownRenderer.inertHTML(from: markdown, target: target)
+    }
+
     /// Trims, drops empties and case-insensitive duplicates, keeps order.
     public static func normalizedTags(_ tags: [String]) -> [String] {
         var seen = Set<String>()

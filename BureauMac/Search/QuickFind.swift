@@ -212,11 +212,12 @@ struct QuickFindPanel: View {
     }
 
     private func go(_ r: QuickFindResult) {
+        let words = SearchWords(quickFind.text)
         quickFind.dismiss()
         switch r.target {
         case .list(let id): model.go(to: id)
         case .todo(let id): model.reveal(id)
-        case .note(let id): model.revealNote(id)
+        case .note(let id): model.revealNote(id, finding: words)
         case .search(let q):
             model.searchText = q
             model.searchPresented = true

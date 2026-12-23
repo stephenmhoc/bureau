@@ -98,6 +98,22 @@ enum NoteTables {
         return (NSRange(location: start, length: table.length), row.grid)
     }
 
+    /// The cell a place in the text is in.
+    static func cell(at location: Int, in storage: NSTextStorage) -> (grid: NoteGrid, place: MarkdownTable.Place)? {
+        guard let (range, grid) = table(at: location, in: storage) else { return nil }
+        var t = grid.table
+        t.start = range.location
+        return (grid, t.cell(at: location).place)
+    }
+
+    /// The same place, or if it's in a table's Markdown, the end of the line above the table, or else the line below.
+    /// Read from the text, as a note just opened has no grids until its page has a width.
+    static func outside(_ location: Int, in text: String) -> Int {
+        guard let t = MarkdownTable(text, at: location)?.range else { return location }
+        if t.location > 0 { return MarkdownEditing.endOfLine(before: t.location, in: text) }
+        return MarkdownTable(text, at: NSMaxRange(t)) == nil ? NSMaxRange(t) : 0
+    }
+
     /// A selection that has none of a table or all of it, its last line's ending aside, so that lines after it aren't joined on.
     static func whole(_ new: NSRange, from old: NSRange, in storage: NSTextStorage) -> NSRange {
         guard new.length > 0 else { return new }
