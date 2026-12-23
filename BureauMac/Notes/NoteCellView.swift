@@ -167,14 +167,17 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
         return resigned
     }
 
-    override func insertNewline(_ sender: Any?) { tables?.down() }
+    // While `>>` has a list open, these are its.
+    private func isTaken(_ key: NoteLinker.Key) -> Bool { editor?.linking.key(key) == true }
+
+    override func insertNewline(_ sender: Any?) { if !isTaken(.take) { tables?.down() } }
     override func insertLineBreak(_ sender: Any?) { insertText("\n", replacementRange: selectedRange()) }
     override func insertNewlineIgnoringFieldEditor(_ sender: Any?) { insertText("\n", replacementRange: selectedRange()) }
-    override func insertTab(_ sender: Any?) { tables?.tab(back: false) }
+    override func insertTab(_ sender: Any?) { if !isTaken(.take) { tables?.tab(back: false) } }
     override func insertBacktab(_ sender: Any?) { tables?.tab(back: true) }
 
     override func cancelOperation(_ sender: Any?) {
-        if hasMarkedText() { return }
+        if hasMarkedText() || isTaken(.leave) { return }
         if let scroll = page?.enclosingScrollView, scroll.isFindBarVisible { page?.find(.hideFindInterface) } else { tables?.leave(above: false) }
     }
 
@@ -182,10 +185,12 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
     override func moveRight(_ sender: Any?) { if isCaret(at: string.utf16.count) { tables?.move(.right) } else { super.moveRight(sender) } }
 
     override func moveUp(_ sender: Any?) {
+        if isTaken(.up) { return }
         if selectedRange().length == 0, let line = caretLine, line.minY <= 0.5 { tables?.move(.up, x: caretX) } else { super.moveUp(sender) }
     }
 
     override func moveDown(_ sender: Any?) {
+        if isTaken(.down) { return }
         if selectedRange().length == 0, let line = caretLine, let layoutManager, let textContainer, line.maxY >= layoutManager.usedRect(for: textContainer).maxY - 0.5 { tables?.move(.down, x: caretX) }
         else { super.moveDown(sender) }
     }
@@ -227,7 +232,6 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
         case .italic: (MarkdownEditing.wrap("*", string, selection), "Italic")
         case .strikethrough: (MarkdownEditing.wrap("~~", string, selection), "Strikethrough")
         case .code: (MarkdownEditing.wrap("`", string, selection), "Code")
-        case .link: (MarkdownEditing.link(string, selection, to: selection.length > 0 ? NoteLinks.copied ?? "" : ""), "Add Link")
         default: (nil, "")
         }
         if case .move(let up) = command { tables?.perform(up ? .moveRowUp : .moveRowDown) }
@@ -250,9 +254,7 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
         if page.pasteFiles(from: .general) { return }
         let board = NSPasteboard.general, selected = selectedRange(), isCode = MarkdownEditing.isLiteral(string, at: selected.location)
         let one = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if selected.length > 0, !isCode, NoteLinks.isAddress(one), !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
-            return apply(MarkdownEditing.link(string, selected, to: one), name: "Add Link")
-        }
+        if selected.length > 0, NoteLinks.isAddress(one) || RecordLink.id(one) != nil, let edit = MarkdownEditing.link(string, pasting: one, over: selected) { return apply(edit, name: "Add Link") }
         if !isCode, let rich = RichPaste.read(html: board.data(forType: .html), rtf: board.data(forType: .rtf)) { put(rich.cellWords(), cells: rich.tableCells) }
         else { pasteAsPlainText(sender) }
     }
@@ -303,15 +305,17 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
 
     // MARK: The mouse
 
-    private func link(at event: NSEvent) -> String? {
+    private func link(at event: NSEvent) -> String? { character(at: event).flatMap { textStorage?.attribute(.noteLink, at: $0, effectiveRange: nil) as? String } }
+
+    private func character(at event: NSEvent) -> Int? {
         guard let layoutManager, let textContainer, let textStorage, textStorage.length > 0 else { return nil }
         let p = convert(event.locationInWindow, from: nil), at = NSPoint(x: p.x - textContainerInset.width, y: p.y - textContainerInset.height), glyph = layoutManager.glyphIndex(for: at, in: textContainer)
         guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).insetBy(dx: -3, dy: -2).contains(at) else { return nil }
-        return textStorage.attribute(.noteLink, at: layoutManager.characterIndexForGlyph(at: glyph), effectiveRange: nil) as? String
+        return layoutManager.characterIndexForGlyph(at: glyph)
     }
 
     override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command), let link = link(at: event) { page?.openTableLink(link); return }
+        if event.modifierFlags.contains(.command), let link = link(at: event) { page?.openTableLink(link, inNewWindow: true); return }
         super.mouseDown(with: event)
     }
 
@@ -319,7 +323,20 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
         guard let menu = super.menu(for: event) else { return nil }
         NoteTextView.tidy(menu)
         var mine: [NSMenuItem] = []
-        if let link = link(at: event) { mine += [NoteTableMenu.item("Open Link") { [weak page] in page?.openTableLink(link) }, .separator()] }
+        if let raw = link(at: event) {
+            mine.append(NoteTableMenu.item("Open Link") { [weak page] in page?.openTableLink(raw) })
+            if let url = NoteLinks.url(raw) {
+                if AppLink(url) != nil { mine.append(NoteTableMenu.item("Open Link in New Window") { [weak page] in page?.openTableLink(raw, inNewWindow: true) }) }
+                mine.append(NoteTableMenu.item("Copy Link") { [weak page] in NoteLinks.copy(url, titled: RecordLink.id(raw).flatMap { page?.editor?.library.snapshot.title(of: $0) }) })
+            }
+        }
+        // In the note's own text, which is what's changed.
+        let linked = character(at: event).flatMap { tables?.textRange(NSRange(location: $0 + 1, length: 0)) }.flatMap { at in editor.flatMap { MarkdownEditing.link(in: $0.text, at: at) } }
+        if let linked {
+            mine.append(NoteTableMenu.item("Edit Link…") { [weak page] in page?.editor?.linking.edit(linked) })
+            if !linked.isBare { mine.append(NoteTableMenu.item("Remove Link") { [weak page] in page?.editor?.linking.remove(linked) }) }
+        } else { mine.append(NoteTableMenu.item("Add Link…") { [weak page] in page?.editor?.perform(.link) }) }
+        mine.append(.separator())
         if let tables { mine += NoteTableMenu.submenus(tables) + [.separator()] }
         for (i, item) in mine.enumerated() { menu.insertItem(item, at: i) }
         NoteTextView.tidySeparators(menu)

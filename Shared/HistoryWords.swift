@@ -66,3 +66,26 @@ enum HistoryWords {
         return edits.map { $0 + ", changed in two places" } ?? changedInTwoPlaces
     }
 }
+
+extension AttributedString {
+    /// A line of a note's Markdown, as History shows it, with its links to follow. One into Bureau is only its words, since its
+    /// address says nothing to anyone, unless the address is what changed.
+    /// - Parameters:
+    ///   - changed: the parts that are marked as changed, in UTF-16.
+    ///   - url: where a link may go, or nil when it may not.
+    mutating func followLinks(changed: [NSRange], url: (String) -> URL?) {
+        let line = String(characters)
+        for x in MarkdownInline.spans(line, from: MarkdownLine(line).prefix).sorted(by: { $0.outer.location > $1.outer.location }) {
+            let raw: String
+            switch x.kind { case .link(let u), .address(let u): raw = u; default: continue }
+            guard let url = url(raw), let words = Range(x.inner, in: self) else { continue }
+            self[words].link = url
+            self[words].underlineStyle = .single
+            guard RecordLink.id(raw) != nil, x.inner.length > 0 else { continue }
+            let open = NSRange(location: x.outer.location, length: x.inner.location - x.outer.location), close = NSRange(location: NSMaxRange(x.inner), length: NSMaxRange(x.outer) - NSMaxRange(x.inner))
+            func isChanged(_ r: NSRange) -> Bool { changed.contains { NSIntersectionRange($0, r).length > 0 } }
+            guard isChanged(close) == isChanged(x.inner) else { continue }
+            for r in [close, open] { if let r = Range(r, in: self) { removeSubrange(r) } }
+        }
+    }
+}

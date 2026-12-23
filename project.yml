@@ -247,6 +247,7 @@ targets:
     sources:
       - BureauMac
       - Shared
+      - path: BureauSystem/AppLink.swift
     dependencies:
       - package: BureauCore
       - package: BureauEngine
@@ -294,6 +295,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
+        # bureau://show, new-note and connect (OpenedLinks.swift).
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes:
+              - $(BUREAU_URL_SCHEME)
         NSAppleEventsUsageDescription: Quick Entry with Autofill reads the title and link of the page, message or file in front, only when you press its shortcut.
         # In other apps' Services menu: the words or files selected there become a note (MacAppDelegate).
         NSServices:
@@ -331,6 +337,10 @@ targets:
         # touch the Bureau in /Applications. Only the release workflow sets
         # BUREAU_BUNDLE_ID=com.merimerimeri.bureau.mac.
         BUREAU_BUNDLE_ID: com.merimerimeri.bureau.mac.dev
+        # The links it opens follow from which one it is, so a local build never answers the installed app's.
+        BUREAU_URL_SCHEME: $(BUREAU_URL_SCHEME_$(BUREAU_BUNDLE_ID:c99extidentifier))
+        BUREAU_URL_SCHEME_com_merimerimeri_bureau_mac: bureau
+        BUREAU_URL_SCHEME_com_merimerimeri_bureau_mac_dev: bureau-dev
         # Sparkle's feed and the public half of the update key (the private half is in the login
         # Keychain, account "bureau"; see docs/RELEASING.md). Public values, safe to commit. Builds
         # other than the release bundle id never start the updater, so these are unused there.

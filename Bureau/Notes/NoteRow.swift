@@ -52,9 +52,10 @@ struct NoteMenu: View {
             Button("Link to To-Do…", systemImage: "checkmark.square") { model.noteRequest = NoteRequest(kind: .link, notes: [note.id]) }
             Button("Publish…", systemImage: "paperplane") { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
         }
-        ShareLink(item: ([note.title, note.body].filter { !$0.isEmpty }).joined(separator: "\n\n"), subject: Text(note.displayTitle)) {
+        ShareLink(item: ([note.title, RecordLink.outside(note.body)].filter { !$0.isEmpty }).joined(separator: "\n\n"), subject: Text(note.displayTitle)) {
             Label("Share", systemImage: "square.and.arrow.up")
         }
+        Button("Copy Link", systemImage: "link") { NoteLinker.copy(note.id, in: model.library.snapshot) }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { model.deleteNote(note.id) }
     }

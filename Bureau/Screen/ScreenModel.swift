@@ -42,6 +42,11 @@ final class ScreenModel {
     private(set) var draft: TodoDraft?
     /// The note open over the list, or beside it on a wide iPad.
     private(set) var note: NoteEditor?
+    /// The notes it was reached from by links, still open under it: Back goes through them.
+    private(set) var trail: [NoteEditor] = []
+    var noteStack: [NoteEditor] { trail + [note].compactMap(\.self) }
+    /// Why a link that was followed went nowhere, until it's been read.
+    var missingLink: String?
     /// Whether the notes have room to show their list and the open one together.
     @ObservationIgnored var showsNotesBeside = false
     var noteRequest: NoteRequest?
@@ -162,22 +167,55 @@ final class ScreenModel {
         commitDraft()
         stopSelecting()
         withAnimation(cardAnimation) { _ = closeCard() }
-        let last = note
-        let editor = NoteEditor(session, isJournal: n.kind == .journal)
-        note = editor
-        last?.close()
+        let last = trail + [note].compactMap(\.self)
+        trail = []
+        let editor = editor(session, n)
+        for e in last { e.close() }
         library.markRead(id)
         if isNew { editor.startEditing() }
     }
 
+    private func editor(_ session: NoteSession, _ n: Note) -> NoteEditor {
+        let editor = NoteEditor(session, isJournal: n.kind == .journal)
+        editor.linker = NoteLinker(editor, library) { [weak self] in self?.undo }
+        note = editor
+        return editor
+    }
+
+    /// Follows a link in the open note to another, over it, so that Back returns to the same place in this one.
+    func openLinked(_ id: UUID) {
+        guard let from = note else { return openNote(id) }
+        guard from.id != id, let n = library.snapshot.note(id), let session = library.noteSession(id) else { return }
+        from.stopEditing()
+        from.session.save()
+        trail.append(from)
+        _ = editor(session, n)
+        library.markRead(id)
+    }
+
+    /// Back: to the note a link was followed from, or to the list.
+    /// - Parameter depth: how many notes are left under the one shown, for going back several at once.
+    func leaveNote(to depth: Int? = nil) {
+        guard !trail.isEmpty, let note else { return closeNote() }
+        let depth = min(depth ?? trail.count - 1, trail.count - 1), left = trail[(depth + 1)...] + [note]
+        self.note = trail[depth]
+        trail.removeSubrange(depth...)
+        Self.animated { for e in left { e.close() } }
+    }
+
     func closeNote() {
         guard let note else { return }
-        self.note = nil
-        Self.animated { note.close() }
+        let left = trail + [note]
+        (self.note, trail) = (nil, [])
+        Self.animated { for e in left { e.close() } }
     }
 
     /// What Back says from a note: where it goes.
-    var noteBackTitle: String {
+    var noteBackTitle: String { noteBackTitle(from: trail.count) }
+
+    /// - Parameter depth: how many notes are under it.
+    func noteBackTitle(from depth: Int) -> String {
+        if depth > 0, trail.indices.contains(depth - 1) { return library.snapshot.note(trail[depth - 1].id)?.displayTitle ?? "Note" }
         guard let shown, shown != .notes else { return "Notes" }
         return shown == .journal ? "Journal" : shown.title(in: library.snapshot)
     }

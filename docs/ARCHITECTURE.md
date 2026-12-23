@@ -334,6 +334,12 @@ The app writes each local change to its replica and its outbox in one GRDB trans
 
 - **Bodies** are CommonMark plus GFM tables and task lists, rendered with cmark-gfm as in GhostKit.
 - **Images** are attachments, referenced in the body as `![](bureau://attachment/<id>)`.
+- **Links to other notes**, to-dos, projects and areas are ordinary Markdown, `[Its title](bureau://show?id=<id>)`, which the
+  apps, agents and the CLI all write the same way (`RecordLink`).
+  - The words are the writer's. Renaming a note doesn't change the notes that link to it: that would be an edit to each of
+    them, merging with whatever else is being written there. On the Mac the tooltip shows the name it has now.
+  - "Linked from", under a note's title, comes from the texts already in memory. Nothing about links is stored or synced.
+  - A link followed in a note never leaves the app, and one whose target is gone says so.
 - **Revision storage.**
   - Revisions store **full bodies**. That makes merge bases and History diffs cheap.
   - My own typing is saved locally all the time. On the server the daily tidy compacts it to one revision per hour after a day, and one per day (UTC) after 30 days, and takes the same texts out of the op log.
@@ -559,6 +565,7 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
   - An extension opens the file briefly, changes it only through `Library`, closes it, and tells the app with a Darwin notification. It may send the outbox, but only the app pulls.
   - The share sheet's images and files are encrypted into the replica's folder and marked as waiting. The app sends their bytes at its next sync, since an extension may not live long enough.
   - The app suspends its database before iOS suspends the app, since iOS kills one that keeps a lock on a shared file.
+  - The Mac app opens `bureau://` links too. Builds for development answer to `bureau-dev://` instead, so the installed app keeps its own.
   - A `bureau://` link is untrusted: `show` and `add` only navigate or fill in a draft, and `connect` and `invite` wait for the person to confirm in the app.
 - **Mac Quick Entry.**
   - Opens with ⌃⌥Space, which is configurable, registered with `RegisterEventHotKey`.
@@ -618,8 +625,9 @@ its own copy, so a fix to one is made in the other by hand.
   takes everything but the picture out of the copy that's sent (place, camera, serial numbers, owner, times, comments, embedded
   thumbnail), keeping the way up and the colour profile, without compressing it again. They're uploaded to the site, and their addresses put in the text. Where each one went is kept on the device and in
   `published`, so a retry or an update, from any device, doesn't upload it again. If an upload's own answer is lost, the site
-  may keep a copy no post shows, since neither service says what it has. Other files, and links that open Bureau, stop a note
-  from being published: no `bureau://` address ever goes out.
+  may keep a copy no post shows, since neither service says what it has. A link to another note goes to that
+  note's post when it's public on the same site, and otherwise goes out as its words alone, which the checks say. Other files,
+  and any other link that opens Bureau, stop a note from being published: no `bureau://` address ever goes out.
 - **Who can see it** is each post's own. One that's there stays public, a draft or scheduled unless I change it in the sheet,
   and the job says nothing about it to the site; the row says what will happen. The same goes for tags. A new post is public
   with no tags, and the note's own are only offered.

@@ -44,8 +44,9 @@ public struct RichText: Hashable, Sendable {
     /// Whether it's only words, which are better as the plain text that came with them.
     public var isPlain: Bool { blocks.allSatisfy { $0.kind == .text && $0.quote == 0 && $0.runs.allSatisfy { $0.style == Style() } } }
 
-    /// Links that may be kept: the ones that open a page, a message or a call. Never a file or an app's own.
+    /// Links that may be kept: the ones that open a page, a message or a call, or show something here. Never a file or an app's own.
     public static func safe(_ link: String?) -> String? {
+        if let id = link.flatMap(RecordLink.id) { return RecordLink.url(id) }
         guard let link = link?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty, link.utf8.count < 3000, !link.unicodeScalars.contains(where: { $0.value < 32 }),
               let colon = link.firstIndex(of: ":"), ["http", "https", "mailto", "tel"].contains(link[..<colon].lowercased()), URL(string: link)?.scheme != nil else { return nil }
         return link
@@ -427,12 +428,13 @@ public struct RichText: Hashable, Sendable {
             if r.style.strike { s = "<s>\(s)</s>" }
             if r.style.italic { s = "<i>\(s)</i>" }
             if r.style.bold { s = "<b>\(s)</b>" }
-            if let link = r.style.link { s = "<a href=\"\(escaped(link))\">\(s)</a>" }
+            // Outside Bureau, a link into it is only its words.
+            if let link = r.style.link, RecordLink.id(link) == nil { s = "<a href=\"\(escaped(link))\">\(s)</a>" }
             return s
         }.joined()
     }
 
-    private static func escaped(_ s: String) -> String {
+    static func escaped(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

@@ -15,6 +15,7 @@ struct NoteHistoryView: View {
     @State private var undoing: String?
     @State private var isFetching = false
     @State private var couldntFetch = false
+    @State private var missing: String?
     @State private var path: [NoteHistoryModel.Item] = []
 
     var body: some View {
@@ -42,7 +43,18 @@ struct NoteHistoryView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark", role: .close, action: close) } }
             .navigationDestination(for: NoteHistoryModel.Item.self) { VersionView(item: $0, history: history, editor: editor, close: close) }
         }
+        // Over the page, it makes way for what's opened.
+        .environment(\.openURL, OpenURLAction { url in
+            if case .route(let route)? = AppLink(url) {
+                // Said here, since an alert isn't shown over a sheet that's going.
+                if let why = library.problem(route) { missing = why; return .handled }
+                close()
+            }
+            editor.openLink(url.absoluteString)
+            return .handled
+        })
         .task { await history.load() }
+        .alert("That Link Can’t Be Opened", isPresented: Binding(get: { missing != nil }, set: { if !$0 { missing = nil } })) {} message: { Text(missing ?? "") }
         .alert("Couldn’t undo them all", isPresented: $couldntFetch) {} message: { Text(HistoryWords.couldntUndoAll) }
         .onChange(of: app.syncStatus.lastSynced) { Task { await history.syncChanged() } }
     }
@@ -293,7 +305,7 @@ private struct VersionView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
                 ForEach(Array((lines ?? []).enumerated()), id: \.offset) { _, line in
-                    Text(DiffView.shown(line).isEmpty ? " " : DiffView.shown(line)).font(.system(.body, design: .serif)).foregroundStyle(Palette.ink).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(DiffView.line(line)).font(.system(.body, design: .serif)).foregroundStyle(Palette.ink).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 8)
@@ -340,7 +352,7 @@ struct DiffView: View {
             ForEach(shown) { line in
                 Text(Self.text(line)).font(.system(.callout, design: .serif)).lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel("\(line.kind == .added ? "Added" : "Removed"): \(Self.shown(line.text))")
+                    .accessibilityLabel("\(line.kind == .added ? "Added" : "Removed"): \(String(Self.text(line).characters))")
             }
             if lines.isEmpty { Text(HistoryWords.onlySpacing).font(.footnote).foregroundStyle(Palette.muted) }
             if shown.count < lines.count {
@@ -359,7 +371,12 @@ struct DiffView: View {
 
     private static func text(_ line: NoteDiff.Line) -> AttributedString {
         let spans = NoteImages.image(in: line.text) == nil ? line.spans.map { ($0.text, $0.changed) } : [(shown(line.text), true)]
-        return spans.reduce(into: AttributedString()) { out, span in
+        var changed: [NSRange] = [], at = 0
+        for s in spans {
+            if s.1 { changed.append(NSRange(location: at, length: s.0.utf16.count)) }
+            at += s.0.utf16.count
+        }
+        var out = spans.reduce(into: AttributedString()) { out, span in
             var part = AttributedString(span.0)
             if !span.1 { part.foregroundColor = Palette.muted } else if line.kind == .removed {
                 part.foregroundColor = red
@@ -370,6 +387,15 @@ struct DiffView: View {
             }
             out += part
         }
+        out.followLinks(changed: changed, url: NoteEditor.url)
+        return out
+    }
+
+    /// A line of a whole version.
+    static func line(_ line: String) -> AttributedString {
+        var out = AttributedString(shown(line).isEmpty ? " " : shown(line))
+        out.followLinks(changed: [], url: NoteEditor.url)
+        return out
     }
 }
 

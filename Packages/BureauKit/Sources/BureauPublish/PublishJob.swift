@@ -62,6 +62,8 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
 
     public var title: String
     public var body: String
+    /// `Publication.digest` of the note, when the body isn't quite the note's: its links into Bureau don't go out.
+    public var digest: String?
     /// What the post is to be. Nil leaves one that's there as it is there: public, a draft or scheduled.
     public var status: Publication.Status?
     /// Nil leaves those of a post that's there alone.

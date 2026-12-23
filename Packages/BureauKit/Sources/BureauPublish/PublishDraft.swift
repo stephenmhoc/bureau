@@ -25,6 +25,8 @@ public final class PublishDraft: Identifiable {
     /// What Micro.blog could make of the whole text, or of the first paragraph when only that goes.
     private var raw = (whole: PublishText.Raw(""), start: PublishText.Raw(""))
     private var digest = ""
+    /// What the text links to in Bureau.
+    private var linked: [UUID] = []
     /// The note's images, copied as soon as the sheet opens, so a picture that can't be had is known before anything is sent.
     private enum Picture { case loading, ready(WebImage), failed(String) }
     private var pictures: [UUID: Picture] = [:]
@@ -93,12 +95,29 @@ public final class PublishDraft: Identifiable {
     }
 
     private func check() {
-        let images = publishing.images
+        // Links to other things in Bureau stay behind, or go to their posts, so what's checked is the rest.
+        let images = publishing.images, body = RecordLink.outside(body)
         textChecks = PublishChecks.run(title: title, body: body) { images?.kind(of: $0) ?? .missing }
         html = PublishChecks.HTML(body, title: title)
         raw = (PublishText.Raw(PublishText.withoutOwnImages(title + "\n\n" + body)), PublishText.Raw(PublishText.withoutOwnImages(PublishText.firstParagraph(body))))
-        digest = Publication.digest(title: title, body: body)
+        digest = Publication.digest(title: title, body: self.body)
+        linked = RecordLink.ids(in: self.body)
         loadPictures()
+    }
+
+    /// Where another note is on a site, for a link to it in a post there.
+    private func address(of id: UUID, on site: String) -> URL? {
+        library.snapshot.note(id).flatMap { publishing.publication(of: $0, on: site) }.flatMap { $0.status == .published ? $0.url : nil }.flatMap { ["https", "http"].contains($0.scheme?.lowercased()) ? $0 : nil }
+    }
+
+    private var linkCheck: [PublishCheck] {
+        guard !linked.isEmpty else { return [] }
+        let sites = ready.map(\.id), left = linked.filter { id in sites.isEmpty || sites.contains { address(of: id, on: $0) == nil } }
+        let one = linked.count == 1
+        guard let first = left.first else { return [PublishCheck(id: "notes", title: one ? "The link to your other note goes to its post" : "Links to your other notes go to their posts", result: .passed)] }
+        let name = library.snapshot.title(of: first).map { "“\($0)”" } ?? "something that’s gone"
+        return [PublishCheck(id: "notes", title: left.count == 1 ? "A link into Bureau goes out as words" : "\(left.count) links into Bureau go out as words",
+                             detail: "Nobody else can open \(name)\(left.count == 1 ? "" : " and the rest"), so only the words of the link are published.", result: .warning)]
     }
 
     /// Gets the pictures that some site here hasn't got yet, one at a time.
@@ -152,7 +171,7 @@ public final class PublishDraft: Identifiable {
         let note = current, blog = blog
         let leads = blog?.leadsToBureau == true && !textChecks.contains { $0.result == .blocked }
         return PublishChecks.review(unreviewed: note?.unreviewed ?? 0, conflicts: note?.conflicts ?? 0)
-            + html.checks(isAllowed: allowsActiveHTML, agent: agent, raw: blog, isRawAllowed: allowsRaw) + textChecks + (leads ? [PublishChecks.rawBureau] : []) + PublishChecks.images(states)
+            + html.checks(isAllowed: allowsActiveHTML, agent: agent, raw: blog, isRawAllowed: allowsRaw) + textChecks + linkCheck + (leads ? [PublishChecks.rawBureau] : []) + PublishChecks.images(states)
     }
 
     /// The agent whose changes are in the text, if one's are still to review or it wrote last.
@@ -314,9 +333,11 @@ public final class PublishDraft: Identifiable {
         var jobs: [PublishJob] = []
         for d in ready.sorted(by: { $0.site.kind == .ghost && $1.site.kind != .ghost }) {
             // Nil for a post I haven't changed that about: it stays as it is there, even if that's news here.
-            var job = PublishJob(note: note, site: d.site, title: title, body: body, status: d.existing == nil ? status(d) : statuses[d.id],
+            let sent = RecordLink.outside(body) { address(of: $0, on: d.id) }
+            var job = PublishJob(note: note, site: d.site, title: title, body: sent, status: d.existing == nil ? status(d) : statuses[d.id],
                                  tags: keepsTags && d.existing != nil ? nil : typed, date: date)
             (job.post, job.version) = (d.existing?.post, d.existing?.version)
+            if sent != body { job.digest = digest }
             if d.site.kind == .ghost {
                 // Left alone unless changed here: Ghost makes its own from the title and the first words.
                 if let slug, !slug.isEmpty, slug != d.existing?.slug { job.slug = slug }

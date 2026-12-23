@@ -26,6 +26,9 @@ final class NoteEditor: NSObject {
     /// Opens a link someone tapped.
     @ObservationIgnored var openLink: (String) -> Void = { _ in }
 
+    /// Set as the note opens.
+    @ObservationIgnored var linker: NoteLinker?
+
     @ObservationIgnored private var styler: NoteStyler
     @ObservationIgnored private(set) lazy var tables = NoteTableEditor(self)
     /// The text view's text as it was last handed to the session: behind only while a word is being composed.
@@ -93,6 +96,8 @@ final class NoteEditor: NSObject {
         view.undo.editor = self
         session.beforeSaving(self) { [weak self] in self?.finishComposing() }
         view.onTab = { [weak self] in self?.tab($0) }
+        view.choosesWithKeys = { [weak self] in self?.linker?.takesKeys ?? false }
+        view.onChoose = { [weak self] in if let n = $0 { self?.linker?.move(by: n) } else { self?.linker?.closeCompletion() } }
         view.onWrap = { [weak self] in self?.format(.wrap($0)) }
         view.onPasteLink = { [weak self] in self?.pasteLink($0) ?? false }
         view.onPaste = { [weak self] in self?.paste(isPlain: $0) ?? false }
@@ -187,6 +192,7 @@ final class NoteEditor: NSObject {
         active = active.map { NSRange(location: moved($0.location), length: 0) }
         styleEdited()
         if let anchor { restore(anchor, at: moved(anchor.location)) }
+        linker?.moved()
     }
 
     /// Where a place in the text goes when an edit is made. One right at an insertion stays before it.
@@ -268,6 +274,7 @@ final class NoteEditor: NSObject {
         if !isCellEdit { tables.follow() }
         session.edit(text: new, from: base)
         if session.text != new { pull() }
+        linker?.typed(name == NoteHistory.typing && change.removed.isEmpty ? change.inserted : nil)
     }
 
     /// A word that was being composed is done. Accepting it as it stands changes no text, so nothing else says so.
@@ -465,8 +472,8 @@ final class NoteEditor: NSObject {
     }
 
     /// A place in the text to come back to.
-    func spot(_ location: Int) -> NoteSpot {
-        let spot = NoteSpot(location)
+    func spot(_ location: Int, isStart: Bool = false) -> NoteSpot {
+        let spot = NoteSpot(location, isStart: isStart)
         spots = spots.filter { $0.value != nil } + [Weak(value: spot)]
         return spot
     }
@@ -541,6 +548,7 @@ final class NoteEditor: NSObject {
 
     func format(_ format: NoteFormat) {
         guard !isReadOnly, view.markedTextRange == nil else { return }
+        if format == .link { linker?.edit(); return }
         if format == .table { return insertTable() }
         if tables.isOpen { return view.cell.format(format) }
         let text: String = view.text, selection = view.selectedRange
@@ -548,8 +556,7 @@ final class NoteEditor: NSObject {
         case .block(let b): (MarkdownEditing.toggle(b, text, selection), "Format")
         case .wrap(let mark): (MarkdownEditing.wrap(mark, text, selection), "Format")
         case .indent(let n): (MarkdownEditing.indent(text, selection, by: n), n > 0 ? "Indent" : "Outdent")
-        case .link: (MarkdownEditing.link(text, selection), "Add Link")
-        case .table: (nil, "")
+        case .link, .table: (nil, "")
         case .tick: (MarkdownEditing.tick(text, selection), "Check Item")
         case .tickAll(let done): (MarkdownEditing.tickAll(done, text, selection), done ? "Check All" : "Uncheck All")
         case .moveTicked: (MarkdownEditing.moveTickedDown(text, selection), "Move Checked to Bottom")
@@ -559,6 +566,7 @@ final class NoteEditor: NSObject {
     }
 
     private func tab(_ levels: Int) {
+        if levels > 0, linker?.takeHighlighted() == true { return }
         if let edit = MarkdownEditing.indent(view.text, view.selectedRange, by: levels) { apply(edit, name: levels > 0 ? "Indent" : "Outdent") }
         else if !lineIsList || MarkdownEditing.isInCode(view.text, at: view.selectedRange.location) {
             if levels > 0 { view.insertText("\t") } else { page.focus(view.title) }
@@ -566,6 +574,7 @@ final class NoteEditor: NSObject {
     }
 
     private func newline(_ range: NSRange) -> Bool {
+        if !isApplying, linker?.takeHighlighted() == true { return true }
         if !isApplying, range.length == 0, finishDashes(range.location) { return true }
         guard !isApplying, let edit = MarkdownEditing.newline(view.text, range) else { return false }
         // On an empty item it's no new line, but one level out, or the end of the list.
@@ -719,12 +728,11 @@ final class NoteEditor: NSObject {
         return (r, MarkdownLine(s.substring(with: r).trimmingCharacters(in: .newlines)))
     }
 
-    static func isLink(_ url: String) -> Bool { URL(string: url)?.scheme.map { schemes.contains($0.lowercased()) } ?? false }
+    static func isLink(_ s: String) -> Bool { URL(string: s)?.scheme.map { schemes.contains($0.lowercased()) } ?? false && url(s) != nil }
 
     private func pasteLink(_ url: String) -> Bool {
-        guard Self.isLink(url), !MarkdownEditing.isLiteral(view.text, at: view.selectedRange.location),
-              !view.textStorage.mutableString.substring(with: view.selectedRange).contains(where: \.isNewline) else { return false }
-        apply(MarkdownEditing.link(view.text, view.selectedRange, to: url))
+        guard Self.isLink(url), let edit = MarkdownEditing.link(view.text, pasting: url, over: view.selectedRange) else { return false }
+        apply(edit, name: "Add Link")
         return true
     }
 
@@ -839,6 +847,7 @@ extension NoteEditor: NoteTableHost {
         if !byTyping { steps.close() }
         selectApplied(NSRange(location: min(location, view.textStorage.length), length: 0))
         (settled, lastCaret, lastSelection) = (view.selectedRange, view.selectedRange.location, view.selectedRange)
+        linker?.moved()
     }
 
     func restyleTable(at location: Int) {
@@ -942,6 +951,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         // Before looking for a table: leaving dashes typed by hand makes one.
         activate()
         keepOutOfTables()
+        if edited == nil { linker?.moved() }
         (lastCaret, lastSelection) = (view.selectedRange.location, view.selectedRange)
     }
 
@@ -1000,6 +1010,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
 
     func textViewDidEndEditing(_ textView: UITextView) {
         if textView === view {
+            linker?.closeCompletion()
             composed()
             activate()
         }
@@ -1010,17 +1021,20 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === view, view.title.frame.maxY > 0 else { return }
+        linker?.moved()
         let now = view.contentOffset.y + view.contentInset.top > view.title.frame.maxY - 8
         if now != isScrolled { withAnimation(.smooth(duration: 0.2)) { isScrolled = now } }
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        guard textView === view, range.length > 0, !isReadOnly else { return nil }
+        guard textView === view else { return nil }
+        let link = linker?.menu(for: range), suggestedActions = (link.map { [$0] } ?? []) + suggestedActions
+        guard range.length > 0, !isReadOnly else { return link.map { _ in UIMenu(children: suggestedActions) } }
         func action(_ title: String, _ symbol: String, _ format: NoteFormat) -> UIAction {
             UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in self?.format(format) }
         }
         return UIMenu(children: suggestedActions + [UIMenu(title: "Format", image: UIImage(systemName: "bold.italic.underline"), children: [
-            action("Bold", "bold", .wrap("**")), action("Italic", "italic", .wrap("*")), action("Link", "link", .link),
+            action("Bold", "bold", .wrap("**")), action("Italic", "italic", .wrap("*")), action("Link…", "link", .link),
         ])])
     }
 }
@@ -1121,6 +1135,51 @@ final class NotePage: UIView {
     }
 
     private var following: Task<Void, Never>?
+
+    // MARK: Notes to link to
+
+    private var choices: (any UIView & UIContentView)?
+    var showsChoices: Bool { choices != nil }
+
+    /// The list `>>` opens: under that line, or over it when there's more room there, and scrolling when there isn't enough.
+    func show(_ completion: NoteCompletion?, at location: Int, choose: @escaping (NoteLinkChoice) -> Void) {
+        let top = covered.top + 4, bottom = bounds.maxY - view.contentInset.bottom + (barShows ? 12 : 0)
+        // Gone while its line is scrolled out of sight.
+        guard let completion, !completion.choices.isEmpty, let start = view.position(from: view.beginningOfDocument, offset: location),
+              case let line = inCell(location) ?? convert(view.caretRect(for: start), from: view), line.minY.isFinite, line.maxY > top, line.minY < bottom else {
+            choices?.removeFromSuperview()
+            choices = nil
+            return
+        }
+        let full = NoteCompletionRows.height(completion.choices.count)
+        let below = bottom - line.maxY - 6, above = line.minY - 6 - top, isBelow = below >= min(full, max(above, 0), NoteCompletionRows.row * 3.5), height = min(full, max(isBelow ? below : above, NoteCompletionRows.row * 1.5))
+        let width = min(NoteCompletionRows.width, bounds.width - 24)
+        let new = UIHostingConfiguration {
+            ScrollViewReader { scroller in
+                ScrollView { NoteCompletionRows(completion: completion, choose: choose) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: completion.highlighted) { if let c = completion.choice { scroller.scrollTo(c.id) } }
+            }
+            // Tinted enough that the note doesn't show through.
+            .background(Palette.card.opacity(0.7), in: .rect(cornerRadius: 18))
+            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .shadow(color: .black.opacity(0.14), radius: 14, y: 5)
+        }.margins(.all, 0)
+        let list: any UIView & UIContentView
+        if let old = choices { old.configuration = new; list = old } else {
+            list = new.makeContentView()
+            list.backgroundColor = .clear
+            addSubview(list)
+            choices = list
+        }
+        list.frame = CGRect(x: min(max(line.minX - 14, 12), bounds.width - width - 12), y: isBelow ? line.maxY + 6 : line.minY - 6 - height, width: width, height: height)
+    }
+
+    /// In a table it's the cell being written in that shows a place in the text.
+    private func inCell(_ location: Int) -> CGRect? {
+        guard let at = editor?.tables.offset(of: location), let p = view.cell.position(from: view.cell.beginningOfDocument, offset: at) else { return nil }
+        return convert(view.cell.caretRect(for: p), from: view.cell)
+    }
 
     /// Whether it had to move.
     private func scrollToCaret() -> Bool {
