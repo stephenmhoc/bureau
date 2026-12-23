@@ -9,8 +9,9 @@
 #                        identity on stdin, download the newest backup, decrypt it and unpack it into /restore
 #
 # Each run: VACUUM INTO a snapshot from a read-only connection (the server keeps the database open), check its
-# integrity, write manifest.json (time, record counts by type, the last oplog sequence, oplog and revision row
-# counts), tar both, encrypt with age to BACKUP_AGE_RECIPIENT and upload as <prefix>bureau-<UTC time>.tar.age.
+# integrity, mark it as a copy (the server that starts on it then knows it was restored), write manifest.json (time,
+# record counts by type, the last oplog sequence, oplog and revision row counts), tar both, encrypt with age to
+# BACKUP_AGE_RECIPIENT and upload as <prefix>bureau-<UTC time>.tar.age.
 # Before the upload, copy the images and files the bucket doesn't have yet to <blobs prefix><id>, as they are: devices encrypted them,
 # and their keys are only in the database. One that's in the bucket is never sent again.
 # Then delete backups older than BACKUP_RETENTION_DAYS (default 30) by the time in their name, never the newest; and
@@ -121,6 +122,8 @@ backup_once() {
   sqlite3 -readonly -cmd '.timeout 60000' "$DB" "VACUUM INTO '$work/bureau.sqlite'" >/dev/null
   check=$(sqlite3 "$work/bureau.sqlite" 'PRAGMA integrity_check' | head -1)
   [ "$check" = ok ] || { log "the snapshot failed its integrity check; not uploaded"; return 1; }
+  # ServerStore.backupMark: a server started on this copy has its devices send back what they've seen since.
+  sqlite3 "$work/bureau.sqlite" 'PRAGMA user_version = 1'
 
   sqlite3 "$work/bureau.sqlite" "SELECT json_object(
       'format', 1,

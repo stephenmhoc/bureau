@@ -134,9 +134,9 @@ public final class AgentLink {
         while true {
             let request = try store.nextPull(limit: 500)
             let page = try await reaching { try await self.transport.pull(request) }
-            if page.resyncRequired {
+            if page.resyncRequired || page.lost != nil {
                 guard request.since > 0, !restarted else { throw ToolFailure("The server's copy couldn't be read. Try again later.") }
-                try store.resetForResync()
+                if let lost = page.lost { try store.rejoin(lost) } else { try store.resetForResync() }
                 restarted = true
                 continue
             }

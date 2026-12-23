@@ -66,7 +66,7 @@ public enum Schema {
     public static let purgeable: Set<RecordType> = [.area, .project, .heading, .todo, .note, .attachment]
 
     /// Set when an attachment is made, and never again.
-    static let fixedAttachmentFields: Set<String> = ["owner", "blob", "key", "mime", "size"]
+    public static let fixedAttachmentFields: Set<String> = ["owner", "blob", "key", "mime", "size"]
 
     public static let fields: [RecordType: [FieldSpec]] = [
         .area: [
