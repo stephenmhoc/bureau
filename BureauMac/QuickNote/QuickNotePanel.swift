@@ -55,7 +55,11 @@ final class QuickNoteController {
               let id = library.addNote(capture.title, body: capture.markdown(isNew: true)) else { return false }
         open(id, in: library)
         present()
-        if !files.isEmpty, let editor = model?.noteEditor { editor.add(files, at: NSRange(location: (editor.text as NSString).length, length: 0)) }
+        guard let editor = model?.noteEditor else { return true }
+        // Writing goes on after it.
+        let end = NSRange(location: (editor.text as NSString).length, length: 0)
+        editor.page.setSelectedRange(end)
+        if !files.isEmpty { editor.add(files, at: end) }
         return true
     }
 
@@ -169,6 +173,30 @@ final class QuickNotePanel: NSPanel {
     override func close() { controller?.close() }
     override func performClose(_ sender: Any?) { close() }
     override func cancelOperation(_ sender: Any?) { close() }
+
+    /// SwiftUI's menus follow its own windows: over this one they'd still act on the window behind, and ⌘T would move a to-do
+    /// there. So a shortcut is the note's here, or one that's the same everywhere, or else goes to the text as any key does.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.modifierFlags.contains(.command), let controller, let editor = controller.model?.noteEditor
+        else { return super.performKeyEquivalent(with: event) }
+        let key = event.characters(byApplyingModifiers: [])?.lowercased() ?? "", modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if editor.isEditable, editor.isFocused, let command = NoteStyleItems.command(for: event) { editor.perform(command); return true }
+        switch (key, modifiers) {
+        case ("w", .command): close()
+        case ("n", .command): controller.newNote()
+        case ("f", .command): editor.showFind()
+        case ("g", .command): editor.page.find(.nextMatch)
+        case ("g", [.command, .shift]): editor.page.find(.previousMatch)
+        case ("=", .command), ("=", [.command, .shift]), ("+", .command): if NoteZoom.canStep(1) { NoteZoom.step(1) }
+        case ("-", .command): if NoteZoom.canStep(-1) { NoteZoom.step(-1) }
+        case ("0", .command): NoteZoom.set(NoteZoom.normal)
+        // Editing, and the app's own: ⌘Q, ⌘H, ⌘comma, ⌘`, and ⌃⌘Space for emoji.
+        case _ where ["a", "c", "v", "x", "z", "q", "h", ",", "`", " "].contains(key): return super.performKeyEquivalent(with: event)
+        default:
+            if !super.performKeyEquivalent(with: event) { firstResponder?.keyDown(with: event) }
+        }
+        return true
+    }
 
     override func becomeKey() {
         super.becomeKey()

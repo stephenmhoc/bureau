@@ -93,6 +93,29 @@ struct QuickNoteTests {
         #expect(quick.host == nil)
     }
 
+    /// The menus follow the window behind, so none of these may reach them.
+    @Test func shortcutsAreTheNotes() async throws {
+        quick.show()
+        defer { quick.close() }
+        try await settle()
+        let panel = try #require(quick.panel)
+        func press(_ key: String, _ modifiers: NSEvent.ModifierFlags = .command, code: UInt16) throws -> Bool {
+            panel.performKeyEquivalent(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                           windowNumber: panel.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)))
+        }
+        try editor.insert(text: "Tent", at: NSRange())
+        try editor.focusText()
+        try await settle()
+        try editor.page.setSelectedRange(NSRange(location: 0, length: 4))
+        #expect(try press("b", code: 11) && editor.text == "**Tent**")
+        #expect(try press("L", [.command, .shift], code: 37) && editor.text.hasPrefix("- [ ] "))
+        for (key, code) in [("t", 17), ("s", 1), ("d", 2), ("e", 14)] as [(String, UInt16)] { #expect(try press(key, code: code), "\(key) stops here") }
+        let first = try editor.id
+        #expect(try press("n", code: 45) && editor.id != first)
+        #expect(try press("w", code: 13) && !panel.isVisible)
+        #expect(library.snapshot.notes.map(\.id) == [first])
+    }
+
     @Test func aSelectionBecomesANote() async throws {
         let pasteboard = NSPasteboard(name: .init("QuickNoteTests"))
         defer { pasteboard.releaseGlobally(); quick.close() }

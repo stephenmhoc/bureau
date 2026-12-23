@@ -65,6 +65,37 @@ struct NoteStyleItems: View {
         item("Outdent", .outdent, "[").disabled(editor.map { !$0.isInList } ?? true)
     }
 
+    /// The same shortcuts for a key press, where the menu bar can't be relied on: see `QuickNotePanel`.
+    static func command(for event: NSEvent) -> NoteEditor.Command? {
+        // As the menus match them: by the letter, whatever Shift makes of it.
+        guard let key = event.characters(byApplyingModifiers: [])?.lowercased() else { return nil }
+        return switch event.modifierFlags.intersection([.command, .shift, .option, .control]) {
+        case [.command, .shift]:
+            switch key {
+            case "t": .block(.title)
+            case "h": .block(.heading)
+            case "j": .block(.subheading)
+            case "b": .block(.body)
+            case "x": .strikethrough
+            case "l": .block(.check)
+            case "7": .block(.bullet)
+            case "9": .block(.number)
+            default: nil
+            }
+        case .command:
+            switch key {
+            case "b": .bold
+            case "i": .italic
+            case "k": .link
+            case "'": .block(.quote)
+            case "]": .indent
+            case "[": .outdent
+            default: nil
+            }
+        default: nil
+        }
+    }
+
     private func block(_ b: MarkdownEditing.Block, _ key: KeyEquivalent, _ modifiers: EventModifiers = .command) -> some View {
         Toggle(NoteEditor.name(b), isOn: Binding(get: { editor?.block == b }, set: { _ in editor?.perform(.block(b)) }))
             .keyboardShortcut(shortcut(key, modifiers))
