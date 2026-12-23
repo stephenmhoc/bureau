@@ -77,7 +77,7 @@ struct StyledLine {
         let expected = Self.seen(new)
         func isRight(_ edits: [TextEdit]) -> Bool {
             guard zip(edits, edits.dropFirst()).allSatisfy({ NSMaxRange($0.range) <= $1.range.location }) else { return false }
-            let out = NSMutableString(string: line)
+            let out = NSMutableString(string: line as String)
             for e in edits.reversed() { out.replaceCharacters(in: e.range, with: e.text) }
             // A star that's only itself can't be left to make a list of the line.
             let line = MarkdownLine(out as String)
