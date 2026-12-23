@@ -43,10 +43,13 @@ struct NoteStyleItems: View {
     let shortcuts: Bool
 
     var body: some View {
-        block(.title)
-        block(.heading)
-        block(.subheading)
-        block(.body)
+        Group {
+            block(.title)
+            block(.heading)
+            block(.subheading)
+            block(.body)
+        }
+        .disabled(editor?.cell != nil)
         Divider()
         item("Bold", .bold)
         item("Italic", .italic)
@@ -54,22 +57,28 @@ struct NoteStyleItems: View {
         item("Code", .code)
         item("Add Link…", .link)
         Divider()
-        block(.check)
-        block(.bullet)
-        block(.number)
-        block(.quote)
-        Divider()
-        item("Check Item", .tick).disabled(editor.map { $0.block != .check } ?? true)
-        Menu("Checklist Items") {
-            item("Check All", .tickAll(true))
-            item("Uncheck All", .tickAll(false))
-            item("Move Checked to Bottom", .moveTicked)
+        Group {
+            block(.check)
+            block(.bullet)
+            block(.number)
+            block(.quote)
         }
-        .disabled(editor.map { $0.block != .check } ?? true)
-        item("Move Up", .move(up: true))
-        item("Move Down", .move(up: false))
+        .disabled(editor?.cell != nil)
         Divider()
-        item("Table", .table)
+        Group {
+            item("Check Item", .tick).disabled(editor.map { $0.block != .check } ?? true)
+            Menu("Checklist Items") {
+                item("Check All", .tickAll(true))
+                item("Uncheck All", .tickAll(false))
+                item("Move Checked to Bottom", .moveTicked)
+            }
+            .disabled(editor.map { $0.block != .check } ?? true)
+            item("Move Up", .move(up: true))
+            item("Move Down", .move(up: false))
+        }
+        Divider()
+        item("Insert Table", .table)
+        NoteTableItems(editor: editor)
         Divider()
         item("Indent", .indent).disabled(editor.map { !$0.isInList } ?? true)
         item("Outdent", .outdent).disabled(editor.map { !$0.isInList } ?? true)
@@ -82,7 +91,7 @@ struct NoteStyleItems: View {
         .bold: .init("b"), .italic: .init("i"), .strikethrough: .init("x", modifiers: [.command, .shift]), .link: .init("k"),
         .block(.check): .init("l", modifiers: [.command, .shift]), .block(.bullet): .init("7", modifiers: [.command, .shift]),
         .block(.number): .init("9", modifiers: [.command, .shift]), .block(.quote): .init("'"),
-        .tick: .init("u", modifiers: [.command, .shift]),
+        .tick: .init("u", modifiers: [.command, .shift]), .table: .init("t", modifiers: [.command, .option]),
         .move(up: true): .init(.upArrow, modifiers: [.command, .control]), .move(up: false): .init(.downArrow, modifiers: [.command, .control]),
         .indent: .init("]"), .outdent: .init("["),
     ]
@@ -108,4 +117,34 @@ struct NoteStyleItems: View {
 
     /// Only while there's a note to use them on, so they never hide a to-do command's.
     private func shortcut(_ command: NoteEditor.Command) -> KeyboardShortcut? { shortcuts && editor != nil ? Self.shortcuts[command] : nil }
+}
+
+/// What can be done to the table being written in.
+struct NoteTableItems: View {
+    let editor: NoteEditor?
+
+    var body: some View {
+        // Read so the items follow the cell.
+        let cell = editor?.cell
+        Group {
+            Menu("Row") { groups(NoteTableCommand.row) }
+            Menu("Column") {
+                groups(NoteTableCommand.column)
+                Divider()
+                Menu("Align Column") {
+                    ForEach(NoteTableCommand.align, id: \.self) { command in
+                        Toggle(command.title, isOn: Binding(get: { cell?.alignment == command.alignment }, set: { _ in editor?.tables.perform(command) }))
+                    }
+                }
+            }
+            ForEach(NoteTableCommand.table.flatMap(\.self), id: \.self) { command in Button(command == .convertToText ? "Convert Table to Text" : command.title) { editor?.tables.perform(command) } }
+        }
+        .disabled(cell == nil)
+    }
+
+    private func groups(_ all: [[NoteTableCommand]]) -> some View {
+        ForEach(all, id: \.self) { group in
+            Section { ForEach(group, id: \.self) { command in Button(command.title) { editor?.tables.perform(command) }.disabled(editor?.tables.can(command) != true) } }
+        }
+    }
 }

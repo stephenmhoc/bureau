@@ -202,6 +202,48 @@ struct NoteLinkTests {
         }
     }
 
+    /// In a table's cell too, where a pipe in the title is kept from ending it.
+    @Test func inACell() async throws {
+        let plan = try #require(library.addNote("Plan | B", body: "x"))
+        try await open("| A | B |\n|---|---|\n| x |  |\n") { e, model, _ in
+            let cell = e.page.cell, link = "[Plan \\| B](\(RecordLink.url(plan)))"
+            @MainActor func type(_ s: String) { for c in s { cell.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) } }
+            e.tables.open(.init(1, 1), at: 0, .end)
+            type("See >>")
+            #expect(e.linking.completion?.choices.map(\.title) == ["Plan | B"])
+            type("pl")
+            cell.moveDown(nil)
+            cell.moveUp(nil)
+            #expect(e.linking.completion?.highlighted == 0 && e.tables.place == .init(1, 1), "the arrows are the list's")
+            cell.insertNewline(nil)
+            #expect(e.text == "| A | B |\n|---|---|\n| x | See \(link) |\n" && e.linking.completion == nil)
+            #expect(e.tables.place == .init(1, 1) && cell.selectedRange().location == cell.string.utf16.count)
+            e.undo()
+            #expect(e.text.hasSuffix("| x | See >>pl |\n"), "one step")
+            e.redo()
+            // The link the cursor's in, from the cell.
+            cell.setSelectedRange(NSRange(location: 6, length: 0))
+            e.perform(.link)
+            #expect(e.linking.draft?.0.address == "Plan | B" && e.linking.draft?.0.link != nil)
+            e.linking.finish(removing: true)
+            #expect(e.text.hasSuffix("| x | See Plan \\| B |\n") && e.tables.place == .init(1, 1))
+            e.tables.open(.init(1, 0), at: 0, .all)
+            e.perform(.link)
+            let draft = try #require(e.linking.draft?.0)
+            #expect(draft.name == "x")
+            draft.address = "example.com/a|b"
+            e.linking.finish()
+            #expect(e.text.contains("| [x](https://example.com/a%7Cb) | See") && e.tables.place == .init(1, 0))
+            // Esc closes the list and stays in the cell.
+            type(" >>")
+            #expect(e.linking.completion != nil && e.text.contains("%7Cb) >> |"), "typed after the link")
+            cell.cancelOperation(nil)
+            #expect(e.linking.completion == nil && e.tables.place == .init(1, 0))
+            e.page.openTableLink(RecordLink.url(plan))
+            #expect(model.noteEditor?.id == plan)
+        }
+    }
+
     @Test func anAddressAmongALinksWordsGoesWhereTheLinkDoes() async throws {
         try await open("[See https://a.com](https://b.com) x\n") { e, _, _ in
             let at = (e.page.string as NSString).range(of: "a.com").location
@@ -287,6 +329,7 @@ struct NoteLinkTests {
             if s.modifiers.contains(.command) { flags.insert(.command) }
             if s.modifiers.contains(.shift) { flags.insert(.shift) }
             if s.modifiers.contains(.control) { flags.insert(.control) }
+            if s.modifiers.contains(.option) { flags.insert(.option) }
             if "\u{F700}\u{F701}".contains(s.key.character) { flags.formUnion([.function, .numericPad]) }
             let code = try #require(codes[s.key.character])
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,

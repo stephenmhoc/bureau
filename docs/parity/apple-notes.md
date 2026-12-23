@@ -105,9 +105,9 @@ Bureau notes are stored as Markdown (CommonMark + GFM tables and task lists). Fo
 - [ ] Insert table ⌥⌘T → md: GFM table — not yet compared
 - [ ] Tab moves to next cell; Tab in the last cell adds a row (verify) — not yet compared
 - [ ] Add/delete rows and columns via handles or context menu — not yet compared
-- [ ] Drag rows/columns to reorder — not yet compared
+- [ ] Drag rows/columns to reorder — not yet compared (on iPhone and iPad the menus move them; there's no dragging)
 - [ ] Cell text formatting (bold, italic, links) → md: inline formatting inside cells — not yet compared
-- [ ] Multi-line content in a cell → md: none (GFM cells are single-line; `<br>` workaround) — not yet compared
+- [ ] Multi-line content in a cell → md: none (GFM cells are single-line, so a break is `<br>`: ⌥Return, or Line Break in the bar over the keyboard) — not yet compared
 - [ ] Convert table to text — not yet compared
 - [ ] Table scrolls horizontally when wider than the note — not yet compared
 
@@ -128,7 +128,7 @@ Bureau notes are stored as Markdown (CommonMark + GFM tables and task lists). Fo
 
 Built, but not yet used side by side with Apple Notes.
 
-- [ ] Typing ">>" opens a picker to link to another note by title, or to make one: recent notes first, on all three devices
+- [ ] Typing ">>" opens a picker to link to another note by title, or to make one: recent notes first, on all three devices, also in a table's cell
 - [ ] Note links update when the target note's title changes: a deliberate difference. The words stay as they were written, since changing them would edit every note that links there; the Mac's tooltip shows the title now
 - [ ] Clicking a note link opens the target note; ⌘-click opens it in a new window; Back on the iPhone returns to the note it was in
 - [ ] Add Link dialog can link to a note (⌘K), or to a to-do or project, with a name; it edits the link the cursor is in

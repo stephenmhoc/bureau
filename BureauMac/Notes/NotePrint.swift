@@ -45,8 +45,8 @@ enum NotePrint {
         view.isEditable = false
         let styler = NoteStyler(size: size)
         styler.style(storage, active: nil)
-        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), active: nil, styler: styler)
-        if let files { NoteImages.style(storage, around: NSRange(location: 0, length: storage.length), active: nil, styler: styler, shape: files.shape) }
+        NoteTables.style(storage, around: NSRange(location: 0, length: storage.length), styler: styler, room: width, fits: true)
+        if let files { NoteImages.style(storage, around: NSRange(location: 0, length: storage.length), active: nil, styler: styler, skipping: .noteTable, shape: files.shape) }
         if !note.title.isEmpty {
             var d = NSFont.systemFont(ofSize: 21, weight: .semibold).fontDescriptor
             d = d.withDesign(.serif) ?? d

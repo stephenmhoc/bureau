@@ -158,10 +158,11 @@ public enum LinkTyping {
         let words = near.substring(from: NSMaxRange(mark)), before = s.substring(with: NSRange(location: l.range.location, length: start - l.range.location))
         // `a>>b` and `->>` are something else, and `>> ` is a quote.
         guard !words.contains(where: { $0 == ">" || $0.isNewline }), words.first?.isWhitespace != true, !words.hasSuffix("  "),
-              before.last.map({ !$0.isASCII || $0.isWhitespace || "([{\"'*_|,;:.!?".contains($0) }) ?? true,
+              before.hasSuffix("<br>") || before.last.map({ !$0.isASCII || $0.isWhitespace || "([{\"'*_|,;:.!?".contains($0) }) ?? true,
               // After one backtick, code is being typed.
               before.count(where: { $0 == "`" }).isMultiple(of: 2), l.line.kind != .fence, !MarkdownEditing.isLiteral(text, at: start) else { return nil }
-        return Query(range: NSRange(location: start, length: caret - start), words: words, startsLine: before.allSatisfy { $0.isWhitespace || $0 == ">" })
+        // In a table a pipe is written `\|`.
+        return Query(range: NSRange(location: start, length: caret - start), words: words.replacing("\\|", with: "|"), startsLine: before.allSatisfy { $0.isWhitespace || $0 == ">" })
     }
 
     public static func link(_ query: Query, to title: String, _ id: UUID) -> TextEdit {
@@ -230,7 +231,8 @@ public extension MarkdownEditing {
         if let markdown, !markdown.isEmpty, case .link(let to)? = only(made(markdown))?.kind, to == url { return made(markdown) }
         let words = RecordLink.words(name)
         if !words.isEmpty { return made(words) }
-        if case .address(let to)? = only(url)?.kind, to == url { return url }
+        // A pipe in the address would end a table's cell.
+        if !url.contains("|"), case .address(let to)? = only(url)?.kind, to == url { return url }
         return made(RecordLink.words(url.hasPrefix("mailto:") ? String(url.dropFirst(7)) : url))
     }
 

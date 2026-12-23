@@ -116,6 +116,40 @@ struct QuickNoteTests {
         #expect(library.snapshot.notes.map(\.id) == [first])
     }
 
+    /// Tables work in the narrow panel, with the keys the menus would have.
+    @Test func aTableIsMadeAndFilledInThePanel() async throws {
+        quick.show()
+        defer { quick.close() }
+        try await settle()
+        let panel = try #require(quick.panel), editor = try editor
+        panel.setContentSize(NSSize(width: 320, height: 300))
+        func press(_ key: String, _ modifiers: NSEvent.ModifierFlags, code: UInt16) throws {
+            #expect(panel.performKeyEquivalent(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                                    windowNumber: panel.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))))
+        }
+        editor.focusText()
+        try await settle()
+        try press("t", [.command, .option], code: 17)
+        #expect(editor.tables.place == .init(0, 0) && panel.firstResponder === editor.page.cell)
+        try await settle()
+        #expect(editor.isFocused)
+        editor.page.cell.insertText("Day", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.page.cell.setSelectedRange(NSRange(location: 0, length: 3))
+        try press("b", .command, code: 11)
+        #expect(editor.text.contains("| **Day** |"))
+        try press("L", [.command, .shift], code: 37)
+        #expect(!editor.text.contains("[ ]"))
+        try press("\u{F701}", [.command, .control, .function, .numericPad], code: 125)
+        #expect(editor.tables.place == .init(1, 0) && editor.text.contains("|---|\n| **Day** |") || editor.text.contains("| --- |\n| **Day** |"))
+        let grid = try #require(editor.tables.grid)
+        #expect(grid.room < 320 && editor.page.tableHandles.allSatisfy { !$0.isHidden && $0.frame.minX >= 0 && $0.frame.maxX <= editor.page.bounds.maxX })
+        // Esc leaves the cell first, and only then puts the panel away.
+        editor.page.cell.cancelOperation(nil)
+        #expect(panel.isVisible && !editor.tables.isOpen && panel.firstResponder === editor.page)
+        editor.page.cancelOperation(nil)
+        #expect(!panel.isVisible)
+    }
+
     @Test func aSelectionBecomesANote() async throws {
         let pasteboard = NSPasteboard(name: .init("QuickNoteTests"))
         defer { pasteboard.releaseGlobally(); quick.close() }

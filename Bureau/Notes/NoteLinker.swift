@@ -26,7 +26,7 @@ final class NoteLinker {
     /// - Parameter inserted: what a key has just put in, or nil for any other change.
     func typed(_ inserted: String?) {
         // Only the second > opens it: not a paste, going back to an old one, or an input method's own.
-        if inserted == ">", completion == nil, !editor.isReadOnly, view.isFirstResponder,
+        if inserted == ">", completion == nil, !editor.isReadOnly, view.isWriting,
            let query = LinkTyping.query(view.text, at: view.selectedRange.location), query.words.isEmpty {
             completion = NoteCompletion(query, for: editor.id, in: library)
             mark = editor.spot(query.range.location, isStart: true)
@@ -55,7 +55,7 @@ final class NoteLinker {
     }
 
     /// Whether the arrows, Return and Esc are the list's.
-    var takesKeys: Bool { editor.page.showsChoices && view.markedTextRange == nil }
+    var takesKeys: Bool { editor.page.showsChoices && view.markedTextRange == nil && !editor.tables.isComposing }
 
     func move(by n: Int) {
         completion?.move(by: n)
@@ -87,7 +87,7 @@ final class NoteLinker {
         guard !editor.isReadOnly, draft == nil else { return }
         closeCompletion()
         editor.finishComposing()
-        guard let new = LinkDraft(view.text, at: view.selectedRange, note: editor.id, in: library) else { return UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+        guard let new = LinkDraft(view.text, at: editor.tables.selection ?? view.selectedRange, note: editor.id, in: library) else { return UINotificationFeedbackGenerator().notificationOccurred(.warning) }
         place = editor.spot(new.range.location, isStart: new.range.length > 0)
         draft = new
     }

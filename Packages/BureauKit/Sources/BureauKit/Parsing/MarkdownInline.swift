@@ -92,7 +92,7 @@ public enum MarkdownInline {
     /// An address as it can go between a link's brackets.
     public static func destination(_ url: String) -> String {
         var out = url.trimmingCharacters(in: .whitespacesAndNewlines), depth = 0
-        for (c, with) in [("\\", "%5C"), ("<", "%3C"), (">", "%3E")] { out = out.replacingOccurrences(of: c, with: with) }
+        for (c, with) in [("\\", "%5C"), ("<", "%3C"), (">", "%3E"), ("|", "%7C")] { out = out.replacingOccurrences(of: c, with: with) }
         out = out.components(separatedBy: .whitespacesAndNewlines).joined(separator: "%20")
         var deepest = 0, isPaired = true
         for c in out.utf8 {

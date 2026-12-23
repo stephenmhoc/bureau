@@ -322,7 +322,11 @@ The app writes each local change to its replica and its outbox in one GRDB trans
   - When a remote change arrives while I'm typing, it's applied as range edits that preserve the selection and the undo stack.
   - The client keeps the last synced body as the merge base.
   - This is the riskiest interface work, so it gets an early spike.
-- **Tables** render and can be edited as Markdown text. There's no grid editor in v1.
+- **Tables** are always drawn as a grid (`NoteGrid`), and their text stays Markdown.
+  - The Markdown is in the text view, hidden, on lines as tall as the grid's rows. The cursor never stops in it, and a selection has all of a table or none.
+  - One real text view (`NoteCellView`) sits over the cell being written in. `NoteTableEditor`, shared by the Mac and iOS, writes each keystroke into the note as an ordinary edit, and finds the cell again when the table changes from elsewhere.
+  - `MarkdownTable` makes the edits. It rewrites only the lines it has to, since notes merge by line. A line break in a cell is `<br>`.
+  - Pasted tables and rows fill cells, and any other formatted text stays in its cell. Move Up and Move Down move the row, or a whole table past or among the lines.
 - **Review an agent edit.**
   - Every change an agent makes to a note's text starts `unreviewed`, and the text it began a note with has nothing to review. The note carries the count (`unreviewed`), and that of conflict copies I haven't dealt with (`conflicts`), so lists can show them.
   - **Keep** marks the revision `kept`. On a conflict copy it means I've dealt with it.

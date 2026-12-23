@@ -148,10 +148,12 @@ extension NoteEditor {
     private func insert(_ markdown: String, at spot: NoteSpot) {
         // A word being composed is finished first, or this would land in the middle of it.
         finishComposing()
-        var edit = Self.insertion(of: markdown, into: view.text, at: spot.location)
+        // Under a table rather than in its Markdown.
+        let table = NoteTables.table(at: spot.location, in: view.textStorage).map { $0.range.location + $0.grid.table.contents.length }
+        var edit = Self.insertion(of: markdown, into: view.text, at: table ?? spot.location)
         let next = edit.selection!.location, selection = view.selectedRange
         // Gone on typing somewhere else, my cursor stays there. After an image it waits on the line under it.
-        if selection.length > 0 || !(spot.location...spot.location + (spot.isAfterImage ? 1 : 0)).contains(selection.location) {
+        if selection.length > 0 || table != nil || !(spot.location...spot.location + (spot.isAfterImage ? 1 : 0)).contains(selection.location) {
             edit.selection = Self.moved(selection, by: edit)
         }
         apply(edit, name: "Add Image")

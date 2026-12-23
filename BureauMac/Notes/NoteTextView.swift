@@ -20,6 +20,16 @@ final class NoteTextView: NSTextView {
     /// Off while the saved choices are put back, so putting them back doesn't save them again.
     private var remembersSettings = false
     private var ticking: CADisplayLink?
+    /// Over the table cell being written in, and what shows its row and column.
+    private(set) lazy var cell = NoteCellView(page: self)
+    private(set) lazy var tableHandles = [NoteTableHandle(.row, page: self), NoteTableHandle(.column, page: self)]
+    /// A click or a drag is choosing the selection.
+    private(set) var isTracking = false
+    /// Where across the page ↑ or ↓ set out from.
+    private(set) var movingFrom: CGFloat?
+    /// An input method is about to put its text in.
+    private(set) var isComposing = false
+    var scrolling: NoteTableScroll = .undecided
 
     /// About 70 characters, the longest line that's still comfortable to read.
     static func measure(_ size: CGFloat) -> CGFloat { (size * 36).rounded() }
@@ -99,7 +109,7 @@ final class NoteTextView: NSTextView {
     // MARK: The page
 
     /// The title and what's around it sit inside the text view, where accessibility wouldn't look.
-    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + [above, title, below].compactMap { $0 } + boxElements() + fileElements() }
+    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []).filter { ($0 as AnyObject) !== cell } + [above, title, below].compactMap { $0 } + boxElements() + fileElements() + tableElements() }
 
     /// Only while the page is in a window: the views hold the editor, which holds this, and nothing else would let go.
     private func updateSurroundings() {
@@ -213,7 +223,9 @@ final class NoteTextView: NSTextView {
 
     /// Composing that's given up, or ends without a change, isn't reported as one, and text may be waiting to come in.
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        isComposing = true
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        isComposing = false
         if !hasMarkedText() { composingEnded() }
     }
 
@@ -269,6 +281,7 @@ final class NoteTextView: NSTextView {
         }
         guard isEditable, !hasMarkedText(), let editor else { return super.insertNewline(sender) }
         editor.catchUp()
+        if isPlainCaret, finishDashes() { return }
         guard let edit = MarkdownEditing.newline(editor.text, selectedRange()) else { return super.insertNewline(sender) }
         // On an empty item it's no new line, but one level out, or the end of the list.
         editor.apply(edit, name: edit.text.contains(where: \.isNewline) ? NoteHistory.typing : "Outdent")
@@ -305,6 +318,8 @@ final class NoteTextView: NSTextView {
         } else if isPlainCaret, selectedRange().location > 0, isAtLineEdge(start: true), let image = image(on: (string as NSString).lineRange(for: NSRange(location: selectedRange().location - 1, length: 0))) {
             // Joining the lines would break the image, so it's selected first.
             setSelectedRange(image.range)
+        } else if isPlainCaret, isAtLineEdge(start: true), !isAtLineEdge(start: false), let table = table(beside: selectedRange().location - 1) {
+            setSelectedRange(table)
         } else if isPlainCaret, let editor, let edit = editor.removingMark(at: selectedRange().location) {
             editor.apply(edit, name: "Remove List")
         } else {
@@ -317,6 +332,8 @@ final class NoteTextView: NSTextView {
             editor?.deleteSelectedImage()
         } else if isPlainCaret, isAtLineEdge(start: false), let image = image(on: NSRange(location: NSMaxRange((string as NSString).lineRange(for: selectedRange())), length: 0)) {
             setSelectedRange(image.range)
+        } else if isPlainCaret, isAtLineEdge(start: false), !isAtLineEdge(start: true), let table = table(beside: NSMaxRange((string as NSString).lineRange(for: selectedRange()))) {
+            setSelectedRange(table)
         } else {
             super.deleteForward(sender)
         }
@@ -335,11 +352,24 @@ final class NoteTextView: NSTextView {
         super.keyDown(with: event)
     }
 
-    override func moveDown(_ sender: Any?) { if editor?.linking.key(.down) != true { super.moveDown(sender) } }
-
     override func moveUp(_ sender: Any?) {
         if editor?.linking.key(.up) == true { return }
-        if isEditable, selectedRange().length == 0, isOnFirstLine { title.focusAtEnd() } else { super.moveUp(sender) }
+        if isEditable, selectedRange().length == 0, isOnFirstLine { title.focusAtEnd() } else { vertically { super.moveUp(sender) } }
+    }
+
+    override func moveDown(_ sender: Any?) { if editor?.linking.key(.down) != true { vertically { super.moveDown(sender) } } }
+
+    /// Into a table, the cursor goes on from where it was across the page.
+    private func vertically(_ move: () -> Void) {
+        movingFrom = selectedRange().length == 0 ? caretX : nil
+        move()
+        movingFrom = nil
+    }
+
+    private var caretX: CGFloat {
+        let at = selectedRange().location, length = textStorage?.length ?? 0
+        guard at < length else { return marks.extraLineFragmentTextContainer != nil || length == 0 ? 0 : marks.lineFragmentUsedRect(forGlyphAt: marks.glyphIndexForCharacter(at: length - 1), effectiveRange: nil).maxX }
+        return marks.location(forGlyphAt: marks.glyphIndexForCharacter(at: at)).x
     }
 
     private var isOnFirstLine: Bool {
@@ -393,8 +423,14 @@ final class NoteTextView: NSTextView {
     /// or run on (a rule, a table), and anything inside code.
     override func handleTextCheckingResults(_ results: [NSTextCheckingResult], forRange range: NSRange, types checkingTypes: NSTextCheckingTypes,
                                             options: [NSSpellChecker.OptionKey: Any] = [:], orthography: NSOrthography, wordCount: Int) {
-        super.handleTextCheckingResults(results.filter { !keepsLiteral($0) }, forRange: range, types: checkingTypes, options: options,
+        super.handleTextCheckingResults(results.filter { !keepsLiteral($0) && !isInTable($0.range) }, forRange: range, types: checkingTypes, options: options,
                                         orthography: orthography, wordCount: wordCount)
+    }
+
+    /// A table's cells are checked as they're written in; here only their Markdown is.
+    private func isInTable(_ range: NSRange) -> Bool {
+        guard let storage = textStorage, range.location < storage.length else { return false }
+        return storage.attribute(.noteTable, at: range.location, effectiveRange: nil) != nil
     }
 
     private func keepsLiteral(_ result: NSTextCheckingResult) -> Bool {
@@ -453,6 +489,9 @@ final class NoteTextView: NSTextView {
             editor?.linking.follow(url, inNewWindow: event.modifierFlags.contains(.command))
             return
         }
+        if clickTable(event, at: point) { return }
+        isTracking = true
+        defer { isTracking = false }
         super.mouseDown(with: event)
     }
 
@@ -460,6 +499,9 @@ final class NoteTextView: NSTextView {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
         if box(at: point) != nil { NSCursor.arrow.set() }
+        else if let hit = tableHit(at: point) {
+            if hit.grid.link(at: hit.point) != nil, event.modifierFlags.contains(.command) || !isEditable || !isWriting { NSCursor.pointingHand.set() }
+        }
         else if let spot = fileSpot(at: point) { (spot.isImage ? NSCursor.arrow : .pointingHand).set() }
         else if link(at: point) != nil, event.modifierFlags.contains(.command) || !isEditable || window?.firstResponder !== self { NSCursor.pointingHand.set() }
     }
@@ -535,17 +577,12 @@ final class NoteTextView: NSTextView {
 
     /// Only what plain Markdown can use: no fonts, writing direction or layout orientation.
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let menu = super.menu(for: event) else { return nil }
-        let unwanted: Set<String> = [
-            "orderFrontFontPanel:", "addFontTrait:", "underline:", "changeLayoutOrientation:",
-            "makeBaseWritingDirectionNatural:", "makeBaseWritingDirectionLeftToRight:", "makeBaseWritingDirectionRightToLeft:",
-            "makeTextWritingDirectionNatural:", "makeTextWritingDirectionLeftToRight:", "makeTextWritingDirectionRightToLeft:",
-        ]
-        func isUnwanted(_ item: NSMenuItem) -> Bool {
-            if let action = item.action, unwanted.contains(NSStringFromSelector(action)) { return true }
-            return item.submenu?.items.contains(where: isUnwanted) == true
+        if isEditable, let hit = tableHit(at: convert(event.locationInWindow, from: nil)), !isTableSelected(hit) {
+            editor?.tables.open(hit.grid.place(at: hit.point), at: hit.location, .point(hit.point))
+            return cell.menu(for: event)
         }
-        for item in menu.items where isUnwanted(item) { menu.removeItem(item) }
+        guard let menu = super.menu(for: event) else { return nil }
+        Self.tidy(menu)
         var mine = fileMenu(at: convert(event.locationInWindow, from: nil))
         func add(_ title: String, _ action: Selector, _ object: Any? = nil) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -561,20 +598,38 @@ final class NoteTextView: NSTextView {
         }
         if isEditable, let linked {
             add("Edit Link…", #selector(editLink(_:)), linked)
-            add("Remove Link", #selector(removeLink(_:)), linked)
+            if !linked.isBare { add("Remove Link", #selector(removeLink(_:)), linked) }
         }
         if selectedRange().length > 0, selectedImage == nil { add("New To-Do from Selection", #selector(makeTodo)) }
         if isEditable, selectedImage == nil, linked == nil { add("Add Link…", #selector(addLink)) }
         if !mine.isEmpty {
             for (i, item) in (mine + [.separator()]).enumerated() { menu.insertItem(item, at: i) }
         }
-        // No separators left doubled up, or at either end.
+        Self.tidySeparators(menu)
+        return menu
+    }
+
+    /// Takes out what plain Markdown can't use.
+    static func tidy(_ menu: NSMenu) {
+        let unwanted: Set<String> = [
+            "orderFrontFontPanel:", "addFontTrait:", "underline:", "changeLayoutOrientation:",
+            "makeBaseWritingDirectionNatural:", "makeBaseWritingDirectionLeftToRight:", "makeBaseWritingDirectionRightToLeft:",
+            "makeTextWritingDirectionNatural:", "makeTextWritingDirectionLeftToRight:", "makeTextWritingDirectionRightToLeft:",
+        ]
+        func isUnwanted(_ item: NSMenuItem) -> Bool {
+            if let action = item.action, unwanted.contains(NSStringFromSelector(action)) { return true }
+            return item.submenu?.items.contains(where: isUnwanted) == true
+        }
+        for item in menu.items where isUnwanted(item) { menu.removeItem(item) }
+    }
+
+    /// None left doubled up, or at either end.
+    static func tidySeparators(_ menu: NSMenu) {
         var lastWasSeparator = true
         for item in menu.items {
             if item.isSeparatorItem, lastWasSeparator { menu.removeItem(item) } else { lastWasSeparator = item.isSeparatorItem }
         }
         if menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.items.count - 1) }
-        return menu
     }
 
     @objc private func openLink(_ item: NSMenuItem) { (item.representedObject as? URL).map { editor?.linking.follow($0) } }

@@ -22,7 +22,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
     /// - Parameter inserted: what a key has just put in, or nil for any other change.
     func typed(_ inserted: String?) {
         // Only the second > opens it: not a paste, going back to an old one, or an input method's own.
-        if inserted == ">", completion == nil, popover == nil, editor.isEditable, editor.page.window != nil, editor.page.window?.firstResponder === editor.page,
+        if inserted == ">", completion == nil, popover == nil, editor.isEditable, editor.page.window != nil, editor.page.isWriting,
            let query = LinkTyping.query(editor.page.string, at: editor.page.selectedRange().location), query.words.isEmpty {
             completion = NoteCompletion(query, for: editor.id, in: editor.library)
             mark = editor.keepPlace(NSRange(location: query.range.location, length: 2))
@@ -57,7 +57,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
 
     /// - Returns: whether the list had a use for it. While a word is being composed, keys are the input method's.
     func key(_ key: Key) -> Bool {
-        guard let completion, !completion.choices.isEmpty, !editor.page.hasMarkedText() else { return false }
+        guard let completion, !completion.choices.isEmpty, !editor.isComposing else { return false }
         switch key {
         case .up: completion.move(by: -1)
         case .down: completion.move(by: 1)
@@ -73,14 +73,13 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
 
     func take(_ choice: NoteLinkChoice) {
         // Clicked while a word is still being composed: that's typed first, and may move or close the list.
-        editor.page.commitComposing()
-        editor.catchUp()
+        editor.finishComposing()
         guard let completion else { return }
         // Closed first, since making a note changes the library under it.
         closeCompletion()
         guard let edit = completion.take(choice, for: editor.id, in: editor.library, undo: editor.undoManager() ?? editor.page.window?.undoManager) else { return }
         editor.apply(edit, name: "Add Link")
-        editor.page.scrollRangeToVisible(editor.page.selectedRange())
+        if !editor.tables.isOpen { editor.page.scrollRangeToVisible(editor.page.selectedRange()) }
     }
 
     private func show() {
@@ -106,7 +105,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
         self.panel = panel
         let size = NSSize(width: NoteCompletionRows.width, height: NoteCompletionRows.height(completion.choices.count))
         // It stays by the `>>` rather than running along with the words.
-        let at = editor.page.firstRect(forCharacterRange: editor.place(mark), actualRange: nil), screen = window.screen?.visibleFrame ?? .infinite
+        let at = editor.screenRect(editor.place(mark)), screen = window.screen?.visibleFrame ?? .infinite
         guard editor.page.window?.convertToScreen(editor.scroll.convert(editor.scroll.bounds, to: nil)).intersects(at) == true else { return closeCompletion() }
         let isBelow = at.minY - 4 - size.height >= screen.minY
         panel.setFrame(NSRect(x: min(max(at.minX - 34, screen.minX + 4), screen.maxX - size.width - 4), y: isBelow ? at.minY - 4 - size.height : at.maxY + 4, width: size.width, height: size.height), display: true)
@@ -129,21 +128,21 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
 
     /// The link the cursor is in, or a new one. An address that's been copied is offered for it.
     func edit(_ link: MarkdownEditing.Link? = nil) {
-        guard editor.isEditable, !editor.page.hasMarkedText(), popover == nil else { return }
+        guard editor.isEditable, !editor.isComposing, popover == nil else { return }
         closeCompletion()
-        editor.catchUp()
+        editor.finishComposing()
         let copied = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selection = link.map { NSRange(location: $0.range.location, length: $0.range.length) } ?? editor.page.selectedRange()
+        let selection = link.map { NSRange(location: $0.range.location, length: $0.range.length) } ?? editor.selection
         guard NSMaxRange(selection) <= editor.text.utf16.count, let window = editor.page.window,
               let new = LinkDraft(editor.text, at: selection, note: editor.id, in: editor.library, copied: copied.flatMap { NoteLinks.isAddress($0) || RecordLink.id($0) != nil ? $0 : nil }) else { return NSSound.beep() }
-        editor.page.scrollRangeToVisible(new.range)
+        if !editor.tables.isOpen { editor.page.scrollRangeToVisible(new.range) }
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = NSHostingController(rootView: LinkForm(draft: new, isNew: new.link == nil, done: { [weak self] in self?.finish() }, remove: { [weak self] in self?.finish(removing: true) }))
         draft = (new, editor.keepPlace(new.range))
         self.popover = popover
-        let page = editor.page, screen = page.firstRect(forCharacterRange: new.range, actualRange: nil)
+        let page = editor.page, screen = editor.screenRect(new.range)
         var at = page.convert(window.convertFromScreen(screen), from: nil).intersection(page.visibleRect)
         if at.isNull { at = NSRect(origin: NSPoint(x: page.visibleRect.midX, y: page.visibleRect.midY), size: .zero) }
         popover.show(relativeTo: at.insetBy(dx: -1, dy: -1), of: page, preferredEdge: .maxY)
@@ -151,7 +150,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
 
     /// Takes the link away and leaves its words.
     func remove(_ link: MarkdownEditing.Link) {
-        editor.catchUp()
+        editor.finishComposing()
         // The menu was opened a moment ago, and the text may have changed since.
         guard let now = MarkdownEditing.link(in: editor.text, at: NSRange(location: min(link.range.location + 1, editor.text.utf16.count), length: 0)), now == link else { return }
         editor.apply(MarkdownEditing.unlink(now), name: "Remove Link")
@@ -159,14 +158,14 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
 
     func finish(removing: Bool = false) {
         guard let (draft, key) = draft else { return }
-        editor.catchUp()
+        editor.finishComposing()
         let place = editor.place(key)
         popover?.close()
         if removing {
             // One written over from elsewhere since isn't there to remove.
             if let link = draft.link, (editor.text as NSString).substring(with: place) == draft.original { editor.apply(draft.edit(link.words, in: editor.text, at: place), name: "Remove Link") }
         } else if let new = draft.markdown, new != draft.original { editor.apply(draft.edit(new, in: editor.text, at: place), name: draft.link == nil ? "Add Link" : "Edit Link") }
-        editor.page.focusWhenReady()
+        if !editor.tables.isOpen { editor.page.focusWhenReady() }
     }
 
     func popoverWillClose(_ notification: Notification) {

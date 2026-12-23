@@ -173,6 +173,36 @@ struct NoteLinkTests {
         #expect(e.view.text == "See " + RecordLink.markdown("Plan", plan) && e.view.markedTextRange == nil)
     }
 
+    /// In a table's cell too, where a pipe in the title is kept from ending it. The sheet takes the keyboard, and gives it back.
+    @Test func inACell() async throws {
+        let plan = try #require(library.addNote("Plan | B", body: "x")), e = try open("| A | B |\n|---|---|\n| x |  |\n")
+        let cell = e.view.cell, link = "[Plan \\| B](\(RecordLink.url(plan)))"
+        e.tables.open(.init(1, 1), at: 0, .end)
+        for c in "See >>pl" { cell.insertText(String(c)) }
+        #expect(e.linker?.completion?.choices.map(\.title) == ["Plan | B", "New note called “pl”"] && e.page.showsChoices)
+        #expect(cell.keyCommands?.count { $0.input == UIKeyCommand.inputDownArrow && $0.modifierFlags.isEmpty } == 1)
+        cell.insertText("\n")
+        #expect(e.view.text == "| A | B |\n|---|---|\n| x | See \(link) |\n" && e.tables.place == .init(1, 1) && !e.page.showsChoices)
+        e.undo()
+        #expect(e.view.text.hasSuffix("| x | See >>pl |\n"), "one step")
+        e.tables.open(.init(1, 0), at: 0, .all)
+        e.format(.link)
+        let draft = try #require(e.linker?.draft)
+        #expect(draft.name == "x")
+        draft.address = "example.com/a|b"
+        // As the sheet's own field does.
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        window.rootViewController?.view.addSubview(field)
+        field.becomeFirstResponder()
+        for _ in 0..<40 where e.tables.isOpen { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!e.tables.isOpen)
+        e.linker?.finish()
+        #expect(e.view.text.contains("| [x](https://example.com/a%7Cb) | See"))
+        e.linker?.sheetClosed()
+        for _ in 0..<40 where !cell.isFirstResponder { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(e.tables.place == .init(1, 0) && cell.isFirstResponder)
+    }
+
     @Test func anAddressCanAlsoBeATitle() throws {
         let readme = try #require(library.addNote("README.md", body: "x")), e = try open("- item")
         e.view.selectedRange = NSRange(location: 0, length: 6)
