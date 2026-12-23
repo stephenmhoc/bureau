@@ -144,6 +144,8 @@ final class NoteEditor: NSObject {
         tap.delegate = self
         view.addGestureRecognizer(tap)
         page.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: NotePage, _) in self?.restyle() }
+        // Before it's on screen: where it opens depends on what shows.
+        if let note = library.snapshot.note(session.id) { setPaper(note.pageImage, isUnread: note.isUnread) }
         observe()
     }
 
@@ -200,10 +202,10 @@ final class NoteEditor: NSObject {
     }
 
     /// The page full screen, or another try at loading it.
-    func openPage() { if let sheet = view.sheet, presenter?.presentedViewController == nil { open(sheet, onStatus: false) } }
+    func openPage() { if let sheet = view.sheet, view.window?.rootViewController?.presentedViewController == nil { open(sheet, onStatus: false) } }
 
     /// Whether the page is there to be opened.
-    var isHandwritten: Bool { paper != nil }
+    var isHandwritten: Bool { library.snapshot.note(id)?.page != nil }
 
     private func open(_ sheet: NotePaperView) {
         guard let picture = sheet.picture, let files, let presenter else { return }
@@ -252,6 +254,7 @@ final class NoteEditor: NSObject {
         let edits = TextEdit.edits(from: view.text, to: new), selection = view.selectedRange, anchor = anchor()
         func moved(_ p: Int) -> Int { edits.reduce(p) { Self.moved($0, by: $1) } }
         for change in put(edits) { steps.rebase(over: change) }
+        view.placeholder.isHidden = !new.isEmpty
         // Before a cell is opened or settled, which takes any difference for my typing.
         synced = new
         view.undo.changed()
@@ -1318,9 +1321,9 @@ final class NotePage: UIView {
     /// A text view hides what's in it from VoiceOver, so the cells of its tables come after it here.
     override var accessibilityElements: [Any]? {
         get {
-            let cells = view.hidesText ? [] : view.tableElements
-            if let paper = view.paperElements { return paper + cells + view.tableHandles.filter { $0.superview != nil && !$0.isHidden } + view.afterText + (barShows ? [bar] : []) }
-            return cells.isEmpty ? super.accessibilityElements : view.beforeText + [view] + cells + view.tableHandles.filter { $0.superview != nil && !$0.isHidden } + (barShows ? [bar] : [])
+            let cells = view.hidesText ? [] : view.tableElements, last: [UIView] = [choices].compactMap(\.self) + (barShows ? [bar] : [])
+            if let paper = view.paperElements { return paper + cells + view.tableHandles.filter { $0.superview != nil && !$0.isHidden } + view.afterText + last }
+            return cells.isEmpty ? super.accessibilityElements : view.beforeText + [view] + cells + view.tableHandles.filter { $0.superview != nil && !$0.isHidden } + last
         }
         set { super.accessibilityElements = newValue }
     }

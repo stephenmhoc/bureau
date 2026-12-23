@@ -10,6 +10,9 @@ class NotePictureView: UIView {
     /// Where its line starts in the text.
     var location = 0
     var image: UIImage? { imageView.image }
+    /// The attachment its image is of, and whether that's still another than the one it should show.
+    private var shown: UUID?
+    var isLate: Bool { id != nil && shown != id }
     /// Why it isn't shown. A tap tries again.
     private(set) var trouble: String?
     var onTap: (NotePictureView, _ onStatus: Bool) -> Void = { _, _ in }
@@ -86,7 +89,7 @@ class NotePictureView: UIView {
     func clear() {
         loading?.cancel()
         waiting?.cancel()
-        (id, picture, trouble, imageView.image, pixels) = (nil, nil, nil, nil, 0)
+        (id, picture, trouble, imageView.image, shown, pixels) = (nil, nil, nil, nil, nil, 0)
         message.isHidden = true
         status.isHidden = true
     }
@@ -99,6 +102,7 @@ class NotePictureView: UIView {
         if let known = files?.knownThumbnail(for: id, maxPixels: pixels) {
             message.isHidden = true
             imageView.image = UIImage(cgImage: known)
+            shown = id
             arrived()
             return
         }
@@ -117,7 +121,7 @@ class NotePictureView: UIView {
                 }
                 guard let self, self.id == id, !Task.isCancelled else { return }
                 self.message.isHidden = true
-                let show = { self.imageView.image = made; self.arrived() }
+                let show = { self.imageView.image = made; self.shown = id; self.arrived() }
                 if ContinuousClock.now - began < .milliseconds(60) || self.imageView.image != nil { show() } else {
                     UIView.transition(with: self.imageView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction], animations: show)
                 }

@@ -13,6 +13,13 @@ struct PageTodosBox: View {
 
     static func isWanted(_ note: Note?, in s: LibrarySnapshot) -> Bool { note.map { !s.pageTodos(of: $0).isEmpty } ?? false }
 
+    /// The note's other to-dos, which are under its title.
+    static func others(_ note: Note, in s: LibrarySnapshot) -> [Todo] {
+        let found = Set(s.pageTodos(of: note).map(\.id))
+        // One I turned down is still linked, and isn't one of mine.
+        return s.linkedTodos(of: note.ref).filter { !found.contains($0.id) && $0.state != .dismissed }
+    }
+
     /// "2 to-dos on this page. 1 is the same as one you already have; add the other."
     /// - Returns: what's said, and the last words, which add the rest.
     static func words(_ n: Int, same: Int, new: Int) -> (said: String, add: String?) {
@@ -65,7 +72,8 @@ struct PageTodosBox: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement()
                 .accessibilityLabel(said + (add.map { " " + $0 } ?? ""))
-                .accessibilityActions { if add != nil { Button("Add") { addAll(todos) } } }
+                .accessibilityAddTraits(add == nil ? [] : .isButton)
+                .accessibilityAction { if add != nil { addAll(todos) } }
             Button { withAnimation(Motion.rows(reduce: reduceMotion)) { isOpen.toggle() } } label: {
                 Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
                     .rotationEffect(.degrees(isOpen ? 180 : 0)).frame(width: 28, height: 24).contentShape(Rectangle().inset(by: -10))
@@ -215,31 +223,32 @@ struct PageThumb: View {
     var width: CGFloat = 46
     @Environment(AppModel.self) private var app
     @Environment(\.displayScale) private var scale
-    @State private var image: CGImage?
+    /// And the page it's of: a page written on again keeps its old picture until the new one is here.
+    @State private var shown: (page: UUID, image: CGImage)?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous), height = width * NotePaper.usual
         ZStack {
             shape.fill(Palette.tray)
-            if let image { Image(decorative: image, scale: scale).resizable().aspectRatio(contentMode: .fill).frame(width: width, height: height, alignment: .top).transition(.opacity) }
+            if let shown { Image(decorative: shown.image, scale: scale).resizable().aspectRatio(contentMode: .fill).frame(width: width, height: height, alignment: .top).transition(.opacity) }
             else { Glyph("pencil", size: 16).foregroundStyle(Palette.checkBorder) }
         }
         .frame(width: width, height: height)
         .clipShape(shape)
         .overlay { shape.strokeBorder(isFound ? Palette.star : Palette.rim, lineWidth: isFound ? 2 : 0.5) }
         .accessibilityHidden(true)
-        .task(id: [page.uuidString, app.syncStatus.lastSynced.map { image == nil ? $0.description : "" } ?? ""]) { await load() }
+        .task(id: [page.uuidString, app.syncStatus.lastSynced.map { shown?.page == page ? "" : $0.description } ?? ""]) { await load() }
     }
 
     private func load() async {
         guard let files = app.attachments else { return }
         let pixels = Int(width * NotePaper.usual * scale)
-        if let known = files.knownThumbnail(for: page, maxPixels: pixels) { image = known; return }
+        if let known = files.knownThumbnail(for: page, maxPixels: pixels) { shown = (page, known); return }
         // Flicked past, it was never wanted.
         try? await Task.sleep(for: .milliseconds(60))
         guard !Task.isCancelled else { return }
-        try? await files.fetch(page)
-        let made = try? await PictureQueue.shared.run { try await files.thumbnail(for: page, maxPixels: pixels) }
-        if !Task.isCancelled, let made { withAnimation(.easeOut(duration: 0.15)) { image = made } }
+        // Another sync tries again.
+        guard (try? await files.fetch(page)) != nil, let made = try? await PictureQueue.shared.run({ try await files.thumbnail(for: page, maxPixels: pixels) }), !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.15)) { shown = (page, made) }
     }
 }

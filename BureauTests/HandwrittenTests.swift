@@ -134,13 +134,63 @@ struct HandwrittenTests {
         let away = try #require(library.snapshot.note(n.id))
         #expect(away.page != n.page)
         show(away, in: e)
-        try await wait { sheet.trouble != nil }
-        #expect(sheet.trouble != nil || sheet.image === old)
+        try await wait { sheet.isLate }
+        #expect(sheet.isLate && sheet.image === old, "the old one stays, and the next sync tries again")
         // And now it can.
         SampleHandwriting.bring(SampleHandwriting.pages[2], as: n.id, to: library, files)
         show(try #require(library.snapshot.note(n.id)), in: e)
         try await wait { sheet.trouble == nil && sheet.image != nil && sheet.image !== old }
-        #expect(sheet.trouble == nil && sheet.image !== old && e.view.sheet === sheet)
+        #expect(!sheet.isLate && sheet.image !== old && e.view.sheet === sheet)
+    }
+
+    /// As Nightly sends it, once it has read the page.
+    private func transcribe(_ n: Note, _ body: String) {
+        var page = SampleHandwriting.pages[1]
+        (page.body, page.reader) = (body, "Nightly")
+        SampleHandwriting.bring(page, as: n.id, to: library, files)
+    }
+
+    @Test(arguments: PageMode.allCases) func aTranscriptThatArrivesWhileThePageIsOpen(_ mode: PageMode) async throws {
+        PageMode.save(mode)
+        let e = try open("Offsite, page 3"), n = try note("Offsite, page 3")
+        #expect(!e.view.placeholder.isHidden)
+        transcribe(n, "Who does what\n")
+        show(try #require(library.snapshot.note(n.id)), in: e)
+        try await wait { e.view.text == "Who does what\n" }
+        #expect(e.view.text == "Who does what\n" && e.session.text == "Who does what\n")
+        #expect(e.view.placeholder.isHidden, "nothing is drawn over it")
+        // And it's what the next change is made to.
+        e.show(.both)
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        if e.textView(e.view, shouldChangeTextIn: e.view.selectedRange, replacementText: "!") { e.view.insertText("!") }
+        #expect(e.session.text == "Who! does what\n")
+    }
+
+    @Test func aNoteKnowsItsPageBeforeItsOnScreen() throws {
+        PageMode.save(.page)
+        let n = try note("Offsite — sync and agents")
+        library.leave(n.id, at: ReadingPlace(top: TextSpot(at: 40, in: n.body), offset: 0, cursor: TextSpot(at: 40, in: n.body)))
+        model.openNote(n.id)
+        let e = try #require(model.note)
+        #expect(e.isHandwritten && e.view.hidesText && e.arrival == nil, "it opens at the top of the page")
+        model.closeNote()
+        model.openNote(n.id, finding: SearchWords("API"))
+        #expect(model.note?.shows == .both && model.note?.view.hidesText == false)
+    }
+
+    @Test func anOldSearchDoesntLightThePageLater() throws {
+        PageMode.save(.text)
+        let e = try open()
+        e.find(SearchWords("API"))
+        e.view.layoutIfNeeded()
+        #expect(!e.view.lightsSheet)
+    }
+
+    @Test func aToDoTurnedDownLeavesTheNote() throws {
+        let n = try note("Offsite — sync and agents"), new = library.snapshot.pageTodos(of: n).first { $0.isSuggested }, t = try #require(new)
+        #expect(PageTodosBox.others(n, in: library.snapshot).isEmpty)
+        library.dismiss(t, from: n)
+        #expect(PageTodosBox.others(n, in: library.snapshot).isEmpty)
     }
 
     @Test func voiceOverReadsThePageBetweenItsNameAndItsText() throws {

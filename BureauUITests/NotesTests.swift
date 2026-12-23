@@ -265,10 +265,11 @@ final class NotesTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label ==[c] %@", "close")).firstMatch.tap()
         pause(1.5)
         XCTAssertFalse(button("Save to Photos").exists)
-        page.swipeUp()
+        // With the text alone there's room for the to-dos, and the one that shows up can be touched at once.
+        button("Text").tap()
         if isPhone { button("Show To-Dos").tap() }
         let add = button("Add Write the API spec for agents")
-        if isPhone { XCTAssert(add.waitForExistence(timeout: 3)); page.swipeUp() }
+        XCTAssert(add.waitForExistence(timeout: 3))
         add.tap()
         XCTAssert(add.waitForNonExistence(timeout: 3))
     }

@@ -10,6 +10,11 @@ extension PageMode {
     static func save(_ mode: PageMode) { UserDefaults.standard.set(mode.rawValue, forKey: key) }
 }
 
+extension Note {
+    /// Its page, called what the page is.
+    var pageImage: NoteImage? { page.map { NoteImage(id: $0, alt: scan?.pageName ?? "") } }
+}
+
 /// The page a note was written on: its image, called what the page is, and its height for a width of 1.
 struct NotePaper: Equatable {
     var image: NoteImage

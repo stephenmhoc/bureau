@@ -170,7 +170,11 @@ final class NoteTextView: UITextView {
 
     /// The page under the title, or beside the text, where it stays in sight as the text scrolls by.
     private func layoutSheet() {
-        guard let paper, let size = plan.page else { sheet?.isHidden = true; return }
+        guard let paper, let size = plan.page else {
+            sheet?.isHidden = true
+            if window != nil { lightsSheet = false }
+            return
+        }
         let view: NotePaperView
         if let sheet { view = sheet } else {
             view = NotePaperView()
@@ -376,7 +380,7 @@ final class NoteTextView: UITextView {
 
     func picture(at point: CGPoint) -> NotePictureView? { pictures.first { $0.frame.contains(point) } }
     func picture(_ id: UUID, near location: Int) -> NotePictureView? { pictures.filter { $0.id == id }.min { abs($0.location - location) < abs($1.location - location) } }
-    func retryPictures() { for v in pictures + [sheet].compactMap(\.self) where v.trouble != nil { v.load() } }
+    func retryPictures() { for v in pictures + [sheet].compactMap(\.self) where v.trouble != nil || v.isLate { v.load() } }
 
     /// The line of the checkbox at a point, allowing for a finger.
     func check(at point: CGPoint) -> Int? {

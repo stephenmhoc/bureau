@@ -53,7 +53,7 @@ struct NoteScreen: View {
 
     private var page: some View {
         let note = library.snapshot.note(editor.id)
-        let image = note.flatMap { n in n.page.map { NoteImage(id: $0, alt: n.scan?.pageName ?? "") } }
+        let image = note?.pageImage
         return GeometryReader { geo in
             let safe = geo.safeAreaInsets, showsBar = image != nil && !editor.isEditing, barGap = max(4, 34 - safe.bottom)
             Page(editor: editor, files: app.attachments, covered: UIEdgeInsets(top: safe.top + barHeight, left: 0, bottom: safe.bottom + (image == nil ? 0 : barGap + PageBar.height), right: 0),
@@ -255,7 +255,7 @@ private struct NoteHeader: View {
                 }
                 .type(14).foregroundStyle(Palette.muted).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                 // Those found on the page are under its text.
-                let found = Set(library.snapshot.pageTodos(of: note).map(\.id)), todos = library.snapshot.linkedTodos(of: note.ref).filter { !found.contains($0.id) }
+                let todos = PageTodosBox.others(note, in: library.snapshot)
                 if !todos.isEmpty { linked(todos, note) }
                 LinkedFrom(note: id, color: Palette.muted, size: 14) { model.follow(.record($0), inNote: true) }
             }
