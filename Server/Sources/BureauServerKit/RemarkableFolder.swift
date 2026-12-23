@@ -124,7 +124,8 @@ struct RemarkableFolder {
         return (data, size.width, size.height)
     }
 
-    private func isFresh(_ mark: FileMark, _ now: Date) -> Bool { (0..<source.settling).contains(now.timeIntervalSince1970 - Double(mark.modified) / 1e9) }
+    /// Either way: the other job's clock may be a little ahead.
+    private func isFresh(_ mark: FileMark, _ now: Date) -> Bool { abs(now.timeIntervalSince1970 - Double(mark.modified) / 1e9) < source.settling }
 
     /// On one line, and not absurdly long.
     private static func tidy(_ name: String) -> String {
@@ -157,6 +158,7 @@ struct RemarkableFolder {
         guard file.isUnchanged else { return nil }
         guard Blob.hex(hash.finalize()) == d.sha256 else { known[d.file] = (file.mark, d.sha256, nil); return nil }
         let notebook = StoredZip(file).flatMap(Self.notebook)
+        guard file.isUnchanged else { return nil }
         known[d.file] = (file.mark, d.sha256, notebook)
         return notebook
     }
@@ -172,7 +174,9 @@ struct RemarkableFolder {
         guard let id = ids.first?.0, ids.count == names.count, ids.allSatisfy({ $0.0 == id }), Set(ids.map(\.1)).count == ids.count else { return nil }
         let pages = ids.map(\.1)
         let content = zip.entries.first { $0.name.hasSuffix(".content") && UUID(uuidString: String($0.name.dropLast(8))) == id }
-        if let order = content.flatMap({ zip.data($0, limit: maxJSON) }).flatMap({ try? JSONDecoder().decode(Content.self, from: $0) })?.order, !Set(order).isDisjoint(with: pages) {
+        // Its own list, unless that's of other pages altogether. One that has them only as deleted is right: they're torn out.
+        if let list = content.flatMap({ zip.data($0, limit: maxJSON) }).flatMap({ try? JSONDecoder().decode(Content.self, from: $0) }), !list.all.isDisjoint(with: pages) {
+            let order = list.order
             return Notebook(id: id, pages: pages, places: Dictionary(order.enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { a, _ in a }), count: order.count)
         }
         return Notebook(id: id, pages: pages, places: Dictionary(uniqueKeysWithValues: pages.enumerated().map { ($1, $0 + 1) }), count: pages.count)
@@ -225,7 +229,7 @@ struct RemarkableFolder {
 
     /// The notebook's own list of its pages.
     private struct Content: Decodable {
-        let order: [UUID]
+        let order: [UUID], all: Set<UUID>
         private enum CodingKeys: CodingKey { case cPages, pages }
         private struct Pages: Decodable { let pages: [Lossy<Page>] }
         private struct Page: Decodable, Sendable {
@@ -241,8 +245,13 @@ struct RemarkableFolder {
         init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let new = try? c.decode(Pages.self, forKey: .cPages) {
-                order = new.pages.compactMap(\.value).filter { !$0.isDeleted }.compactMap { UUID(uuidString: $0.id) }
-            } else { order = try c.decode([String].self, forKey: .pages).compactMap(UUID.init(uuidString:)) }
+                let pages = new.pages.compactMap(\.value)
+                order = pages.filter { !$0.isDeleted }.compactMap { UUID(uuidString: $0.id) }
+                all = Set(pages.compactMap { UUID(uuidString: $0.id) })
+            } else {
+                order = try c.decode([String].self, forKey: .pages).compactMap(UUID.init(uuidString:))
+                all = Set(order)
+            }
         }
     }
 }
@@ -330,7 +339,7 @@ struct StoredZip {
 
     init?(_ file: SafeFile) {
         let tail = min(file.mark.size, 65_557), start = file.mark.size - tail
-        guard tail >= 22, let end = file.read(start, tail).map([UInt8].init), let at = stride(from: tail - 22, through: 0, by: -1).first(where: { Self.number(end, $0, 4) == 0x0605_4B50 }) else { return nil }
+        guard tail >= 22, let end = file.read(start, tail).map([UInt8].init), let at = stride(from: tail - 22, through: 0, by: -1).first(where: { Self.number(end, $0, 4) == 0x0605_4B50 && Self.number(end, $0 + 20, 2) == tail - $0 - 22 }) else { return nil }
         let count = Self.number(end, at + 10, 2), size = Self.number(end, at + 12, 4), offset = Self.number(end, at + 16, 4)
         // As many as that mean a larger format.
         guard count < 0xFFFF, size <= 8 << 20, offset + size <= start + at, let list = file.read(offset, size).map([UInt8].init) else { return nil }

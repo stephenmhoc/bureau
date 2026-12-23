@@ -164,6 +164,8 @@ final class Tablet {
         try tablet.save()
         try tablet.write("pages/Plans/page-01.md", Data("Says".utf8), age: 5)
         #expect(await importer.run(logger: logger).texts == 0)
+        try tablet.write("pages/Plans/page-01.md", Data("Says".utf8), age: -5)
+        #expect(await importer.run(logger: logger).texts == 0, "by a clock that's ahead")
         try tablet.save()
         #expect(await importer.run(logger: logger).texts == 1)
         #expect(try notes(parts) == ["Plans": "Says a\n"])
@@ -233,6 +235,11 @@ final class Tablet {
             return StoredZip(try #require(folder.file([name]))).flatMap(RemarkableFolder.notebook)
         }
         #expect(try open(whole)?.pages.count == 2)
+        // The only written page torn out isn't one again.
+        var torn = Self.pages(["a", nil])
+        torn[0].isDeleted = true
+        #expect(try open(Tablet.zip(.init(path: "x", pages: torn)))?.places.count == 1)
+        #expect(try open(Tablet.zip(.init(path: "x", pages: torn)))?.places[torn[0].id] == nil)
         for n in stride(from: 0, to: whole.count, by: 7) { #expect(try open(whole.prefix(n)) == nil) }
         // Any byte may be anything: it's read or it isn't, and never out of bounds.
         var rng = SystemRandomNumberGenerator()

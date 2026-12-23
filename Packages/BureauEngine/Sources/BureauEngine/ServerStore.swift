@@ -395,13 +395,22 @@ public final class ServerStore: Sendable {
         let start: Int64 = gap["start"], after: Int64 = gap["after"]
         // One made since the backup began as it was made, or, sent back, blank.
         let known = try Row.fetchOne(db, sql: """
-            SELECT body, seq FROM revision WHERE note_id = ?1 AND kind = 'edit' AND (seq <= ?2 OR rev = 0) ORDER BY rev DESC LIMIT 1
+            SELECT body, seq, rev, actor FROM revision WHERE note_id = ?1 AND kind = 'edit' AND (seq <= ?2 OR rev = 0) ORDER BY rev DESC LIMIT 1
             """, arguments: [id, after])
         // A newer one may have been thinned out, though `compact` keeps it: then this isn't what the backup had.
         let isOlder = try known.map { try Bool.fetchOne(db, sql: """
             SELECT EXISTS (SELECT 1 FROM oplog WHERE record_type = 'note' AND record_id = ? AND seq > ? AND seq <= ? AND json_type(before, '$.body') IS NOT NULL)
             """, arguments: [id, $0["seq"] as Int64, after]) ?? false } ?? false
-        var base: String? = isOlder ? nil : known?["body"], from = after, isMixed = false, again: [(seq: Int64, op: Op)] = []
+        var body: String? = known?["body"]
+        // One that the tablet's folder made again after the restore may say what the device never saw. Only what's in both is
+        // sure to be from before.
+        if let k = known, k["seq"] as Int64 > after, k["actor"] as String? == Actor.system(job: Self.scanJob).description, let made = body, case .noteEdit(_, let text, _) = op.kind {
+            let lines = TextMerge.lines(made).map(String.init)
+            var gone = Set<Int>()
+            for case .remove(let i, _, _) in TextMerge.lines(text).map(String.init).difference(from: lines) { gone.insert(i) }
+            body = lines.indices.filter { !gone.contains($0) }.map { lines[$0] }.joined()
+        }
+        var base: String? = isOlder ? nil : body, from = after, isMixed = false, again: [(seq: Int64, op: Op)] = []
         for text in try String.fetchAll(db, sql: "SELECT op FROM oplog WHERE record_type = 'note' AND record_id = ? AND seq > ? ORDER BY seq", arguments: [id, start]) {
             let sent = try JSON.decode(Op.self, text)
             guard case .noteEdit(let s, let body, _) = sent.kind else { continue }

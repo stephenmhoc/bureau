@@ -111,6 +111,39 @@ import Testing
         #expect(try mac.agrees(with: server))
     }
 
+    @Test func whatWasReadAsICorrectedItIsNoConflict() throws {
+        try bring(page)
+        try mac.sync(with: server)
+        let ref = try notes()[0].ref
+        try mac.store.editNote(ref, body: "Garden plan\n- beds by the well\n")
+        try mac.sync(with: server)
+        try bring(version(page, "b", "Garden plan\n- beds by the well.\n- a bench\n"))
+        #expect(try body() == "Garden plan\n- beds by the well\n- a bench\n" && server.conflictCopies(of: ref.id).isEmpty)
+    }
+
+    @Test func anOldNotebookIsDatedByItsPages() throws {
+        try bring(Self.page("a", text: "x\n", written: "2025-03-15"))
+        let note = try notes()[0], day = ISO8601DateFormatter().date(from: "2025-03-15T12:00:00Z")!
+        #expect(abs(note.clocks["body"]!.date.timeIntervalSince(day)) < Self.day && note.clocks["title"]! < note.clocks["body"]!)
+    }
+
+    /// Lost with the server, brought in again with more on it, before the device that has my edit is back.
+    @Test func neitherMyEditNorThePageIsLostInARestore() throws {
+        let backup = try server.backup()
+        try bring(page)
+        try mac.sync(with: server)
+        at(Self.monday + 60)
+        let ref = try notes()[0].ref
+        try mac.store.editNote(ref, body: "Garden plan\n- beds by the wall\nMine.\n")
+        try mac.sync(with: server)
+        let restored = try ServerStore(path: backup.path)
+        try bring(version(page, "b", "Garden plan\n- beds by the wall\n- a bench\n"), on: Date(), to: restored)
+        try mac.sync(with: restored)
+        let words = try #require(try body(restored)), all = try [words] + restored.conflictCopies(of: ref.id)
+        #expect(all.contains { $0.contains("Mine.") } && all.contains { $0.contains("- a bench") }, "\(all)")
+        #expect(try mac.agrees(with: restored))
+    }
+
     @Test func aPageWrittenOnGetsANewPicture() throws {
         try bring(page)
         let first = try pictures()[0], ref = try notes()[0].ref

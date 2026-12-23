@@ -182,6 +182,7 @@ struct Journeys {
             let picture = try await store.data(for: #require(found.first?.scan).image)
             #expect(picture.starts(with: [0x89, 0x50, 0x4E, 0x47]) && picture.count > 1000)
             #expect(!d.library.snapshot.notes.contains { $0.scan?.document == "Diary" }, "left out")
+            #expect(try d.store.records(.todo).filter { $0.fields["title"] == "Order bean poles" && $0.fields["source"]?.string?.hasPrefix("scan:") == true }.count == 1)
         }
     }
 

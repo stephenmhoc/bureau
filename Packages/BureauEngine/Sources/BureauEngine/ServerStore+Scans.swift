@@ -185,7 +185,7 @@ extension ServerStore {
             }
         }
         try db.write { try $0.execute(sql: """
-            UPDATE scan_page SET title = NULL, transcript = NULL, waiting = 0 WHERE transcript IS NOT NULL
+            UPDATE scan_page SET title = NULL, transcript = NULL, waiting = 0 WHERE (title IS NOT NULL OR transcript IS NOT NULL)
                 AND EXISTS (SELECT 1 FROM record WHERE type = 'note' AND id = scan_page.note AND json_extract(clocks, '$._purged') IS NOT NULL)
             """) }
     }
@@ -205,6 +205,18 @@ extension ServerStore {
         // Lines the note has already, which I wrote there first or a device sent back after a restore, aren't put in again.
         let known = words(base ?? ""), here = words(current).subtracting(known).subtracting([""])
         let rest = TextMerge.lines(said).filter { !here.contains(ScanTodo.words($0)) }.joined()
+        // Where they are in the page's order when that fits, written as I wrote them.
+        if let base {
+            let mine = Dictionary(TextMerge.lines(current).map { (ScanTodo.words($0), $0.filter { !$0.isNewline }) }, uniquingKeysWith: { a, _ in a })
+            let aligned = TextMerge.lines(said).map { line in
+                let w = ScanTodo.words(line)
+                return here.contains(w) ? mine[w]! + line.filter(\.isNewline) : String(line)
+            }.joined()
+            func count(_ text: String) -> Int { TextMerge.lines(text).count { here.contains(ScanTodo.words($0)) } }
+            let agreed = Self.adopting(current, into: base, where: Set(TextMerge.lines(aligned).map(String.init)))
+            let merged = TextMerge.merge(base: agreed, current: current, incoming: aligned)
+            if merged.isClean, count(merged.text) <= count(current) { return try edit(aligned, from: agreed, note.revision) }
+        }
         let merged = base.map { TextMerge.merge(base: $0, current: current, incoming: rest) }
         if let merged, merged.isClean { return try edit(rest, from: base, note.revision) }
         if let merged { note = try edit(merged.text, from: current, note.revision) }
@@ -219,6 +231,24 @@ extension ServerStore {
         }
         // From a revision that never was, so the reducer leaves the text and keeps this whole.
         return try edit(said, from: nil, .max)
+    }
+
+    /// `base` with those of my changes in it that the page now says too, so that they aren't a difference any more.
+    private static func adopting(_ current: String, into base: String, where said: Set<String>) -> String {
+        let old = TextMerge.lines(base).map(String.init), new = TextMerge.lines(current).map(String.init)
+        var removed = Set<Int>(), inserted = Set<Int>(), out: [String] = [], i = 0, j = 0
+        for change in new.difference(from: old) {
+            switch change { case .remove(let n, _, _): removed.insert(n); case .insert(let n, _, _): inserted.insert(n) }
+        }
+        while i < old.count || j < new.count {
+            var was: [String] = [], mine: [String] = []
+            while removed.contains(i) || inserted.contains(j) {
+                if removed.contains(i) { was.append(old[i]); i += 1 } else { mine.append(new[j]); j += 1 }
+            }
+            out += !mine.isEmpty && mine.allSatisfy(said.contains) ? mine : was
+            if i < old.count { out.append(old[i]); i += 1; j += 1 }
+        }
+        return out.joined()
     }
 
     /// Dates a note by when its page was written on, though its text hasn't changed.
@@ -239,7 +269,7 @@ extension ServerStore {
         // Lines that aren't there any more may be there in other words.
         var gone = before.map { was in ScanTodo.open(in: was).filter { i in row.todos.contains(i.hash) && !items.contains { $0.hash == i.hash } } } ?? []
         var left = Self.scanSuggestionsADay - (try usage(of: Self.scanUsage, now: now, db).suggestions), made = 0
-        let clock = scanBegun(page, now), at = scanDay(page)
+        let clock = scanBegun(page, now), at = Self.day(in: note.ref.id)
         var mine: [String: RecordRef]?
         func link(_ todo: RecordRef, kind: String?) throws {
             let ref = RecordRef(.link, .derived(from: note.ref.id, "scan/link/\(todo.id)"))
@@ -357,13 +387,23 @@ extension ServerStore {
     /// Noon on the day the notebook was first seen, the same whenever it's asked.
     private func scanDay(_ page: ScanPage) -> Date { day(page.firstSeen, in: .gmt) ?? page.written.flatMap { day($0, in: .gmt) } ?? Date(timeIntervalSince1970: 1_767_225_600) }
 
-    /// Before I could have changed anything of the page's, in any time zone.
-    private func scanBegun(_ page: ScanPage, _ now: Date) -> HLC { clock(min(scanDay(page), now) - 36 * 3600) }
+    /// The day in a note's id, which stays, whatever the folder says later.
+    private static func day(in id: UUID) -> Date {
+        let u = id.uuid
+        return Date(timeIntervalSince1970: Double([u.0, u.1, u.2, u.3, u.4, u.5].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }) / 1000)
+    }
+
+    /// Before I could have changed anything of the page's, in any time zone, and before it was written: an old notebook may
+    /// have been first seen long after.
+    private func scanBegun(_ page: ScanPage, _ now: Date) -> HLC {
+        clock(min(scanDay(page), page.written.flatMap { day($0, in: .gmt) } ?? now, now) - 36 * 3600)
+    }
 
     /// When the page was last written on: now, if that was today.
     private func written(_ page: ScanPage, _ now: Date, _ db: Database) throws -> HLC {
         let zone = try timeZone(db)
-        guard let written = page.written, written < LocalDay.of(now, in: zone), let noon = day(written, in: zone) else { return clock(now) }
+        guard let written = page.written else { return clock(min(scanDay(page), now)) }
+        guard written < LocalDay.of(now, in: zone), let noon = day(written, in: zone) else { return clock(now) }
         return clock(min(noon, now))
     }
 
@@ -376,6 +416,6 @@ extension ServerStore {
     }
 
     private func clock(_ date: Date) -> HLC { HLC(millis: UInt64(max(0, Self.millis(date))), counter: 0, node: "server") }
-    private func after(_ clock: HLC) -> HLC { HLC(millis: clock.millis, counter: clock.counter &+ 1, node: "server") }
+    private func after(_ clock: HLC) -> HLC { HybridClock.next(millis: clock.millis, after: clock.counter, node: "server") }
     private func later(_ note: RecordState, _ now: Date) -> HLC { max(clock(now), after(note.clocks.values.max() ?? .zero)) }
 }

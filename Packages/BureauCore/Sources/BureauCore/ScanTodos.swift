@@ -40,7 +40,8 @@ public struct ScanTodo: Hashable, Sendable {
 
     /// Whether this could be the other line read again, slightly differently.
     public func isLike(_ other: ScanTodo) -> Bool {
-        let a = Array(words.prefix(Self.longestTitle)), b = Array(other.words.prefix(Self.longestTitle)), longer = max(a.count, b.count)
+        // Enough to tell, and a page of long ones doesn't take long.
+        let a = Array(words.unicodeScalars.prefix(200)), b = Array(other.words.unicodeScalars.prefix(200)), longer = max(a.count, b.count)
         // Many more letters than that apart, there's no need to look.
         guard abs(a.count - b.count) * 10 <= longer * 3 else { return false }
         var row = Array(0...b.count)
@@ -52,6 +53,8 @@ public struct ScanTodo: Hashable, Sendable {
                 row[j + 1] = min(above + 1, row[j] + 1, diagonal + (a[i] == b[j] ? 0 : 1))
                 diagonal = above
             }
+            // It only gets worse from here.
+            guard row.min()! * 10 <= longer * 3 else { return false }
         }
         return row[b.count] * 10 <= longer * 3
     }
