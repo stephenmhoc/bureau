@@ -56,6 +56,14 @@ public enum Principal: Sendable {
         }
     }
 
+    /// Whether the caller may know what an area or project is called, though not what's to do in it: an agent that works on
+    /// notes only has to file them somewhere.
+    func mayName(_ state: RecordState) -> Bool {
+        guard case .agent(let policy, _) = self, [.area, .project].contains(state.ref.type), !state.purged else { return false }
+        return !policy.permissions.isDisjoint(with: Self.notesPermissions)
+    }
+    private static let notesPermissions: Set<Permission> = [.readNotes, .writeNotes, .editMyNotes]
+
     /// Whether the caller may ever have been sent a record of this type, and so could need to be told to drop one.
     func mayHold(_ type: RecordType) -> Bool {
         let wholeLibrary = Placing.wholeLibraryTypes.contains(type)
@@ -65,7 +73,8 @@ public enum Principal: Sendable {
         case .agent(let policy, _):
             let p = policy.permissions, notes = p.contains(.readNotes) || p.contains(.readJournal)
             switch type {
-            case .area, .project, .heading, .todo: return p.contains(.readTodos)
+            case .area, .project: return p.contains(.readTodos) || !p.isDisjoint(with: Self.notesPermissions)
+            case .heading, .todo: return p.contains(.readTodos)
             case .note: return notes
             default: return !wholeLibrary && (notes || p.contains(.readTodos))
             }
@@ -81,6 +90,8 @@ public enum PullError: Error, Equatable {
 /// The server's database: the record of truth, the op log, and every note revision.
 public final class ServerStore: Sendable {
     public let db: DatabaseQueue
+    /// Whether this was opened on a backup, which said so itself.
+    public let beganAfterRestore: Bool
     /// Whose day it is while Settings names no time zone.
     let fallbackZone: TimeZone?
 
@@ -92,6 +103,8 @@ public final class ServerStore: Sendable {
         config.busyMode = .timeout(10)
         db = if let path { try DatabaseQueue(path: path, configuration: config) } else { try DatabaseQueue(configuration: config) }
         try Self.migrator.migrate(db)
+        beganAfterRestore = try db.read { try Int.fetchOne($0, sql: "PRAGMA user_version") } == Self.backupMark
+        if beganAfterRestore { try beginAfterRestore() }
         try catchUp()
     }
 
@@ -207,6 +220,11 @@ public final class ServerStore: Sendable {
             for row in try Self.unnoted(db) { try Self.noteMentions(in: row["body"], revision: row["id"], db) }
             try Self.countWhatWasWaiting(db)
         }
+        m.registerMigration("v7 restored") { db in
+            // Each time this was restored from a backup: the last sequence number that backup had, and where it went on from.
+            // `noticed` when nobody said so and a device gave it away, maybe some changes later.
+            try db.execute(sql: "CREATE TABLE restored (start INTEGER PRIMARY KEY, after INTEGER NOT NULL, noticed INTEGER NOT NULL DEFAULT 0)")
+        }
         return m
     }
 
@@ -230,6 +248,108 @@ public final class ServerStore: Sendable {
             try db.execute(sql: "UPDATE revision SET review = 'unreviewed' WHERE \(Self.isMissed)")
             if db.changesCount > 0 { try Self.countWhatWasWaiting(db) }
         }
+    }
+
+    // MARK: After a restore
+
+    /// What the backups set `PRAGMA user_version` to in their copy, so that a server started on one knows it's behind what
+    /// its devices have seen. Nothing else uses it.
+    public static let backupMark = 1
+    /// More than could ever be written between a backup and the restore of it.
+    private static let restoreGap: Int64 = 1_000_000
+
+    /// Goes on from a restored backup with sequence numbers no device has seen: those the lost changes had are never used
+    /// again, so a cursor among them gives away that its device knows more than this server does. The time in microseconds
+    /// is past any number given out before, whichever backup this was and however often one was restored.
+    public func beginAfterRestore(now: Date = Date()) throws { try db.write { try beginAfterRestore(noticed: false, now: now, $0) } }
+
+    private func beginAfterRestore(noticed: Bool, now: Date, _ db: Database) throws {
+        let last = try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0
+        let start = max(last + Self.restoreGap, Self.millis(now) * 1000)
+        let op = Op(actor: .system(job: "restore"), record: Schema.settings, kind: .set([:]), clock: HLC(millis: UInt64(Self.millis(now)), counter: 0, node: "server"))
+        try db.execute(sql: """
+            INSERT INTO oplog (seq, op_id, actor, record_type, record_id, op, before, result, at) VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?)
+            """, arguments: [start, op.id.uuidString, op.actor.description, op.record.type.rawValue, op.record.id.uuidString, JSON.encode(op),
+                             JSON.encode(OpResult.applied(seq: start)), Self.millis(now)])
+        try db.execute(sql: "INSERT INTO restored (start, after, noticed) VALUES (?, ?, ?)", arguments: [start, last, noticed])
+        try db.execute(sql: "PRAGMA user_version = 0")
+    }
+
+    /// Whether a device has seen changes this server lost. Those who don't say what they've seen don't know what to do
+    /// about it, and go on as they are.
+    private func lost(seen: Int64?, as principal: Principal, now: Date = Date()) throws -> LostHistory? {
+        guard let seen, seen > 0 else { return nil }
+        let (last, gap) = try db.read { db in
+            (try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0,
+             try Row.fetchOne(db, sql: "SELECT start, after, noticed FROM restored WHERE after < ? AND start > ?", arguments: [seen, seen]))
+        }
+        if let gap {
+            // Far past the backup's last, it's from what followed another restore, which this server knows nothing of.
+            return !gap["noticed"] && seen - gap["after"] < Self.restoreGap ? LostHistory(restore: gap["start"], after: gap["after"]) : LostHistory()
+        }
+        guard seen > last else { return nil }
+        // Restored by a hand that didn't say so. From now on the others can't miss it, once changes here have caught up with them.
+        if case .device(_, let scope) = principal, scope.everything, seen < Self.millis(now) * 1000 {
+            try db.write { db in
+                guard try seen > Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0 else { return }
+                try beginAfterRestore(noticed: true, now: now, db)
+            }
+        }
+        return LostHistory()
+    }
+
+    /// Takes back a note's text from before a restore, or an edit that was taken before it. Several devices may each send a
+    /// different one of the note's old texts, and edits that some of those have in them. So a text is merged from what's
+    /// here of that history already: the backup's, the newest one sent back before it, and the edits taken again since.
+    private func recover(_ op: Op, _ note: RecordState, _ db: Database) throws -> Reducer.Outcome {
+        guard case .noteEdit(let seq, _, let shown) = op.kind, !note.purged else { return Reducer.Outcome(state: note) }
+        let id = op.record.id.uuidString
+        let ids = op.isRecovered ? Op.recoveredID : Op.retakenID
+        guard let gap = try Row.fetchAll(db, sql: "SELECT start, after FROM restored").first(where: { ids(op.record, $0["start"], seq) == op.id }) else {
+            return try recover(op, note, from: nil, db)
+        }
+        let start: Int64 = gap["start"], after: Int64 = gap["after"]
+        // One made since the backup began as it was made, or, sent back, blank.
+        var base = try String.fetchOne(db, sql: """
+            SELECT body FROM revision WHERE note_id = ?1 AND kind = 'edit' AND (seq <= ?2 OR rev = 0) ORDER BY rev DESC LIMIT 1
+            """, arguments: [id, after]), from = after, isMixed = false, again: [(seq: Int64, op: Op)] = []
+        for text in try String.fetchAll(db, sql: "SELECT op FROM oplog WHERE record_type = 'note' AND record_id = ? AND seq > ? ORDER BY seq", arguments: [id, start]) {
+            let sent = try JSON.decode(Op.self, text)
+            guard case .noteEdit(let s, let body, _) = sent.kind else { continue }
+            if sent.id == Op.recoveredID(op.record, restore: start, seq: s) {
+                // Without its text, thinned out since, there's no telling what it said.
+                if s > from { (base, from) = (sent == sent.redacted ? nil : body, s) }
+            } else if sent.id == Op.retakenID(op.record, restore: start, seq: s) { again.append((s, sent)) }
+            else if sent.isRecovered { isMixed = true }
+        }
+        // Someone sent back a text from another history, so what the note has in common with this one isn't known.
+        if isMixed { base = nil }
+        if from >= seq { return Reducer.Outcome(state: note) }
+        guard op.isRecovered else { return try recover(op, note, from: isMixed ? nil : shown, db) }
+        for (s, edit) in again.sorted(by: { $0.seq < $1.seq }) where s > from && s <= seq && base != nil {
+            guard case .noteEdit(_, let body, let was?) = edit.kind, edit != edit.redacted else { base = nil; break }
+            base = TextMerge.merge(base: was, current: base!, incoming: body).text
+        }
+        return try recover(op, note, from: base, db)
+    }
+
+    /// From an unknown text nothing can be merged, and this one becomes a conflict copy, unless there's nothing in it that
+    /// the note doesn't have or had, or nothing in the note at all.
+    private func recover(_ op: Op, _ note: RecordState, from base: String?, _ db: Database) throws -> Reducer.Outcome {
+        var base = base
+        if base == nil, case .noteEdit(_, let text, _) = op.kind {
+            let shown = note.fields[Schema.body]?.string ?? ""
+            var lines = TextMerge.lines(shown)[...]
+            let isInIt = TextMerge.lines(text).allSatisfy { line in
+                guard let i = lines.firstIndex(of: line) else { return false }
+                lines = lines[(i + 1)...]
+                return true
+            }
+            let had = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM revision WHERE note_id = ? AND body = ?)", arguments: [op.record.id.uuidString, text])
+            if isInIt || had == true { return Reducer.Outcome(state: note) }
+            if shown.isEmpty, note.revision == 0 { base = "" }
+        }
+        return try Reducer.reduce(op.based(on: base), note) { _ in nil }
     }
 
     /// Notes whose revisions were there before `unreviewed` and `conflicts` were: each gets its counts, as a change of
@@ -275,6 +395,12 @@ public final class ServerStore: Sendable {
     static let temporaryCodes: Set<String> = ["agent_paused", "limit_reached"]
 
     // MARK: Push
+
+    /// Takes nothing from a device that has to send back what a restore lost first: later changes build on it.
+    public func push(_ request: PushRequest, as principal: Principal) throws -> PushResponse {
+        if let lost = try lost(seen: request.seen, as: principal) { return PushResponse(results: [:], lost: lost) }
+        return PushResponse(results: try push(request.ops, as: principal))
+    }
 
     public func push(_ ops: [Op], as principal: Principal, now: Date = Date()) throws -> [UUID: OpResult] {
         try db.write { db in
@@ -345,7 +471,11 @@ public final class ServerStore: Sendable {
         if let existing {
             // Nothing is left to say where a purged record was filed.
             guard principal.mayRead(existing, lookup: { self.current($0, db) }), existing.purged ? scope.everything : inScope(existing.fields)
-            else { throw OpError.outOfScope }
+            else {
+                // One a device sends back after a restore: it's told, having had the record itself, that the server has it.
+                if case .device = principal, case .create = op.kind { throw OpError.elsewhere }
+                throw OpError.outOfScope
+            }
         }
 
         // Where the record ends up must be in scope too, so nothing moves out of sight or in from elsewhere.
@@ -379,10 +509,10 @@ public final class ServerStore: Sendable {
         // A version from before the caller could see the note is as unknown to it as one that never was.
         var floor = HistoryFloor()
         if case .noteEdit(let base, _, nil) = op.kind, base != existing?.revision, !scope.everything { floor = try historyFloor(op.record, scope: scope, db) }
-        let outcome = try Reducer.reduce(op, existing) { rev in
+        let outcome = if op.isSentBack, let existing { try recover(op, existing, db) } else { try Reducer.reduce(op, existing) { rev in
             guard rev >= 0, let row = try? Self.revisionRow(note: op.record.id.uuidString, id: rev, db), (try? Self.revision(row, floor)) != nil else { return nil }
             return row["body"]
-        }
+        } }
         if case .noteEdit = op.kind, op.actor.isAgent, !outcome.state.purged {
             try AccessCheck.checkMerged(outcome.state.fields[Schema.body]?.string ?? "", was: existing?.fields[Schema.body]?.string ?? "")
         }
@@ -490,6 +620,7 @@ public final class ServerStore: Sendable {
             if policy.revoked { throw PullError.revoked }
             if policy.paused { throw PullError.agentPaused }
         }
+        if let lost = try lost(seen: request.seen, as: principal) { return PullResponse(records: [], cursor: request.since, more: false, lost: lost) }
         return try db.read { db in
             let limit = max(1, min(request.limit, 1000))
             var rows = try Row.fetchAll(db, sql: "SELECT * FROM record WHERE seq > ? ORDER BY seq, type, id LIMIT ?",
@@ -514,17 +645,54 @@ public final class ServerStore: Sendable {
                     : Placing.placements(of: state.ref, fields: state.fields, lookup: { lookup($0)?.fields }).allSatisfy(principal.scope.contains)
                 if placed && principal.mayRead(state, lookup: lookup) {
                     visible.append(state)
+                } else if placed && principal.mayName(state) {
+                    visible.append(state.named)
                 } else if request.since > 0, state.seq > (request.startedAt ?? 0), principal.mayHold(state.ref.type) {
                     // A device starting from nothing has nothing to drop, so it learns nothing about records it can't see.
-                    hidden.append(state.ref)
+                    // Nor is a record named that the caller can't have: it would say when I wrote something private.
+                    switch try wasShown(state.ref, to: principal, at: request.since, db) {
+                    case true?: hidden.append(state.ref)
+                    case false?: continue
+                    case nil where principal.actor.isAgent:
+                        // Purged, so nothing says whether it could see it. It starts again rather than being told which.
+                        return PullResponse(records: [], cursor: request.since, more: false, resyncRequired: true)
+                    case nil: hidden.append(state.ref)
+                    }
                     if state.purged { purged.append(state.ref) }
                 }
             }
             let head = request.since == 0 ? try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM record") ?? 0 : nil
-            let cursor = rows.last.map { $0["seq"] as Int64 } ?? request.since
+            // To the very end, which no record may be at just after a restore: a device would be told at once that there's more.
+            let last = more ? 0 : try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0
+            let cursor = max(rows.last.map { $0["seq"] as Int64 } ?? request.since, last)
             let scope: Scope? = if case .device(_, let scope) = principal { scope } else { nil }
             return PullResponse(records: visible, hidden: hidden, cursor: cursor, more: more, scope: scope, purged: purged, head: head)
         }
+    }
+
+    /// Whether a caller that pulled up to `seq` was shown a record, as it was then. nil when it has been purged since, or
+    /// something it's filed in has, and nothing is left to say.
+    private func wasShown(_ ref: RecordRef, to principal: Principal, at seq: Int64, _ db: Database) throws -> Bool? {
+        var isUnknown = false
+        /// The record as it was after `seq`: as it is now, with what each later op replaced put back.
+        func past(_ ref: RecordRef) -> RecordState? {
+            guard case .success(let now) = Result(catching: { try load(ref, db) }) else { isUnknown = true; return nil }
+            guard var state = now else { return nil }
+            guard let rows = try? Row.fetchAll(db, sql: """
+                SELECT before, json_type(op, '$.kind.create') IS NOT NULL AS made FROM oplog WHERE record_type = ? AND record_id = ? AND seq > ? ORDER BY seq DESC
+                """, arguments: [ref.type.rawValue, ref.id.uuidString, seq]) else { isUnknown = true; return nil }
+            if rows.contains(where: { $0["made"] }) { return nil }
+            for row in rows {
+                guard let before = try? JSON.decode(Fields.self, row["before"]) else { isUnknown = true; return nil }
+                if before[Schema.purged] != nil { isUnknown = true; return nil }
+                for (key, value) in before where !key.hasPrefix("_") { state.fields[key] = value.isNull ? nil : value }
+            }
+            return state.purged ? nil : state
+        }
+        guard let was = past(ref) else { return isUnknown ? nil : false }
+        let placed = Placing.placements(of: ref, fields: was.fields, lookup: { past($0)?.fields }).allSatisfy(principal.scope.contains)
+        let shown = placed && (principal.mayRead(was, lookup: past) || principal.mayName(was))
+        return shown ? true : isUnknown ? nil : false
     }
 
     // MARK: Reading
@@ -594,5 +762,30 @@ public final class ServerStore: Sendable {
         return RecordState(ref: RecordRef(type, id), fields: try JSON.decode(Fields.self, row["fields"]),
                            clocks: try JSON.decode([String: HLC].self, row["clocks"]), deleted: row["deleted"],
                            createdBy: created, updatedBy: updated, seq: row["seq"])
+    }
+}
+
+private extension Op {
+    /// After a restore: a text or an edit the server had before it.
+    var isSentBack: Bool {
+        guard case .noteEdit = kind else { return false }
+        return isRecovered || (!actor.isAgent && id.uuid.6 >> 4 == 8)
+    }
+
+    /// The edit from another base, or from one nobody knows.
+    func based(on base: String?) -> Op {
+        guard case .noteEdit(_, let body, _) = kind else { return self }
+        return Op(id: id, actor: actor, record: record, kind: .noteEdit(baseRevision: .max, body: body, baseBody: base), clock: clock, protocolVersion: protocolVersion)
+    }
+}
+
+private extension RecordState {
+    /// What it's called and where it is, and whether it's done with: nothing of what's in it.
+    var named: RecordState {
+        let keep: Set<String> = ["title", "area", "status", "sortKey"]
+        var state = self
+        state.fields = fields.filter { keep.contains($0.key) }
+        state.clocks = clocks.filter { keep.contains($0.key) || $0.key == Schema.deleted }
+        return state
     }
 }

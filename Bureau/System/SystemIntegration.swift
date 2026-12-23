@@ -174,6 +174,8 @@ final class SystemIntegration: ReplicaHost {
         await app.sync(within: .seconds(20))
         if isDirty { await settle() }
         if !onScreen { await app.pauseSync() }
+        // Again, now that it's known whether images are left.
+        if !onScreen, app.hasFilesToSend { scheduleTasks() }
     }
 
     // MARK: Foreground and background
@@ -214,6 +216,7 @@ final class SystemIntegration: ReplicaHost {
         // Before this returns, since iOS may suspend the app straight after.
         let release = hold("leaving")
         // What's typed in an open note is written within half a second, which may not come.
+        for screen in app.screens.allObjects { screen.flushEdits() }
         app.library?.saveNotes()
         scheduleTasks()
         Task { await catchUp(); release() }
@@ -241,7 +244,8 @@ final class SystemIntegration: ReplicaHost {
         refresh.earliestBeginDate = .now.addingTimeInterval(15 * 60)
         let sync = BGProcessingTaskRequest(identifier: Self.syncTask)
         sync.requiresNetworkConnectivity = true
-        sync.earliestBeginDate = .now.addingTimeInterval(4 * 3600)
+        // Images that didn't go before the app was suspended go as soon as iOS allows.
+        sync.earliestBeginDate = app.hasFilesToSend ? nil : .now.addingTimeInterval(4 * 3600)
         for request in [refresh, sync] {
             // Not available in the simulator, or when Background App Refresh is off.
             do { try BGTaskScheduler.shared.submit(request) } catch {
@@ -258,6 +262,7 @@ final class SystemIntegration: ReplicaHost {
             let synced = await app.sync(within: limit)
             if isDirty { await settle() }
             if !onScreen { await app.pauseSync() }
+            if !onScreen, app.hasFilesToSend { scheduleTasks() }
             release()
             task.setTaskCompleted(success: synced)
         }

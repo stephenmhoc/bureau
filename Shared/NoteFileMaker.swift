@@ -34,7 +34,8 @@ enum NoteFileMaker {
         var errorDescription: String? { "The page couldn’t be made. Try again in a moment." }
     }
 
-    static func name(of note: Note) -> String { NoteExport.fileName(note.displayTitle) }
+    static func title(of note: Note) -> String { RecordLink.withoutAddresses(note.displayTitle) }
+    static func name(of note: Note) -> String { NoteExport.fileName(title(of: note)) }
 
     /// Puts the file in `folder`, named after the note. Markdown with images or files is a folder with them in it, or one zip.
     /// - Returns: the file, and how many images or files couldn't be had.

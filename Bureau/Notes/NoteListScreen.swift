@@ -272,7 +272,7 @@ struct NotesPane: View {
                         ZStack {
                             (list == .journal ? Palette.night : Palette.pane).ignoresSafeArea()
                             if let note = model.note {
-                                NoteScreen(model: model, editor: note, back: nil).id(note.id).transition(.opacity.animation(.easeOut(duration: 0.12)))
+                                NoteScreen(model: model, editor: note, back: model.trail.isEmpty ? nil : model.noteBackTitle).id(note.id).transition(.opacity.animation(.easeOut(duration: 0.12)))
                             } else if model.library.snapshot.hasNotes(in: list) {
                                 // An empty list says so itself, once.
                                 Glyph(list.symbol, size: 72).foregroundStyle(Palette.metaIcon.opacity(0.35)).accessibilityHidden(true)

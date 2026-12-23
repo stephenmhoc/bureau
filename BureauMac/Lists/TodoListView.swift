@@ -529,7 +529,7 @@ struct ListHeader: View {
             Button("Someday") { library.set(RecordRef(.project, id), ["when": "someday"], undo: undoManager, action: "Change When") }
             Button("Anytime") { library.set(RecordRef(.project, id), ["when": nil], undo: undoManager, action: "Change When") }
             Divider()
-            Button("Delete Project", role: .destructive) { model.deleteList(RecordRef(.project, id)) }
+            Button("Delete Project", role: .destructive) { model.askToDeleteList(RecordRef(.project, id)) }
         } label: {
             Image(systemName: "ellipsis")
         }

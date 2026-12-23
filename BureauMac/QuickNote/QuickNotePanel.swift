@@ -99,6 +99,7 @@ final class QuickNoteController {
         editor.onEscape = { [weak self] in self?.close() }
         editor.onOpenTodo = { [weak self] todo in self?.inMainWindow { $0.reveal(todo) } }
         editor.onOpenList = { [weak self] list in self?.inMainWindow { $0.go(to: list) } }
+        editor.followsLinks { [weak self] in self?.inMainWindow($0) }
         editor.onShowHistory = { [weak m] in m?.showsNoteHistory = true }
         editor.undoManager = { [weak m] in m?.undo }
         model = m

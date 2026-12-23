@@ -72,6 +72,9 @@ variables, or read what you can. If no agent key is saved, `bureau` run by an ag
 shared by everything made in the same minute, so the tail is the part that differs. The full id, or any unique
 tail of 4 or more digits, works anywhere an id does.
 
+**Links.** In a note's text, `[Its title](bureau://show?id=<full id>)` goes to another note, or to a to-do, project or area.
+The apps write the same, and `bureau mcp` tells agents of it. `--json` prints full ids.
+
 **Output.** Readable text by default. `--json` prints stable, pretty, key-sorted JSON with full ids; every key is
 always present (`null` when empty). Errors go to stderr, and with `--json` also to stdout as
 `{"error": {"code", "message"}}`. Ambiguous matches print `{"error": …, "candidates": [...]}`. Error messages

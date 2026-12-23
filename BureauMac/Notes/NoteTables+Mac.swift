@@ -120,7 +120,7 @@ extension NoteTextView {
     func clickTable(_ event: NSEvent, at point: NSPoint) -> Bool {
         guard let hit = tableHit(at: point), !event.modifierFlags.contains(.shift) else { return false }
         if event.clickCount == 1, let link = hit.grid.link(at: hit.point), event.modifierFlags.contains(.command) || !isEditable || !isWriting {
-            openTableLink(link)
+            openTableLink(link, inNewWindow: event.modifierFlags.contains(.command))
             return true
         }
         guard isEditable, let editor else { return false }
@@ -131,10 +131,10 @@ extension NoteTextView {
         return true
     }
 
-    /// A web page, or an image or file of the note's.
-    func openTableLink(_ link: String) {
+    /// Where a link goes, or an image or file of the note's.
+    func openTableLink(_ link: String, inNewWindow: Bool = false) {
         if let id = AttachmentLink.ids(in: link).first { quickLook(NoteFileSpot(id: id, words: "", isImage: false, range: NSRange(), rect: .zero)) }
-        else if let url = NoteLinks.url(link) { NoteLinks.open(url) }
+        else if let url = NoteLinks.url(link) { editor?.linking.follow(url, inNewWindow: inNewWindow) }
     }
 
     override func scrollWheel(with event: NSEvent) {

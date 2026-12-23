@@ -88,7 +88,8 @@ struct NoteShow: ParsableCommand, Runnable {
 
 struct NoteNew: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(
-        commandName: "new", abstract: "Write a note. Its text comes from --body, or from stdin: `bureau note new \"Ideas\" < ideas.md`.")
+        commandName: "new", abstract: "Write a note. Its text comes from --body, or from stdin: `bureau note new \"Ideas\" < ideas.md`.",
+        discussion: "To link to a note, to-do, project or area in the text, write [its title](\(RecordLink.prefix)<its full id>). --json prints full ids.")
     @OptionGroup var common: Common
 
     @Argument(help: "The title.")
@@ -142,6 +143,9 @@ struct NoteEdit: ParsableCommand, Runnable {
             --old and --new replace one piece of the text, which must be in the note exactly once. --stdin replaces the \
             whole text with what's piped in. Changes made elsewhere meanwhile are merged, and every version stays in \
             the note's history.
+
+            To link to a note, to-do, project or area in the text, write [its title](\(RecordLink.prefix)<its full id>). \
+            --json prints full ids.
             """)
     @OptionGroup var common: Common
 

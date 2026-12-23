@@ -13,7 +13,7 @@ struct ShortcutsWindow: View {
                    ("Start Someday", "⌘O"), ("A Day Later / Earlier", "⌃] / ⌃["), ("Deadline", "⇧⌘D"), ("Repeat", "⇧⌘R")]),
         ("Organise", [("Tags", "⇧⌘T"), ("Checklist", "⇧⌘C"), ("Move", "⇧⌘M")]),
         ("In a Note", [("Title / Heading / Subheading / Body", "⇧⌘T / ⇧⌘H / ⇧⌘J / ⇧⌘B"), ("Bold / Italic", "⌘B / ⌘I"), ("Strikethrough", "⇧⌘X"),
-                       ("Add Link", "⌘K"), ("Open Link", "⌘-click"), ("Checklist", "⇧⌘L"), ("Bulleted / Numbered List", "⇧⌘7 / ⇧⌘9"), ("Quote", "⌘'"),
+                       ("Add or Edit Link", "⌘K"), ("Link to a Note", ">>"), ("Open Link", "⌘-click"), ("Checklist", "⇧⌘L"), ("Bulleted / Numbered List", "⇧⌘7 / ⇧⌘9"), ("Quote", "⌘'"),
                        ("Indent / Outdent", "Tab / ⇧Tab"), ("Insert Table", "⌥⌘T"), ("Next / Previous Cell", "Tab / ⇧Tab"), ("Line Break in a Cell", "⌥Return"), ("Zoom", "⌘+ / ⌘- / ⌘0"), ("Find in Note", "⌘F"), ("Back to the List", "Esc")]),
         ("Go", [("Inbox … Logbook", "⌘1 … ⌘6"), ("All Notes", "⌘7"), ("Show in Area", "⌘L"), ("Quick Find", "⌘F or start typing"), ("Search", "⌥⌘F"), ("Show Sidebar", "⌃⌘S")]),
     ]

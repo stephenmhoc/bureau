@@ -211,6 +211,7 @@ struct TodoContextMenu: View {
             historyButton
             Divider()
             Button("Duplicate To-Do") { act { model.duplicate() } }
+            if ids.count == 1, let id = ids.first { Button("Copy Link") { NoteLinks.copy(id, in: library.snapshot) } }
             Button("Delete", role: .destructive) { act { model.delete() } }
         }
     }

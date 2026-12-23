@@ -9,6 +9,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) { NSApp.servicesProvider = self }
 
+    /// `bureau://` links from other apps: see `OpenedLinks`.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let app = Self.quickNote?.app else { return }
+        // One at a time: a page that opens many gets the first.
+        if let url = urls.first { OpenedLinks.open(url, app) }
+    }
+
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         guard Self.quickNote?.app.library != nil else { return nil }
         let menu = NSMenu()

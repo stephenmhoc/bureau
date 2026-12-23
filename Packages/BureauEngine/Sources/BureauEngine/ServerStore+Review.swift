@@ -30,7 +30,7 @@ extension ServerStore {
             guard let row = try Self.revisionRow(note: note, id: request.id, db), let r = try Self.revision(row, floor) else { throw OpError.outOfScope }
             let before = try Row.fetchOne(db, sql: Self.revisionColumns + " WHERE r.note_id = ? AND r.id < ? AND r.kind = 'edit' ORDER BY r.id DESC LIMIT 1",
                                           arguments: [note, row["id"] as Int64])
-            let visible = try before.flatMap { try Self.revision($0, floor) } != nil
+            let visible = try before.map { try carried($0, floor, db) } ?? false
             return RevisionResponse(revision: r, body: row["body"], previous: visible ? before?["body"] : nil)
         }
     }
@@ -52,6 +52,16 @@ extension ServerStore {
         let received = Date(timeIntervalSince1970: Double(row["at"] as Int64? ?? 0) / 1000)
         return Revision(id: row["rev"] as Int64? ?? -(row["id"] as Int64), kind: kind, actor: actor, made: clock == .zero ? received : clock.date,
                         received: received, review: (row["review"] as String?).flatMap(Revision.Review.init), bytes: (row["body"] as String).utf8.count)
+    }
+
+    /// Whether the caller could see an edit's text as the note's own, though maybe not who wrote it or when: the note had it
+    /// when it came into view, or since.
+    private func carried(_ row: Row, _ floor: HistoryFloor, _ db: Database) throws -> Bool {
+        let seq: Int64 = row["seq"]
+        // From the op log, which keeps that the text changed when the revision itself has been thinned out.
+        return try seq >= floor.seq || !(Bool.fetchOne(db, sql: """
+            SELECT EXISTS (SELECT 1 FROM oplog WHERE record_type = 'note' AND record_id = ? AND seq > ? AND seq < ? AND json_type(before, '$.body') IS NOT NULL)
+            """, arguments: [row["note_id"] as String, seq, floor.seq]) ?? true)
     }
 
     /// Checks the caller may read the note, and says since when.
@@ -92,7 +102,7 @@ extension ServerStore {
                     try String.fetchOne(db, sql: "SELECT body FROM revision WHERE note_id = ? AND rev = ?", arguments: [noteID, rev])
                 }
                 guard let after = try body(id), let earlier = try body(id - 1),
-                      try Self.revisionRow(note: noteID, id: id - 1, db).flatMap({ try Self.revision($0, floor) }) != nil else { throw OpError.invalid("the text before that change is gone") }
+                      try Self.revisionRow(note: noteID, id: id - 1, db).map({ try carried($0, floor, db) }) == true else { throw OpError.invalid("the text before that change is gone") }
                 outcome = try Reducer.reduce(op, note) { $0 == id ? after : $0 == id - 1 ? earlier : nil }
                 becomes = outcome.conflicts > 0 ? .conflict : .undone
                 if was == .conflict, becomes == .conflict { outcome = unchanged }   // that copy is there already

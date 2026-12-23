@@ -285,14 +285,17 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
 
     // Not every way of typing asks the delegate first.
     override func insertText(_ new: String) {
-        if new == "\n", markedTextRange == nil { tables?.down() } else if new == "\t", markedTextRange == nil { tables?.tab(back: false) } else { super.insertText(new) }
+        if new == "\n", markedTextRange == nil { down() } else if new == "\t", markedTextRange == nil { tab() } else { super.insertText(new) }
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText new: String) -> Bool {
         guard new == "\n", markedTextRange == nil, !isBreaking else { return true }
-        tables?.down()
+        down()
         return false
     }
+
+    /// Return and Tab, which are the list's while `>>` has one open.
+    private func down() { if editor?.linker?.takeHighlighted() != true { tables?.down() } }
 
     private var isBreaking = false
 
@@ -307,6 +310,7 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
     func textViewDidBeginEditing(_ textView: UITextView) { editor?.focusMoved() }
 
     func textViewDidEndEditing(_ textView: UITextView) {
+        editor?.linker?.closeCompletion()
         tables?.settle()
         editor?.focusMoved()
         // Later: it may only be on its way to another table.
@@ -320,13 +324,15 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
         var out = [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tab)), UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(backTab)),
                    UIKeyCommand(input: "\r", modifierFlags: .alternate, action: #selector(breakLine)), UIKeyCommand(input: "\r", modifierFlags: .shift, action: #selector(breakLine)),
                    UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escape))]
+        if editor?.linker?.takesKeys == true {
+            out += [UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(chooseUp)), UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(chooseDown))]
         // Only where there's no further to go in the cell.
-        if selectedRange.length == 0, let at = selectedTextRange?.start {
+        } else if selectedRange.length == 0, let at = selectedTextRange?.start {
             let caret = caretRect(for: at)
             if selectedRange.location == 0 { out.append(UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(left))) }
             if selectedRange.location == textStorage.length { out.append(UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(right))) }
             if caret.minY <= caretRect(for: beginningOfDocument).minY + 2 { out.append(UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(up))) }
-            if caret.maxY >= caretRect(for: endOfDocument).maxY - 2 { out.append(UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(down))) }
+            if caret.maxY >= caretRect(for: endOfDocument).maxY - 2 { out.append(UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(cellDown))) }
         }
         for c in out { c.wantsPriorityOverSystemBehavior = true }
         return (super.keyCommands ?? []) + out
@@ -334,13 +340,15 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
 
     private var caretX: CGFloat { selectedTextRange.map { caretRect(for: $0.start).midX - textContainerInset.left } ?? 0 }
 
-    @objc private func tab() { tables?.tab(back: false) }
+    @objc private func tab() { if editor?.linker?.takeHighlighted() != true { tables?.tab(back: false) } }
     @objc private func backTab() { tables?.tab(back: true) }
-    @objc private func escape() { tables?.leave(above: false) }
+    @objc private func escape() { if let linker = editor?.linker, linker.takesKeys { linker.closeCompletion() } else { tables?.leave(above: false) } }
+    @objc private func chooseUp() { editor?.linker?.move(by: -1) }
+    @objc private func chooseDown() { editor?.linker?.move(by: 1) }
     @objc private func left() { tables?.move(.left) }
     @objc private func right() { tables?.move(.right) }
     @objc private func up() { tables?.move(.up, x: caretX) }
-    @objc private func down() { tables?.move(.down, x: caretX) }
+    @objc private func cellDown() { tables?.move(.down, x: caretX) }
 
     override func toggleBoldface(_ sender: Any?) { format(.wrap("**")) }
     override func toggleItalics(_ sender: Any?) { format(.wrap("*")) }
@@ -357,11 +365,10 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
         guard markedTextRange == nil else { return }
         let edit: TextEdit? = switch format {
         case .wrap(let mark): MarkdownEditing.wrap(mark, text, selectedRange)
-        case .link: MarkdownEditing.link(text, selectedRange)
         default: nil
         }
         if case .move(let up) = format { tables?.perform(up ? .moveRowUp : .moveRowDown) }
-        if let edit { apply(edit, name: format == .link ? "Add Link" : "Format") }
+        if let edit { apply(edit, name: "Format") }
     }
 
     private func apply(_ edit: TextEdit, name: String) {
@@ -376,8 +383,8 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
     override func paste(_ sender: Any?) {
         guard markedTextRange == nil, let editor else { return }
         let board = UIPasteboard.general, isCode = MarkdownEditing.isLiteral(text, at: selectedRange.location)
-        if selectedRange.length > 0, !isCode, board.hasURLs, let url = board.url, NoteEditor.isLink(url.absoluteString) {
-            return apply(MarkdownEditing.link(text, selectedRange, to: url.absoluteString), name: "Add Link")
+        if selectedRange.length > 0, board.hasURLs, let url = board.url, NoteEditor.isLink(url.absoluteString), let edit = MarkdownEditing.link(text, pasting: url.absoluteString, over: selectedRange) {
+            return apply(edit, name: "Add Link")
         }
         if editor.pasteFiles() { return }
         if !isCode, let rich = RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) { put(rich.cellWords(), cells: rich.tableCells) }
@@ -412,7 +419,9 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let tables else { return nil }
-        return UIMenu(children: suggestedActions + NoteTableMenu.submenus(tables))
+        let link = tables.textRange(range).flatMap { editor?.linker?.menu(for: $0) }
+        let add = UIAction(title: "Link…", image: UIImage(systemName: "link")) { [weak self] _ in self?.editor?.format(.link) }
+        return UIMenu(children: (link.map { [$0] } ?? []) + suggestedActions + (link == nil && range.length > 0 ? [add] : []) + NoteTableMenu.submenus(tables))
     }
 }
 

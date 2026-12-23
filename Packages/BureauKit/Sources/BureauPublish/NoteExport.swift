@@ -25,13 +25,13 @@ public enum NoteExport {
 
     public static func page(_ note: Note, files: AttachmentStore?) async -> Page {
         let (pictures, missing) = await pictures(note, files)
-        return Page(html: await html(title: note.title, body: note.body, pictures: pictures), missing: missing)
+        return Page(html: await html(title: RecordLink.withoutAddresses(note.title), body: RecordLink.shareable(note.body), pictures: pictures), missing: missing)
     }
 
     /// The HTML a copy gives, with the note's images in it.
     public static func text(_ note: Note, files: AttachmentStore?) async -> Page {
         let (pictures, missing) = await pictures(note, files)
-        return Page(html: await text(title: note.title, body: note.body, pictures: pictures), missing: missing)
+        return Page(html: await text(title: RecordLink.withoutAddresses(note.title), body: RecordLink.shareable(note.body), pictures: pictures), missing: missing)
     }
 
     @concurrent private nonisolated static func text(title: String, body: String, pictures: [UUID: String]) async -> String {
@@ -131,7 +131,10 @@ public enum NoteExport {
             let link = folder + "/" + (name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._"))) ?? name)
             out.text = out.text.replacingOccurrences(of: AttachmentLink.url(id), with: link, options: .caseInsensitive)
         }
-        if !note.title.isEmpty { out.text = "# \(note.title)\n\n" + out.text }
+        // One that couldn't be had is its words.
+        out.text = RecordLink.shareable(out.text.replacingOccurrences(of: #"!?\[([^\]\n]*)\]\(bureau://attachment/[^)\s]*\)"#, with: "$1", options: [.regularExpression, .caseInsensitive]))
+        let title = RecordLink.withoutAddresses(note.title)
+        if !title.isEmpty { out.text = "# \(title)\n\n" + out.text }
         return out
     }
 

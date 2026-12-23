@@ -129,6 +129,23 @@ struct NoteFindingTests {
         #expect(e.view.selectedRange == NSRange(location: 5, length: 0) && !e.tables.isOpen && !e.view.isWriting)
     }
 
+    @Test func aNoteOpenedByALinkIsWhereItWasLeftToo() async throws {
+        let to = try #require(library.addNote("Plan", body: "one\ntwo")), from = try #require(library.addNote("Trip", body: "see"))
+        model.openNote(to)
+        var e = try show()
+        try await settled(e)
+        e.view.selectedRange = NSRange(location: 5, length: 0)
+        model.closeNote()
+        model.openNote(from)
+        _ = try show()
+        model.openLinked(to)
+        e = try show()
+        try await settled(e)
+        #expect(e.id == to && e.view.selectedRange == NSRange(location: 5, length: 0) && !e.view.isWriting)
+        model.leaveNote()
+        #expect(model.note?.id == from)
+    }
+
     @Test func notesTakeTagsLikeToDosAndTheListFiltersByThem() throws {
         let a = try #require(library.addNote("Venue")), b = try #require(library.addNote("Bread"))
         let undo = UndoManager()

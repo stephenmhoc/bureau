@@ -9,7 +9,7 @@ import UIKit
 /// keyboard and `-BureauSampleScroll 300`; `-BureauSampleBody One/nTwo_words` gives it that text, `-BureauSampleLong 100` makes it that many KB, `-BureauSampleNewNote YES`,
 /// `-BureauSampleImages YES` adds a photo and a file to it, `-BureauSampleHistory YES|many|offline|old|loading|empty` opens History, `-BureauSampleConflict YES`, `-BureauSampleGone YES` (deleted elsewhere), `-BureauSampleNoNotes YES` and
 /// `-BureauSampleFind review` (opened by a search), `-BureauSampleTags YES` (its Tags), `-BureauSampleQuery review` (typed in Search or a list of notes),
-/// `-BureauSamplePublish YES` (its publish sheet; the blogs are `SamplePublishing`'s).
+/// `-BureauSampleTypeInNote " >>pl"` types at its end, or in its first table with `-BureauSampleInTable YES`, `-BureauSampleLink YES` opens the link sheet, and `-BureauSamplePublish YES` (its publish sheet; the blogs are `SamplePublishing`'s).
 @MainActor
 enum SampleLaunchOptions {
     /// What's typed in a search field as it appears.
@@ -75,6 +75,14 @@ enum SampleLaunchOptions {
         let y = d.double(forKey: "BureauSampleScroll")
         Task {
             try? await Task.sleep(for: .seconds(1.5))
+            if let typed = d.string(forKey: "BureauSampleTypeInNote")?.replacingOccurrences(of: "_", with: " ") {
+                editor.page.focus(editor.view)
+                editor.view.selectedRange = NSRange(location: editor.view.text.utf16.count, length: 0)
+                let table = (editor.view.text as NSString).range(of: "\n|").location
+                if d.bool(forKey: "BureauSampleInTable"), table != NSNotFound { editor.tables.open(.init(1, 2), at: table + 1, .all) }
+                for c in typed { if editor.tables.isOpen { editor.view.cell.insertText(String(c)) } else { editor.view.insertText(String(c)) } }
+            }
+            if d.bool(forKey: "BureauSampleLink") { editor.format(.link) }
             if d.bool(forKey: "BureauSamplePublish") { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
             if d.bool(forKey: "BureauSampleTags") { model.editTags(ofNotes: [note.id]) }
             if y > 0 { editor.view.setContentOffset(CGPoint(x: 0, y: y), animated: false) }

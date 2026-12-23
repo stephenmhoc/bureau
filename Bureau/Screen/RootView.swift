@@ -73,6 +73,8 @@ struct MainView: View {
             let n = model.completingProject.map { model.library.openTodos(inProject: $0).count } ?? 0
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
+        .alert("That Link Can’t Be Opened", isPresented: Binding(get: { model.missingLink != nil }, set: { if !$0 { model.missingLink = nil } })) {} message: { Text(model.missingLink ?? "") }
+        .modifier(DeleteListAlert(library: model.library, deleting: $model.deletingList) { model.deleteList($0) })
         .focusedSceneValue(\.screen, model)
         .modifier(RouteHandler(model: model, isRestored: restored))
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
@@ -87,8 +89,12 @@ struct MainView: View {
         .onChange(of: model.session.list) { model.followSession(isCompact: sizeClass == .compact) }
         .onChange(of: model.shown.map { $0.exists(in: model.library.snapshot) }) { model.followSession(isCompact: sizeClass == .compact) }
         .onChange(of: scenePhase) { _, phase in
+            guard phase == .background else { return }
+            // This window's, which may be closing while another stays on screen.
+            model.flushEdits()
+            model.library.saveNotes()
             // Whatever was being dragged isn't any more.
-            if phase == .background { model.dragEnded(); model.putDown() }
+            model.dragEnded(); model.putDown()
         }
         // A wide window always shows a list.
         .onChange(of: sizeClass, initial: true) { _, new in
@@ -103,22 +109,24 @@ struct MainView: View {
                     switch place {
                     case .list(let list) where list.isNotes: NoteListScreen(model: model, list: list, fillsWindow: true).id(list)
                     case .list(let list): ListScreen(model: model, list: list, fillsWindow: true).id(list)
-                    case .note(let id): NoteDestination(model: model, id: id).id(id)
+                    case .note(let id, let depth): NoteDestination(model: model, id: id, depth: depth).id(id)
                     }
                 }
         }
     }
 
-    /// What the iPhone's stack holds: a list, and a note over it.
-    private enum Place: Hashable { case list(ListID), note(UUID) }
+    /// What the iPhone's stack holds: a list, a note over it, and any it links to that were followed, one over the other.
+    private enum Place: Hashable { case list(ListID), note(UUID, depth: Int) }
 
     private var path: [Place] {
         guard let list = model.shown else { return [] }
-        return [.list(list)] + (model.noteID.map { [.note($0)] } ?? [])
+        guard model.note != nil else { return [.list(list)] }
+        return [.list(list)] + model.noteStack.map(\.id).enumerated().map { .note($1, depth: $0) }
     }
 
     private func go(back new: [Place]) {
-        if !new.contains(where: { if case .note = $0 { true } else { false } }) { model.closeNote() }
+        let notes = new.count { if case .note = $0 { true } else { false } }
+        if notes == 0 { model.closeNote() } else if notes <= model.trail.count { model.leaveNote(to: notes - 1) }
         if new.isEmpty { model.shown = nil }
     }
 
@@ -206,10 +214,12 @@ private struct NoteDestination: View {
     @State private var editor: NoteEditor?
     @State private var back: String
 
-    init(model: ScreenModel, id: UUID) {
+    /// - Parameter depth: how many notes are under it. An iPad's window made narrow puts them all on the stack at once.
+    init(model: ScreenModel, id: UUID, depth: Int) {
         self.model = model
-        _editor = State(initialValue: model.note?.id == id ? model.note : nil)
-        _back = State(initialValue: model.noteBackTitle)
+        let open = model.noteStack
+        _editor = State(initialValue: open.indices.contains(depth) && open[depth].id == id ? open[depth] : nil)
+        _back = State(initialValue: model.noteBackTitle(from: depth))
     }
 
     var body: some View {

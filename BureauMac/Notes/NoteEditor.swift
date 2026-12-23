@@ -53,7 +53,10 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     @ObservationIgnored var onOpenTodo: (UUID) -> Void = { _ in }
     @ObservationIgnored var onShowHistory: () -> Void = {}
     @ObservationIgnored var onOpenList: (ListID) -> Void = { _ in }
+    /// Shows what a link in the note goes to, in this window or a new one.
+    @ObservationIgnored var onFollow: (AppRoute, _ inNewWindow: Bool) -> Void = { _, _ in }
     @ObservationIgnored var undoManager: () -> UndoManager? = { nil }
+    @ObservationIgnored private(set) lazy var linking = NoteLinker(self)
 
     @ObservationIgnored private(set) lazy var tables = NoteTableEditor(self)
     /// An edit made in a table's cell, which follows it by itself.
@@ -199,6 +202,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         session.edit(text: text, from: base)
         if session.text != text { pull() }
         updateFormat()
+        linking.typed(name == NoteHistory.typing && change.removed.isEmpty ? change.inserted : nil)
     }
 
     /// Puts replacements into the page, last first, without them counting as typing.
@@ -295,6 +299,12 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         page.typingAttributes = styler.base
         // A command says where the cursor goes, in a moment.
         if editSelection == nil { enterTable() }
+    }
+
+    /// A link into Bureau says what it goes to now, which may have been renamed since.
+    func textView(_ view: NSTextView, willDisplayToolTip tooltip: String, forCharacterAt index: Int) -> String? {
+        guard let id = RecordLink.id(tooltip) else { return tooltip }
+        return library.snapshot.title(of: id) ?? "Deleted, or not on this Mac"
     }
 
     /// The cursor never stops inside a list's mark, which isn't there to see: it goes to the words, or on to the line above.
@@ -403,10 +413,12 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
             if shows { files.redraw() }
         }
         updateFormat()
+        linking.moved()
     }
 
     func focusChanged(_ focused: Bool) {
         hasKeyboard = focused
+        if !focused { linking.closeCompletion() }
         showMarks()
         focusMoved()
         // Coming back to the text after being in a cell goes back to the cell, unless it was a click that did it.
@@ -419,6 +431,25 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
             let now = hasKeyboard || page.window?.firstResponder === page.cell
             if isFocused != now { isFocused = now }
         }
+    }
+
+    /// What's selected, in the text or in a cell.
+    var selection: NSRange { tables.selection ?? page.selectedRange() }
+
+    var isComposing: Bool { page.hasMarkedText() || tables.isComposing }
+
+    /// Ends a word being composed as it stands.
+    func finishComposing() {
+        page.commitComposing()
+        tables.settle()
+        catchUp()
+    }
+
+    /// Where some of the text is on the screen, in the page or in a cell.
+    func screenRect(_ range: NSRange) -> NSRect {
+        guard let from = tables.offset(of: range.location) else { return page.firstRect(forCharacterRange: range, actualRange: nil) }
+        let to = range.length == 0 ? from : tables.offset(of: NSMaxRange(range)) ?? from
+        return page.cell.firstRect(forCharacterRange: NSRange(location: from, length: max(0, to - from)), actualRange: nil)
     }
 
     // MARK: Styling
@@ -572,13 +603,18 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// One edit from a key or a command, as a step in Undo.
     func apply(_ edit: TextEdit, name: String) {
         guard isEditable, !page.hasMarkedText() else { return }
+        let wasInTable = tables.isOpen
         if name != NoteHistory.typing { history.close() }
         (editName, editSelection) = (name, edit.selection)
         defer { (editName, editSelection) = (nil, nil) }
         guard page.shouldChangeText(in: edit.range, replacementString: edit.text) else { return }
         page.textStorage?.replaceCharacters(in: edit.range, with: edit.text)
         page.didChangeText()
-        if let selection = editSelection, NSMaxRange(selection) <= (page.textStorage?.length ?? 0) { page.setSelectedRange(selection) }
+        if let selection = editSelection, NSMaxRange(selection) <= (page.textStorage?.length ?? 0) {
+            page.setSelectedRange(selection)
+            // The cell that's open has the keyboard, so the page doesn't take the cursor into it.
+            if wasInTable, tableRange(at: selection.location) != nil { tables.open(at: selection) }
+        }
         if name != NoteHistory.typing { history.close() }
     }
 
@@ -674,6 +710,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         review.textChanged()
         guard !places.isEmpty else { return }
         places = places.mapValues { r in
+            // Something put in just before some words isn't part of them.
+            if change.removed.isEmpty, change.location == r.location, r.length > 0 { return NSRange(location: r.location + change.inserted.utf16.count, length: r.length) }
             let a = change.moved(r.location), b = change.moved(NSMaxRange(r))
             // Words that were to be replaced have been written over since, and what's there now isn't to go.
             let isTouched = change.location < NSMaxRange(r) && change.location + change.removed.utf16.count > r.location || change.location > r.location && change.location < NSMaxRange(r)
@@ -819,6 +857,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     func perform(_ command: Command) {
         guard isEditable, !page.hasMarkedText() else { return }
         catchUp()
+        if command == .link { return linking.edit() }
         if command == .table { return insertTable() }
         if tables.isOpen { return page.cell.perform(command) }
         let selection = page.selectedRange()
@@ -828,7 +867,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         case .italic: (MarkdownEditing.wrap("*", text, selection), "Italic")
         case .strikethrough: (MarkdownEditing.wrap("~~", text, selection), "Strikethrough")
         case .code: (MarkdownEditing.wrap("`", text, selection), "Code")
-        case .link: (link(selection), "Add Link")
+        case .link: (nil, "")
         case .indent: (MarkdownEditing.indent(text, selection, by: 1), "Indent")
         case .outdent: (MarkdownEditing.indent(text, selection, by: -1), "Outdent")
         case .table: (nil, "")
@@ -854,13 +893,6 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         case .check: "Checklist"
         case .quote: "Quote"
         }
-    }
-
-    /// With an address copied, it's the one linked to.
-    private func link(_ selection: NSRange) -> TextEdit? {
-        guard !(text as NSString).substring(with: selection).contains(where: \.isNewline) else { return nil }
-        let copied = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return MarkdownEditing.link(text, selection, to: selection.length > 0 && NoteLinks.isAddress(copied) ? copied : "")
     }
 
     /// An empty table below the line the cursor is on, or below the table it's in, ready to be written in.
@@ -960,6 +992,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         isApplying = false
         lastSelection = page.selectedRange()
         updateFormat()
+        linking.moved()
     }
 
     func restyleTable(at location: Int) {

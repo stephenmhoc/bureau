@@ -67,6 +67,8 @@ public final class AgentTools: ToolHost {
         return Tool(name: name, description: description, input: .object(schema), readOnly: readOnly)
     }
 
+    private static let links = "To link to a note, to-do, project or area, write [its title](\(RecordLink.prefix)<its full id>)."
+
     private static func text(_ description: String) -> Value { .object(["type": "string", "description": .string(description)]) }
     private static func number(_ description: String) -> Value { .object(["type": "integer", "minimum": 1, "description": .string(description)]) }
     private static func strings(_ description: String) -> Value {
@@ -110,10 +112,10 @@ public final class AgentTools: ToolHost {
               allowed: { Can.todos($0) && !$0.isDisjoint(with: [.suggestTodos, .flagNeedsYou, .completeTodos]) }) { t, a in try await t.updateTodo(a) },
         Entry(tool: tool("complete_todo", "Mark done a to-do you made or were assigned.", ["id": text("The to-do's id.")], required: ["id"]),
               allowed: { Can.todos($0) && $0.contains(.completeTodos) }) { t, a in try await t.completeTodo(a) },
-        Entry(tool: tool("write_note", "Write a new note.", ["title": text("Its title."), "body": text("Its text, Markdown."), "list": list], required: ["title", "body"]),
+        Entry(tool: tool("write_note", "Write a new note. " + links, ["title": text("Its title."), "body": text("Its text, Markdown."), "list": list], required: ["title", "body"]),
               allowed: { $0.contains(.writeNotes) }) { t, a in try await t.writeNote(a, .note) },
         Entry(tool: tool("edit_note", "Replace parts of a note you've read. All edits apply, or none. The owner can undo each call. "
-                            + "If the note changed since you read it, your edit is merged in.",
+                            + "If the note changed since you read it, your edit is merged in. " + links,
                          ["id": text("The note's id."),
                           "base_seq": .object(["type": "integer", "description": "The seq read_note gave with the text you're editing."]),
                           "edits": .object(["type": "array", "minItems": 1, "items": .object([

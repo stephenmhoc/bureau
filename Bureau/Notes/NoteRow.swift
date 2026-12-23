@@ -63,6 +63,7 @@ struct NoteMenu: View {
             Button("PDF", systemImage: "doc.richtext") { model.share(note.id, as: .pdf) }
             Button("Markdown", systemImage: "number") { model.share(note.id, as: .markdown) }
         }
+        Button("Copy Link", systemImage: "link") { NoteLinker.copy(note.id, in: model.library.snapshot) }
         Button("Print…", systemImage: "printer") { model.share(note.id, as: .print) }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { model.deleteNote(note.id) }

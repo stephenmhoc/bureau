@@ -62,6 +62,9 @@ public struct Note: Hashable, Sendable, Identifiable {
     /// The first words of its text, without Markdown, for a row in a list.
     public var preview: String { words.of(self).preview }
 
+    /// What its text links to.
+    public var links: [UUID] { words.links(of: self) }
+
     func isIn(_ list: ListID) -> Bool {
         switch list {
         case .notes: kind == .note || kind == .handwritten
@@ -125,15 +128,23 @@ public struct Note: Hashable, Sendable, Identifiable {
     }
 }
 
-/// What `Note.firstWords` came to, kept with the note and its copies. It follows from the title and text, so it's no part of what
+/// What `Note.firstWords` and its links came to, kept with the note and its copies. It follows from the title and text, so it's no part of what
 /// makes two notes the same.
 private final class NoteWords: Hashable, Sendable {
     private let known = Mutex<(title: String, preview: String)?>(nil)
+    private let linked = Mutex<[UUID]?>(nil)
 
     func of(_ note: Note) -> (title: String, preview: String) {
         if let known = known.withLock({ $0 }) { return known }
         let made = note.firstWords
         known.withLock { $0 = made }
+        return made
+    }
+
+    func links(of note: Note) -> [UUID] {
+        if let linked = linked.withLock({ $0 }) { return linked }
+        let made = RecordLink.ids(in: note.body)
+        linked.withLock { $0 = made }
         return made
     }
 
@@ -279,6 +290,44 @@ public extension Library {
 
     /// Writes what's been typed in every open note. Call before the app quits, goes to the background or disconnects.
     func saveNotes() { for session in noteSessions.allObjects { session.save() } }
+
+    /// Once the choice between my version of a note and another is made, marks the server's conflict copies of mine as
+    /// dealt with, so no other device asks again.
+    internal func settleCopies(of texts: Set<String>, in note: RecordRef) {
+        guard revisions != nil else { return }
+        chosen[note, default: []].formUnion(texts)
+        settleCopies()
+    }
+
+    /// Goes on with that when anything has synced: there's no copy before the server has had my version.
+    internal func settleCopies(except tried: Set<RecordRef> = []) {
+        guard settling == nil, let revisions else { return }
+        chosen = chosen.filter { snapshot.note($0.key.id) != nil }
+        let ready = chosen.filter { !tried.contains($0.key) && (try? store.isAwaitingDelivery($0.key)) == false }
+        guard !ready.isEmpty else { return }
+        settling = Task { [weak self] in
+            for (note, texts) in ready {
+                // Unreachable, it's asked again after the next sync.
+                guard let copies = try? await Self.copies(of: texts, in: note, by: self?.store.actor, revisions) else { continue }
+                guard let self else { return }
+                self.chosen[note]?.subtract(texts)
+                if self.chosen[note]?.isEmpty == true { self.chosen[note] = nil }
+                if !copies.isEmpty { _ = self.run { for id in copies { try self.store.perform(.review(revision: id, decision: .keep), on: note) } } }
+            }
+            self?.settling = nil
+            // One chosen meanwhile.
+            self?.settleCopies(except: tried.union(ready.keys))
+        }
+    }
+
+    private static func copies(of texts: Set<String>, in note: RecordRef, by me: Actor?, _ source: any RevisionSource) async throws -> [Int64] {
+        var found: [Int64] = []
+        for r in try await source.revisions(RevisionsRequest(note: note.id, limit: 200)).revisions
+        where r.kind == .conflict && r.review == .unreviewed && r.actor == me {
+            if texts.contains(try await source.revision(RevisionRequest(note: note.id, id: r.id)).body) { found.append(r.id) }
+        }
+        return found
+    }
 
     func setPinned(_ ids: [UUID], _ pinned: Bool, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()

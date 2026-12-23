@@ -39,6 +39,21 @@ struct NoteExportTests {
         #expect(html.components(separatedBy: "<img ").count == 2)
     }
 
+    /// Not as a link, typed as text or code, or in the title, and not one that holds a key.
+    @Test func nothingSentOutHasBureausOwnAddresses() async throws {
+        let store = try AttachmentStore(library: library, folder: folder, transport: nil), other = UUID(), url = RecordLink.url(other), id = try #require(library.addNote("Boat \(url)"))
+        let mine = try await store.addImage(png, to: id, alt: "Mine").markdown
+        let body = "\(mine)\n\nSee [the plan](\(url)) or \(url) now, \(url.uppercased()). <\(url)> `\(url)` [new](bureau://add?title=x) [r][1]\n\n- \(url)\n\n| a |\n|---|\n| \(url) |\n\n```\n\(url)\n```\n\nbureau://connect?u=https://a.example&k=secret&t=token\n\(AttachmentLink.url(UUID())) \(AttachmentLink.markdown(UUID(), alt: "Gone"))\n\n[1]: \(url)\n"
+        try library.store.editNote(RecordRef(.note, id), body: body, seen: ""); library.reload()
+        let note = try #require(library.snapshot.note(id)), markdown = await NoteExport.markdown(note, files: store)
+        let copied = RichText(markdown: body).html() + MarkdownEditing.formatted(body, NSRange(location: 0, length: body.utf16.count))
+        for out in [await NoteExport.page(note, files: store).html, await NoteExport.text(note, files: store).html, markdown.text, copied] {
+            #expect(!["bureau://", other.uuidString, "secret", "token"].contains { out.range(of: $0, options: .caseInsensitive) != nil }, "\(out.suffix(900))")
+            #expect(out.contains("See the plan or now, ."))
+        }
+        #expect(markdown.text.contains("![Mine](Attachments/Mine.png)") && markdown.files.count == 1)
+    }
+
     @Test func markdownComesWithItsFiles() async throws {
         let store = try AttachmentStore(library: library, folder: folder, transport: nil), id = try #require(library.addNote("Boat"))
         let a = try await store.addImage(png, to: id, alt: "The hall"), b = try await store.addFile(Data("x".utf8), name: "x", mime: "application/pdf", to: id)

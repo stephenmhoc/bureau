@@ -158,6 +158,26 @@ final class NoteTableEditor {
     /// Where the open cell's words are in the text.
     var location: Int { mark }
 
+    /// The field's selection, as a range of the text.
+    var selection: NSRange? {
+        guard let place, let t = table(at: mark), t.has(place) else { return nil }
+        return textRange(host.cellField.wordsSelection, in: t, place)
+    }
+
+    /// Some of the field's words, as a range of the text.
+    func textRange(_ words: NSRange) -> NSRange? { place.flatMap { p in table(at: mark).map { textRange(words, in: $0, p) } } }
+
+    private func textRange(_ words: NSRange, in t: MarkdownTable, _ p: Place) -> NSRange {
+        let from = t.location(p, offset: words.location)
+        return NSRange(location: from, length: words.length == 0 ? 0 : t.location(p, offset: NSMaxRange(words)) - from)
+    }
+
+    /// How far into the field's words a place in the text is, when it's in that cell.
+    func offset(of location: Int) -> Int? {
+        guard let place, let t = table(at: mark), t.has(place), NSLocationInRange(location, t.range), t.cell(at: location).place == place else { return nil }
+        return t.cell(at: location).offset
+    }
+
     // MARK: Opening and closing
 
     /// Starts writing in a cell of the table at a place in the text.

@@ -197,8 +197,8 @@ struct NoteContextLine: View {
     }
 }
 
-/// Below the title: the note's tags, then its to-dos.
-struct NoteTagsAndTodos: View {
+/// Below the title: the note's tags, its to-dos, then the notes that link here.
+struct NoteBelowTitle: View {
     let editor: NoteEditor
     @Environment(Library.self) private var library
 
@@ -222,7 +222,10 @@ struct NoteTagsAndTodos: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Tags")
             }
-            NoteLinkedTodos(editor: editor)
+            VStack(alignment: .leading, spacing: 2) {
+                NoteLinkedTodos(editor: editor)
+                LinkedFrom(note: editor.id, color: editor.isNight ? NightStyle.quiet : Palette.muted, size: 11.5) { editor.linking.follow(.record($0), inNewWindow: NSEvent.modifierFlags.contains(.command)) }
+            }
         }
     }
 }

@@ -120,7 +120,10 @@ public final class Library {
         }
         guard let rows = read.rows else { return }
         (loadedVersion, seenElsewhere, seenChange) = (read.version, read.elsewhere, read.last)
-        defer { for session in noteSessions.allObjects { session.refresh() } }
+        defer {
+            for session in noteSessions.allObjects { session.refresh() }
+            settleCopies()
+        }
         if let keys = read.keys { return take(rows, changed: keys) }
         var next: [String: (json: String, state: RecordState)] = [:]
         next.reserveCapacity(rows.count)
@@ -159,6 +162,13 @@ public final class Library {
 
     /// The notes open in any window, one session each, so two windows on a note edit the same text.
     @ObservationIgnored let noteSessions = NSHashTable<NoteSession>.weakObjects()
+
+    /// Where notes' revisions are read. nil when there's no server.
+    @ObservationIgnored public var revisions: (any RevisionSource)?
+    /// Texts of mine that clashed with another version, by note, whose choice has been made here and not yet for the
+    /// conflict copies the server made of them.
+    @ObservationIgnored var chosen: [RecordRef: Set<String>] = [:]
+    @ObservationIgnored var settling: Task<Void, Never>?
 
     /// Bumped at midnight, on waking and in a new time zone, so Today, Upcoming and deadlines roll over while the app stays open.
     private var dayTick = 0
@@ -462,6 +472,8 @@ public final class Library {
     /// Deletes or restores records in the order given, as one change. Undo and redo keep that order, which is how
     /// `putBack` knows what was deleted together. Skips those already so, or deleted for good since.
     private func setDeleted(_ deleted: Bool, _ refs: [RecordRef], undo: UndoManager?) {
+        // An edit brings a deleted note back, so what's been typed goes first.
+        if deleted { saveNotes() }
         let changing = refs.filter { ref in (try? store.record(ref)).map { $0.deleted != deleted && !$0.purged } ?? false }
         guard !changing.isEmpty, run({ for ref in changing { try store.perform(deleted ? .delete : .restore, on: ref) } }) else { return }
         undo?.registerUndo(withTarget: self) { lib in lib.setDeleted(!deleted, changing, undo: undo) }
@@ -507,6 +519,7 @@ public final class Library {
     /// to-dos, a project's headings and to-dos, done ones included. One undo brings them all back, and so does putting
     /// the area or project back from the Trash, which needs each list deleted before what's in it.
     public func deleteList(_ ref: RecordRef, undo: UndoManager? = nil) {
+        saveNotes()
         let s = snapshot
         var refs = [ref]
         var projects: Set<UUID> = []

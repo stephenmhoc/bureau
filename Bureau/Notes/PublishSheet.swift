@@ -45,7 +45,12 @@ struct PublishSheet: View {
         .presentationDetents([.height(formHeight + footerHeight + 64), .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Palette.tray)
-        .onAppear { if draft == nil { draft = PublishDraft(note, publishing: app.publishing, library: library) } }
+        .onAppear {
+            guard draft == nil else { return }
+            // What goes out is the note as saved.
+            library.saveNotes()
+            draft = PublishDraft(note, publishing: app.publishing, library: library)
+        }
         // Deleted on another device meanwhile.
         .onChange(of: library.snapshot.note(note) == nil, initial: true) { _, gone in if gone { dismiss() } }
     }

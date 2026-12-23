@@ -54,7 +54,7 @@ final class ScriptedTransport: SyncTransport {
         }
         let limit = state.withLock { s in s.pushes += 1; s.sizes.append(request.ops.count); return s.answerAtMost }
         guard let limit else { return try await base.push(request) }
-        return try await base.push(PushRequest(ops: Array(request.ops.prefix(limit))))
+        return try await base.push(PushRequest(ops: Array(request.ops.prefix(limit)), seen: request.seen))
     }
 
     func pull(_ request: PullRequest) async throws -> PullResponse {

@@ -161,6 +161,7 @@ private struct MainWindowContent: View {
             let n = model.completingProject.map { id in library.snapshot.todos.filter { library.snapshot.projectID(of: $0) == id && $0.isOpen }.count } ?? 0
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
+        .modifier(DeleteListAlert(library: library, deleting: $model.deletingList) { model.deleteList($0) })
         .alert(purgeTitle, isPresented: Binding(get: { model.purging != nil }, set: { if !$0 { model.purging = nil } })) {
             Button(model.purging == .everything ? "Empty Trash" : "Delete", role: .destructive) { model.finishPurging() }
             Button("Cancel", role: .cancel) { model.purging = nil }

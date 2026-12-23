@@ -328,14 +328,8 @@ final class AppModel {
     /// when the saved connection can't be read and so doesn't say which copy to erase. `disconnectProblem` says which.
     @discardableResult
     func disconnect(eraseLocalData: Bool) -> Bool {
-        #if os(iOS)
         // What's being typed goes with the rest: kept with the copy, or erased with it.
-        for screen in screens.allObjects { screen.saveEdits() }
-        #else
-        for window in windows.allObjects { window.saveEdits() }
-        NoteEditor.saveAll()
-        #endif
-        library?.saveNotes()
+        saveEdits()
         // Asked of the Keychain when the copy never opened, so it can still be erased.
         var saved = connection
         if saved == nil {
@@ -389,14 +383,54 @@ final class AppModel {
         return true
     }
 
+    /// Saves what's being typed in every window.
+    func saveEdits() {
+        #if os(iOS)
+        for screen in screens.allObjects { screen.saveEdits() }
+        #else
+        for window in windows.allObjects { window.saveEdits() }
+        NoteEditor.saveAll()
+        #endif
+        library?.saveNotes()
+    }
+
     static let blogsProblem = "The keys of your blogs couldn’t be deleted from the Keychain, so nothing was disconnected. Try again."
     /// Why `disconnect` last returned false.
     @ObservationIgnored private(set) var disconnectProblem = ""
 
     /// What disconnecting loses or leaves behind, for the question before it.
     var disconnectWarning: String {
-        (failure == nil ? syncStatus.erasingLoses : "Bureau can’t tell whether everything here has reached the server. Erasing loses what hasn’t.")
-            + publishing.erasingKeeps
+        // Asked of the replica: the engine's count may be from before what was typed last.
+        _ = syncStatus
+        guard failure == nil, let store, let changes = try? store.unconfirmedCount() + store.rejectedChanges().count else {
+            return "Bureau can’t tell whether everything here has reached the server. Erasing loses what hasn’t." + publishing.erasingKeeps
+        }
+        return SyncStatus.erasingLoses(changes: changes, files: attachments?.unsent ?? 0) + publishing.erasingKeeps
+    }
+
+    /// Whether something here could still reach the server, so disconnecting offers to send it first.
+    var canSendFirst: Bool {
+        _ = syncStatus
+        guard failure == nil, let store, syncStatus.phase != .unauthorized, syncStatus.phase != .updateRequired else { return false }
+        return attachments?.isSending ?? false || (try? store.unconfirmedCount()) ?? 0 > 0
+    }
+
+    /// Sends what's waiting, images and files too, giving up after a minute.
+    func sendFirst() async {
+        guard let engine else { return }
+        let files = attachments
+        var isLate = false
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(60))
+            isLate = true
+            await files?.stop()
+            await engine.stop()
+        }
+        await engine.syncNow()
+        if !isLate { await files?.flush() }
+        timeout.cancel()
+        if isLate, self.engine === engine { await engine.start(); files?.kick() }
+        library?.reload()
     }
 
     private static func erase(_ replica: URL) {
@@ -418,28 +452,47 @@ final class AppModel {
     #if os(iOS)
     // MARK: In the background
 
-    /// Pushes and pulls once, giving up after `limit`. For background time, which iOS counts. Returns whether it finished.
+    /// Pushes and pulls once and sends the images and files that wait, giving up after `limit`. For background time, which
+    /// iOS counts. Returns whether it finished.
     @discardableResult
     func sync(within limit: Duration) async -> Bool {
         guard let engine else { return true }
-        let last = engine.currentStatus.lastSynced, visit = visits
+        let last = engine.currentStatus.lastSynced, visit = visits, files = attachments
         // Alongside, on background time of its own.
         publishing.flush()
+        var isLate = false
         let timeout = Task {
             try await Task.sleep(for: limit)
+            isLate = true
             // Back on screen since, the sync that's running is no longer this one's to stop.
-            if visit == visits { await engine.stop() }
+            await stopSync(unlessBackSince: visit)
         }
         await engine.syncNow()
+        // The server takes them once it has the records of them.
+        if !isLate, visit == visits { await files?.flush() }
         timeout.cancel()
         library?.reload()
-        return engine.currentStatus.lastSynced != last
+        return engine.currentStatus.lastSynced != last && !hasFilesToSend
     }
 
-    /// Stops waiting for the server's changes, before iOS suspends the app.
-    func pauseSync() async {
-        await attachments?.stop()
-        await engine?.stop()
+    /// Whether images or files wait to be sent, so iOS is asked for time soon.
+    var hasFilesToSend: Bool { attachments?.isSending ?? false }
+
+    /// Stops waiting for the server's changes, before iOS suspends the app. Back on screen meanwhile, it goes on.
+    func pauseSync() async { await stopSync(unlessBackSince: visits) }
+
+    /// In turn with `resumeSync`, or a stop that began before it could end after it, and leave sync stopped on screen.
+    private func stopSync(unlessBackSince visit: Int) async {
+        let previous = engineHandoff
+        let stopping = Task {
+            await previous?.value
+            guard visit == visits else { return }
+            await attachments?.stop()
+            guard visit == visits else { return }
+            await engine?.stop()
+        }
+        engineHandoff = stopping
+        await stopping.value
     }
 
     /// Back on screen: reads what the extensions changed, and syncs at once.
@@ -457,8 +510,12 @@ final class AppModel {
             await engine.stop()
             guard self.engine === engine else { return }
             await engine.start()
+            attachments?.kick()
         }
     }
+
+    /// For tests: whether the loop runs, once what was asked of it is done.
+    var isSyncing: Bool { get async { await engineHandoff?.value; return await engine?.isRunning ?? false } }
     #endif
 
     // MARK: Internals
@@ -504,6 +561,7 @@ final class AppModel {
         }
         let files = attachments
         library.onLocalChange = { Task { await engine.kick() } }
+        library.revisions = revisionSource
         statusTask?.cancel()
         statusTask = Task { [weak self] in
             for await status in engine.statusUpdates {

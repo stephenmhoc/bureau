@@ -53,7 +53,11 @@ final class WindowModel {
         get { session.list }
         set {
             let old = session.list
-            if newValue != old { saveEdits() }
+            if newValue != old {
+                saveEdits()
+                // Its text couldn't be saved, which the window says: it stays open rather than losing it.
+                if library.lastError != nil, [cardText, headerText].contains(where: { $0?.isUnsaved ?? false }) { return }
+            }
             session.list = newValue
             if newValue != old { leaveList() }
         }
@@ -159,6 +163,8 @@ final class WindowModel {
     var renaming: RecordRef?
     /// Asks before completing a project that still has open to-dos.
     var completingProject: UUID?
+    /// Asks before deleting an area or project with something in it.
+    var deletingList: RecordRef?
     /// Asks before deleting from the Trash for good.
     var purging: PurgeRequest?
     /// The record whose History is shown, in a sheet.
@@ -688,6 +694,12 @@ final class WindowModel {
         guard let id = completingProject else { return }
         completingProject = nil
         followingSession { session.completeProject(id, cancelRemaining: cancelRemaining) }
+    }
+
+    /// Something empty goes at once; it can be put back from the Trash.
+    func askToDeleteList(_ ref: RecordRef) {
+        saveEdits()
+        if library.questionBeforeDeleting(ref) == nil { deleteList(ref) } else { deletingList = ref }
     }
 
     /// Deletes an area or project and everything in it, to the Trash.

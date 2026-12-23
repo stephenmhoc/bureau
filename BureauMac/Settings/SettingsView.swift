@@ -4,15 +4,20 @@ import BureauKit
 import SwiftUI
 
 struct SettingsView: View {
+    private enum Pane { case general, sync, devices, publishing }
+    @Environment(AppModel.self) private var model
+    @State private var pane = Pane.general
+
     var body: some View {
-        TabView {
-            Tab("General", systemImage: "gearshape") { GeneralSettings() }
-            Tab("Sync", systemImage: "arrow.triangle.2.circlepath") { SyncSettings() }
-            Tab("Devices", systemImage: "laptopcomputer.and.iphone") { DevicesSettings() }
-            Tab("Publishing", systemImage: "paperplane") { Form { PublishingSettings() }.formStyle(.grouped) }
+        TabView(selection: $pane) {
+            Tab("General", systemImage: "gearshape", value: Pane.general) { GeneralSettings() }
+            Tab("Sync", systemImage: "arrow.triangle.2.circlepath", value: Pane.sync) { SyncSettings() }
+            Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: Pane.devices) { DevicesSettings() }
+            Tab("Publishing", systemImage: "paperplane", value: Pane.publishing) { Form { PublishingSettings() }.formStyle(.grouped) }
         }
         .scenePadding()
         .frame(width: 520)
+        .onChange(of: model.pendingSetupLink, initial: true) { if model.pendingSetupLink != nil { pane = .sync } }
     }
 }
 
@@ -81,14 +86,25 @@ private struct GeneralSettings: View {
 private struct SyncSettings: View {
     @Environment(AppModel.self) private var model
     @State private var link = ""
+    /// The link came from another app, not from me.
+    @State private var opened: String?
     @State private var name = AppModel.suggestedDeviceName()
     @State private var error: String?
     @State private var confirmDisconnect = false
+    @State private var isSendingFirst = false
     @State private var problem: String?
 
     /// The pasted link has a setup code, so this Mac registers under a name and waits for approval.
     private var isInvitation: Bool {
         if case .invitation = try? SetupLink.parse(link) { true } else { false }
+    }
+
+    private var server: String? {
+        switch try? SetupLink.parse(link) {
+        case .connection(let c): c.serverURL.host()
+        case .invitation(let i): i.serverURL.host()
+        case nil: nil
+        }
     }
 
     var body: some View {
@@ -119,7 +135,7 @@ private struct SyncSettings: View {
                             Button("Try Again", action: model.restartSync)
                         }
                         Spacer()
-                        Button("Disconnect…", role: .destructive) { confirmDisconnect = true }
+                        Button("Disconnect…", role: .destructive) { model.saveEdits(); confirmDisconnect = true }.disabled(isSendingFirst)
                     }
                 }
             } else if let failure = model.failure {
@@ -128,7 +144,7 @@ private struct SyncSettings: View {
                     HStack {
                         Button("Try Again", action: model.reopen)
                         Spacer()
-                        Button("Disconnect…", role: .destructive) { confirmDisconnect = true }
+                        Button("Disconnect…", role: .destructive) { model.saveEdits(); confirmDisconnect = true }.disabled(isSendingFirst)
                     }
                 } header: {
                     Text("Bureau can’t open")
@@ -146,11 +162,17 @@ private struct SyncSettings: View {
             }
         }
         .formStyle(.grouped)
+        // A setup link opened in another app is only put in the field.
+        .onChange(of: model.pendingSetupLink, initial: true) {
+            guard let new = model.pendingSetupLink else { return }
+            (link, opened, error, model.pendingSetupLink) = (new, new, nil, nil)
+        }
         .alert("Bureau Couldn't Disconnect", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
         } message: {
             Text(problem ?? "")
         }
         .confirmationDialog("Disconnect this Mac from the server?", isPresented: $confirmDisconnect) {
+            if model.canSendFirst { Button("Send Everything First", action: sendFirst) }
             Button("Disconnect and Erase This Mac's Copy", role: .destructive) { disconnect(erase: true) }
             if model.publishing.keepsBlogs {
                 Button("Disconnect, Erase, and Remove Blogs", role: .destructive) { if removeBlogs() { disconnect(erase: true) } }
@@ -161,11 +183,21 @@ private struct SyncSettings: View {
         }
     }
 
+    /// Then asks again, saying what's left.
+    private func sendFirst() {
+        isSendingFirst = true
+        Task { await model.sendFirst(); isSendingFirst = false; confirmDisconnect = true }
+    }
+
     /// Pasting a setup link: to connect, or to replace a token the server no longer accepts with a new one for this Mac.
     @ViewBuilder private var linkField: some View {
         TextField(model.connection == nil ? "Setup link" : "New setup link", text: $link, prompt: Text("bureau://connect?…"), axis: .vertical)
             .lineLimit(2...4)
             .font(.body.monospaced())
+        if link == opened {
+            Text(server.map { "Another app opened this link. It connects this Mac to \($0), which would get everything you write here. Connect only if that’s your server." } ?? "Another app opened this link, and it isn’t a valid setup link.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
         if isInvitation, model.connection == nil {
             TextField("Name for this Mac", text: $name)
         }
@@ -173,7 +205,8 @@ private struct SyncSettings: View {
             if let error { Text(error).foregroundStyle(.red).font(.callout) }
             Spacer()
             Button("Connect", action: connect)
-                .keyboardShortcut(.defaultAction)
+                // Not by Return for a link I didn't paste.
+                .keyboardShortcut(link == opened ? nil : .defaultAction)
                 .disabled(link.isEmpty)
         }
     }
@@ -189,7 +222,7 @@ private struct SyncSettings: View {
     private func connect() {
         do {
             try model.connect(link: link, name: name)
-            link = ""
+            (link, opened) = ("", nil)
             error = nil
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? "That isn't a valid setup link."

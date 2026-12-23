@@ -9,11 +9,13 @@ import UniformTypeIdentifiers
 final class NoteSpot {
     fileprivate(set) var location: Int
     fileprivate var isAfterImage = false
-    init(_ location: Int) { self.location = location }
+    /// Whether it's where some words start, which go along when something's put in just before them.
+    private let isStart: Bool
+    init(_ location: Int, isStart: Bool = false) { (self.location, self.isStart) = (location, isStart) }
 
     /// - Parameter range: what's there now in place of what was, `delta` longer.
     func follow(_ range: NSRange, _ delta: Int) {
-        if range.location < location { location = max(range.location, location + delta) }
+        if range.location < location || isStart && range.location == location && delta == range.length { location = max(range.location, location + delta) }
     }
 }
 

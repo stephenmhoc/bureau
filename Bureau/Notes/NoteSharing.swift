@@ -44,12 +44,12 @@ struct NoteSharer: ViewModifier {
     private static func make(_ kind: NoteShare.Kind, _ note: Note, _ files: AttachmentStore?) async throws -> () -> Void {
         if kind == .text {
             let made = try await NoteFileMaker.text(of: note, files: files)
-            return { say(made.missing) { sheet([SharedText(made.text, title: note.displayTitle)], nil) } }
+            return { say(made.missing) { sheet([SharedText(made.text, title: NoteFileMaker.title(of: note))], nil) } }
         }
         let folder = try NoteFile.newFolder()
         do {
             let made = try await NoteFileMaker.make(kind == .markdown ? .markdown : .pdf, of: note, files: files, in: folder, zipped: true), copy = NoteFile.Copy(made.url)
-            return { say(made.missing) { if kind == .print { printed(copy, note.displayTitle) } else { sheet([copy.url], copy) } } }
+            return { say(made.missing) { if kind == .print { printed(copy, NoteFileMaker.title(of: note)) } else { sheet([copy.url], copy) } } }
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error

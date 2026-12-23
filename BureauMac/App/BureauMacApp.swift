@@ -5,6 +5,7 @@ import SwiftUI
 struct BureauMacApp: App {
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var model: AppModel
     @State private var quickEntry: QuickEntryController
     @State private var quickNote: QuickNoteController
@@ -66,6 +67,12 @@ struct BureauMacApp: App {
         .onChange(of: ObjectIdentifier(quickNote), initial: true) {
             quickNote.openWindow = { openWindow(id: NoteWindow.sceneID, value: $0) }
             quickNote.openMainWindow = { openWindow(id: MainWindow.sceneID) }
+            OpenedLinks.openNote = quickNote.openWindow
+            OpenedLinks.openList = { openWindow(id: MainWindow.sceneID, value: $0.storageKey) }
+            OpenedLinks.openMain = quickNote.openMainWindow
+            OpenedLinks.openSettings = { NSApp.activate(); openSettings() }
+            // The one that launched Bureau may have come first.
+            if model.pendingSetupLink != nil { OpenedLinks.openSettings() }
         }
         .onChange(of: model.reminders.revealing) { _, id in
             guard id != nil else { return }
@@ -76,6 +83,8 @@ struct BureauMacApp: App {
             }
         }
         .defaultSize(width: 1100, height: 740)
+        // The app delegate opens links; SwiftUI would make a new window for each.
+        .handlesExternalEvents(matching: [])
         .windowToolbarStyle(.unified)
         .commands {
             BureauCommands(app: model, quickNote: quickNote)
@@ -107,12 +116,14 @@ struct BureauMacApp: App {
             }
         }
         .defaultSize(width: 640, height: 680)
+        .handlesExternalEvents(matching: [])
         .windowToolbarStyle(.unified)
         .commandsRemoved()
 
         Window("Keyboard Shortcuts", id: ShortcutsWindow.id) {
             ShortcutsWindow()
         }
+        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
 
         Settings {

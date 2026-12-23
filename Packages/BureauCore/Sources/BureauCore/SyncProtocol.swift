@@ -20,12 +20,27 @@ public enum OpResult: Codable, Sendable, Equatable {
 
 public struct PushRequest: Codable, Sendable {
     public var ops: [Op]
-    public init(ops: [Op]) { self.ops = ops }
+    /// The newest sequence number the device has heard from the server, so one that lost what came with it, restored from
+    /// a backup, can say so before it takes any changes. nil from apps that don't know what to do about it.
+    public var seen: Int64?
+    public init(ops: [Op], seen: Int64? = nil) { self.ops = ops; self.seen = seen }
 }
 
 public struct PushResponse: Codable, Sendable {
     public var results: [UUID: OpResult]
-    public init(results: [UUID: OpResult]) { self.results = results }
+    /// The server was restored, and took none of the ops: see `LostHistory`.
+    public var lost: LostHistory?
+    public init(results: [UUID: OpResult], lost: LostHistory? = nil) { self.results = results; self.lost = lost }
+}
+
+/// The server's answer to a device that has seen more than it has: it was restored from a backup from before that. The
+/// device pulls everything again, then sends back what the server lost. See "After a restore" in ARCHITECTURE.md.
+public struct LostHistory: Codable, Sendable, Equatable {
+    /// Which restore cut off the history the device was following. nil when the server can't tell.
+    public var restore: Int64?
+    /// With `restore`: the last sequence number the backup had.
+    public var after: Int64?
+    public init(restore: Int64? = nil, after: Int64? = nil) { (self.restore, self.after) = (restore, after) }
 }
 
 public struct PullRequest: Codable, Sendable {
@@ -34,7 +49,11 @@ public struct PullRequest: Codable, Sendable {
     /// On the later pages of a pull that began from zero: the `head` its first page gave. Whatever hasn't changed since
     /// then, the device can't have been sent, so the server doesn't name it as hidden.
     public var startedAt: Int64?
-    public init(since: Int64, limit: Int = 500, startedAt: Int64? = nil) { self.since = since; self.limit = limit; self.startedAt = startedAt }
+    /// As in `PushRequest`.
+    public var seen: Int64?
+    public init(since: Int64, limit: Int = 500, startedAt: Int64? = nil, seen: Int64? = nil) {
+        (self.since, self.limit, self.startedAt, self.seen) = (since, limit, startedAt, seen)
+    }
 }
 
 public struct PullResponse: Codable, Sendable {
@@ -55,9 +74,11 @@ public struct PullResponse: Codable, Sendable {
     public var purged: [RecordRef]?
     /// On a pull from zero, the newest sequence number when it began; see `PullRequest.startedAt`.
     public var head: Int64?
+    /// The server was restored, and this page is empty: see `LostHistory`.
+    public var lost: LostHistory?
 
     public init(records: [RecordState], hidden: [RecordRef] = [], cursor: Int64, more: Bool, resyncRequired: Bool = false,
-                scope: Scope? = nil, purged: [RecordRef]? = nil, head: Int64? = nil) {
+                scope: Scope? = nil, purged: [RecordRef]? = nil, head: Int64? = nil, lost: LostHistory? = nil) {
         self.records = records
         self.hidden = hidden
         self.cursor = cursor
@@ -66,5 +87,6 @@ public struct PullResponse: Codable, Sendable {
         self.scope = scope
         self.purged = purged
         self.head = head
+        self.lost = lost
     }
 }
