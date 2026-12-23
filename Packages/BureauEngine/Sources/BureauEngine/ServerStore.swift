@@ -316,10 +316,10 @@ public final class ServerStore: Sendable {
             guard try lost(seen: request.since, as: principal) != nil else { return nil }
             return PullResponse(records: [], cursor: request.since, more: false, resyncRequired: true)
         }
-        let isBehind = try db.read { db in
+        let mustUpdate = try db.read { db in
             try isBehind(name, db) && (request.since > 0 || Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM device_pull WHERE device = ?)", arguments: [name]) ?? false)
         }
-        if try isBehind || lost(seen: request.since, as: principal) != nil { throw PullError.updateRequired }
+        if try mustUpdate || lost(seen: request.since, as: principal) != nil { throw PullError.updateRequired }
         return nil
     }
 
