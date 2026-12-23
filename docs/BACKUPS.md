@@ -230,16 +230,20 @@ has stopped uploading (check `scripts/deploy.sh logs`).
    docker compose run --rm server admin restored
    ```
 
+   `backup.sh restore` and the drill say whether the backup is marked, with this command if it isn't. By hand,
    `sqlite3 bureau.sqlite 'PRAGMA user_version'` says `1` for a marked one, which needs nothing: the server sees to it.
 5. Start the server. It matches its records to the files within minutes.
 6. Open Bureau on each device. Each notices that it has seen more than the server, fetches everything again and sends
    back what the server lost, images and files included. Two devices that send the same thing make one of it, whatever is
    newer stays, and what was deleted stays deleted.
 
+Bureau 0.2.0 and older can't send anything back. Where such a device may hold what the server lost, or has changes waiting
+before its first pull, it stops with "Update Bureau to keep syncing" and keeps everything. Update it and it does the rest.
+Don't disconnect it before that: 0.2.0 says that everything is on the server. One that had seen nothing newer than the
+backup and has nothing waiting goes on as it is, and agents only start again.
+
 What doesn't come back by itself:
 
-- what only a device running Bureau 0.2.0 or older had. It goes on syncing with the restored server, but doesn't notice,
-  and once it has synced it can't tell any more. Update Bureau on it before step 5, or keep it offline until then;
 - devices and agents' keys made since the backup: connect those again. One revoked since then works again, so revoke it
   again (`BureauServer admin devices`, `admin agents`);
 - the versions of a note between the backup's and the newest one, and what was still waiting for review. What a device
