@@ -91,7 +91,7 @@ enum RichPaste {
             var kind = RichText.Kind.text
             // How many items there have been at each level.
             counts = lists.isEmpty ? [] : Array(counts.prefix(lists.count))
-            while counts.count < lists.count { counts.append(lists[counts.count].startingItemNumber - 1) }
+            while counts.count < lists.count { counts.append(min(max(lists[counts.count].startingItemNumber, 0), 999_999) - 1) }
             if !lists.isEmpty { counts[lists.count - 1] += 1 }
             // The mark is in the text, between tabs, or else only in the paragraph's style.
             if let mark = words.prefixMatch(of: /\t?([^\t]{1,8})\t/), !lists.isEmpty || mark.output.1.wholeMatch(of: /[•◦▪‣⁃·∙*-]|\d{1,6}[.)]/) != nil {

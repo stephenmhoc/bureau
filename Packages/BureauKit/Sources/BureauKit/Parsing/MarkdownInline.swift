@@ -111,7 +111,10 @@ public enum MarkdownInline {
         for span in spans(words) {
             switch span.kind {
             case .address: break
-            case .escape: at.insert(span.outer.location)
+            case .escape:
+                at.insert(span.outer.location)
+                // The backslash no longer keeps the mark after it from being one.
+                if marks.contains(s.character(at: span.inner.location)) { at.insert(span.inner.location) }
             case .link, .image: at.insert(span.inner.location - 1)
             default:
                 at.formUnion(span.outer.location..<span.inner.location)

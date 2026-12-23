@@ -208,7 +208,7 @@ private struct HTMLReader {
             case "td", "th": startCell()
             default: break
             }
-            if name == "p", let style = a["style"], let at = style.range(of: "mso-list:"), let level = style[at.upperBound...].firstMatch(of: /level(\d)/) { word = ((Int(level.output.1) ?? 1) - 1, "") }
+            if name == "p", let style = a["style"], let at = style.range(of: "mso-list:"), let level = style[at.upperBound...].firstMatch(of: /level(\d)/) { word = (max(0, (Int(level.output.1) ?? 1) - 1), "") }
         }
         if name == "code", code?.language.isEmpty == true { code?.language = Self.language(a["class"]) }
         open.append(new)
@@ -340,7 +340,7 @@ private struct HTMLReader {
         guard isTable else {
             // Tables only used to lay out a page or a message.
             for cell in rows.joined() {
-                blocks += cell.map { var b = $0; b.quote += quote; return b }
+                blocks += cell
                 isApart = true
                 if !cell.isEmpty, blocks.last?.isBlank == false { blocks.append(Block(.text)) }
             }

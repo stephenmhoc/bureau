@@ -102,6 +102,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         restyle()
         updateFormat()
         observe()
+        // Whoever saves it, such as another window about to delete the note.
+        session.beforeSaving(self) { [weak self] in self?.handOver() }
         Self.open.add(self)
     }
 
@@ -121,25 +123,32 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Takes in text that came from elsewhere.
     func pull() {
+        page.title.handOver()
         page.title.show(session.title)
         page.layOutPage()
-        guard !page.hasMarkedText(), !isApplying, session.text != text else { return }
+        guard !page.hasMarkedText(), !isApplying, !session.text.utf16.elementsEqual(text.utf16) else { return }
         // Typed since, in this same moment: that goes in first, merged.
-        if page.string != text { return typed() }
+        if isBehind { return typed() }
         apply(TextEdit.edits(from: text, to: session.text), remote: true)
         text = session.text
         selectionMoved()
     }
 
     /// Puts the page and the session in step, whichever has changed.
-    func takeIn() { if page.string != text { typed() } else { pull() } }
+    func takeIn() { if isBehind { typed() } else { pull() } }
+
+    /// Whether the page has something `text` doesn't. Not `!=`, to which two ways to write an accent are the same.
+    private var isBehind: Bool { !page.string.utf16.elementsEqual(text.utf16) }
+
+    /// Takes in a word that an input method has only just finished with, before a command counts on `text`.
+    func catchUp() { if !isApplying, !page.hasMarkedText(), isBehind { typed() } }
 
     /// The page's text changed here: typing, a paste, a correction, a command.
     private func typed() {
         let now = String(decoding: Array(page.string.utf16), as: UTF16.self)
         // Nothing new after all, such as composing that was given up: what arrived meanwhile can go in now.
         guard let change = NoteHistory.Change(from: text, to: now) else { return pull() }
-        if Date().timeIntervalSince(lastTyped) > 4 || (history.undos.last.map { UndoTimes.last(undoManager() ?? page.window?.undoManager) > $0.at } ?? false) { history.close() }
+        if Date().timeIntervalSince(lastTyped) > 4 || max(UndoTimes.made(undoManager() ?? page.window?.undoManager), UndoTimes.made(page.title.undo)) > history.made { history.close() }
         lastTyped = Date()
         movePlaces(over: change)
         let base = text, name = editName ?? NoteHistory.typing
@@ -228,10 +237,15 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Hands everything on the page to the session, what's being composed too, and writes it.
     func flush() {
+        handOver()
+        session.save()
+    }
+
+    private func handOver() {
         page.commitComposing()
         page.title.commitComposing()
-        if page.string != text { typed() }
-        session.save()
+        page.title.handOver()
+        catchUp()
     }
 
     /// For quitting, sleep and disconnecting: every note open in any window.
@@ -254,7 +268,10 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     func textView(_ view: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange) -> NSRange {
         guard new.length == 0, !isApplying, !view.hasMarkedText(), let end = endOfHiddenMark(at: new.location) else { return new }
         let start = (view.string as NSString).lineRange(for: new).location
-        if old.length == 0, old.location == end, new.location == end - 1 { return NSRange(location: start > 0 ? start - 1 : end, length: 0) }
+        if old.length == 0, old.location == end, new.location == end - 1 {
+            // Before the whole of a Windows line ending.
+            return NSRange(location: start > 0 ? MarkdownEditing.endOfLine(before: start, in: view.string) : end, length: 0)
+        }
         return NSRange(location: end, length: 0)
     }
 
@@ -452,7 +469,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     private func replay(_ changes: [NoteHistory.Change], selecting selection: NSRange) {
         let base = text
-        for c in changes { apply([TextEdit(c.removedRange, c.inserted)], remote: false) }
+        apply(changes.map { TextEdit($0.removedRange, $0.inserted) }, remote: false)
         text = String(decoding: Array(page.string.utf16), as: UTF16.self)
         session.edit(text: text, from: base)
         let length = page.textStorage?.length ?? 0
@@ -466,23 +483,26 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// the title, or a step of the window's, such as moving the note.
     enum UndoPlace { case text, title, window }
 
+    private var lost: UInt64 { max(history.lost, page.title.lost) }
+
     func nextUndo() -> (place: UndoPlace, title: String)? {
         let window = undoManager() ?? page.window?.undoManager, title = page.title.undo
         let all: [(UndoPlace, UInt64, String)] = [history.undos.last.map { (.text, $0.at, "Undo \($0.name)") }, title.canUndo ? (.title, UndoTimes.undo(title), title.undoMenuItemTitle) : nil,
                                                   window.flatMap { $0.canUndo ? (.window, UndoTimes.undo($0), $0.undoMenuItemTitle) : nil }].compactMap(\.self)
         // Typing that can't be undone any more, because its words were changed elsewhere, isn't passed over for something older.
-        guard let last = all.max(by: { $0.1 < $1.1 }), last.1 >= history.lost else { return nil }
+        guard let last = all.max(by: { $0.1 < $1.1 }), last.1 >= lost else { return nil }
         return (last.0, last.2)
     }
 
     func nextRedo() -> (place: UndoPlace, title: String)? {
         let window = undoManager() ?? page.window?.undoManager, title = page.title.undo
-        let all: [(UndoPlace, UInt64, String)] = [history.redos.last.map { (.text, $0.at, "Redo \($0.name)") }, title.canRedo ? (.title, UndoTimes.redo(title), title.redoMenuItemTitle) : nil,
-                                                  window.flatMap { $0.canRedo ? (.window, UndoTimes.redo($0), $0.redoMenuItemTitle) : nil }].compactMap(\.self)
-        // What was undone last was done first of them. Something new done since means there's nothing to redo.
-        let done = max(history.undos.last?.at ?? 0, UndoTimes.last(title), UndoTimes.last(window))
-        guard let next = all.min(by: { $0.1 < $1.1 }), next.1 > done else { return nil }
-        return (next.0, next.2)
+        // Something new done since a step was taken back, wherever it was, means that one can't be done again.
+        let made = max(history.made, lost, UndoTimes.made(title), UndoTimes.made(window))
+        let all: [(place: UndoPlace, undone: UInt64, title: String)] = [
+            history.redos.last.map { (.text, $0.undone, "Redo \($0.name)") }, title.canRedo ? (.title, UndoTimes.undone(title), title.redoMenuItemTitle) : nil,
+            window.flatMap { $0.canRedo ? (.window, UndoTimes.undone($0), $0.redoMenuItemTitle) : nil },
+        ].compactMap(\.self)
+        return all.filter { $0.undone > made }.max { $0.undone < $1.undone }.map { ($0.place, $0.title) }
     }
 
     func undoLast() {
@@ -572,6 +592,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Text with images in it, from this note or another, whose images become this one's too.
     func insert(text pasted: String, at range: NSRange) {
+        catchUp()
         let mine = files.store?.adopt(pasted, into: id) ?? pasted
         if NoteImages.image(in: mine) != nil { insertLines(mine.trimmingCharacters(in: .whitespacesAndNewlines), at: range, name: Self.paste) }
         else { insertWords(mine, at: range, name: Self.paste) }
@@ -579,6 +600,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Formatted text from another app, as Markdown. False when its plain words are what's wanted, as inside code.
     func pasteRich(from pasteboard: NSPasteboard) -> Bool {
+        catchUp()
         let at = page.selectedRange()
         guard isEditable, !MarkdownEditing.isLiteral(text, at: at.location),
               let rich = RichPaste.read(html: pasteboard.data(forType: .html), rtf: pasteboard.data(forType: .rtf)) else { return false }
@@ -660,6 +682,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// The Format menu, the toolbar and their shortcuts.
     func perform(_ command: Command) {
         guard isEditable, !page.hasMarkedText() else { return }
+        catchUp()
         let selection = page.selectedRange()
         let (edit, name): (TextEdit?, String) = switch command {
         case .block(let b): (MarkdownEditing.toggle(b, text, selection), Self.name(b))
@@ -713,6 +736,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Ticks or unticks a box, leaving the cursor where it was.
     func tick(at character: Int) {
+        catchUp()
         guard let edit = MarkdownEditing.toggleCheck(text, at: character) else { return }
         let selection = page.selectedRange()
         let done = edit.text == "x"
@@ -722,6 +746,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// The edit ⌫ makes just after a list's mark: out a level, or no longer a list.
     func removingMark(at location: Int) -> TextEdit? {
+        catchUp()
         let s = text as NSString
         guard location > 0, location <= s.length else { return nil }
         var start = 0, end = 0, contents = 0

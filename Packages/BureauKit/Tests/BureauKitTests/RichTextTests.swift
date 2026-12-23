@@ -164,4 +164,27 @@ struct RichTextTests {
         #expect(kinds("snake_case_name 2*3*4") == [])
         #expect(kinds("[\\[1\\]](https://a.com)") == ["escape:[", "escape:]", "link:\\[1\\]"])
     }
+
+    @Test func oddPastesAreReadRight() {
+        #expect(paste("<p style=\"mso-list:l0 level0\"><b>a</b></p>") == "- **a**")
+        #expect(paste("<blockquote><table><tr><td><b>hi</b></td></tr></table></blockquote>") == "> **hi**")
+        // A backslash that was there stays one, and what's after it isn't a mark.
+        let written = paste("<b>x</b> \\*b\\*") ?? ""
+        #expect(RichText(markdown: written).blocks.first?.runs.map(\.text).joined() == "x \\*b\\*")
+        #expect(MarkdownEditing.isLiteral("a `` b", at: 3) && !MarkdownEditing.isLiteral("a b", at: 1))
+    }
+
+    @Test func spacesAtTheEndsOfACopyDontShowItsMarks() {
+        let text = "**one two three**"
+        for (r, body) in [(NSRange(location: 6, length: 4), "<b>two</b> "), (NSRange(location: 5, length: 4), " <b>two</b>")] {
+            #expect(MarkdownEditing.formatted(text, r).contains("<body>\(body)</body>"))
+        }
+    }
+
+    @Test func aStyleAcrossCellsIsLeftAlone() {
+        for text in ["| **a | b** |", "| `a | b` |"] {
+            let r = NSRange(location: 0, length: text.utf16.count)
+            for mark in ["*", "**", "`"] { _ = MarkdownEditing.wrap(mark, text, r) }
+        }
+    }
 }

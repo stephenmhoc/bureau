@@ -50,6 +50,8 @@ nonisolated struct NoteHistory {
         var after: NSRange
         /// When it was last added to, to tell which came first of this and what the window can undo.
         var at: UInt64 = 0
+        /// When it was taken back.
+        var undone: UInt64 = 0
     }
 
     static func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
@@ -61,6 +63,8 @@ nonisolated struct NoteHistory {
     static let typing = "Typing"
     /// When the last step was made that can't be taken back any more. Nothing older should be undone in its place.
     private(set) var lost: UInt64 = 0
+    /// When something new was last done. What was taken back before that can't be done again.
+    private(set) var made: UInt64 = 0
 
     var canUndo: Bool { !undos.isEmpty }
     var canRedo: Bool { !redos.isEmpty }
@@ -71,6 +75,7 @@ nonisolated struct NoteHistory {
     mutating func record(_ changes: [Change], name: String = typing, before: NSRange, after: NSRange) {
         guard !changes.isEmpty else { return }
         redos = []
+        made = Self.now()
         if name == Self.typing, isOpen, changes.count == 1, var last = undos.last, last.name == Self.typing, last.changes.count == 1,
            let joined = Self.join(last.changes[0], changes[0]) {
             // Typed and deleted again: there's nothing to take back.
@@ -103,7 +108,8 @@ nonisolated struct NoteHistory {
     }
 
     mutating func takeUndo() -> Step? {
-        guard let step = undos.popLast() else { return nil }
+        guard var step = undos.popLast() else { return nil }
+        step.undone = Self.now()
         redos.append(step)
         isOpen = false
         return step

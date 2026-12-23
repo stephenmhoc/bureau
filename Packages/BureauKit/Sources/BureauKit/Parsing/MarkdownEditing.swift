@@ -121,6 +121,13 @@ public enum MarkdownEditing {
         return (range, MarkdownLine(text), text)
     }
 
+    /// The end of the line before one that starts at a place, before its ending, which on Windows is two characters.
+    public static func endOfLine(before start: Int, in text: String) -> Int {
+        var end = 0
+        (text as NSString).getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: max(0, start - 1), length: 0))
+        return end
+    }
+
     /// Every line a selection touches.
     static func lines(_ s: NSString, in selection: NSRange) -> [(range: NSRange, line: MarkdownLine, text: String)] {
         var out: [(range: NSRange, line: MarkdownLine, text: String)] = [], at = selection.location
@@ -165,6 +172,15 @@ public enum MarkdownEditing {
     public static func isLiteral(_ text: String, at location: Int) -> Bool {
         let l = line(text as NSString, at: location), at = location - l.range.location
         return isInCode(text, at: location) || MarkdownInline.spans(l.text, from: l.line.prefix).contains { $0.kind == .code && $0.inner.location <= at && at <= NSMaxRange($0.inner) }
+            // Between two that have nothing in them yet, as Code leaves them.
+            || { let s = l.text as NSString; return at > 0 && at < s.length && s.character(at: at - 1) == 96 && s.character(at: at) == 96 }()
+    }
+
+    /// The styles in a line. One can't reach from one of a table's cells into another.
+    private static func spans(_ l: (range: NSRange, line: MarkdownLine, text: String)) -> [MarkdownInline.Span] {
+        let all = MarkdownInline.spans(l.text, from: l.line.prefix)
+        guard l.line.kind == .table else { return all }
+        return all.filter { !(l.text as NSString).substring(with: $0.outer).contains(/(?:^|[^\\])\|/) }
     }
 
     /// The fenced code blocks, with their fences. One left open goes on to the end.
@@ -274,7 +290,7 @@ public enum MarkdownEditing {
             guard !code, l.line.kind != .rule else { continue }
             let from = max(selection.location - l.range.location, l.line.prefix), to = min(NSMaxRange(selection) - l.range.location, l.range.length)
             guard from < to else { continue }
-            let spans = MarkdownInline.spans(l.text, from: l.line.prefix), ns = l.text as NSString
+            let spans = spans(l), ns = l.text as NSString
             // In a table, each cell on its own.
             for r in l.line.kind == .table ? cells(ns, from, to) : [NSRange(location: from, length: to - from)] {
                 let r = trimmed(ns, r)
@@ -336,7 +352,7 @@ public enum MarkdownEditing {
     private static func wrapAtCursor(_ s: NSString, _ caret: Int, _ mark: String, _ kind: MarkdownInline.Kind) -> TextEdit? {
         let l = line(s, at: caret), at = l.range.location, ns = l.text as NSString, m = mark.utf16.count
         guard l.line.kind != .rule else { return nil }
-        let c = min(max(caret - at, l.line.prefix), ns.length), spans = MarkdownInline.spans(l.text, from: l.line.prefix)
+        let c = min(max(caret - at, l.line.prefix), ns.length), spans = spans(l)
         func edit(_ r: NSRange, _ new: String, _ caret: Int) -> TextEdit { TextEdit(NSRange(location: at + r.location, length: r.length), new, selection: NSRange(location: at + caret, length: 0)) }
         if let x = spans.last(where: { $0.kind == kind && $0.outer.location <= c && c <= NSMaxRange($0.outer) }) {
             let words = ns.substring(with: x.inner), last = NSMaxRange(x.inner)
@@ -424,7 +440,14 @@ public enum MarkdownEditing {
         // Only what starts before the selection, or ends after it.
         let open = cut(range.location).filter { NSMaxRange($0.inner) + line(s, at: range.location).range.location > range.location }.sorted { $0.outer.location < $1.outer.location }
         let close = cut(NSMaxRange(range)).filter { $0.inner.location + line(s, at: NSMaxRange(range)).range.location < NSMaxRange(range) }.sorted { $0.outer.location > $1.outer.location }
-        return RichText(markdown: open.map { mark($0, range.location, open: true) }.joined() + words + close.map { mark($0, NSMaxRange(range), open: false) }.joined()).html()
+        // Marks go against the words, with any spaces outside, or they'd only be stars.
+        let lead = range.location > line(s, at: range.location).range.location ? String(words.prefix { $0 == " " }) : "", rest = words.dropFirst(lead.count)
+        let tail = close.isEmpty ? 0 : rest.reversed().prefix { $0 == " " }.count
+        guard !rest.isEmpty else { return RichText(markdown: words).html() }
+        var rich = RichText(markdown: open.map { mark($0, range.location, open: true) }.joined() + rest.dropLast(tail)
+            + close.map { mark($0, NSMaxRange(range), open: false) }.joined() + rest.suffix(tail))
+        if !lead.isEmpty, !rich.blocks.isEmpty { rich.blocks[0].runs.insert(.init(lead), at: 0) }
+        return rich.html()
     }
 
     /// Puts a link round the selection; without an address, the cursor goes where it's typed.

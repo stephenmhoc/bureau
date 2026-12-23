@@ -63,8 +63,8 @@ public struct RichText: Hashable, Sendable {
             }
             var level = 0, isItem = false
             switch b.kind {
-            case .item(_, let l): (level, isItem) = (min(l, steps.count), true)
-            case .more(let l): level = min(l + 1, steps.count)
+            case .item(_, let l): (level, isItem) = (min(max(l, 0), steps.count), true)
+            case .more(let l): level = min(max(l, 0) + 1, steps.count)
             default: break
             }
             if let last, !last.isBlank, !(isItem && last.isListed), last.kind != .text || b.kind != .text || b.isApart || last.quote != b.quote {

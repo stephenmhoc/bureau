@@ -537,7 +537,8 @@ final class NoteEditor: NSObject {
 
     private func newline(_ range: NSRange) -> Bool {
         guard !isApplying, let edit = MarkdownEditing.newline(view.text, range) else { return false }
-        apply(edit)
+        // On an empty item it's no new line, but one level out, or the end of the list.
+        apply(edit, name: edit.text.contains(where: \.isNewline) ? NoteHistory.typing : "Outdent")
         return true
     }
 
@@ -814,7 +815,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         let l = line(at: r.location), words = l.range.location + l.line.prefix
         guard l.line.isList, r.location < words, !MarkdownEditing.isInCode(view.text, at: r.location) else { return }
         let back = lastCaret == words && r.location == words - 1 && l.range.location > 0
-        view.selectedRange = NSRange(location: back ? l.range.location - 1 : words, length: 0)
+        view.selectedRange = NSRange(location: back ? MarkdownEditing.endOfLine(before: l.range.location, in: view.text) : words, length: 0)
     }
 
     func textViewDidBeginEditing(_ textView: UITextView) {

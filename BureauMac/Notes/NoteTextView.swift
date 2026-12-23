@@ -266,8 +266,11 @@ final class NoteTextView: NSTextView {
             setSelectedRange(NSRange(location: NSMaxRange(image.range), length: 0))
             return super.insertNewline(sender)
         }
-        guard isEditable, !hasMarkedText(), let editor, let edit = MarkdownEditing.newline(editor.text, selectedRange()) else { return super.insertNewline(sender) }
-        editor.apply(edit, name: NoteHistory.typing)
+        guard isEditable, !hasMarkedText(), let editor else { return super.insertNewline(sender) }
+        editor.catchUp()
+        guard let edit = MarkdownEditing.newline(editor.text, selectedRange()) else { return super.insertNewline(sender) }
+        // On an empty item it's no new line, but one level out, or the end of the list.
+        editor.apply(edit, name: edit.text.contains(where: \.isNewline) ? NoteHistory.typing : "Outdent")
         scrollRangeToVisible(selectedRange())
     }
 
@@ -276,6 +279,7 @@ final class NoteTextView: NSTextView {
     override func insertNewlineIgnoringFieldEditor(_ sender: Any?) { super.insertNewline(sender) }
 
     override func insertTab(_ sender: Any?) {
+        editor?.catchUp()
         if isEditable, !hasMarkedText(), let editor, let edit = MarkdownEditing.indent(editor.text, selectedRange(), by: 1) {
             editor.apply(edit, name: "Indent")
         } else if hasMarkedText() || editor.map({ !$0.isInList || MarkdownEditing.isInCode($0.text, at: selectedRange().location) }) ?? true {
@@ -287,6 +291,7 @@ final class NoteTextView: NSTextView {
     /// ⇧Tab moves a list item out, and elsewhere goes up to the title.
     override func insertBacktab(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let editor else { return super.insertBacktab(sender) }
+        editor.catchUp()
         if let edit = MarkdownEditing.indent(editor.text, selectedRange(), by: -1) { editor.apply(edit, name: "Outdent") }
         else if !editor.isInList { title.focusAtEnd() }
     }
@@ -653,11 +658,39 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
         let at = min(selectedRange().location, title.utf16.count)
         string = title
         setSelectedRange(NSRange(location: at, length: 0))
+        // Nothing older is undone in its place.
+        lost = max(lost, UndoTimes.last(undo))
         undo.removeAllActions()
         needsDisplay = true
     }
 
+    /// When the last of the title's steps was made that a title from elsewhere took away.
+    private(set) var lost: UInt64 = 0
+
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
+    /// Accepting a word as it stands isn't reported as a change.
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if !hasMarkedText() { composingEnded() }
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        composingEnded()
+    }
+
+    private func composingEnded() {
+        // Once the input method has finished what it's doing.
+        DispatchQueue.main.async { [weak self] in self?.editor?.takeIn() }
+    }
+
+    /// Gives the editor what's been typed, if it hasn't heard of it.
+    func handOver() {
+        guard !hasMarkedText(), !string.utf16.elementsEqual(shown.utf16) else { return }
+        shown = string
+        editor?.titleChanged(string)
+    }
 
     func textDidChange(_ notification: Notification) {
         needsDisplay = true
@@ -668,6 +701,8 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
 
     /// One line: pasted line breaks become spaces.
     func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString new: String?) -> Bool {
+        // Typing goes on in the step before, unless something else was done meanwhile.
+        if let editor, max(editor.history.made, UndoTimes.made(editor.undoManager() ?? window?.undoManager)) > UndoTimes.made(undo) { breakUndoCoalescing() }
         guard let new, new.contains(where: \.isNewline) else { return true }
         insertText(new.split(whereSeparator: \.isNewline).joined(separator: " "), replacementRange: range)
         return false

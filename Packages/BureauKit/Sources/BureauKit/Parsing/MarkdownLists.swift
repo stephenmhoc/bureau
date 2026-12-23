@@ -175,7 +175,7 @@ extension MarkdownEditing {
             while let last = shifts.last, l.width < last.line.width + last.line.step { shifts.removeLast() }
             let by = shifts.reduce(0) { $0 + $1.by }
             // Spaces only: a tab is wide enough for any number.
-            if by > 0 { out.append(TextEdit(NSRange(location: l.start, length: 0), String(repeating: " ", count: by))) }
+            if by > 0, l.lead == 0 || b.character(at: l.start) != 9 { out.append(TextEdit(NSRange(location: l.start, length: 0), String(repeating: " ", count: by))) }
             else if by < 0 {
                 var spaces = 0
                 while spaces < min(-by, l.lead), b.character(at: l.start + spaces) == 32 { spaces += 1 }

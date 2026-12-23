@@ -417,6 +417,16 @@ struct NoteEditorTests {
         #expect(e.view.text == "1. a\n2. b\n3. c")
     }
 
+    @Test func returnOnAnEmptyItemGoesOutAndRenumbers() throws {
+        let e = try open("1. a\n   1. \n   2. b\n2. c")
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 11, length: 0)
+        e.view.insertText("\n")
+        #expect(e.view.text == "1. a\n2. \n   1. b\n3. c")
+        e.view.undoManager?.undo()
+        #expect(e.view.text == "1. a\n   1. \n   2. b\n2. c")
+    }
+
     @Test func tabInTheTitleGoesToTheText() throws {
         let e = try open("one")
         e.view.title.becomeFirstResponder()

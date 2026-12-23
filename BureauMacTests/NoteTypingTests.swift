@@ -274,4 +274,75 @@ struct NoteTypingTests {
             #expect(e.page.string == "- [x] a\n- [ ] b\n- [ ] c")
         }
     }
+
+    /// A step taken back before something new was done, wherever that was, isn't done again.
+    @Test func redoForgetsWhatWasUndoneBeforeSomethingNew() async throws {
+        try await open("one") { e, model, _ in
+            e.page.setSelectedRange(NSRange(location: 3, length: 0))
+            library.setPinned([e.id], true, undo: model.undo)
+            try await settle()
+            e.page.undo(nil)
+            #expect(library.snapshot.note(e.id)?.pinned == false)
+            #expect(e.nextRedo()?.place == .window)
+            type("B", in: e)
+            #expect(e.nextRedo() == nil)
+            e.page.undo(nil)
+            #expect(e.page.string == "one" && e.nextRedo()?.place == .text)
+            e.page.redo(nil)
+            #expect(e.page.string == "oneB" && library.snapshot.note(e.id)?.pinned == false)
+        }
+    }
+
+    @Test func aTitleFromElsewhereLeavesOlderStepsAlone() async throws {
+        try await open("one") { e, model, _ in
+            library.setPinned([e.id], true, undo: model.undo)
+            try await settle()
+            e.page.title.focusAtEnd()
+            e.page.title.insertText("s", replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await settle()
+            #expect(e.nextUndo()?.place == .title)
+            e.page.title.show("Theirs")
+            #expect(e.nextUndo() == nil)
+        }
+    }
+
+    @Test func aTitlesWordAcceptedAsItStandsIsKept() async throws {
+        try await open("one") { e, _, _ in
+            e.page.title.focusAtEnd()
+            e.page.title.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(e.session.title == "Trip")
+            e.page.title.unmarkText()
+            e.pull()
+            #expect(e.page.title.string == "Trip日本" && e.session.title == "Trip日本")
+        }
+    }
+
+    @Test func aCommandStraightAfterComposingHasTheWord() async throws {
+        try await open("hello") { e, _, _ in
+            e.page.setSelectedRange(NSRange(location: 5, length: 0))
+            e.page.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            e.page.unmarkText()
+            e.page.setSelectedRange(NSRange(location: 5, length: 2))
+            e.perform(.bold)
+            #expect(e.page.string == "hello**日本**" && e.session.text == e.page.string)
+        }
+    }
+
+    @Test func returnOnAnEmptyItemGoesOutAndRenumbers() async throws {
+        try await open("1. a\n   1. \n   2. b\n2. c") { e, _, _ in
+            e.page.setSelectedRange(NSRange(location: 11, length: 0))
+            e.page.insertNewline(nil)
+            #expect(e.page.string == "1. a\n2. \n   1. b\n3. c")
+            e.page.undo(nil)
+            #expect(e.page.string == "1. a\n   1. \n   2. b\n2. c")
+        }
+    }
+
+    @Test func theCursorGoesBeforeAWholeWindowsLineEnding() async throws {
+        try await open("one\r\n- two") { e, _, _ in
+            e.page.setSelectedRange(NSRange(location: 7, length: 0))
+            e.page.moveLeft(nil)
+            #expect(e.page.selectedRange().location == 3)
+        }
+    }
 }
