@@ -746,7 +746,7 @@ final class NoteEditor: NSObject {
     /// One address on the pasteboard, or what Copy Link gives, whose own the pasteboard doesn't count as one.
     static func address(on board: UIPasteboard) -> String? {
         if board.hasURLs, let url = board.url?.absoluteString, isLink(url) { return url }
-        guard board.hasStrings, let words = board.words?.trimmingCharacters(in: .whitespacesAndNewlines), RecordLink.id(words) != nil else { return nil }
+        guard board.hasWords, let words = board.words?.trimmingCharacters(in: .whitespacesAndNewlines), RecordLink.id(words) != nil else { return nil }
         return words
     }
 

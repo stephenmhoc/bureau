@@ -74,4 +74,12 @@ struct MarkdownStylesTests {
         // Some things Markdown has no way to say, and then nothing happens.
         #expect(refused * 100 < done, "\(refused) of \(done), seed \(seed)")
     }
+
+    @Test func aTablesDashesAreNeverStyled() throws {
+        let text = "hello\n| a | b |\n|---|:-:|\n| 1 | - |\n", all = NSRange(location: 0, length: text.utf16.count)
+        for mark in ["**", "*", "~~", "`"] {
+            let edit = try #require(MarkdownEditing.wrap(mark, text, all)), new = (text as NSString).replacingCharacters(in: edit.range, with: edit.text)
+            #expect(new == "\(mark)hello\(mark)\n| \(mark)a\(mark) | \(mark)b\(mark) |\n|---|:-:|\n| \(mark)1\(mark) | \(mark)-\(mark) |\n")
+        }
+    }
 }

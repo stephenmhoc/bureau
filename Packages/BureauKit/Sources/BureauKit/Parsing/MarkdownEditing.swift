@@ -263,7 +263,7 @@ public enum MarkdownEditing {
         var parts: [Part] = [], code: MarkdownFence?
         for l in lines(s, in: selection) {
             if let fence = MarkdownFence(l.text) { code = fence.after(code); continue }
-            guard code == nil, l.line.kind != .rule else { continue }
+            guard code == nil, l.line.kind != .rule, !MarkdownTable.isDashes(l.text) else { continue }
             let from = max(selection.location - l.range.location, l.line.prefix), to = min(NSMaxRange(selection) - l.range.location, l.range.length)
             guard from < to else { continue }
             let spans = spans(l), ns = l.text as NSString

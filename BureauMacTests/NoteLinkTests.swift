@@ -262,6 +262,14 @@ struct NoteLinkTests {
             try #require(e.linking.draft?.0).address = "example.com"
             e.linking.finish()
             #expect(e.text.hasSuffix("| one<br>[two](https://example.com) |\n"))
+            // Words put before them on another device meanwhile don't have it split them.
+            e.tables.open(.init(1, 0), at: 0, .all)
+            e.perform(.link)
+            try #require(e.linking.draft?.0).address = "example.com"
+            e.session.edit(text: e.session.text.replacing("| x |", with: "| say x |"))
+            e.pull()
+            e.linking.finish()
+            #expect(e.tables.grid?.table.text(1, 0) == "say [x](https://example.com)")
         }
     }
 

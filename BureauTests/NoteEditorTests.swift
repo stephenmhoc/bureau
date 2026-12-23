@@ -469,6 +469,32 @@ struct NoteEditorTests {
             other.view.perform(paste, with: nil)
             #expect(other.view.text == text)
         }
+        // Only an address is nothing at all elsewhere, and still a link here. Nor is it left there while it's cut.
+        let one = try open(RecordLink.url(plan) + " the words\n")
+        one.view.becomeFirstResponder()
+        one.view.selectedRange = NSRange(location: 0, length: RecordLink.url(plan).utf16.count)
+        one.view.cut(nil)
+        #expect(one.view.text == "the words\n" && !board.hasStrings && board.words == RecordLink.url(plan))
+        one.undo()
+        #expect(one.view.text == RecordLink.url(plan) + " the words\n")
+        one.view.selectedRange = (one.view.text as NSString).range(of: "words")
+        #expect(one.view.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil))
+        one.view.paste(nil)
+        #expect(one.view.text == RecordLink.url(plan) + " the [words](\(RecordLink.url(plan)))\n")
+        // A title, too.
+        one.view.title.text = "Key bureau://connect?token=abc"
+        one.view.title.becomeFirstResponder()
+        one.view.title.selectedRange = NSRange(location: 0, length: one.view.title.text.utf16.count)
+        one.view.title.copy(nil)
+        #expect(board.string?.hasPrefix("Key") == true && board.string?.contains("abc") == false && board.copied?.raw == one.view.title.text)
+        // The line's end goes with something bold.
+        let bold = try open("**bold**\nhello world")
+        bold.view.becomeFirstResponder()
+        bold.view.selectedRange = NSRange(location: 0, length: 9)
+        bold.view.copy(nil)
+        bold.view.selectedRange = NSRange(location: 15, length: 0)
+        bold.view.paste(nil)
+        #expect(bold.view.text == "**bold**\nhello **bold**\nworld")
         // Out of a cell, into a cell.
         let t = try open("| a | b |\n|---|---|\n| see [Plan](\(RecordLink.url(plan))) |  |\n")
         t.tables.open(.init(1, 0), at: 0, .all)

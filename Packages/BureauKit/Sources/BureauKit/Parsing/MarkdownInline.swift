@@ -193,18 +193,14 @@ public enum MarkdownInline {
         let end = words.utf16.last == 60 ? 1 : words.utf16.reversed().prefix { $0 == 92 }.count % 2
         var at = Set<Int>()
         let s = words as NSString
-        for span in spans(words) {
-            switch span.kind {
-            case .address: break
-            case .escape:
-                at.insert(span.outer.location)
-                // The backslash no longer keeps the mark after it from being one.
-                if marks.contains(s.character(at: span.inner.location)) { at.insert(span.inner.location) }
-            case .link, .image: at.insert(span.inner.location - 1)
-            default:
-                at.formUnion(span.outer.location..<span.inner.location)
-                at.formUnion(NSMaxRange(span.inner)..<NSMaxRange(span.outer))
-            }
+        // With more marks than are read, there's no telling which of them would be some.
+        let isMany = words.utf16.count(where: marks.contains) > 1000
+        if isMany { for i in 0..<s.length where s.character(at: i) != 58 && marks.contains(s.character(at: i)) { at.insert(i) } } else { at = keeping(spans(words)) }
+        // Those in code as well, which it won't be once its backticks have one.
+        for m in escape.matches(in: words, range: NSRange(location: 0, length: s.length)) {
+            at.insert(m.range.location)
+            // The backslash no longer keeps the mark after it from being one.
+            if marks.contains(s.character(at: m.range.location + 1)) { at.insert(m.range.location + 1) }
         }
         // A tag would be one again in a post.
         for i in 0..<max(0, s.length - 1) where s.character(at: i) == 60 {
@@ -214,10 +210,25 @@ public enum MarkdownInline {
         guard !at.isEmpty else { return words }
         let out = NSMutableString(string: words)
         for i in at.sorted(by: >) { out.insert("\\", at: i) }
-        // Marks that were among those may pair up now.
-        while case let left = spans(out as String).filter({ [.strong, .emphasis, .strike].contains($0.kind) }), !left.isEmpty {
-            for i in Set(left.flatMap { Array($0.outer.location..<$0.inner.location) + Array(NSMaxRange($0.inner)..<NSMaxRange($0.outer)) }).sorted(by: >) { out.insert("\\", at: i) }
+        // Marks that were among those, or in what was code, may be some now.
+        while !isMany, case let left = keeping(spans(out as String)), !left.isEmpty {
+            for i in left.sorted(by: >) { out.insert("\\", at: i) }
         }
         return out as String
+    }
+
+    /// Where backslashes go for none of these to be a mark.
+    private static func keeping(_ spans: [Span]) -> Set<Int> {
+        var at = Set<Int>()
+        for span in spans {
+            switch span.kind {
+            case .address, .escape: break
+            case .link, .image: at.insert(span.inner.location - 1)
+            default:
+                at.formUnion(span.outer.location..<span.inner.location)
+                at.formUnion(NSMaxRange(span.inner)..<NSMaxRange(span.outer))
+            }
+        }
+        return at
     }
 }

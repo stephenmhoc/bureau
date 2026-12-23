@@ -421,8 +421,8 @@ final class NoteTextView: UITextView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(toggleBoldface(_:)) || action == #selector(toggleItalics(_:)) { return isEditable && isFirstResponder }
-        if action == #selector(paste(_:)), isEditable, isFirstResponder, UIPasteboard.general.hasImages { return true }
-        if action == #selector(pasteAndMatchStyle(_:)) { return isEditable && isFirstResponder && UIPasteboard.general.hasStrings }
+        if action == #selector(paste(_:)), isEditable, isFirstResponder, UIPasteboard.general.hasImages || UIPasteboard.general.hasWords { return true }
+        if action == #selector(pasteAndMatchStyle(_:)) { return isEditable && isFirstResponder && UIPasteboard.general.hasWords }
         return super.canPerformAction(action, withSender: sender)
     }
 
@@ -440,9 +440,10 @@ final class NoteTextView: UITextView {
     }
 
     override func cut(_ sender: Any?) {
-        let items = copied()
-        super.cut(sender)
-        if let items { UIPasteboard.general.set(items) }
+        guard isEditable, markedTextRange == nil, let items = copied() else { return super.cut(sender) }
+        // UIKit would put the words there as they are first.
+        UIPasteboard.general.set(items)
+        super.deleteBackward()
     }
 
     /// The selection's Markdown as it's written, and the same formatted for other apps.
@@ -489,6 +490,14 @@ final class NoteTitleView: UITextView {
     }
 
     @objc private func tab() { onTab() }
+
+    override func copy(_ sender: Any?) { if let selectedTextRange, let words = text(in: selectedTextRange), !words.isEmpty { UIPasteboard.general.set(NoteCopy.title(words)) } }
+
+    override func cut(_ sender: Any?) {
+        guard isEditable, markedTextRange == nil, selectedRange.length > 0 else { return super.cut(sender) }
+        copy(sender)
+        super.deleteBackward()
+    }
 
     override func unmarkText() {
         super.unmarkText()

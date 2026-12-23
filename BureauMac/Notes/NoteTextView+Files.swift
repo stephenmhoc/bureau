@@ -302,9 +302,9 @@ extension NoteTextView {
     private static let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
 
     /// Images from the iPhone's camera come in this way too.
-    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { isEditable ? super.readablePasteboardTypes + NoteFileItem.types : super.readablePasteboardTypes }
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { isEditable ? super.readablePasteboardTypes + [.init(NoteCopy.raw)] + NoteFileItem.types : super.readablePasteboardTypes }
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
-        isEditable ? [.noteImage] + NoteFileItem.types + Self.promises + super.acceptableDragTypes : super.acceptableDragTypes
+        isEditable ? [.noteImage] + NoteFileItem.types + Self.promises + super.acceptableDragTypes + [.init(NoteCopy.raw)] : super.acceptableDragTypes
     }
 
     override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
@@ -314,7 +314,7 @@ extension NoteTextView {
             return pasteboard.availableType(from: [.string]) != nil && super.readSelection(from: pasteboard, type: .string)
         }
         // Dropped from a note, with the addresses that other apps don't get.
-        if let copied = pasteboard.copied, copied.hasAddresses {
+        if let copied = pasteboard.copied, copied.hasAddresses || type.rawValue == NoteCopy.raw {
             let own = NSPasteboard.withUniqueName()
             defer { own.releaseGlobally() }
             own.setString(copied.raw, forType: .string)

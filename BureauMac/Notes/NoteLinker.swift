@@ -133,7 +133,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
         guard editor.isEditable, !editor.isComposing, popover == nil else { return }
         closeCompletion()
         editor.finishComposing()
-        let copied = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let copied = pasteboard.words?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cell = link == nil ? editor.tables.place : nil, words = cell == nil ? editor.text : editor.page.cell.string
         let selection = link?.range ?? (cell == nil ? editor.selection : editor.page.cell.selectedRange())
         guard NSMaxRange(selection) <= words.utf16.count, let window = editor.page.window,

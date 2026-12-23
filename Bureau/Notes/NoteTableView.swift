@@ -355,8 +355,8 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(toggleBoldface(_:)) || action == #selector(toggleItalics(_:)) { return isFirstResponder }
-        if action == #selector(paste(_:)), isFirstResponder, UIPasteboard.general.hasImages { return true }
-        if action == #selector(pasteAndMatchStyle(_:)) { return isFirstResponder && UIPasteboard.general.hasStrings }
+        if action == #selector(paste(_:)), isFirstResponder, UIPasteboard.general.hasImages || UIPasteboard.general.hasWords { return true }
+        if action == #selector(pasteAndMatchStyle(_:)) { return isFirstResponder && UIPasteboard.general.hasWords }
         return super.canPerformAction(action, withSender: sender)
     }
 

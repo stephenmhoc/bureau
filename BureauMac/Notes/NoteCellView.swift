@@ -338,10 +338,10 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
             }
         }
         // In the note's own text, which is what's changed.
-        let at = character(at: event), linked = at.flatMap { tables?.textRange(NSRange(location: $0 + 1, length: 0)) }.flatMap { at in editor.flatMap { MarkdownEditing.link(in: $0.text, at: at) } }
+        let at = character(at: event).map { NSMaxRange((string as NSString).rangeOfComposedCharacterSequence(at: $0)) }, linked = at.flatMap { tables?.textRange(NSRange(location: $0, length: 0)) }.flatMap { at in editor.flatMap { MarkdownEditing.link(in: $0.text, at: at) } }
         if let linked {
             mine.append(NoteTableMenu.item("Edit Link…") { [weak self] in
-                if let at { self?.setSelectedRange(NSRange(location: at + 1, length: 0)) }
+                if let at { self?.setSelectedRange(NSRange(location: at, length: 0)) }
                 self?.editor?.linking.edit()
             })
             if !linked.isBare { mine.append(NoteTableMenu.item("Remove Link") { [weak page] in page?.editor?.linking.remove(linked) }) }

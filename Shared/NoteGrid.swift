@@ -133,11 +133,14 @@ final class NoteGrid {
     private final class Cell {
         let text: NSAttributedString
         let natural: CGFloat, least: CGFloat
+        /// With all the room it wants.
+        private let whole: CGFloat
         private var last: (width: CGFloat, height: CGFloat)?
 
         init(_ text: NSAttributedString) {
             self.text = text
-            natural = ceil(text.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude), options: NoteGrid.options, context: nil).width) + 1
+            let size = text.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude), options: NoteGrid.options, context: nil).size
+            (natural, whole) = (ceil(size.width) + 1, ceil(size.height))
             // The widest word is one of the longest.
             var words: [NSRange] = []
             let s = text.string as NSString
@@ -150,7 +153,8 @@ final class NoteGrid {
 
         func height(_ width: CGFloat) -> CGFloat {
             if let last, last.width == width { return last.height }
-            var h = ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: NoteGrid.options, context: nil).height)
+            // Nearly every cell, whose column may be a point wider or narrower at each key.
+            var h = width >= natural ? whole : ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: NoteGrid.options, context: nil).height)
             // A line break at the end starts a line that nothing is on yet.
             if text.string.last?.isNewline == true { h += ceil(NSAttributedString(string: " ", attributes: text.attributes(at: text.length - 1, effectiveRange: nil)).size().height) }
             last = (width, h)

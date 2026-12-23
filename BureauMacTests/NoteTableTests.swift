@@ -496,6 +496,16 @@ struct NoteTableTests {
                 paste(nil)
                 #expect(e.text == text)
             }
+            // A title, too.
+            e.page.title.string = "Key bureau://connect?token=abc"
+            e.page.title.selectAll(nil)
+            #expect(!copy(e.page.title).contains { $0.contains("abc") } && board.string(forType: .string)?.hasPrefix("Key") == true && board.copied?.raw == e.page.title.string)
+            // Only an address is nothing at all elsewhere, and is there to drop here.
+            board.setMarkdown(RecordLink.url(plan))
+            #expect(board.availableType(from: [.string]) == nil && board.availableType(from: e.page.acceptableDragTypes) != nil && board.words == RecordLink.url(plan))
+            #expect(board.availableType(from: e.page.readablePasteboardTypes) != nil)
+            e.page.selectAll(nil)
+            _ = copy(e.page)
             // Dropped in a note, which reads plain text.
             e.page.selectAll(nil)
             #expect(e.page.readSelection(from: board, type: .string) && e.page.string == text)
@@ -568,8 +578,9 @@ struct NoteTableTests {
             var isDrawn = false
             e.page.textStorage?.enumerateAttribute(.noteTable, in: line) { value, _, _ in if value != nil { isDrawn = true } }
             let table = MarkdownTable(s, at: at)
-            // One isn't made while the cursor is in its dashes, as when they're being typed.
-            if let table, !isDrawn, !e.tables.isOpen, NSLocationInRange(e.page.selectedRange().location, table.range) { at = NSMaxRange(table.range); continue }
+            // One isn't made while the cursor is in its dashes, as when they're being typed, nor until a selection across lines is over.
+            let selection = e.page.selectedRange()
+            if let table, !isDrawn, !e.tables.isOpen, NSLocationInRange(selection.location, s.lineRange(for: table.line(nil))) || s.substring(with: selection).contains(where: \.isNewline) { at = NSMaxRange(table.range); continue }
             if (table != nil) != isDrawn { return "\(at): \(s.substring(with: line))" }
             at = NSMaxRange(line)
         }

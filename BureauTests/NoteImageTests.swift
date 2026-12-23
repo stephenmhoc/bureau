@@ -107,6 +107,17 @@ struct NoteImageTests {
         for _ in 0..<60 where e.adding > 0 { try await Task.sleep(for: .milliseconds(50)) }
         #expect(e.view.text.contains("にほん") && AttachmentLink.ids(in: e.session.text).count == 1)
 
+        // Nor one in the title.
+        let titled = try open("words\n")
+        titled.view.title.becomeFirstResponder()
+        titled.view.title.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
+        titled.add([.file(try jpeg())], at: NoteSpot(0))
+        try await Task.sleep(for: .seconds(1))
+        #expect(titled.view.title.markedTextRange != nil && !titled.view.text.contains("bureau:"))
+        titled.view.title.unmarkText()
+        for _ in 0..<60 where titled.adding > 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(AttachmentLink.ids(in: titled.session.text).count == 1)
+
         let gone = try open("words\n")
         gone.add([.file(try jpeg())], at: NoteSpot(0))
         library.deleteNotes([gone.id])

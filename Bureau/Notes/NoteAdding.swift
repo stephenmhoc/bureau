@@ -117,7 +117,7 @@ extension NoteEditor {
                             try await files.addFile(loaded.data, name: loaded.name, mime: loaded.type.preferredMIMEType ?? "application/octet-stream", to: id).markdown
                         }
                         // An input method's text isn't disturbed.
-                        while view.markedTextRange != nil || tables.isComposing { try await Task.sleep(for: .milliseconds(100)) }
+                        while view.markedTextRange != nil || view.title.markedTextRange != nil || tables.isComposing { try await Task.sleep(for: .milliseconds(100)) }
                         if isHere { insert(markdown, at: spot) }
                     }
                 } catch { (failures, last) = (failures + 1, error) }

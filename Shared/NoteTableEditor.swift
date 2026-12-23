@@ -250,14 +250,20 @@ final class NoteTableEditor {
         settle()
         guard let p = place, let t = table(at: mark), t.has(p) else { return }
         let words = host.cellField.words
+        var at = link.range
+        // Written over from elsewhere since: where those words are now, or after what's there.
+        if !link.isThere(in: words, at: at) {
+            let found = (words as NSString).range(of: link.original)
+            at = found.length > 0 ? found : NSRange(location: words.utf16.count, length: 0)
+        }
         let edit: TextEdit
         if removing {
-            guard let old = link.link, link.isThere(in: words, at: link.range) else { return }
-            edit = link.edit(old.words, in: words, at: link.range)
+            guard let old = link.link, link.isThere(in: words, at: at) else { return }
+            edit = link.edit(old.words, in: words, at: at)
         } else {
             guard let new = link.markdown, new != link.original else { return }
             // Its pipes are escaped for a table already, which the cell does itself.
-            edit = link.edit(MarkdownTable.decoded(new), in: words, at: link.range)
+            edit = link.edit(MarkdownTable.decoded(new), in: words, at: at)
         }
         change(t.setting(p, to: (words as NSString).replacingCharacters(in: edit.range, with: edit.text)), removing ? "Remove Link" : link.link == nil ? "Add Link" : "Edit Link", to: p, edit.selection.map { .at($0) } ?? .end)
     }

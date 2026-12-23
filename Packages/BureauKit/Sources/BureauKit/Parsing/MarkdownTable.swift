@@ -118,6 +118,12 @@ public struct MarkdownTable: Hashable, Sendable {
         }
     }
 
+    /// Whether a line is the one of dashes that makes the one above it a table's header.
+    static func isDashes(_ line: String) -> Bool {
+        guard line.utf16.first(where: { $0 != 32 && $0 != 9 }) == 124, line.utf16.contains(45) else { return false }
+        return MarkdownTable("| |\n" + line, at: 0)?.length == line.utf16.count + 4
+    }
+
     /// The fenced code blocks, where pipes are only text.
     public static func codeBlocks(_ s: NSString) -> [NSRange] { MarkdownFence.blocks(s).map(\.range) }
 

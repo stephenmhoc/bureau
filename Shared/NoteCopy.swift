@@ -19,11 +19,15 @@ nonisolated enum NoteCopy {
         return out
     }
 
+    /// For a title, which is only words.
+    static func title(_ words: String) -> [(type: String, text: String)] { [(raw, words)] + plain(words) }
+
     /// The pasteboard's types and what goes in each.
     static func items(_ text: String, _ range: NSRange, isCell: Bool = false) -> [(type: String, text: String)] {
         guard range.length > 0 else { return [] }
         let words = (text as NSString).substring(with: range)
-        return [(raw, words), (isCell ? cell : note, MarkdownEditing.markdown(text, range))] + plain(words) + [("public.html", MarkdownEditing.formatted(text, range))]
+        let plain = plain(words)
+        return [(raw, words), (isCell ? cell : note, MarkdownEditing.markdown(text, range))] + (plain.isEmpty ? [] : plain + [("public.html", MarkdownEditing.formatted(text, range))])
     }
 
     /// Nothing at all for only an address, so that there isn't an empty text to paste.
@@ -48,7 +52,7 @@ nonisolated enum NoteCopy {
         /// To go in as formatted text does, where that loses nothing.
         var rich: RichText? {
             let rich = RichText(markdown: markdown)
-            return rich.isPlain || rich.markdown() != markdown.trimmingCharacters(in: .newlines) ? nil : rich
+            return rich.isPlain || rich.markdown() != markdown ? nil : rich
         }
         /// Whether its addresses are only in Bureau's own types.
         var hasAddresses: Bool { NoteCopy.outside(raw) != raw }
@@ -86,6 +90,8 @@ extension UIPasteboard {
     var copied: NoteCopy.Copied? { NoteCopy.Copied { data(forPasteboardType: $0).map { String(decoding: $0, as: UTF8.self) } } }
     /// Words as they came, with the addresses that only Bureau is given.
     var words: String? { if let copied, copied.hasAddresses { copied.raw } else { string } }
+    /// Without reading them, which iOS would ask about. An address of Bureau's alone is only in its own types.
+    var hasWords: Bool { hasStrings || contains(pasteboardTypes: [NoteCopy.raw]) }
 
     func set(_ items: [(type: String, text: String)]) { setItems([Dictionary(uniqueKeysWithValues: items.map { ($0.type, Data($0.text.utf8)) })]) }
 

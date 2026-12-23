@@ -710,6 +710,12 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
     override init(frame: NSRect, textContainer: NSTextContainer?) { super.init(frame: frame, textContainer: textContainer) }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.init(NoteCopy.raw)] + super.writablePasteboardTypes }
+
+    override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        pasteboard.write(NoteCopy.title((string as NSString).substring(with: selectedRange())), as: type) ?? super.writeSelection(to: pasteboard, type: type)
+    }
+
     /// The title's type: the note's serif, larger; italic at night.
     func setFont(size: CGFloat, italic: Bool, color: NSColor) {
         var d = NSFont.systemFont(ofSize: size, weight: italic ? .regular : .semibold).fontDescriptor
