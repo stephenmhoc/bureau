@@ -14,6 +14,7 @@ struct NoteWindow: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
     @State private var model: NoteWindowModel?
+    @State private var width: CGFloat = 0
 
     var body: some View {
         Group {
@@ -24,6 +25,10 @@ struct NoteWindow: View {
                         ToolbarSpacer(.flexible)
                         if editor.isEditable {
                             ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) }
+                            ToolbarSpacer(.fixed)
+                        }
+                        if library.snapshot.note(editor.id)?.page != nil {
+                            ToolbarItem(placement: .primaryAction) { NotePageModePicker(room: width) }
                             ToolbarSpacer(.fixed)
                         }
                         ToolbarItemGroup(placement: .primaryAction) { if let model { NoteHistoryButton(host: model) } }
@@ -44,6 +49,7 @@ struct NoteWindow: View {
         .modifier(NightWindow(isNight: model?.noteEditor?.isNight == true))
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .frame(minWidth: 380, minHeight: 300)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .focusedSceneValue(\.noteHost, model.map(NoteHostBox.init))
         .onAppear(perform: open)
         .onDisappear { model?.close() }

@@ -15,7 +15,7 @@ final class NoteFiles {
         case failed(String, at: Date)
     }
 
-    private weak var app: AppModel?
+    private(set) weak var app: AppModel?
     weak var editor: NoteEditor?
     /// The width there is for an image, and the most height, for a sheet of paper.
     var room: CGFloat = 0

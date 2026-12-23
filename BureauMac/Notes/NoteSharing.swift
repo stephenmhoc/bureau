@@ -1,18 +1,19 @@
 import AppKit
 import BureauCore
 import BureauKit
+import BureauPublish
 import SwiftUI
 
 /// File › Export as and Share: a note as a file of its own, or on its way to someone.
 @MainActor
 enum NoteSharing {
-    enum Shared { case text, file(NoteFileKind) }
+    enum Shared { case text, file(NoteFileKind), page }
 
     static func export(_ kind: NoteFileKind, _ host: any NoteHost) {
-        guard let editor = host.noteEditor, let window = editor.page.window else { return }
+        guard let editor = host.shownEditor, let window = editor.page.window else { return }
         editor.flush()
         guard let note = editor.note else { return }
-        let panel = NSSavePanel(), isFolder = kind == .markdown && !AttachmentLink.ids(in: note.body).isEmpty
+        let panel = NSSavePanel(), isFolder = kind == .markdown && !note.attachments.isEmpty
         panel.nameFieldStringValue = NoteFileMaker.name(of: note) + (isFolder ? "" : "." + kind.ending)
         if !isFolder, let type = kind.type { panel.allowedContentTypes = [type] }
         panel.canCreateDirectories = true
@@ -60,6 +61,11 @@ enum NoteSharing {
                 case .text:
                     let made = try await NoteFileMaker.text(of: note, files: files)
                     (item, missing, folder) = (made.text, made.missing, nil)
+                case .page:
+                    guard let page = note.page, let files else { throw AttachmentStore.Failure.missing }
+                    let data = try await files.data(for: page), new = try NoteOpened.newFolder(), url = new.appending(path: NoteExport.fileName(NoteExport.pageWords(note), for: files.attachment(page)))
+                    try data.write(to: url)
+                    (item, missing, folder) = (url, 0, new)
                 case .file(let kind):
                     let new = try NoteOpened.newFolder()
                     do {
@@ -110,6 +116,8 @@ enum NoteSharing {
 
 /// Share, with what to share the note as.
 struct NoteShareMenu: View {
+    /// A handwritten note's page can go by itself.
+    var hasPage = false
     let share: (NoteSharing.Shared) -> Void
 
     var body: some View {
@@ -117,6 +125,7 @@ struct NoteShareMenu: View {
             Button("Text…") { share(.text) }
             Button("PDF…") { share(.file(.pdf)) }
             Button("Markdown…") { share(.file(.markdown)) }
+            if hasPage { Button("Page Image…") { share(.page) } }
         }
     }
 }
@@ -124,5 +133,5 @@ struct NoteShareMenu: View {
 /// The toolbar's.
 struct NoteShareButton: View {
     let editor: NoteEditor
-    var body: some View { NoteShareMenu { NoteSharing.share($0, editor) }.menuIndicator(.hidden).help("Share") }
+    var body: some View { NoteShareMenu(hasPage: editor.note?.page != nil) { NoteSharing.share($0, editor) }.menuIndicator(.hidden).help("Share") }
 }

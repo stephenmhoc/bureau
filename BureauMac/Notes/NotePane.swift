@@ -153,6 +153,13 @@ struct NoteContextLine: View {
         let left = note.map(library.toReview) ?? (0, 0)
         // What's waiting for me stays readable in a narrow page; the rest makes way for it.
         ViewThatFits(in: .horizontal) {
+            if note?.page != nil {
+                line(note, left, place: true, date: true, short: false, scan: 3)
+                line(note, left, place: false, date: true, short: false, scan: 3)
+                line(note, left, place: false, date: false, short: false, scan: 3)
+                line(note, left, place: false, date: false, short: false, scan: 2)
+                line(note, left, place: false, date: false, short: true, scan: 1)
+            }
             line(note, left, place: true, date: true, short: false)
             line(note, left, place: true, date: false, short: false)
             line(note, left, place: false, date: false, short: false)
@@ -162,12 +169,18 @@ struct NoteContextLine: View {
         .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
         .lineLimit(1)
         .frame(height: 18)
+        .onChange(of: note?.page) { editor.page.pageChanged() }
     }
 
-    private func line(_ note: Note?, _ left: (edits: Int, conflicts: Int), place showsPlace: Bool, date: Bool, short: Bool) -> some View {
+    /// - Parameter scan: how much to say of where a handwritten page is from: which it is, and who read it.
+    private func line(_ note: Note?, _ left: (edits: Int, conflicts: Int), place showsPlace: Bool, date: Bool, short: Bool, scan parts: Int = 0) -> some View {
         // The agent whose change is waiting for me, when it was the last to change the note.
         let edited = left.edits > 0 ? note?.updatedBy.agentName : nil
         return HStack(spacing: 8) {
+            if parts > 0, let scan = note?.scan {
+                Label(parts > 1 ? scan.place : scan.pageName, systemImage: "pencil").labelStyle(.tightIcon(Palette.note)).help(scan.folder.isEmpty ? "" : scan.folder.joined(separator: " › "))
+                if parts > 2 { Text(scan.readBy) }
+            }
             if showsPlace, let place = note.flatMap({ library.snapshot.place(of: $0) }) {
                 Button { editor.onOpenList(place.list) } label: {
                     Label(place.path, systemImage: place.symbol).labelStyle(.tightIcon(place.tint))
@@ -188,8 +201,10 @@ struct NoteContextLine: View {
                     .help("Show History")
             }
             if date, let note {
-                Text(editor.isNight ? NoteDates.entry(note.createdAt) : NoteDates.edited(note.editedAt, today: library.today, calendar: library.calendar))
-                    .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted)
+                if note.page != nil, note.scan?.written != nil {
+                    Text("Written " + NoteDates.written(note, today: library.today, calendar: library.calendar))
+                } else { Text(editor.isNight ? NoteDates.entry(note.createdAt) : NoteDates.edited(note.editedAt, today: library.today, calendar: library.calendar))
+                    .foregroundStyle(editor.isNight ? NightStyle.quiet : Palette.muted) }
             }
             if let note, let publishing = editor.publishing { PublishStatusLine(note: note, publishing: publishing, size: 11.5) { editor.publish() } }
             if note?.pinned == true { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon).help("Pinned") }
@@ -260,7 +275,9 @@ struct NoteLinkedTodos: View {
     @Environment(Library.self) private var library
 
     var body: some View {
-        let todos = library.snapshot.linkedTodos(of: editor.session.ref).filter { $0.state != .dismissed }
+        // Those on a handwritten page are listed after it.
+        let onPage = Set(library.snapshot.note(editor.id).map(library.snapshot.pageTodos)?.map(\.id) ?? [])
+        let todos = library.snapshot.linkedTodos(of: editor.session.ref).filter { $0.state != .dismissed && !onPage.contains($0.id) }
         VStack(alignment: .leading, spacing: 0) {
             ForEach(todos) { t in
                 HStack(spacing: 8) {
@@ -321,6 +338,18 @@ enum NoteDates {
         case 2...6: return DayText.upcomingWeekday(day, today: today, calendar: calendar)
         default: return DayText.deadline(day, today: today, calendar: calendar)
         }
+    }
+
+    /// The day a page was written: "today", "yesterday", "Friday" or the date.
+    static func written(_ note: Note, today: Day, calendar: Calendar) -> String {
+        let words = DayText.written(note.written(calendar), today: today, calendar: calendar)
+        return ["Today", "Yesterday"].contains(words) ? words.lowercased() : words
+    }
+
+    /// The date on a note's row, in a list that goes by it.
+    static func row(_ note: Note, in list: ListID, by order: NoteOrder, today: Day, calendar: Calendar) -> String {
+        let date = note.date(in: list, by: order, calendar: calendar)
+        return note.page != nil && order.by != .edited && order.by != .title ? DayText.written(date, today: today, calendar: calendar) : row(date, today: today, calendar: calendar)
     }
 
     static func edited(_ date: Date, today: Day, calendar: Calendar) -> String {

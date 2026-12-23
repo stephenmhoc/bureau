@@ -246,7 +246,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// The first character on screen and how far below the top it is, to keep the page still as text above it changes.
     func firstLineShown() -> (character: Int, offset: CGFloat)? {
-        guard let container = page.textContainer, page.window != nil, (page.textStorage?.length ?? 0) > 0 else { return nil }
+        guard let container = page.textContainer, page.window != nil, !page.hidesText, (page.textStorage?.length ?? 0) > 0 else { return nil }
         let shown = page.visibleRect.minY - page.textContainerOrigin.y
         guard shown > 0 else { return nil }
         let glyph = page.marks.glyphIndex(for: NSPoint(x: 0, y: shown), in: container)
@@ -460,6 +460,15 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         finishComposing()
         return place(key).location
     }
+
+    /// How a handwritten note is shown, in every window.
+    static func setPageMode(_ mode: PageMode) {
+        UserDefaults.standard.set(mode.rawValue, forKey: PageMode.key)
+        for editor in open.allObjects { editor.page.layOutPage() }
+    }
+
+    /// For what's about to happen in the text, when only the page is showing.
+    private func showText() { if page.hidesText { Self.setPageMode(.both) } }
 
     /// Where some of the text is on the screen, in the page or in a cell.
     func screenRect(_ range: NSRange) -> NSRect {
@@ -863,6 +872,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// File › Insert Image… and Insert File….
     func choose(images: Bool) {
         guard isEditable, let window = page.window else { return }
+        showText()
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
@@ -1030,6 +1040,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     // MARK: Focus and to-dos
 
     func focusText(atStart: Bool = false) {
+        guard !page.hidesText else { return }
         if atStart {
             // There's no other way to write above a table that a note starts with.
             if isEditable, tableRange(at: 0) != nil { apply(TextEdit(NSRange(location: 0, length: 0), "\n", selection: NSRange(location: 0, length: 0)), name: NoteHistory.typing) }
@@ -1045,6 +1056,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     }
 
     func showFind() {
+        showText()
         page.focusWhenReady()
         page.find(.showFindInterface)
     }

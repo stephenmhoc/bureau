@@ -22,7 +22,7 @@ extension NoteEditor {
     /// To the first match of a search, pointed out as Find does, with Find Next going on from there. A note found by its title
     /// or a tag opens at the top.
     func find(_ words: SearchWords) {
-        guard let match = words.place(in: text) else {
+        guard !(note?.page != nil && PageMode.saved == .page), let match = words.place(in: text) else {
             page.setSelectedRange(NSRange(location: 0, length: 0))
             // One kept from before may have been scrolled down, and only has its insets back once it's in a window.
             arrival = NoteArrival(place: .top)
@@ -43,6 +43,7 @@ extension NoteEditor {
         if let began = now.began, Date().timeIntervalSince(began) > 1 { arrival = nil; return }
         if now.began == nil { now.began = Date() }
         switch now.place {
+        case _ where page.hidesText: break
         case .top: page.scroll(NSPoint(x: 0, y: -scroll.contentInsets.top))
         case .left(let place):
             if let top = place.top { scroll(to: top.location(in: text), offset: place.offset) }
@@ -70,7 +71,7 @@ extension NoteEditor {
     /// Remembers where I am, for the next time it's opened on this Mac.
     func keepReadingPlace() {
         // Not there yet, so this isn't where I left it.
-        guard page.window != nil, note != nil, arrival == nil || arrival?.began != nil else { return }
+        guard page.window != nil, !page.hidesText, note != nil, arrival == nil || arrival?.began != nil else { return }
         let top = firstLineShown()
         library.leave(id, at: ReadingPlace(top: top.map { TextSpot(at: $0.character, in: text) }, offset: Double(top?.offset ?? 0), cursor: TextSpot(at: tables.isOpen ? tables.location : page.selectedRange().location, in: text)))
     }

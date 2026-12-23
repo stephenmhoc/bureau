@@ -96,6 +96,13 @@ final class WindowModel {
     }
     /// The open note, beside its column or over another list.
     var noteEditor: NoteEditor?
+    /// The note chosen in the search results, beside them.
+    var foundEditor: NoteEditor?
+    /// There's room for it.
+    @ObservationIgnored var showsFound = false
+    /// The results, top to bottom.
+    @ObservationIgnored var foundOrder: [UUID] = []
+    var searchScope: SearchScope = .all
     @ObservationIgnored var recentEditors: [NoteEditor] = []
     /// The note last open in each notes list.
     @ObservationIgnored var lastNotes: [ListID: UUID] = [:]
@@ -149,7 +156,11 @@ final class WindowModel {
     var searchText = "" {
         // Results have no cards or new to-dos in them, nor a note over the list.
         didSet {
-            guard isSearching else { return }
+            guard isSearching else {
+                closeFound()
+                (searchScope, foundOrder) = (.all, [])
+                return
+            }
             // So the search finds what was just typed.
             noteEditor?.flush()
             leaveNote()
@@ -224,6 +235,7 @@ final class WindowModel {
     func saveEdits() {
         flushEdits()
         noteEditor?.flush()
+        foundEditor?.flush()
         if draft != nil { commitDraft() }
     }
 
