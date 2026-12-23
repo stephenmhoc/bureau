@@ -25,21 +25,26 @@ public enum NoteExport {
 
     public static func page(_ note: Note, files: AttachmentStore?) async -> Page {
         let (pictures, missing) = await pictures(note, files)
-        return Page(html: await html(title: RecordLink.withoutAddresses(note.title), body: RecordLink.shareable(note.body), pictures: pictures), missing: missing)
+        return Page(html: await html(title: RecordLink.withoutAddresses(note.title), body: RecordLink.shareable(note.body), page: note.page.flatMap { pictures[$0] }, pictures: pictures), missing: missing)
     }
 
-    /// The HTML a copy gives, with the note's images in it.
+    /// The HTML a copy gives, with the note's images in it, a handwritten one's page first.
     public static func text(_ note: Note, files: AttachmentStore?) async -> Page {
         let (pictures, missing) = await pictures(note, files)
-        return Page(html: await text(title: RecordLink.withoutAddresses(note.title), body: RecordLink.shareable(note.body), pictures: pictures), missing: missing)
+        return Page(html: await text(title: RecordLink.withoutAddresses(note.title), body: RecordLink.shareable(note.body), page: note.page.flatMap { pictures[$0] }, pictures: pictures), missing: missing)
     }
 
-    @concurrent private nonisolated static func text(title: String, body: String, pictures: [UUID: String]) async -> String {
+    @concurrent private nonisolated static func text(title: String, body: String, page: String?, pictures: [UUID: String]) async -> String {
         var body = body, marks: [(mark: String, image: String)] = []
         // `RichText` has only words, so each image is one until it's HTML. Nobody could have guessed it.
-        for (id, image) in pictures {
+        func mark(_ image: String) -> String {
             let mark = "image" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
             marks.append((mark, "<img src=\"\(image)\">"))
+            return mark
+        }
+        if let page { body = mark(page) + "\n\n" + body }
+        for (id, image) in pictures {
+            let mark = mark(image)
             body = body.replacingOccurrences(of: #"!\[[^\]\n]*\]\("# + NSRegularExpression.escapedPattern(for: AttachmentLink.url(id)) + #"\)"#, with: mark, options: [.regularExpression, .caseInsensitive])
         }
         let heading = title.isEmpty ? [] : [RichText.Block(.heading(1), [RichText.Run(title)])]
@@ -49,7 +54,7 @@ public enum NoteExport {
     }
 
     private static func pictures(_ note: Note, _ files: AttachmentStore?) async -> ([UUID: String], missing: Int) {
-        let ids = AttachmentLink.ids(in: note.body)
+        let ids = note.attachments
         var pictures: [UUID: String] = [:], missing = 0
         // All of them are in memory at once, so many are a little less sharp.
         let pixels = ids.count > 20 ? 1200 : 2048
@@ -62,7 +67,7 @@ public enum NoteExport {
         return (pictures, missing)
     }
 
-    @concurrent nonisolated static func html(title: String, body: String, pictures: [UUID: String]) async -> String {
+    @concurrent nonisolated static func html(title: String, body: String, page: String? = nil, pictures: [UUID: String]) async -> String {
         let content = EntryBuilder.inertHTML(fromMarkdown: body) { source in
             if let id = AttachmentLink.ids(in: source.url).first {
                 if source.isImage { return pictures[id].map { .to($0) } ?? .words("[\(source.words.isEmpty ? "Image" : source.words): not available]") }
@@ -85,7 +90,7 @@ public enum NoteExport {
             <style>\(style)</style>
             </head>
             <body>
-            \(name.isEmpty ? "" : "<h1 class=\"title\">\(name)</h1>\n")\(content)</body>
+            \(name.isEmpty ? "" : "<h1 class=\"title\">\(name)</h1>\n")\(page.map { "<p><img src=\"\($0)\"></p>\n" } ?? "")\(content)</body>
             </html>
 
             """
@@ -123,20 +128,26 @@ public enum NoteExport {
 
     /// The note as it's written, with links to its images and files that work where they're saved.
     public static func markdown(_ note: Note, files: AttachmentStore?) async -> Markdown {
-        var out = Markdown(text: note.body, files: [], missing: 0), taken: Set<String> = []
-        for id in AttachmentLink.ids(in: note.body) {
+        var out = Markdown(text: note.body, files: [], missing: 0), taken: Set<String> = [], page = ""
+        for id in note.attachments {
             guard let a = files?.attachment(id), let data = try? await files?.data(for: id) else { out.missing += 1; continue }
-            let name = unused(fileName(words(for: id, in: note.body), for: a), &taken)
+            let isPage = id == note.page, words = isPage ? pageWords(note) : words(for: id, in: note.body)
+            let name = unused(fileName(words, for: a), &taken)
             out.files.append((folder + "/" + name, data))
             let link = folder + "/" + (name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._"))) ?? name)
             out.text = out.text.replacingOccurrences(of: AttachmentLink.url(id), with: link, options: .caseInsensitive)
+            if isPage { page = "![\(words.filter { !"[]\\".contains($0) && !$0.isNewline })](\(link))\n\n" }
         }
         // One that couldn't be had is its words.
         out.text = RecordLink.withoutAddresses(RecordLink.shareable(out.text.replacingOccurrences(of: #"!?\[([^\]\n]*)\]\(bureau://attachment/[^)\s]*\)"#, with: "$1", options: [.regularExpression, .caseInsensitive])))
+        out.text = page + out.text
         let title = RecordLink.withoutAddresses(note.title)
         if !title.isEmpty { out.text = "# \(title)\n\n" + out.text }
         return out
     }
+
+    /// What a handwritten note's page is called wherever its image goes.
+    public nonisolated static func pageWords(_ note: Note) -> String { RecordLink.withoutAddresses(note.scan?.pageName ?? "") }
 
     /// What a link calls an attachment.
     nonisolated static func words(for id: UUID, in text: String) -> String {

@@ -90,6 +90,8 @@ private struct MainWindowContent: View {
     @FocusState private var searchFocused: Bool
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var quickFind = QuickFind()
+    /// The part beside the sidebar.
+    @State private var width: CGFloat = 0
     /// Whether the sidebar is hidden, kept per window across launches.
     @SceneStorage("window.sidebarHidden") private var sidebarHidden = false
 
@@ -116,6 +118,7 @@ private struct MainWindowContent: View {
             }
             .frame(minWidth: model.list.isNotes && !model.isSearching ? NotesView.minWidth : 460)
             .background(Palette.pane.ignoresSafeArea())
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .toolbar { toolbar }
         }
         .navigationTitle(model.isSearching ? "Search" : model.list.title(in: library.snapshot))
@@ -144,6 +147,7 @@ private struct MainWindowContent: View {
         .onDisappear {
             app.reminders.openWindows -= 1
             model.saveEdits()
+            model.closeFound()
             model.closeNote()
         }
         .modifier(OutsideRequests(model: model, quickFind: quickFind))
@@ -222,9 +226,13 @@ private struct MainWindowContent: View {
             }
         }
         ToolbarSpacer(.flexible)
-        if !model.isSearching, let editor = model.noteEditor {
+        if let editor = model.shownEditor {
             if editor.isEditable {
                 ToolbarItemGroup(placement: .primaryAction) { NoteFormatButtons(editor: editor) }
+                ToolbarSpacer(.fixed)
+            }
+            if library.snapshot.note(editor.id)?.page != nil {
+                ToolbarItem(placement: .primaryAction) { NotePageModePicker(room: width) }
                 ToolbarSpacer(.fixed)
             }
             ToolbarItemGroup(placement: .primaryAction) { NoteHistoryButton(host: model) }
@@ -246,7 +254,7 @@ private struct MainWindowContent: View {
         }
         ToolbarSpacer(.fixed)
         ToolbarItem(placement: .primaryAction) {
-            ToolbarSearchField(text: $model.searchText, focused: $searchFocused)
+            ToolbarSearchField(text: $model.searchText, focused: $searchFocused) { model.goToResults() }
         }
     }
 }
@@ -279,6 +287,8 @@ private struct OutsideRequests: ViewModifier {
 private struct ToolbarSearchField: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
+    /// ↓ goes on into the results. False when there are none.
+    let goToResults: () -> Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -294,6 +304,7 @@ private struct ToolbarSearchField: View {
                     focused.wrappedValue = false
                     return .handled
                 }
+                .onKeyPress(.downArrow) { goToResults() ? .handled : .ignored }
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)

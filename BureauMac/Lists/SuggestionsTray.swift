@@ -13,7 +13,8 @@ struct SuggestionsTray: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 avatars
-                Text("\(todos.count) from agents").fontWeight(.semibold).foregroundStyle(Palette.ink)
+                // Those from a handwritten page have no agent.
+                Text(todos.contains { $0.agentName == nil } ? "\(todos.count) suggested" : "\(todos.count) from agents").fontWeight(.semibold).foregroundStyle(Palette.ink)
                 Text("won’t reorder your list").foregroundStyle(Palette.muted)
                 Spacer()
                 Button { model.acceptAllSuggestions() } label: {

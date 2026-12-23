@@ -600,6 +600,11 @@ A sync job outside Bureau keeps a folder of what's on the tablet: a list of the 
 - **To-dos.** An open checkbox on a page becomes a `suggested` to-do in the page's area or project, with `source` `scan:<note>#<line>` and a `Link` to the note. Each line is suggested once, whatever I did with it, and also when the transcript words it a little differently. One that says the same as a to-do I have, or finished since the page was written, only gets a `Link` of kind `same`. There are at most 20 a day, as for an agent, from the newest pages first; the rest follow on the next days.
 - **After a restore,** ids come from the page and not from chance, so a server that lost some notes makes the same ones and they meet those my devices send back. What the importer writes is dated early, so a title, a deletion or a dismissal of mine wins, and it leaves notes it already has alone for the first hour, until the devices have sent their corrections.
 
+- **In the apps.**
+  - `Note.page` is the page's image, which the note's text doesn't show. Whatever takes a note's images along (export, sharing, printing) asks for `Note.attachments`. Publishing goes by the text alone, so a page never reaches a site.
+  - `LibrarySnapshot.pageTodos(of:)` has a page's to-dos. Today offers only those of pages written in the last week, so a notebook brought in whole doesn't bury it; the others wait on their page.
+  - In Dark Mode a page is light ink on dark paper (`PageLook`). Copies, files, Quick Look and paper get the image as it is.
+
 ### Search
 
 - FTS5 runs on the server (for agents) and on each device (offline, scoped).

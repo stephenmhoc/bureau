@@ -128,7 +128,10 @@ final class AppModel {
             publishing.images = attachments
             publishing.attach(library, outbox: nil)
             #if DEBUG
-            if UserDefaults.standard.bool(forKey: "BureauSampleData") { SamplePublishing.fill(publishing, library, attachments) }
+            if UserDefaults.standard.bool(forKey: "BureauSampleData") {
+                SampleHandwriting.fill(library, attachments)
+                SamplePublishing.fill(publishing, library, attachments)
+            }
             // `-BureauSampleFailed YES`: as when the library doesn't open.
             if UserDefaults.standard.bool(forKey: "BureauSampleFailed") { state = .failed("Bureau couldn’t open its database: the disk is full.") }
             #endif
@@ -364,6 +367,7 @@ final class AppModel {
         if eraseLocalData { try? store?.close() }
         store = nil
         NoteGrid.forget()
+        PagePicture.forget()
         statusTask?.cancel()
         syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
         if let replica { Self.erase(replica) }

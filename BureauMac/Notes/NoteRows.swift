@@ -36,6 +36,8 @@ protocol NoteHost: AnyObject {
     var library: Library { get }
     var undo: UndoManager? { get }
     var noteEditor: NoteEditor? { get }
+    /// The note on screen, which while searching is the one chosen in the results.
+    var shownEditor: NoteEditor? { get }
     /// The notes a command acts on: those selected, or the open one.
     var noteTargets: [UUID] { get }
     /// Whether History is open beside the note.
@@ -46,6 +48,7 @@ protocol NoteHost: AnyObject {
 }
 
 extension NoteHost {
+    var shownEditor: NoteEditor? { noteEditor }
     var pinnable: [Note] { noteTargets.compactMap { library.snapshot.note($0) }.filter { $0.kind != .journal } }
 
     func togglePinned() {
@@ -68,7 +71,7 @@ struct NoteContextMenu: View {
             Button("Open in New Window") { for n in notes { openWindow(id: NoteWindow.sceneID, value: n.id) } }
             if notes.count == 1, let note = notes.first {
                 Button("Copy Link") { NoteLinks.copy(note.id, in: library.snapshot) }
-                NoteShareMenu { NoteSharing.share($0, note, app: model.app, window: model.window) }
+                NoteShareMenu(hasPage: note.page != nil) { NoteSharing.share($0, note, app: model.app, window: model.window) }
             }
             if !mine.isEmpty {
                 Divider()

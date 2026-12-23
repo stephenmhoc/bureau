@@ -59,7 +59,7 @@ struct TodoCheckbox: View {
             withAnimation(animation) { shown = new }
             if new == .completed || new == .canceled { pops += 1 }
         }
-        .accessibilityLabel(state == .completed ? "Completed" : state == .canceled ? "Canceled" : "Complete")
+        .accessibilityLabel(state == .completed ? "Completed" : state == .canceled ? "Canceled" : state == .suggested ? "Add" : "Complete")
     }
 
     /// How far beyond the box a click or tap still counts: 44pt across for a finger.

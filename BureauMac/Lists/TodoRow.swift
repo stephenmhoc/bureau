@@ -104,6 +104,10 @@ struct TodoMeta: View {
         if let agent = todo.agentName {
             out.append(Part("agent", AgentBadge(name: agent)))
         }
+        // Found on a handwritten page, which is who's suggesting it.
+        if todo.state == .suggested, let scan = todo.pageNote.flatMap({ s.note($0)?.scan }) {
+            out.append(Part("page", Label(scan.pageName, systemImage: "pencil").labelStyle(.tightIcon(Palette.note))))
+        }
         if let r = todo.reminder {
             out.append(Part("reminder", Label(DayText.time(r), systemImage: "clock").labelStyle(.tightIcon)))
         }
