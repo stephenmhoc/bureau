@@ -98,6 +98,8 @@ final class WindowModel {
     var noteEditor: NoteEditor?
     /// The note chosen in the search results, beside them.
     var foundEditor: NoteEditor?
+    /// The search it was found by.
+    @ObservationIgnored var foundFor: [String] = []
     /// There's room for it.
     @ObservationIgnored var showsFound = false
     /// The results, top to bottom.

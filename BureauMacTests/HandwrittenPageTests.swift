@@ -190,6 +190,16 @@ struct HandwrittenPageTests {
             #expect(found.id == id && model.shownEditor === found && found.page.window != nil && model.noteEditor?.id == other)
             // What's typed there is kept when another is chosen.
             found.page.insertText("Mine. ", replacementRange: NSRange(location: 0, length: 0))
+            // Written so it's no longer what was looked for, it stays until I look for something else.
+            let id2 = try #require(library.addNote("Sync server costs", body: "a"))
+            try await settle(500)
+            model.selection = [id2]
+            try await settle()
+            let mine = try #require(model.foundEditor)
+            mine.page.title.insertText("Costs", replacementRange: NSRange(location: 0, length: 17))
+            mine.flush()
+            try await settle(500)
+            #expect(!model.foundOrder.contains(id2) && model.foundEditor === mine && mine.page.window != nil)
             model.selection = [todo]
             try await settle()
             #expect(model.foundEditor == nil && model.targets == [todo] && library.snapshot.note(id)?.body.hasPrefix("Mine. ") == true)

@@ -73,10 +73,13 @@ extension WindowModel: NoteHost {
     func followFound() {
         let id = isSearching && showsFound && selection.count == 1 ? selection.first.flatMap { library.snapshot.note($0)?.id } : nil
         guard id != foundEditor?.id else { return }
+        // Written so it's no longer among them: it stays until I choose or look for something else.
+        if selection.isEmpty, showsFound, let open = foundEditor?.id, !foundOrder.contains(open), foundFor == [searchText, searchScope.rawValue] { return }
         closeFound()
         guard let id, let editor = editor(for: id) else { return }
         editor.session.opened()
         foundEditor = editor
+        foundFor = [searchText, searchScope.rawValue]
         editor.find(SearchWords(searchText))
         library.markRead(id)
     }

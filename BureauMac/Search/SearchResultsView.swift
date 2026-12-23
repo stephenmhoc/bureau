@@ -38,9 +38,10 @@ struct SearchResultsView: View {
         .onChange(of: model.selection) { model.followFound() }
         .onChange(of: hits.map(\.id)) { _, ids in
             let kept = model.selection.intersection(ids)
-            if kept != model.selection { model.selection = kept }
             model.foundOrder = ids
+            if kept != model.selection { model.selection = kept }
         }
+        .onChange(of: [model.searchText, model.searchScope.rawValue]) { if model.selection.isEmpty { model.followFound() } }
         .onChange(of: library.version) { model.leaveFoundIfGone() }
         .task(id: [model.searchText, library.version]) { await search.update(model.searchText, library: library) }
     }
