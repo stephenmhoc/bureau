@@ -128,6 +128,7 @@ struct HandwrittenTests {
         let sheet = try #require(e.view.sheet)
         try await wait { sheet.image != nil }
         let old = try #require(sheet.image)
+        #expect(sheet.imageView.backgroundColor == .white, "in the dark too, if the image has no background")
         e.view.selectedRange = NSRange(location: 5, length: 0)
         // Written on again, and this device can't have the new image yet.
         SampleHandwriting.bring(SampleHandwriting.pages[2], as: n.id, to: library, files, isAway: true)

@@ -133,6 +133,8 @@ final class NotePaperView: NotePictureView {
     override func arrived() {
         slow?.cancel()
         spinner.stopAnimating()
+        // What isn't drawn on can be left out of the image.
+        imageView.backgroundColor = image == nil ? nil : .white
         setNeedsLayout()
     }
 

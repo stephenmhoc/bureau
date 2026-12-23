@@ -210,7 +210,7 @@ final class NoteEditor: NSObject {
     private func open(_ sheet: NotePaperView) {
         guard let picture = sheet.picture, let files, let presenter else { return }
         PictureViewer.present(picture, sheet.image, from: presenter, files: files, source: { [weak sheet] in sheet?.isHidden == false ? sheet : nil },
-                              shown: { [weak sheet] in sheet?.shown ?? 1 }, describe: nil, delete: nil)
+                              shown: { [weak sheet] in sheet?.shown ?? 1 }, isPaper: true, describe: nil, delete: nil)
     }
 
     private static func size(_ traits: UITraitCollection) -> CGFloat {

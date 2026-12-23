@@ -17,9 +17,11 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
     /// - Parameters:
     ///   - source: where it is in the page now, to grow out of and go back to.
     ///   - shown: how much of the image that shows, from its top.
+    ///   - isPaper: white where nothing is drawn.
     static func present(_ picture: NoteImage, _ thumbnail: UIImage?, from presenter: UIViewController, files: AttachmentStore,
-                        source: @escaping () -> UIView?, shown: @escaping () -> CGFloat = { 1 }, describe: ((String) -> Void)?, delete: (() -> Void)?) {
+                        source: @escaping () -> UIView?, shown: @escaping () -> CGFloat = { 1 }, isPaper: Bool = false, describe: ((String) -> Void)?, delete: (() -> Void)?) {
         let viewer = PictureViewer(picture, thumbnail, files, describe, delete), nav = UINavigationController(rootViewController: viewer)
+        if isPaper { viewer.imageView.backgroundColor = .white }
         nav.isToolbarHidden = false
         nav.modalPresentationStyle = .fullScreen
         let options = UIViewController.Transition.ZoomOptions()

@@ -229,7 +229,7 @@ struct PageThumb: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous), height = width * NotePaper.usual
         ZStack {
-            shape.fill(Palette.tray)
+            shape.fill(shown == nil ? Palette.tray : .white)
             if let shown { Image(decorative: shown.image, scale: scale).resizable().aspectRatio(contentMode: .fill).frame(width: width, height: height, alignment: .top).transition(.opacity) }
             else { Glyph("pencil", size: 16).foregroundStyle(Palette.checkBorder) }
         }
