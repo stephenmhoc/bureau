@@ -65,8 +65,16 @@ final class Tablet {
 
     /// Shaped like one as far as anything here looks.
     static func png(_ ink: String, width: Int = 1404) -> Data {
-        Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13] + Array("IHDR".utf8) + big(width) + big(1872) + [8, 0, 0, 0, 0] + Array("....".utf8) + Array(ink.utf8)
-             + Array(repeating: 1, count: 40) + [0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82])
+        let head: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]
+        let tail: [UInt8] = [0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]
+        var out = Data(head)
+        out += Data(big(width))
+        out += Data(big(1872))
+        out += Data([8, 0, 0, 0, 0, 0, 0, 0, 0])
+        out += Data(ink.utf8)
+        out += Data(repeating: 1, count: 40)
+        out += Data(tail)
+        return out
     }
 
     static func zip(_ n: Notebook) -> Data {
@@ -77,11 +85,18 @@ final class Tablet {
         func little(_ v: Int, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: v >> (8 * $0)) } }
         var out = Data(), list2 = Data()
         for (name, data, method) in members {
-            let common = little(20, 2) + little(0, 2) + little(method, 2) + little(0, 4) + little(0, 4) + little(data.count, 4) + little(data.count, 4) + little(name.utf8.count, 2) + little(0, 2)
-            list2 += little(0x0201_4B50, 4) + little(20, 2) + common + little(0, 2) + little(0, 2) + little(0, 2) + little(0, 4) + little(out.count, 4) + Array(name.utf8)
-            out += little(0x0403_4B50, 4) + common + Array(name.utf8) + data
+            var common = Data()
+            for (value, size) in [(20, 2), (0, 2), (method, 2), (0, 4), (0, 4), (data.count, 4), (data.count, 4), (name.utf8.count, 2), (0, 2)] { common += Data(little(value, size)) }
+            list2 += Data(little(0x0201_4B50, 4)) + Data(little(20, 2)) + common
+            for (value, size) in [(0, 2), (0, 2), (0, 2), (0, 4), (out.count, 4)] { list2 += Data(little(value, size)) }
+            list2 += Data(name.utf8)
+            out += Data(little(0x0403_4B50, 4)) + common
+            out += Data(name.utf8) + data
         }
-        return out + list2 + little(0x0605_4B50, 4) + little(0, 4) + little(members.count, 2) + little(members.count, 2) + little(list2.count, 4) + little(out.count, 4) + little(0, 2)
+        let sizes = (list: list2.count, start: out.count)
+        out += list2
+        for (value, size) in [(0x0605_4B50, 4), (0, 4), (members.count, 2), (members.count, 2), (sizes.list, 4), (sizes.start, 4), (0, 2)] { out += Data(little(value, size)) }
+        return out
     }
 }
 
