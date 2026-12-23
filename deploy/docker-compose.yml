@@ -25,6 +25,11 @@ services:
       BUREAU_PUBLIC_URL: https://bureau.merimerimeri.com
       BUREAU_RELEASES_DIR: /releases/mac   # the Mac update feed and DMGs, public by design (docs/RELEASING.md)
       BUREAU_TIME_ZONE: ${BUREAU_TIME_ZONE:-}   # only until Settings has one: `BureauServer admin time-zone`
+      # Handwritten pages (docs/ARCHITECTURE.md, "reMarkable"). On only with BUREAU_REMARKABLE_DIR, the folder on this host, in
+      # the .env file beside this one.
+      BUREAU_REMARKABLE: ${BUREAU_REMARKABLE_DIR:+/remarkable}
+      BUREAU_REMARKABLE_READER: ${BUREAU_REMARKABLE_READER:-}
+      BUREAU_REMARKABLE_SKIP: ${BUREAU_REMARKABLE_SKIP:-}
       LOG_LEVEL: info
     volumes:
       - ./data:/data
@@ -32,6 +37,8 @@ services:
       - ./secrets/server.key:/secrets/server.key:ro
       - ./secrets/devices.json:/secrets/devices.json:ro
       - ./releases:/releases:ro
+      # Without a folder, an empty one that nothing reads.
+      - ${BUREAU_REMARKABLE_DIR:-./remarkable}:/remarkable:ro
     networks: [bureau]
     deploy:
       resources:

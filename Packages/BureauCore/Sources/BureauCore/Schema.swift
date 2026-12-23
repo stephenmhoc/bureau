@@ -273,10 +273,13 @@ public enum Schema {
         return (1...[31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]).contains(d)
     }
 
-    static func isTimestamp(_ s: String) -> Bool {
+    static func isTimestamp(_ s: String) -> Bool { date(s) != nil }
+
+    /// The time a timestamp field holds.
+    public static func date(_ s: String) -> Date? {
         let f = ISO8601DateFormatter()
-        if f.date(from: s) != nil { return true }
+        if let date = f.date(from: s) { return date }
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: s) != nil
+        return f.date(from: s)
     }
 }

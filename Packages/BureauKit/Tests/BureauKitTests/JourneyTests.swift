@@ -163,6 +163,36 @@ struct Journeys {
         #expect(try await onB.data(for: added.attachment.id) == there, "kept for when it's offline")
     }
 
+    /// From the made-up tablet folder that `testenv.sh` puts beside the server.
+    @Test func aHandwrittenPageArrives() async throws {
+        let (a, b) = try await JourneyDevice.pair()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "journey-\(a.tag)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for d in [a, b] {
+            func pages() -> [Note] { d.library.snapshot.notes.filter { $0.kind == .handwritten && $0.scan?.document == "Allotment" }.sorted { $0.scan!.page < $1.scan!.page } }
+            for _ in 0..<30 where d.library.snapshot.notes.count(where: { $0.kind == .handwritten }) < 8 {
+                try await d.sync()
+                if pages().count < 2 || d.library.snapshot.notes.count(where: { $0.kind == .handwritten }) < 8 { try await Task.sleep(for: .seconds(1)) }
+            }
+            let found = pages()
+            #expect(found.map(\.scan?.page) == [1, 2] && found.allSatisfy { $0.scan?.pages == 2 && $0.scan?.folder == ["Home"] }, "each once, however often the server started")
+            #expect(found.first?.body.contains("Beans along the south fence") == true && found.first?.scan?.reader == "scribe")
+            #expect(found.last?.body == "" && found.last?.scan?.reader == nil, "not read yet")
+            let store = try AttachmentStore(library: d.library, folder: folder.appending(path: d.name), transport: d.link)
+            let picture = try await store.data(for: #require(found.first?.scan).image)
+            #expect(picture.starts(with: [0x89, 0x50, 0x4E, 0x47]) && picture.count > 1000)
+            #expect(!d.library.snapshot.notes.contains { $0.scan?.document == "Diary" || $0.scan?.document == "Go further" }, "left out")
+            // Two notebooks of the same name, only one of which has its own file in the folder.
+            let days = d.library.snapshot.notes.filter { $0.kind == .handwritten && $0.body.contains("on the 26th") }
+            #expect(Set(days.map(\.body)) == ["At home on the 26th.\n", "At work on the 26th.\n"] && days.count == 2 && days.contains { $0.scan?.document == "10/26" && $0.scan?.folder == ["Work"] })
+            #expect(d.library.snapshot.notes.count { $0.kind == .handwritten } == 8)
+            // One page of it was written on, and that took the other's text out of the folder.
+            #expect(d.library.snapshot.notes.filter { $0.scan?.document == "Shed" }.map(\.body).sorted() == ["", "Hooks for the spades, on a rail.\n"])
+            #expect(d.library.snapshot.notes.filter { $0.scan?.document == "Ledger" }.sorted { $0.scan!.page < $1.scan!.page }.map(\.body) == ["The first page.\n", "The second page.\n"])
+            #expect(try d.store.records(.todo).filter { $0.fields["title"] == "Order bean poles" && $0.fields["source"]?.string?.hasPrefix("scan:") == true }.count == 1)
+        }
+    }
+
     /// Two devices with the same note, both offline.
     private func noteOnBoth(_ body: String) async throws -> (a: JourneyDevice, b: JourneyDevice, note: UUID) {
         let (a, b) = try await JourneyDevice.pair()

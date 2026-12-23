@@ -46,7 +46,13 @@ extension ServerStore {
     private func perform(_ kind: Op.Kind, on ref: RecordRef, job: String, now: Date, _ db: Database) throws {
         let existing = try load(ref, db), last = existing?.clocks.values.max() ?? .zero
         let clock = max(HLC(millis: UInt64(max(0, Self.millis(now))), counter: 0, node: "server"), HLC(millis: last.millis, counter: last.counter + 1, node: "server"))
+        try perform(kind, on: ref, existing, job: job, clock: clock, now: now, db)
+    }
+
+    /// Does what one of the server's own jobs asks, as an op like any other.
+    @discardableResult
+    func perform(_ kind: Op.Kind, on ref: RecordRef, _ existing: RecordState?, job: String, clock: HLC, now: Date, _ db: Database) throws -> RecordState {
         let op = Op(actor: .system(job: job), record: ref, kind: kind, clock: clock)
-        _ = try commit(op, Reducer.reduce(op, existing) { _ in nil }, isNew: existing == nil, now: now, db)
+        return try commit(op, Reducer.reduce(op, existing) { _ in nil }, isNew: existing == nil, now: now, db).state
     }
 }

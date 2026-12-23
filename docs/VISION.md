@@ -23,7 +23,7 @@ A native Mac and iPhone app (SwiftUI) that combines:
 - **To-dos like Things 3:** Today, Upcoming, Anytime, Someday and Logbook, with Areas and Projects. Today is home. To-dos are always visible.
 - **Notes like Apple Notes:** Markdown, images and tables. Notes agents write sit alongside mine. Any note can be pinned to Today.
 - **Blogging like Quill:** any note can be published to Ghost or Micro.blog, reusing Quill's publishing code.
-- **reMarkable pages:** a watched folder of PDF exports becomes normal notes. Each note keeps the page image plus a transcript, and search finds handwriting.
+- **reMarkable pages:** pages synced from the tablet become normal notes. Each note keeps the page image plus a transcript, and search finds handwriting.
 - **An agent journal:** Nightly's brain dump each night. It looks and works differently from notes (a dark reader) and is kept apart from them.
 
 There's one space, with Work and Personal as Areas. The look is Things' layout with Apple Notes' warmth. It should be a proper Mac app: Liquid Glass on controls only (content stays opaque), a real menu bar, a menu bar extra, Quick Entry on ⌃⌥Space (changeable), and Settings with toolbar tabs. The iPhone follows Things, with a list of lists and an add button at the bottom.
@@ -42,7 +42,7 @@ There's one space, with Work and Personal as Areas. The look is Things' layout w
 - **New devices are approved** by scanning a QR code on a device that's already approved.
 - **Notes can be exported** as a read-only folder of Markdown files, for grep and backup.
 - **Who else sees content:**
-  - Anthropic sees page images sent for transcription, and whatever Nightly and my agents read.
+  - Anthropic sees whatever Nightly and my agents read. Whatever reads the handwriting sees those pages, before they reach Bureau.
   - Apple sees only an item id in notifications.
 
 ## Agents and attribution

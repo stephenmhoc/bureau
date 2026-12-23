@@ -78,7 +78,7 @@ public struct HybridClock: Sendable {
     }
 
     /// The next clock after `counter` at `millis`. If the counter is exhausted, moves to the next millisecond rather than overflowing.
-    static func next(millis: UInt64, after counter: UInt32, node: String) -> HLC {
+    public static func next(millis: UInt64, after counter: UInt32, node: String) -> HLC {
         counter == .max ? HLC(millis: millis + 1, counter: 0, node: node) : HLC(millis: millis, counter: counter + 1, node: node)
     }
 

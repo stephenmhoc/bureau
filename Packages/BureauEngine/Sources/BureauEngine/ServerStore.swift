@@ -234,6 +234,27 @@ public final class ServerStore: Sendable {
             guard try db.tableExists("device") else { return }
             try db.execute(sql: "INSERT INTO device_pull (device, scope, start) SELECT name, scope, 0 FROM device WHERE revoked_at IS NULL")
         }
+        m.registerMigration("v9 scan pages") { db in
+            // Each handwritten page brought in: its note, the version of the page it shows (`hash`, and the attachment `image`),
+            // and the title and transcript last given to the note, which say what in it is mine. `todos` are the hashes of its
+            // to-do lines that have been dealt with; `waiting` when some haven't, because of the day's limit.
+            try db.execute(sql: """
+                CREATE TABLE scan_page (
+                    document TEXT NOT NULL,
+                    page TEXT NOT NULL,
+                    note TEXT NOT NULL,
+                    hash TEXT NOT NULL,
+                    image TEXT,
+                    title TEXT,
+                    transcript TEXT,
+                    todos TEXT NOT NULL DEFAULT '[]',
+                    waiting INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (document, page)
+                ) WITHOUT ROWID;
+                CREATE INDEX scan_page_note ON scan_page(note);
+                CREATE TABLE scan_book (id TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;
+                """)
+        }
         return m
     }
 
@@ -375,13 +396,19 @@ public final class ServerStore: Sendable {
         let start: Int64 = gap["start"], after: Int64 = gap["after"]
         // One made since the backup began as it was made, or, sent back, blank.
         let known = try Row.fetchOne(db, sql: """
-            SELECT body, seq FROM revision WHERE note_id = ?1 AND kind = 'edit' AND (seq <= ?2 OR rev = 0) ORDER BY rev DESC LIMIT 1
+            SELECT body, seq, rev, actor FROM revision WHERE note_id = ?1 AND kind = 'edit' AND (seq <= ?2 OR rev = 0) ORDER BY rev DESC LIMIT 1
             """, arguments: [id, after])
         // A newer one may have been thinned out, though `compact` keeps it: then this isn't what the backup had.
         let isOlder = try known.map { try Bool.fetchOne(db, sql: """
             SELECT EXISTS (SELECT 1 FROM oplog WHERE record_type = 'note' AND record_id = ? AND seq > ? AND seq <= ? AND json_type(before, '$.body') IS NOT NULL)
             """, arguments: [id, $0["seq"] as Int64, after]) ?? false } ?? false
-        var base: String? = isOlder ? nil : known?["body"], from = after, isMixed = false, again: [(seq: Int64, op: Op)] = []
+        var body: String? = known?["body"]
+        // One that the tablet's folder made again after the restore may say what the device never saw. Only what's in both is
+        // sure to be from before.
+        if let k = known, k["seq"] as Int64 > after, k["actor"] as String? == Actor.system(job: Self.scanJob).description, let made = body, case .noteEdit(_, let text, _) = op.kind {
+            body = Self.shared(made, text)
+        }
+        var base: String? = isOlder ? nil : body, from = after, isMixed = false, again: [(seq: Int64, op: Op)] = []
         for text in try String.fetchAll(db, sql: "SELECT op FROM oplog WHERE record_type = 'note' AND record_id = ? AND seq > ? ORDER BY seq", arguments: [id, start]) {
             let sent = try JSON.decode(Op.self, text)
             guard case .noteEdit(let s, let body, _) = sent.kind else { continue }
@@ -400,6 +427,14 @@ public final class ServerStore: Sendable {
             base = TextMerge.merge(base: was, current: base!, incoming: body).text
         }
         return try recover(op, note, from: base, db)
+    }
+
+    /// The lines of one text that are in another too, in the same order. None when they're too long to compare.
+    static func shared(_ a: String, _ b: String) -> String {
+        let lines = TextMerge.lines(a)
+        guard let changes = TextMerge.changes(from: lines, to: TextMerge.lines(b)) else { return "" }
+        let gone = Set(changes.flatMap(\.old))
+        return lines.indices.filter { !gone.contains($0) }.map { lines[$0] }.joined()
     }
 
     /// From an unknown text nothing can be merged, and this one becomes a conflict copy, unless there's nothing in it that
@@ -650,6 +685,7 @@ public final class ServerStore: Sendable {
     private func forgetContent(of ref: RecordRef, _ db: Database) throws {
         if ref.type == .note {
             try db.execute(sql: "DELETE FROM revision WHERE note_id = ?", arguments: [ref.id.uuidString])
+            try db.execute(sql: "UPDATE scan_page SET title = NULL, transcript = NULL, waiting = 0 WHERE note = ?", arguments: [ref.id.uuidString])
         }
         let rows = try Row.fetchAll(db, sql: "SELECT seq, op, before FROM oplog WHERE record_type = ? AND record_id = ?",
                                     arguments: [ref.type.rawValue, ref.id.uuidString])

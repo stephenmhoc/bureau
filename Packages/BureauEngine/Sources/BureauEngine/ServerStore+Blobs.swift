@@ -175,12 +175,13 @@ extension ServerStore {
          AND NOT EXISTS (SELECT 1 FROM record o WHERE json_extract(o.clocks, '$._purged') IS NULL
             AND o.type = substr(json_extract(a.fields, '$.owner'), 1, instr(json_extract(a.fields, '$.owner'), '/') - 1)
             AND o.id = upper(substr(json_extract(a.fields, '$.owner'), instr(json_extract(a.fields, '$.owner'), '/') + 1))
-            AND (o.type != 'note' OR json_extract(o.fields, '$.kind') = '\(NoteKind.handwritten.rawValue)'))
+            AND (o.type != 'note' OR json_extract(o.fields, '$.kind') = '\(NoteKind.handwritten.rawValue)'
+                 OR upper(json_extract(o.fields, '$.scan.image')) = a.id))
          AND NOT EXISTS (SELECT 1 FROM mention m JOIN revision r ON r.id = m.revision WHERE m.attachment = a.id AND COALESCE(r.review, '') != 'undone'))
         """
 
     /// The attachments shown by anything written that isn't a note's text, such as a to-do's notes. Read a page at a time.
-    private func mentionedOutsideNotes() throws -> Set<String> {
+    func mentionedOutsideNotes() throws -> Set<String> {
         var out = Set<String>()
         for type in RecordType.allCases where type != .attachment {
             var after = ""
@@ -199,7 +200,7 @@ extension ServerStore {
         return out
     }
 
-    private static func isMentionedOutsideNotes(_ id: UUID, since seq: Int64, _ db: Database) throws -> Bool {
+    static func isMentionedOutsideNotes(_ id: UUID, since seq: Int64, _ db: Database) throws -> Bool {
         try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM record WHERE seq > ? AND type != 'attachment' AND fields LIKE ?)",
                           arguments: [seq, "%\(AttachmentLink.url(id))%"]) ?? true
     }
@@ -247,7 +248,7 @@ extension ServerStore {
         while let row = try rows.next() {
             let shows: Bool = row["shows"], isUndo: Bool = row["is_undo"]
             if shows, !wasShown, !isUndo {
-                isMine = if case .user? = Actor(row["actor"] as String) { true } else { row["review"] == Revision.Review.kept.rawValue }
+                isMine = if case .user? = Actor(row["actor"] as String) { true } else { row["review"] as String? == Revision.Review.kept.rawValue }
             }
             wasShown = shows
         }

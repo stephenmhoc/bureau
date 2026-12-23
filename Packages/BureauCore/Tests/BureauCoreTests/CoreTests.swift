@@ -349,3 +349,22 @@ import Testing
         #expect(throws: OpError.self) { try OpValidator.validate(op) }
     }
 }
+
+@Suite struct ScanTodos {
+    @Test func openBoxesOnly() {
+        let found = ScanTodo.open(in: "Plans\n- [ ] Call Dán\n  * [ ]  two   spaces\n1. [ ] numbered\n- [x] done\n- [ ] \n- [ ] ~~crossed out~~\n- plain\n- [ ] call dan!\n")
+        #expect(found.map(\.title) == ["Call Dán", "two spaces", "numbered"] && found[0].words == "call dan")
+        #expect(ScanTodo.open(in: (0..<500).map { "- [ ] thing \($0)\n" }.joined()).count == 100)
+    }
+
+    @Test func linesReadSlightlyDifferently() throws {
+        func like(_ a: String, _ b: String) throws -> Bool { try #require(ScanTodo(a)).isLike(#require(ScanTodo(b))) }
+        #expect(try like("Call Dan re budget", "Call Dana re: budget") && like("Send slides to Priya", "send the slides to Priya"))
+        #expect(try !like("Call Dan", "Buy milk") && !like("Call Dan", "Call Dan about the shed and the garden"))
+    }
+
+    @Test func datedIDsAreTheSameEveryTime() {
+        let date = Date(timeIntervalSince1970: 1_780_000_000), id = UUID.derived(from: Schema.settings.id, "x", at: date)
+        #expect(id == .derived(from: Schema.settings.id, "x", at: date) && id != .derived(from: Schema.settings.id, "y", at: date) && id.uuid.6 >> 4 == 7)
+    }
+}

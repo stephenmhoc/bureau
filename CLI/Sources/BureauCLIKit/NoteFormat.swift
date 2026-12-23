@@ -21,6 +21,8 @@ public struct NoteJSON: Codable, Equatable, Sendable {
     public var preview: String
     /// The whole text, Markdown. null in a list.
     public var body: String?
+    /// Where a handwritten page is from. null for any other note.
+    public var scan: ScanJSON?
 
     public init(_ n: Note, in s: LibrarySnapshot, body: Bool) {
         id = ShortID.full(n.id)
@@ -37,6 +39,7 @@ public struct NoteJSON: Codable, Equatable, Sendable {
         editedAt = ISO8601DateFormatter().string(from: n.editedAt)
         preview = String(n.preview.prefix(200))
         self.body = body ? n.body : nil
+        scan = n.scan.map(ScanJSON.init)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -55,6 +58,33 @@ public struct NoteJSON: Codable, Equatable, Sendable {
         try c.encode(editedAt, forKey: .editedAt)
         try c.encode(preview, forKey: .preview)
         try c.encode(body, forKey: .body)
+        try c.encode(scan, forKey: .scan)
+    }
+}
+
+/// The notebook and page a handwritten note is.
+public struct ScanJSON: Codable, Equatable, Sendable {
+    public var from: String
+    public var document: String
+    /// The folders the notebook is in, outermost first.
+    public var folder: [String]
+    public var page: Int
+    public var pages: Int
+    public var written: String?
+    /// Who read the handwriting. null while nobody has.
+    public var reader: String?
+
+    init(_ s: Scan) { (from, document, folder, page, pages, written, reader) = (s.from, s.document, s.folder, s.page, s.pages, s.written, s.reader) }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(from, forKey: .from)
+        try c.encode(document, forKey: .document)
+        try c.encode(folder, forKey: .folder)
+        try c.encode(page, forKey: .page)
+        try c.encode(pages, forKey: .pages)
+        try c.encode(written, forKey: .written)
+        try c.encode(reader, forKey: .reader)
     }
 }
 
@@ -65,6 +95,7 @@ public extension Printer {
     func line(_ n: Note) -> String {
         var details = [day(n.kind == .journal ? n.createdAt : n.editedAt)]
         if let p = snapshot.project(n.project) { details.append(p.title) } else if let a = snapshot.area(n.area) { details.append(a.title) }
+        if let s = n.scan { details.append("\(s.from): \(s.document), page \(s.page) of \(s.pages)") }
         details += n.tags.map { "@" + $0 }
         if let agent = n.agentName { details.append("from " + agent) }
         return "\(ShortID.of(n.id))  \(n.displayTitle)  (\(details.joined(separator: " · ")))"

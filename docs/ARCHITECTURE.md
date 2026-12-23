@@ -30,7 +30,7 @@ Revision 2. It includes the fixes from the first architecture review, by Fable a
   bureau mcp (stdio) ─┘   sees ciphertext │  POST /x   one opaque sealed endpoint  │
                           only            │  BureauEngine over SQLite (GRDB)      │
   Claude Code ── stdio ──▶ bureau mcp     │  encrypted blob store · FTS5          │
-  Nightly (cloud) ── stdio ──▶ bureau mcp │  APNs sender · transcription worker   │
+  Nightly (cloud) ── stdio ──▶ bureau mcp │  APNs sender · handwritten pages      │
                                           └───────────────────────────────────────┘
   Muse and other remote-only agents ──▶ optional plain /mcp, off by default (see Agent interfaces)
 ```
@@ -75,7 +75,7 @@ The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every requ
 
 **Third parties that do see content** (also stated in VISION):
 
-- **Anthropic:** page images for transcription, and whatever Nightly and other agents read.
+- **Anthropic:** whatever Nightly and other agents read. The server itself sends nothing there: handwriting is read by the job that fills its folder, with whatever reader that job uses.
 - **Agents I connect through the plain endpoint:** what's in their scope. Cloudflare sees that traffic too.
 
 Apple's APNs servers see only an opaque item id; see [Notifications](#notifications-widgets-and-system-integration).
@@ -148,7 +148,7 @@ Notes on the fields:
   it's completed along with its project. Reopening it takes the next copy back if nobody has touched it since.
 - **`Note.kind`** is `note`, `handwritten`, `journal` or `nightly_note`. A `nightly_note` is the one-per-day note I leave Nightly.
 - **`Revision.review`** is `none` for my revisions, and `unreviewed`, `kept`, `undone` or `conflict` for agent revisions.
-- **`source`** holds where a record came from, for example `remarkable:<file>#<page>@<hash>`. The server enforces it as unique, so two Macs ingesting the same page don't create duplicates.
+- **`source`** holds where a record came from, for example `scan:<note>#<line>` for a to-do suggested by a line on a handwritten page. The server enforces it as unique, so nothing is brought in twice.
 - **An actor** is `user/<device>`, `agent/<agent>/<session>` or `system/<job>`. It's the whole attribution model, and the interface's badges are rendered from it.
 
 ### Scopes
@@ -374,7 +374,7 @@ An `Attachment` record says what an image or file is and whose (`owner`, usually
 - **Fetching:** `POST /v1/blobs/download` and `GET /b`, in the same way. Until the bytes have arrived the answer is 404 `not uploaded yet`; an attachment that's out of scope gets the same 404 as one that doesn't exist. The ticket travels in the `bureau-ticket` header, so it isn't in a URL. Outside the envelope Cloudflare sees a ticket that's been used and ciphertext.
 - **Limits:** 25 MB a file, 5 GB in all (`BUREAU_BLOBS_MAX_MB`), and never the last gigabyte of the disk (507 `storage full`). Tickets are in memory: after a restart devices ask again.
 - **Showing one image in two notes** takes two attachments with the same blob and key, since an attachment goes with its owner. `AttachmentStore.adopt` does that for pasted text.
-- **Deleting.** Purging a note purges its attachments in the same transaction, as `system/purge`, and with them the only copies of the keys outside the backups. One that another note's text shows, because its link was copied there as text, becomes that note's instead, but only if everyone who can see that note could see the image through the old one (the same place, or its area for a project's), and only if I put the link there or kept the agent's edit that did. Otherwise it goes, and the link shows nothing. An image of a to-do always goes with it. One that a late device adds to a purged note is purged on arrival. The daily tidy purges an attachment that no text anywhere has shown for 90 days, and deletes a file 30 days after the last attachment naming it went. Old revisions count, and so does an agent's text, since keeping an image gives it to nobody; an agent's edit that was undone doesn't. The server keeps a list of which revisions show which attachments (`mention`), and works in steps of about 20 ms so that nothing waits long for the database. The backups keep a file for as long as any backup names it (docs/BACKUPS.md). Scans behind handwritten notes stay as long as the note.
+- **Deleting.** Purging a note purges its attachments in the same transaction, as `system/purge`, and with them the only copies of the keys outside the backups. One that another note's text shows, because its link was copied there as text, becomes that note's instead, but only if everyone who can see that note could see the image through the old one (the same place, or its area for a project's), and only if I put the link there or kept the agent's edit that did. Otherwise it goes, and the link shows nothing. An image of a to-do always goes with it. One that a late device adds to a purged note is purged on arrival. The daily tidy purges an attachment that no text anywhere has shown for 90 days, and deletes a file 30 days after the last attachment naming it went. Old revisions count, and so does an agent's text, since keeping an image gives it to nobody; an agent's edit that was undone doesn't. The server keeps a list of which revisions show which attachments (`mention`), and works in steps of about 20 ms so that nothing waits long for the database. The backups keep a file for as long as any backup names it (docs/BACKUPS.md). The picture of a handwritten page stays for as long as its note shows it, though no text does; one that a newer picture replaced goes at once, unless I put it in a text.
 - **On the device** (`AttachmentStore` in BureauKit): huge images are made smaller (4096 pixels) and the place a photo was taken is removed before it's encrypted. Its folder keeps ciphertext only: what's waiting to be sent, and a cache of what was downloaded.
 - **Older versions.** A server without these routes answers 404 `not found`; the device keeps the file and says the server needs an update. An older app ignores attachments and leaves their Markdown as it is.
 
@@ -579,30 +579,43 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
   - There's no Mac share extension: it would need an App ID, a provisioning profile and an App Group of its own, and the replica to move out of the app's container.
 - **Menu bar extra.** An `NSStatusItem` with an `NSPanel`, as in MenuMines.
 - **Sandbox.**
-  - `~/reMarkable` and the export folder are chosen once and kept as security-scoped bookmarks.
+  - The export folder is chosen once and kept as a security-scoped bookmark.
   - Push on the Developer ID Mac build needs a provisioning profile with the APNs entitlement.
 
-## reMarkable import and search
+## reMarkable
 
-- **Getting pages off the tablet.** v1 watches a folder that reMarkable exports land in. The official desktop app only exports by hand, one file at a time. A third-party sync tool could automate it later; see [Open questions](#open-questions).
-- **What the Mac does with each PDF page:**
-  1. Renders it with PDFKit.
-  2. Encrypts it and uploads it as an attachment.
-  3. Creates a `handwritten` note.
+A sync job outside Bureau keeps a folder of what's on the tablet: a list of the notebooks, a picture of each page and, once something has read it, its transcript in Markdown. The server mounts that folder read-only and turns each written page into a `handwritten` note (`RemarkableFolder` and `RemarkableImporter` in `Server/`, `ServerStore+Scans` in BureauEngine). Bureau needs no Anthropic key and has no transcription worker.
 
-  The server's unique `source` key prevents duplicates.
-- **Transcription.**
-  - A server worker sends the page image to a Claude model with vision. The model and prompt are in server config.
-  - It stores Markdown as the note body, attributed to `system/transcriber`.
-  - It also returns checkbox items, which become `suggested` to-dos linked to the page. A fuzzy match against open to-dos links duplicates instead of suggesting them again.
-- **Search.**
-  - FTS5 runs on the server (for agents) and on each device (offline, scoped).
-  - A hit in a handwritten note highlights **the page**.
-  - Line-level highlights come later, using Apple's Vision framework on the Mac to fill `page_lines`.
+- **Settings.** `BUREAU_REMARKABLE` is the folder; unset, all of this is off. `BUREAU_REMARKABLE_READER` is who is shown as having read the handwriting ("an agent" if unset). `BUREAU_REMARKABLE_SKIP` lists notebooks and folders on the tablet to leave out, separated by commas: `Work,Journal/Private` leaves out everything in both. Leaving one out later keeps the notes it has made. In production `deploy/docker-compose.yml` takes the folder on the host from `BUREAU_REMARKABLE_DIR` in `/opt/bureau/.env`. Its files must be readable by user 10001.
+- **When.** At start and every five minutes. Only while the job isn't running, and it's looked at again before each page is used: files are replaced in place, so a run that began meanwhile ends the look. A transcript must have been left alone for a minute.
+- **What's in it.** `manifest.json`, `transcripts.json`, `last-run.json`, `raw/` (the notebooks as the tablet has them, zip files) and `pages/<notebook>/page-01.png` and `.md`. What the job does with them decides what can be relied on:
+  - `raw/` has a notebook's own file under its bare name, so of two notebooks called the same in different folders only one has it there. The list's `sha256` of a notebook is of its file's members, and tells whose file it is. `page_records` come from whichever file is there.
+  - `pages/<notebook>/` is always the notebook's own. All of it is replaced when the notebook changes, transcripts of its unchanged pages included, though `transcripts.json` still lists them. So a missing transcript never empties a note or takes its reader away, and one that's there and newer than its picture is of that picture.
+  - A page's version is its picture's hash, which nothing but the page changes. Its day is the one this version was first seen.
+- **Which page is which.** A page is its own id inside the notebook's file, and its place comes from the notebook's own list; its number in the folder changes when a page is added. A notebook whose file isn't there goes by what `scan_book` remembers of it: pages are matched by their pictures, the same one or one with nearly all of the other's ink (`ScanInk`), never by number. One never seen with its file gets stand-in ids, and comes in like any other. When its file turns up, its notes go over to the true ids, with everything I did to them. If a page has two notes by then, as after a restore, what's mine in one is put into the other, and it goes to the Trash. Blank pages all look the same, so they tell nothing. A page whose picture can't be read keeps what's remembered of it, and a notebook without its file waits until all its pictures can.
+- **Names.** A slash in a notebook's name makes a folder of its path. The true name is in the notebook's own file; without that the path has to do, and the title is put right later unless I've changed it.
+- **Trying it.** `BureauServer remarkable-check <folder>` says what bringing a folder in would do, in counts and reasons, without opening the database.
+- **Nothing in it is trusted.** Names are checked before they're part of a path, links aren't followed, every file has a size limit, and a picture must be a whole PNG. What doesn't fit is left for the next time. One page is in memory at a time. The log has counts only.
+- **Left out:** the tablet's trash, the guides that came with it, pages with nothing on them, pages torn out of a notebook, and notebooks the job couldn't draw. A notebook that vanishes leaves its notes alone.
+- **Everything is an operation** by `system/remarkable`, one transaction a page, so History, undo, scopes and sync treat these as any others. `scan_page` remembers for each page its note, its hash, its picture, the transcript last brought in and which lines have been suggested. Purging the note takes its words out of that table too.
+- **`Note.scan`** says where a page is from: `{from, document, folder, page, pages, written, image, version, reader}`. Only the server writes it. `image` is an attachment of the note's, encrypted and kept as any other; `version` is the picture's hash; `reader` is missing until the page has been read. The title is the notebook's name, with "page N" if it has several, until I give it another.
+- **A page I write on** gets a new picture and then a new transcript, in the same note. A transcript is taken only if it's of the page as it is now.
+- **My corrections stay.** A transcript is merged like any edit, with the last one as its base. Where we both changed a line, mine stays, and what the page says is kept beside it as a conflict only if it says something new: a line that differs in case or punctuation doesn't. At most one such copy waits at a time.
+- **A note I deleted stays gone** until I write on that page again. Then it comes back, as a deleted note does when it's written in; a purged one becomes a new note.
+- **Dates.** A note is made as of the day its notebook was first seen and edited as of the day the page was written, so bringing in a year of notebooks doesn't bury today's notes.
+- **To-dos.** An open checkbox on a page becomes a `suggested` to-do in the page's area or project, with `source` `scan:<note>#<line>` and a `Link` to the note. Each line is suggested once, whatever I did with it, and also when the transcript words it a little differently. One that says the same as a to-do I have, or finished since the page was written, only gets a `Link` of kind `same`. There are at most 20 a day, as for an agent, from the newest pages first; the rest follow on the next days.
+- **After a restore** nothing is brought in for an hour, so that my devices first send back the notes the server lost, with what I did to them. Ids come from the page and not from chance, so the rest are made as they were, and a note that comes back later under another id is put together with the page's. One I had deleted stays deleted, unless its picture shows that the page was written on since. What the importer writes is dated early, so a title, a deletion or a dismissal of mine wins.
+
 - **In the apps.**
   - `Note.page` is the page's image, which the note's text doesn't show. Whatever takes a note's images along (export, sharing, printing) asks for `Note.attachments`. Publishing goes by the text alone, so a page never reaches a site.
   - `LibrarySnapshot.pageTodos(of:)` has a page's to-dos. Today offers only those of pages written in the last week, so a notebook brought in whole doesn't bury it; the others wait on their page.
   - In Dark Mode a page is light ink on dark paper (`PageLook`). Copies, files, Quick Look and paper get the image as it is.
+
+### Search
+
+- FTS5 runs on the server (for agents) and on each device (offline, scoped).
+- A hit in a handwritten note highlights **the page**.
+- Line-level highlights come later, using Apple's Vision framework on the Mac to fill `page_lines`.
 
 ## Publishing
 
@@ -738,7 +751,7 @@ left 30 seconds to finish, even through a relaunch, Retry or the network coming 
 
 ## Open questions
 
-1. **How reMarkable pages reach the folder:** exported by hand, or with a third-party sync tool.
+1. ~~How reMarkable pages reach the folder.~~ Settled 2026-12-23: a sync job of mine on the server's network fills it, and reads the handwriting too. Bureau only reads the folder. See [reMarkable](#remarkable).
 2. **How Muse connects:** through the CLI locally, or through the plain endpoint.
 
 ## Review changes

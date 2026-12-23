@@ -42,12 +42,7 @@ public enum Nightly {
     /// The id of the server's entry saying that no entry came.
     public static func missedID(_ night: String, due: Date) -> UUID { id("missed", night, at: due) }
 
-    /// Dated like any other new record's id, with the rest worked out from what it's for.
     private static func id(_ what: String, _ night: String, at date: Date?) -> UUID {
-        let hash = UUID.derived(from: Schema.settings.id, "nightly/\(what)/\(night)").uuid
-        let ms = UInt64(max(0, (date ?? .distantPast).timeIntervalSince1970 * 1000))
-        func time(_ shift: UInt64) -> UInt8 { UInt8(truncatingIfNeeded: ms >> shift) }
-        return UUID(uuid: (time(40), time(32), time(24), time(16), time(8), time(0), (hash.6 & 0x0F) | 0x70, hash.7,
-                           hash.8, hash.9, hash.10, hash.11, hash.12, hash.13, hash.14, hash.15))
+        .derived(from: Schema.settings.id, "nightly/\(what)/\(night)", at: date ?? .distantPast)
     }
 }

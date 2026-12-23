@@ -24,10 +24,14 @@ services:
       BUREAU_KEY_FILE: /secrets/server.key
       BUREAU_DEVICES: /secrets/devices.json
       BUREAU_WAIT_SECONDS: ${BUREAU_WAIT_SECONDS:-50}
+      BUREAU_REMARKABLE: ${BUREAU_TEST_REMARKABLE:-}
+      BUREAU_REMARKABLE_READER: scribe
+      BUREAU_REMARKABLE_SKIP: Private
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - ./data:/data
       - ./secrets:/secrets:ro
+      - ./remarkable:/remarkable:ro
     deploy:
       resources:
         limits: { cpus: "1.0", memory: 512M }

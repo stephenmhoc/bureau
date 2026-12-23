@@ -16,6 +16,7 @@
 #                             with the `blobs` folder beside it, if any. Replaces any data there. The restore drill
 #                             uses it.)
 #           BUREAU_WAIT_SECONDS, LOG_LEVEL (passed to the server)
+# It has a made-up tablet folder (testenv/remarkable.py) to bring handwritten pages in from, except when restoring.
 # Secrets (the server's X25519 key and a test device token) are made on the host at `up` and
 # never enter the repo. .dev/ is gitignored.
 set -euo pipefail
@@ -103,9 +104,21 @@ secrets() {
     chown -R 10001:10001 data secrets; chmod 600 secrets/*"
 }
 
+# The pages of a tablet that never was.
+tablet() {
+  local made
+  made=$(mktemp -d)
+  python3 testenv/remarkable.py "$made/remarkable"
+  rsync -a --delete "$made/remarkable" "$HOST:$DIR/"
+  rm -rf "$made"
+  ssh "$HOST" "chmod -R a+rX '$DIR/remarkable'"
+}
+
 deploy() {
+  local remarkable=/remarkable
+  if [[ -n $RESTORE ]]; then remarkable=; else tablet; fi
   scp -q testenv/docker-compose.yml "$HOST:$DIR/docker-compose.yml"
-  ssh "$HOST" "cd '$DIR' && BUREAU_TEST_NAME='$NAME' BUREAU_TEST_PORT='$PORT' BUREAU_TEST_IMAGE='$IMAGE' BUREAU_WAIT_SECONDS='${BUREAU_WAIT_SECONDS:-50}' LOG_LEVEL='${LOG_LEVEL:-info}' docker compose -p '$NAME' up -d --force-recreate --quiet-pull"
+  ssh "$HOST" "cd '$DIR' && BUREAU_TEST_NAME='$NAME' BUREAU_TEST_PORT='$PORT' BUREAU_TEST_IMAGE='$IMAGE' BUREAU_TEST_REMARKABLE='$remarkable' BUREAU_WAIT_SECONDS='${BUREAU_WAIT_SECONDS:-50}' LOG_LEVEL='${LOG_LEVEL:-info}' docker compose -p '$NAME' up -d --force-recreate --quiet-pull"
 }
 
 write_env() {
@@ -143,5 +156,5 @@ case "${1:-}" in
       rm -rf '$DIR'; docker image rm -f $IMAGE >/dev/null 2>&1 || true"
     rm -f "$ENVFILE" ;;
   *)
-    sed -n '2,21p' "$0"; exit 1 ;;
+    sed -n '2,22p' "$0"; exit 1 ;;
 esac
