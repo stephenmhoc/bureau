@@ -75,7 +75,8 @@ do {
         ])
         let tidying = Task { await parts.tidyDaily(logger: logger) }
         let watching = Task { await parts.watchNightly(logger: logger) }
-        defer { tidying.cancel(); watching.cancel() }
+        let importing = Task { await parts.remarkable?.watch(logger: logger) }
+        defer { tidying.cancel(); watching.cancel(); importing.cancel() }
         try await buildApplication(parts, logger: logger).runService()
     case "keygen":
         guard args.count >= 2 else { usage() }

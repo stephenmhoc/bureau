@@ -142,6 +142,28 @@ public actor BlobService {
 
     func finishedReceiving(_ t: Ticket) { receiving -= t.bytes }
 
+    /// Keeps a blob the server made itself, within the same limits.
+    func add(_ blob: Blob.Sealed, now: Date = Date()) async throws {
+        let store = store, files = files, bytes = blob.ciphertext.count
+        let total = try await blocking { try store.blobBytes() }
+        let promised = receiving + tickets.values.filter { $0.uploading && $0.expires > now }.reduce(0) { $0 + $1.bytes }
+        guard total + promised + bytes <= maxBytes, (files.freeBytes ?? .max) - promised - bytes >= Self.minFreeBytes else { throw BlobError.full }
+        receiving += bytes
+        defer { receiving -= bytes }
+        try await blocking {
+            let partial = try files.newPartial()
+            defer { try? FileManager.default.removeItem(at: partial) }
+            let handle = try FileHandle(forWritingTo: partial)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: blob.ciphertext)
+            try handle.synchronize()
+            try store.blobStored(blob.id, bytes: bytes, now: now) {
+                try files.keep(partial, as: blob.id)
+                return true
+            }
+        }
+    }
+
     private static func newTicket() -> String {
         SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")

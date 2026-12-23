@@ -17,6 +17,9 @@ import Foundation
 /// - `BUREAU_DB`: SQLite path. Default `bureau.sqlite`.
 /// - `BUREAU_BLOBS`: the folder for encrypted images and files. Default: `blobs`, next to the database.
 /// - `BUREAU_BLOBS_MAX_MB`: how much it may hold. Default 5000. Uploads are also refused when the disk is nearly full.
+/// - `BUREAU_REMARKABLE`: the folder another job fills with a reMarkable's pages, which become handwritten notes. It's only
+///   read. Unset or empty: off. `BUREAU_REMARKABLE_READER` is who's shown as having read the handwriting, and
+///   `BUREAU_REMARKABLE_SKIP` the notebooks and folders on the tablet to leave out, such as `Work,Journal/Private`.
 /// - `PORT` (default 8080), `BUREAU_HOST` (default 0.0.0.0), `BUREAU_WAIT_SECONDS` (default 50).
 public struct ServerConfig: Sendable {
     public var keys: KeyRing
@@ -34,12 +37,14 @@ public struct ServerConfig: Sendable {
     public var blobsDirectory: String?
     public var maxBlobBytes: Int
     public var timeZone: TimeZone?
+    /// nil: no handwritten pages.
+    public var remarkable: RemarkableSource?
 
     public init(keys: KeyRing, devices: DeviceRegistry, databasePath: String? = nil, host: String = "0.0.0.0", port: Int = 8080,
                 waitTimeout: Duration = .seconds(50), replayWindow: TimeInterval = 300, maxBodyBytes: Int = 8 << 20,
                 trustedProxies: TrustedProxies = .none, rateLimits: RateLimits = RateLimits(),
                 releasesDirectory: String? = nil, blobsDirectory: String? = nil, maxBlobBytes: Int = 5_000_000_000,
-                timeZone: TimeZone? = nil) {
+                timeZone: TimeZone? = nil, remarkable: RemarkableSource? = nil) {
         self.keys = keys
         self.devices = devices
         self.databasePath = databasePath
@@ -54,6 +59,7 @@ public struct ServerConfig: Sendable {
         self.blobsDirectory = blobsDirectory
         self.maxBlobBytes = maxBlobBytes
         self.timeZone = timeZone
+        self.remarkable = remarkable
     }
 
     public static func timeZone(_ env: [String: String]) throws -> TimeZone? {
@@ -100,6 +106,9 @@ public struct ServerConfig: Sendable {
             guard let v = Int(m), (1...10_000_000).contains(v) else { throw ConfigError("BUREAU_BLOBS_MAX_MB must be a number of megabytes") }
             maxBlobs = v
         }
+        let remarkable = env["BUREAU_REMARKABLE"].flatMap { $0.isEmpty ? nil : $0 }.map {
+            RemarkableSource(directory: $0, reader: env["BUREAU_REMARKABLE_READER"], skip: (env["BUREAU_REMARKABLE_SKIP"] ?? "").split(separator: ",").map(String.init))
+        }
         let database = env["BUREAU_DB"] ?? "bureau.sqlite"
         let blobs = env["BUREAU_BLOBS"] ?? URL(fileURLWithPath: database).deletingLastPathComponent().appendingPathComponent("blobs").path
         return ServerConfig(keys: try KeyRing(current: current, previous: previous), devices: devices,
@@ -108,6 +117,7 @@ public struct ServerConfig: Sendable {
                             trustedProxies: try TrustedProxies((env["BUREAU_TRUSTED_PROXIES"] ?? "").split(separator: ",").map(String.init)),
                             rateLimits: try RateLimits.fromEnvironment(env),
                             releasesDirectory: env["BUREAU_RELEASES_DIR"].flatMap { $0.isEmpty ? nil : $0 },
-                            blobsDirectory: blobs, maxBlobBytes: maxBlobs * 1_000_000, timeZone: try timeZone(env))
+                            blobsDirectory: blobs, maxBlobBytes: maxBlobs * 1_000_000, timeZone: try timeZone(env),
+                            remarkable: remarkable)
     }
 }

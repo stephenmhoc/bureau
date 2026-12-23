@@ -234,6 +234,26 @@ public final class ServerStore: Sendable {
             guard try db.tableExists("device") else { return }
             try db.execute(sql: "INSERT INTO device_pull (device, scope, start) SELECT name, scope, 0 FROM device WHERE revoked_at IS NULL")
         }
+        m.registerMigration("v9 scan pages") { db in
+            // Each handwritten page brought in: its note, the version of the page it shows (`hash`, and the attachment `image`),
+            // and the title and transcript last given to the note, which say what in it is mine. `todos` are the hashes of its
+            // to-do lines that have been dealt with; `waiting` when some haven't, because of the day's limit.
+            try db.execute(sql: """
+                CREATE TABLE scan_page (
+                    document TEXT NOT NULL,
+                    page TEXT NOT NULL,
+                    note TEXT NOT NULL,
+                    hash TEXT NOT NULL,
+                    image TEXT,
+                    title TEXT,
+                    transcript TEXT,
+                    todos TEXT NOT NULL DEFAULT '[]',
+                    waiting INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (document, page)
+                ) WITHOUT ROWID;
+                CREATE INDEX scan_page_note ON scan_page(note);
+                """)
+        }
         return m
     }
 
@@ -650,6 +670,7 @@ public final class ServerStore: Sendable {
     private func forgetContent(of ref: RecordRef, _ db: Database) throws {
         if ref.type == .note {
             try db.execute(sql: "DELETE FROM revision WHERE note_id = ?", arguments: [ref.id.uuidString])
+            try db.execute(sql: "UPDATE scan_page SET title = NULL, transcript = NULL, waiting = 0 WHERE note = ?", arguments: [ref.id.uuidString])
         }
         let rows = try Row.fetchAll(db, sql: "SELECT seq, op, before FROM oplog WHERE record_type = ? AND record_id = ?",
                                     arguments: [ref.type.rawValue, ref.id.uuidString])
