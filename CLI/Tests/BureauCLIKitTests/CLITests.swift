@@ -326,6 +326,17 @@ struct CLITests {
         #expect(json.contains("\"area\" : null"))
     }
 
+    @Test func aHandwrittenPageSaysWhereItIs() throws {
+        var scan = Scan(from: "reMarkable", document: "Plans", page: 2, pages: 3, written: "2026-12-07", image: UUID())
+        scan.folder = ["Home"]
+        let state = RecordState(ref: RecordRef(.note, .v7()), fields: ["kind": "handwritten", "title": "The garden", "body": "x", "scan": scan.value], clocks: [:], deleted: false,
+                                createdBy: .system(job: "remarkable"), updatedBy: .system(job: "remarkable"), seq: 1)
+        let note = try #require(Note(state)), json = printer.json(note)
+        #expect(printer.line(note).contains(" · reMarkable: Plans, page 2 of 3)"))
+        #expect(json.scan?.document == "Plans" && json.scan?.folder == ["Home"] && json.scan?.page == 2 && json.scan?.pages == 3)
+        #expect(JSONOutput.string(json).contains("\"reader\" : null"))
+    }
+
     #if canImport(Security)
     @Test func setupLinkComesFromTheFirstNonEmptyLine() throws {
         #expect(try SetupLinkInput.link(in: "bureau://connect?u=x&t=y\n") == "bureau://connect?u=x&t=y")

@@ -217,24 +217,22 @@ The first slice that goes from the server all the way to the Mac.
 
 ## M7: reMarkable and search (about 2 weeks)
 
+> **Status, 2026-12-23: the server side is built.** The plan changed: a sync job that already runs beside the server fetches the
+> pages and reads the handwriting, so there's no Mac folder watcher, no transcription worker and no Anthropic key. See
+> "reMarkable" in `docs/ARCHITECTURE.md`.
+
 **Deliverables**
-- **Decide how pages get off the tablet:** exported by hand, or a sync tool.
-- **The Mac folder watcher,** using a security-scoped bookmark:
-  - renders each page with PDFKit;
-  - encrypts and uploads it;
-  - creates a `handwritten` note with a unique source.
-- **The transcription worker on the server:**
-  - Claude vision;
-  - Markdown, attributed to `system/transcriber`;
-  - suggested to-dos from checkbox items, matched against existing to-dos.
+- **The importer in the server** (done): reads the job's folder, read-only, and keeps one `handwritten` note for each written
+  page, with its picture, its transcript merged around my corrections, and suggested to-dos from open checkboxes, matched
+  against existing to-dos.
 - **Search across everything**, on the Mac and the iPhone, with page-level highlights.
 
-**Done when:** a meeting page turns into a searchable note on both devices within a minute of the PDF landing in the folder.
+**Done when:** a meeting page turns into a searchable note on both devices within a few minutes of the job having read it.
 
 **Journeys:**
-- A test PDF can be searched.
-- Exporting it again updates the note instead of duplicating it.
-- Two Macs ingesting the same page produce one note.
+- A page in the folder arrives on a device with its picture and transcript (`aHandwrittenPageArrives`).
+- Changing it updates the note instead of duplicating it.
+- A restored server makes no page twice.
 
 ## M8: Nightly, journal and the menu bar (about 2 weeks)
 

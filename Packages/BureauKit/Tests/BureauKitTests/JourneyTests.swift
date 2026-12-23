@@ -163,6 +163,28 @@ struct Journeys {
         #expect(try await onB.data(for: added.attachment.id) == there, "kept for when it's offline")
     }
 
+    /// From the made-up tablet folder that `testenv.sh` puts beside the server.
+    @Test func aHandwrittenPageArrives() async throws {
+        let (a, b) = try await JourneyDevice.pair()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "journey-\(a.tag)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for d in [a, b] {
+            func pages() -> [Note] { d.library.snapshot.notes.filter { $0.kind == .handwritten && $0.scan?.document == "Allotment" }.sorted { $0.scan!.page < $1.scan!.page } }
+            for _ in 0..<30 where pages().count < 2 {
+                try await d.sync()
+                if pages().count < 2 { try await Task.sleep(for: .seconds(1)) }
+            }
+            let found = pages()
+            #expect(found.map(\.scan?.page) == [1, 2] && found.allSatisfy { $0.scan?.pages == 2 && $0.scan?.folder == ["Home"] }, "each once, however often the server started")
+            #expect(found.first?.body.contains("Beans along the south fence") == true && found.first?.scan?.reader == "scribe")
+            #expect(found.last?.body == "" && found.last?.scan?.reader == nil, "not read yet")
+            let store = try AttachmentStore(library: d.library, folder: folder.appending(path: d.name), transport: d.link)
+            let picture = try await store.data(for: #require(found.first?.scan).image)
+            #expect(picture.starts(with: [0x89, 0x50, 0x4E, 0x47]) && picture.count > 1000)
+            #expect(!d.library.snapshot.notes.contains { $0.scan?.document == "Diary" }, "left out")
+        }
+    }
+
     /// Two devices with the same note, both offline.
     private func noteOnBoth(_ body: String) async throws -> (a: JourneyDevice, b: JourneyDevice, note: UUID) {
         let (a, b) = try await JourneyDevice.pair()
