@@ -42,8 +42,53 @@ struct NoteFindingTests {
         // Hidden in an address, which isn't what's read.
         #expect(found("example", in: "[here](https://example.com/a) and example") == "example")
         #expect(SearchWords("example").place(in: "[here](https://example.com/a) and example")?.location == 34)
+        // The longest word isn't on the best line.
+        #expect(SearchWords("roadmap venue review").place(in: "A roadmap.\nThe venue has a review.\n")?.location == 27)
         #expect(found("nothing", in: "") == nil)
         #expect(SearchWords("👍🏽 —").isEmpty)
+    }
+
+    @Test func aResultShowsTheMatchItOpensAt() async throws {
+        library.addNote("Rooms", body: "An apple a day. " + String(repeating: "Then more of the same. ", count: 30) + "There is an bistro here.")
+        #expect(await library.findNotes("an bistro").first?.excerpt.text.contains("an bistro") == true)
+    }
+
+    @Test func eachWordMayBeInATagOrTheText() async throws {
+        let a = try #require(library.addNote("Bread")), b = try #require(library.addNote("Offsite review"))
+        library.setTags(a, ["review"])
+        library.setTags(b, ["work"])
+        #expect(await library.findNotes("review work").map(\.id) == [b])
+        #expect(await library.findNotes("work").map(\.id) == [b])
+        #expect(await library.findNotes("bread work").isEmpty)
+    }
+
+    @Test func tagsAreOneWhateverTheirCase() throws {
+        let a = try #require(library.addNote("A")), b = try #require(library.addNote("B", tags: ["work"]))
+        library.setTags(a, ["Work"])
+        library.changeTags([a, b], ["work"], adding: true)
+        #expect(library.snapshot.note(a)?.tags == ["Work"])
+        library.changeTags([a, b], ["Work"], adding: false)
+        #expect(library.snapshot.notes.flatMap(\.tags) == [])
+    }
+
+    @Test func aNewNoteWithATagIsOneStepAndWaitsToBeSent() throws {
+        let undo = UndoManager(), id = try #require(library.addNote(tags: ["work"], undo: undo))
+        #expect(library.snapshot.note(id)?.tags == ["work"])
+        library.discardBlank(RecordRef(.note, id), unlessSent: true)
+        #expect(library.snapshot.note(id) == nil)
+    }
+
+    /// Without this device leaving another note first.
+    @Test func aPlaceGoesWhenItsNoteIsPurgedElsewhere() throws {
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString)), id = try #require(library.addNote("Boat", body: "one\ntwo"))
+        library.notesHere.defaults = defaults
+        library.leave(id, at: ReadingPlace(top: nil, offset: 0, cursor: TextSpot(at: 5, in: "one\ntwo")))
+        try library.store.perform(.delete, on: RecordRef(.note, id))
+        library.reload()
+        #expect(library.notesHere.place(in: id) != nil)
+        try library.store.perform(.purge, on: RecordRef(.note, id))
+        library.reload()
+        #expect(library.notesHere.place(in: id) == nil)
     }
 
     @Test func anImagesAddressIsNoMatch() async throws {
@@ -104,6 +149,12 @@ struct NoteFindingTests {
         let again = NotesHere()
         again.defaults = defaults
         #expect(again.order(of: .notes) == NoteOrder(by: .created))
+    }
+
+    @Test func aSpotAfterTheLastLineStaysThere() {
+        #expect(TextSpot(at: 8, in: "one\ntwo\n").location(in: "New line\none\ntwo\n") == 17)
+        // Never inside an emoji.
+        #expect(TextSpot(at: 1, in: "abc").location(in: "👍🏽") == 0)
     }
 
     @Test func aSpotIsFoundAgainWhenTheTextChanged() {

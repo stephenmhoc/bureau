@@ -144,8 +144,16 @@ public enum NoteExport {
     /// Its ending is what it is, not what someone called it.
     nonisolated static func fileName(_ words: String, for a: Attachment) -> String {
         let name = fileName(words, or: a.isImage ? "Image" : "File")
-        guard let type = UTType(mimeType: a.mime), type != .data, let ending = type.preferredFilenameExtension else { return name }
-        if let has = UTType(filenameExtension: (name as NSString).pathExtension), has.conforms(to: type) { return name }
-        return name + "." + ending
+        let has = (name as NSString).pathExtension.lowercased()
+        // Nobody knows what it is, so it keeps its ending, unless opening one of those would do something.
+        guard let type = UTType(mimeType: a.mime), type != .data, let ending = type.preferredFilenameExtension else { return runs(has) ? name + ".data" : name }
+        // Not one of a kind of it: a shell script is plain text too.
+        return type.tags[.filenameExtension]?.contains(has) == true ? name : name + "." + ending
+    }
+
+    private nonisolated static func runs(_ ending: String) -> Bool {
+        if ["command", "tool", "terminal", "webloc", "inetloc", "fileloc", "url", "lnk", "workflow", "action", "shortcut", "pkg", "mpkg", "dmg", "iso", "mobileconfig", "svg", "xhtml", "jar", "exe", "msi", "bat", "cmd", "ps1", "vbs"].contains(ending) { return true }
+        guard let type = UTType(filenameExtension: ending) else { return false }
+        return [.executable, .script, .application, .html, .internetLocation, .diskImage].contains { type.conforms(to: $0) }
     }
 }

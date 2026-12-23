@@ -34,7 +34,8 @@ struct NoteSharer: ViewModifier {
                 }
                 slow.cancel()
                 isSlow = false
-                if !Task.isCancelled { model.noteShare = nil }
+                guard !Task.isCancelled else { return }
+                model.noteShare = nil
                 ready?()
             }
     }

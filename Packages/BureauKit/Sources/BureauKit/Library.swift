@@ -135,6 +135,7 @@ public final class Library {
         decoded = next
         let shown = LibrarySnapshot(next.values.map(\.state))
         if shown != snapshot { snapshot = shown }
+        forgetPurgedPlaces()
     }
 
     /// Brings in only the records that changed: `rows` has those that show, and what's in `changed` alone doesn't any more.
@@ -153,6 +154,7 @@ public final class Library {
         // Lists changed, and with them where other things show.
         case nil: snapshot = LibrarySnapshot(decoded.values.map(\.state))
         }
+        if changed.contains(where: { $0.hasPrefix("note/") && decoded[$0] == nil }) { forgetPurgedPlaces() }
     }
 
     /// The notes open in any window, one session each, so two windows on a note edit the same text.
@@ -651,13 +653,14 @@ public final class Library {
         set(ref, ["tags": tags.isEmpty ? .null : .array(tags.map { .string($0) })], undo: undo, action: "Change Tags")
     }
 
-    /// Adds tags to several notes or to-dos, or takes them away, as one step.
+    /// Adds tags to several notes or to-dos, or takes them away, as one step. "Work" and "work" are one.
     public func changeTags(_ ids: [UUID], _ tags: [String], adding: Bool, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Change Tags") }
         for id in ids {
             guard let old = snapshot.todo(id)?.tags ?? snapshot.note(id)?.tags else { continue }
-            let new = adding ? old + tags.filter { !old.contains($0) } : old.filter { !tags.contains($0) }
+            func has(_ all: [String], _ tag: String) -> Bool { all.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }
+            let new = adding ? old + tags.filter { !has(old, $0) } : old.filter { !has(tags, $0) }
             if new != old { setTags(id, new, undo: undo) }
         }
     }

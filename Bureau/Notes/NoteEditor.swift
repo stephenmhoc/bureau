@@ -883,6 +883,7 @@ final class NotePage: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         view.frame = bounds
+        editor?.settle()
         let keyboard = bounds.maxY - keyboardLayoutGuide.layoutFrame.minY
         let bottom = max(covered.bottom, keyboard) + (barShows ? NoteFormatBar.height + 20 : 24)
         let insets = UIEdgeInsets(top: covered.top, left: 0, bottom: bottom, right: 0), old = view.contentInset
@@ -892,7 +893,6 @@ final class NotePage: UIView {
         view.verticalScrollIndicatorInsets = insets
         if atTop { view.contentOffset.y = -insets.top }
         editor?.scrollViewDidScroll(view)
-        editor?.settle()
         if bottom > old.bottom { revealCaret() }
     }
 

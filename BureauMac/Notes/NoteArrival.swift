@@ -4,7 +4,7 @@ import BureauKit
 /// Where a note opens: at the words a search found, or where I left it on this Mac. The page is put there as soon as it's laid
 /// out, and again as the height of what's above the text comes in, until I scroll or a moment has passed.
 struct NoteArrival {
-    enum Place { case left(ReadingPlace), match(NSRange) }
+    enum Place { case top, left(ReadingPlace), match(NSRange) }
     var place: Place
     var began: Date?
     /// The match has been pointed out.
@@ -23,9 +23,10 @@ extension NoteEditor {
     /// or a tag opens at the top.
     func find(_ words: SearchWords) {
         guard let match = words.place(in: text) else {
-            arrival = nil
             page.setSelectedRange(NSRange(location: 0, length: 0))
-            return page.scroll(NSPoint(x: 0, y: -scroll.contentInsets.top))
+            // One kept from before may have been scrolled down, and only has its insets back once it's in a window.
+            arrival = NoteArrival(place: .top)
+            return settle()
         }
         page.setSelectedRange(match)
         page.find(.setSearchString)
@@ -39,6 +40,7 @@ extension NoteEditor {
         if let began = now.began, Date().timeIntervalSince(began) > 1 { arrival = nil; return }
         if now.began == nil { now.began = Date() }
         switch now.place {
+        case .top: page.scroll(NSPoint(x: 0, y: -scroll.contentInsets.top))
         case .left(let place):
             if let top = place.top { scroll(to: top.location(in: text), offset: place.offset) }
         case .match(let range):

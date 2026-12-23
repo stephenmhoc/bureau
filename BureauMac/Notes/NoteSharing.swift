@@ -71,7 +71,9 @@ enum NoteSharing {
                     }
                 }
                 guard let view = window.contentView, window.isVisible else { return folder.map { try? FileManager.default.removeItem(at: $0) } ?? () }
-                if missing > 0 { await say("Not all of this note can be shared.", NoteFileMaker.missing(missing), window) }
+                if missing > 0, await !say("Not all of this note can be shared.", NoteFileMaker.missing(missing), window, asks: true) {
+                    return folder.map { try? FileManager.default.removeItem(at: $0) } ?? ()
+                }
                 let picker = NSSharingServicePicker(items: [item]), ending = Ending(folder)
                 picker.delegate = ending
                 sharing = ending
@@ -95,11 +97,14 @@ enum NoteSharing {
         }
     }
 
-    private static func say(_ title: String, _ words: String, _ window: NSWindow) async {
+    /// - Returns: whether to go on, when that's what it asks.
+    @discardableResult
+    private static func say(_ title: String, _ words: String, _ window: NSWindow, asks: Bool = false) async -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = words
-        _ = await alert.beginSheetModal(for: window)
+        if asks { for button in ["Share Anyway", "Cancel"] { alert.addButton(withTitle: button) } }
+        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
     }
 }
 

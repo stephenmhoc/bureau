@@ -150,9 +150,11 @@ struct NoteEntity: IndexedEntity {
     @Property(title: "Edited") var edited: Date
     /// The text as it reads, without its Markdown, for Spotlight.
     var plain: String?
+    private var tags: [String] = []
 
     init(_ n: Note, in s: LibrarySnapshot, plain: String? = nil) {
         self.plain = plain
+        tags = n.tags
         id = n.id
         title = n.displayTitle
         text = n.body
@@ -172,6 +174,7 @@ struct NoteEntity: IndexedEntity {
         let words = plain ?? ""
         a.contentDescription = String(words.prefix(300)).replacing("\n", with: " ")
         a.textContent = words
+        a.keywords = tags
         a.contentModificationDate = edited
         return a
     }

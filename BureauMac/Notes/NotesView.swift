@@ -188,7 +188,7 @@ private struct NoteRow: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
-                Text(NoteDates.row(note.kind == .journal ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar))
+                Text(NoteDates.row(note.kind == .journal || library.notesHere.order(of: list).by == .created ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar))
                     .foregroundStyle(lit ? .white : Palette.ink).fixedSize()
                 Text(note.preview.isEmpty ? "No more text" : note.preview)
             }

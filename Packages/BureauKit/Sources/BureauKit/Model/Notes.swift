@@ -259,9 +259,10 @@ public extension LibrarySnapshot {
 
 public extension Library {
     @discardableResult
-    func addNote(_ title: String = "", body: String = "", in place: NotePlace = NotePlace(), undo: UndoManager? = nil) -> UUID? {
+    func addNote(_ title: String = "", body: String = "", tags: [String] = [], in place: NotePlace = NotePlace(), undo: UndoManager? = nil) -> UUID? {
         var f: Fields = ["title": .string(title), Schema.body: .string(body), "kind": .string(NoteKind.note.rawValue)]
         if let p = place.project { f["project"] = .ref(p) } else if let a = place.area { f["area"] = .ref(a) }
+        if !tags.isEmpty { f["tags"] = .array(tags.map { .string($0) }) }
         f.merge(homeFields(for: .note, f)) { _, new in new }
         // A blank one can wait to be sent until something is, so one left blank can go without anyone having seen it.
         return create(.note, f, undo: undo, action: "New Note", sends: !(title + body).allSatisfy(\.isWhitespace))

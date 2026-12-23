@@ -4,6 +4,8 @@ import SwiftUI
 /// A note in a list: its title, when it was edited and its first words, and where it's kept.
 struct NoteRow: View {
     let note: Note
+    /// The list it's in, whose order says which date it shows.
+    var list: ListID?
     /// What a search found it by.
     var found: FoundNote?
     /// Not inside the area or project itself.
@@ -21,7 +23,7 @@ struct NoteRow: View {
                 }
                 Text(found?.title.attributed ?? AttributedString(note.displayTitle)).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(big ? 3 : 1)
             }
-            let date = DayText.edited(note.kind == .journal ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar)
+            let date = DayText.edited(note.kind == .journal || list.map { library.notesHere.order(of: $0).by == .created } ?? false ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar)
             Text("\(Text(date).foregroundStyle(Palette.ink.opacity(0.8)))  \(Text(found?.excerpt.attributed ?? AttributedString(note.preview)))")
                 .type(15).foregroundStyle(Palette.muted).lineLimit(big ? 4 : found == nil ? 1 : 2)
             let home = showsHome ? note.home(in: s) : nil

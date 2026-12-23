@@ -15,7 +15,7 @@ struct InertHTMLTests {
 
     @Test func linksAndImagesGoOnlyWhereTheyAreSentTo() {
         #expect(html("[go **now**](javascript:alert) <file:///etc/passwd>") == "<p>go now file:///etc/passwd</p>\n")
-        #expect(html("[![pic](https://example.com/a.png)](https://example.com)").contains("<img") == false)
+        #expect(html("[![pic](https://example.com/a.png)](https://example.com)") == "<p><a href=\"https://example.com\">image</a></p>\n")
         #expect(html("![x](https://example.com/t.gif \"title\")") == "<p><a href=\"https://example.com/image\">image</a></p>\n")
         #expect(html("[here](https://example.com \"\\\" onclick=x\")") == "<p><a href=\"https://example.com\" title=\"&quot; onclick=x\">here</a></p>\n")
         // Even one that's let through.

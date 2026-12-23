@@ -39,10 +39,9 @@ extension ScreenModel {
         let place = shown.map(NotePlace.init) ?? NotePlace()
         if place == NotePlace(), shown != .notes { go(to: .notes) }
         flushEdits()
-        let tag = shown == .notes ? activeNoteTag : nil
-        guard let id = Self.animated({ library.addNote(in: place, undo: undo) }) else { return }
         // In a list filtered by a tag it gets it, or it would vanish at once.
-        if let tag { library.setTags(id, [tag]) }
+        let tags = shown == .notes ? activeNoteTag.map { [$0] } ?? [] : []
+        guard let id = Self.animated({ library.addNote(tags: tags, in: place, undo: undo) }) else { return }
         openNote(id, isNew: true)
     }
 

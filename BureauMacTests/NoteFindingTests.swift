@@ -55,6 +55,16 @@ struct NoteFindingTests {
         }
     }
 
+    @Test func aMatchOnTheFirstLineLeavesThePageAtItsTop() async throws {
+        let id = try #require(library.addNote("Log", body: "Boat\n\n" + String(repeating: "More of it.\n\n", count: 200)))
+        try await inWindow { model, _ in
+            model.revealNote(id, finding: SearchWords("boat"))
+            let e = try #require(model.noteEditor)
+            try await settle(500)
+            #expect(e.scroll.contentView.bounds.minY >= -e.scroll.contentInsets.top)
+        }
+    }
+
     @Test func aNoteReopensWhereItWasLeft() async throws {
         let id = try #require(library.addNote("Log", body: Self.long))
         var top = ""

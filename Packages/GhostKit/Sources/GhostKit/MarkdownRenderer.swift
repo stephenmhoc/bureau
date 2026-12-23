@@ -17,6 +17,15 @@ enum MarkdownRenderer {
         return out
     }
 
+    private static func isInLink(_ node: UnsafeMutablePointer<cmark_node>) -> Bool {
+        var up = cmark_node_parent(node)
+        while let node = up {
+            if cmark_node_get_type(node) == CMARK_NODE_LINK { return true }
+            up = cmark_node_parent(node)
+        }
+        return false
+    }
+
     /// The same for a page someone else may have written, which must only ever be read: HTML in it is words, as it is in a note
     /// (but for `<br>`, a new line in a table's cell), and `target` says what each link and image comes to. Lines end where
     /// they were ended.
@@ -42,6 +51,8 @@ enum MarkdownRenderer {
                     let isImage = cmark_node_get_type(node) == CMARK_NODE_IMAGE, words = words(in: node)
                     switch target(InertTarget.Source(url: cmark_node_get_url(node).map { String(cString: $0) } ?? "", words: words, isImage: isImage)) {
                     case .to(let url): cmark_node_set_url(node, url)
+                    // A picture that is a link already stays the words of that one: links can't hold links.
+                    case .link(_, let words) where isImage && isInLink(node): replace(node, with: text(words))
                     case .link(let url, let words):
                         let link = cmark_node_new(CMARK_NODE_LINK)
                         cmark_node_set_url(link, url)

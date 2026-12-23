@@ -46,7 +46,8 @@ struct NoteListScreen: View {
         #if DEBUG
         .onAppear { if query.isEmpty { query = SampleLaunchOptions.query } }
         #endif
-        .task(id: [q, library.version]) { await search.update(q, in: list, library: library) }
+        .onChange(of: list) { query = "" }
+        .task(id: [q, library.version, "\(list)"]) { await search.update(q, in: list, library: library) }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 1)
         .scrollContentBackground(.hidden)
@@ -71,11 +72,14 @@ struct NoteListScreen: View {
     }
 
     /// At what was searched for, when it was found by searching.
-    private func open(_ id: UUID) { model.openNote(id, finding: query.isEmpty ? nil : SearchWords(query)) }
+    private func open(_ id: UUID) {
+        let words = SearchWords(query)
+        model.openNote(id, finding: words.isEmpty ? nil : words)
+    }
 
     private func row(_ note: Note) -> some View {
         let selected = isBeside && model.noteID == note.id
-        return NoteRow(note: note, found: query.isEmpty ? nil : search.found.first { $0.id == note.id })
+        return NoteRow(note: note, list: list, found: query.isEmpty ? nil : search.found.first { $0.id == note.id })
             .padding(10)
             .modifier(PlainRow(isSelected: selected))
             .contentShape(Rectangle())

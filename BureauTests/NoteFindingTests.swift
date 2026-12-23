@@ -57,11 +57,15 @@ struct NoteFindingTests {
         #expect(!e.view.isFirstResponder)
         #expect(e.view.findInteraction?.searchText == "Lifeb")
         #expect(e.view.subviews.contains { $0.accessibilityIdentifier == "match" && $0.frame.width > 10 })
-        // Again, in the note that's open already.
+        // Again, in the note that's open already, and once more before it got there: only one is lit.
+        model.reveal(note: id, finding: SearchWords("line 7 of"))
+        try await Task.sleep(for: .milliseconds(60))
         model.reveal(note: id, finding: SearchWords("line 9 of"))
         try await settled(e)
         let again = try place(of: "Line 9 of", in: e)
         #expect(again > 0 && again < e.view.bounds.height / 2, "\(again)")
+        try await Task.sleep(for: .milliseconds(1800))
+        #expect(!e.view.subviews.contains { $0.accessibilityIdentifier == "match" })
     }
 
     /// UIKit sets a size from before the text was laid out, which would clamp the page to its top.
@@ -145,6 +149,14 @@ struct NoteFindingTests {
             try page.thumbnail(of: CGSize(width: 1000, height: 1300), for: .mediaBox).pngData()?.write(to: URL(filePath: out).appending(path: "ios-export.png"))
         }
         #expect(try await NoteFileMaker.text(of: note, files: nil).text.string.contains("☑︎ Paid"))
+    }
+
+    @Test func nothingIsWrittenOnceThisDeviceWasErased() async throws {
+        let folder = try NoteFile.newFolder(), id = try #require(library.addNote("Boat", body: AttachmentLink.markdown(UUID(), alt: "Gone")))
+        try FileManager.default.removeItem(at: folder)
+        let note = try #require(library.snapshot.note(id))
+        await #expect(throws: (any Error).self) { try await NoteFileMaker.make(.markdown, of: note, files: nil, in: folder, zipped: true) }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
     @Test func markdownWithImagesIsOneZip() async throws {

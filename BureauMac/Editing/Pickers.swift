@@ -371,7 +371,7 @@ struct TagPicker: View {
             + all.filter { $0 != same && $0.localizedCaseInsensitiveContains(t) }.map { Row(tag: $0) }
     }
 
-    private func isOn(_ tag: String, _ targets: [[String]]) -> Bool { !targets.isEmpty && targets.allSatisfy { $0.contains(tag) } }
+    private func isOn(_ tag: String, _ targets: [[String]]) -> Bool { !targets.isEmpty && targets.allSatisfy { $0.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } } }
 
     private func take(_ row: Row, _ targets: [[String]]) {
         // Typing a tag's name out adds it, even if it's there already.

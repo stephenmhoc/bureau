@@ -57,7 +57,9 @@ enum NoteFileMaker {
             }
             let whole = folder.appending(path: name, directoryHint: .isDirectory)
             try await Task.detached {
-                try FileManager.default.createDirectory(at: whole.appending(path: NoteExport.folder), withIntermediateDirectories: true)
+                // One after the other: if `folder` is gone, this device's copy was erased meanwhile, and it mustn't come back.
+                try FileManager.default.createDirectory(at: whole, withIntermediateDirectories: false)
+                try FileManager.default.createDirectory(at: whole.appending(path: NoteExport.folder), withIntermediateDirectories: false)
                 try Data(markdown.text.utf8).write(to: whole.appending(path: name + "." + kind.ending), options: options)
                 for file in markdown.files { try file.data.write(to: whole.appending(path: file.path), options: options) }
             }.value

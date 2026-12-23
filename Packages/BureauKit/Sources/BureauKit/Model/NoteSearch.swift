@@ -63,14 +63,15 @@ public struct SearchWords: Hashable, Sendable {
         let s = text as NSString
         if terms.count > 1, let whole = Self.first(terms.flatMap(\.self), in: s) { return whole }
         var best: (count: Int, range: NSRange)?
-        // Lines without the longest word have fewer of them, but it may be only in the title.
-        for term in terms.sorted(by: { $0.joined().count > $1.joined().count }) {
+        // The longest first, as fewer lines have it.
+        for (i, term) in terms.sorted(by: { $0.joined().count > $1.joined().count }).enumerated() {
             Self.eachLine(with: term, in: s) { tokens, found in
                 let count = terms.count { !Self.hits($0, tokens, in: s).isEmpty }
                 if count > best?.count ?? 0 { best = (count, found) }
                 return count < terms.count
             }
-            if best != nil { break }
+            // A line with none of the words so far has only the others.
+            if let best, best.count >= terms.count - i - 1 { break }
         }
         return best?.range
     }
@@ -155,7 +156,7 @@ public struct FoundNote: Identifiable, Hashable, Sendable {
         // A paragraph as long as a book is only read around the match.
         if line.length > 4000 { line = s.rangeOfComposedCharacterSequences(for: NSIntersectionRange(line, NSRange(location: max(line.location, place.location - 400), length: 2000))) }
         guard var text = Note.plainLine(s.substring(with: line)) else { return nil }
-        guard let first = words.marks(in: text).first(where: { $0.length >= min(place.length, 2) }) else { return nil }
+        guard let first = words.place(in: text) ?? words.marks(in: text).first else { return nil }
         // From a little before it, at a word.
         if first.location > before + 12 {
             let t = text as NSString, from = t.range(of: " ", range: NSRange(location: first.location - before, length: before)).location
@@ -215,14 +216,18 @@ public extension Library {
     internal nonisolated static func matches(_ query: String, _ store: ReplicaStore, _ s: LibrarySnapshot, limit: Int = 300) -> [Note] {
         let words = SearchWords(query)
         var out = ((try? store.search(query, types: [.note], limit: limit)) ?? []).compactMap { s.note($0.id) }.filter { !words.isOnlyInAttachments($0) }
-        let typed = query.split(whereSeparator: \.isWhitespace).map(String.init).filter { !SearchWords($0).isEmpty }
-        func has(_ note: Note, _ word: String) -> Bool { let w = SearchWords(word); return note.tags.contains { !w.marks(in: $0).isEmpty } }
-        let tagged = s.notes.filter { !$0.tags.isEmpty }
-        let inTags = typed.filter { word in tagged.contains { has($0, word) } }
-        guard !inTags.isEmpty else { return out }
-        let have = Set(out.map(\.id)), rest = typed.filter { !inTags.contains($0) }
-        let others = rest.isEmpty ? nil : Set(((try? store.search(rest.joined(separator: " "), types: [.note], limit: limit)) ?? []).map(\.id))
-        out += tagged.filter { note in !have.contains(note.id) && others?.contains(note.id) ?? true && inTags.allSatisfy { has(note, $0) } }
+        let typed = query.split(whereSeparator: \.isWhitespace).map(String.init).map { (text: $0, words: SearchWords($0)) }.filter { !$0.words.isEmpty }
+        let have = Set(out.map(\.id))
+        // The notes with a word in their title or text, looked up once and only if a tag has another.
+        var elsewhere: [String: Set<UUID>] = [:]
+        func isElsewhere(_ word: String, _ id: UUID) -> Bool {
+            if elsewhere[word] == nil { elsewhere[word] = Set(((try? store.search(word, types: [.note], limit: 10_000)) ?? []).map(\.id)) }
+            return elsewhere[word]!.contains(id)
+        }
+        for note in s.notes where !note.tags.isEmpty && !have.contains(note.id) {
+            let rest = typed.filter { word in !note.tags.contains { !word.words.marks(in: $0).isEmpty } }
+            if rest.count < typed.count, rest.allSatisfy({ isElsewhere($0.text, note.id) }) { out.append(note) }
+        }
         return out
     }
 }

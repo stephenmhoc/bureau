@@ -158,10 +158,9 @@ extension WindowModel: NoteHost {
         }
         // One just made and still blank is as good as another.
         if let editor = noteEditor, editor.isEditable, editor.session.title.isEmpty, editor.session.text.isEmpty { return editor.focus() }
-        let tag = list == .notes ? activeNoteTag : nil
-        guard let id = session.perform({ library.addNote(in: place) }) else { return }
         // In a list filtered by a tag it gets it, or it would vanish at once.
-        if let tag { session.perform { library.setTags(id, [tag]) } }
+        let tags = list == .notes ? activeNoteTag.map { [$0] } ?? [] : []
+        guard let id = session.perform({ library.addNote(tags: tags, in: place) }) else { return }
         wantsNoteFocus = true
         if place == NotePlace() { revealNote(id) } else { openNoteOverList(id) }
         noteEditor?.focus()

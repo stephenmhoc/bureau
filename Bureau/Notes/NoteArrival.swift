@@ -48,7 +48,7 @@ extension NoteEditor {
             var still = 0, glow: UIView?
             let selection = self?.view.selectedRange
             for i in 0..<60 where i < 20 || still < 6 {
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else { break }
                 if view.isTracking || view.isDecelerating || view.selectedRange != selection { break }
                 let was = view.contentOffset.y
                 switch to {

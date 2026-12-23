@@ -44,6 +44,16 @@ struct NoteExportTests {
     @Test(arguments: [("../../etc/passwd", "etc passwd"), (".hidden", "hidden"), ("a:b\nc", "a b c"), ("  ", "Note"), ("...", "Note"), ("gpj.\u{202E}exe", "gpj.exe"), ("Café 1/2", "Café 1 2")])
     func aFileNameStaysInItsFolder(title: String, name: String) { #expect(NoteExport.fileName(title) == name) }
 
+    /// The words of a link are anyone's, and mustn't make a file one that runs.
+    @Test(arguments: [("notes.command", "text/plain", "notes.command.txt"), ("a.sh", "text/plain", "a.sh.txt"), ("a.txt", "text/plain", "a.txt"), ("a.JPEG", "image/jpeg", "a.JPEG"),
+                      ("a.command", "application/octet-stream", "a.command.data"), ("a.html", "application/octet-stream", "a.html.data"), ("a.webloc", "no/such", "a.webloc.data"),
+                      ("plan.sketchy", "application/octet-stream", "plan.sketchy")])
+    func aFilesEndingIsWhatItIs(words: String, mime: String, name: String) async throws {
+        let store = try AttachmentStore(library: library, folder: folder, transport: nil), id = try #require(library.addNote("Boat"))
+        let a = try await store.addFile(Data("x".utf8), name: "x", mime: mime, to: id).attachment
+        #expect(NoteExport.fileName(words, for: a) == name)
+    }
+
     @Test func aLongNameFitsOnADisk() {
         #expect(NoteExport.fileName(String(repeating: "👩‍👩‍👧", count: 200)).utf8.count <= 180)
         var taken: Set<String> = []

@@ -201,7 +201,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         let clip = scroll.contentView, y = line.minY - offset + page.textContainerOrigin.y
         let delta = y - page.visibleRect.minY
         guard abs(delta) > 0.5 else { return }
-        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + delta))
+        // Not above the top. The bottom is left alone: the page may still be growing.
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(clip.bounds.minY + delta, -scroll.contentInsets.top)))
         scroll.reflectScrolledClipView(clip)
     }
 

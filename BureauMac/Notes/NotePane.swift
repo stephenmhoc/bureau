@@ -210,9 +210,10 @@ struct NoteTagsAndTodos: View {
                     ForEach(tags, id: \.self) { tag in
                         Button { editor.isTagging = true } label: { TagChip(tag: tag) }
                             .buttonStyle(.plain)
+                            .disabled(!editor.isEditable)
                             .help("Tags (⇧⌘T in the list)")
                             .contextMenu {
-                                Button("Remove “\(tag)”") { library.changeTags([editor.id], [tag], adding: false, undo: editor.undoManager()) }
+                                if editor.isEditable { Button("Remove “\(tag)”") { library.changeTags([editor.id], [tag], adding: false, undo: editor.undoManager()) } }
                             }
                     }
                 }

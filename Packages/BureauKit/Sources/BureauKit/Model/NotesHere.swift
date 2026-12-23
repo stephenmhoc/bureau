@@ -38,14 +38,19 @@ public struct TextSpot: Codable, Hashable, Sendable {
             let r = s.lineRange(for: NSRange(location: line, length: 0))
             if r.location == line, fits(r) == 2 { return place(r) }
         }
+        // After the last line's end, where writing goes on.
+        if length == 0 { return s.length }
         var at = 0, best: (fit: Int, range: NSRange)?
-        while at < s.length, length > 0 {
+        while at < s.length {
             let r = s.lineRange(for: NSRange(location: at, length: 0)), fit = fits(r)
             if fit > 0, best.map({ (fit, -abs(r.location - line)) > ($0.fit, -abs($0.range.location - line)) }) ?? true { best = (fit, r) }
             at = NSMaxRange(r)
         }
         if let best { return place(best.range) }
-        return line > s.length ? s.length : place(s.lineRange(for: NSRange(location: line, length: 0)))
+        guard line < s.length else { return s.length }
+        let about = place(s.lineRange(for: NSRange(location: line, length: 0)))
+        // Not inside an emoji.
+        return about < s.length ? s.rangeOfComposedCharacterSequence(at: about).location : about
     }
 
     private static func above(_ s: NSString, _ r: NSRange) -> UInt64 { r.location > 0 ? sum(s, s.lineRange(for: NSRange(location: r.location - 1, length: 0))) : 0 }
