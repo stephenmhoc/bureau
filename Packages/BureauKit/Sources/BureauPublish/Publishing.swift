@@ -485,7 +485,7 @@ public final class Publishing {
     private func checkAddresses(_ job: PublishJob) throws {
         guard job.action == .post else { return }
         let texts = [job.title, PublishText.withoutOwnImages(job.body)] + job.fields
-        if texts.contains(where: PublishText.hasSetupLink) { throw Refusal.setupLink }
+        if texts.contains(where: RecordLink.hasSetupLink) { throw Refusal.setupLink }
         if texts.contains(where: PublishText.hasAddress) { throw Refusal.leadsToBureau }
     }
 

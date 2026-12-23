@@ -863,12 +863,29 @@ final class Device {
         grown.excerpt = "x"
         grown.excerpt = ""
         #expect(jobs(grown).map(\.excerpt) == [nil, ""])
+        let three = PublishSite(kind: .ghost, name: "Third", address: URL(string: "https://third.example.com")!, key: one.key), e = Device("ipad", sites, blogs: [two, three]), twin = e.note()
+        try e.library.recordPublished([two, three].map { site in
+            var p = Publication(site: site.id, post: "post\(site.name)", status: .published, at: e.time)
+            p.excerpt = "The same"
+            return p
+        }, on: twin)
+        let same = try sheet(e, twin, on: [two])
+        same.excerpt = ""
+        same.toggle(three.id)
+        same.excerpt = "x"
+        same.excerpt = ""
+        #expect(same.publish() && Set(e.publishing.jobs.map { "\($0.siteName) \($0.excerpt ?? "keeps")" }) == ["Other ", "Third keeps"], "though they were the same")
         let back = try sheet(d, id, on: [two])
         back.excerpt = ""
         #expect(back.excerpt.isEmpty && back.excerptPrompt == "The first words")
         back.excerpt = "About b"
         back.toggle(one.id)
         #expect(back.excerptPrompt == "Each post keeps its own" && jobs(back).map(\.excerpt) == [nil, nil], "put back as it was")
+        let moved = try sheet(d, id, on: [two])
+        moved.slug = ""
+        moved.toggle(one.id)
+        moved.toggle(two.id)
+        #expect(moved.slug == "slug-a", "the other's is shown")
         let address = try sheet(d, id, on: [two])
         address.slug = ""
         #expect(address.slug.isEmpty && address.slugPrompt == "Stays as it is" && jobs(address).map(\.slug) == [nil], "a post always has one")
@@ -1705,6 +1722,10 @@ final class Device {
             change(&job)
             #expect(throws: Publishing.Refusal.leadsToBureau) { try d.publishing.publish([job]) }
         }
+        for body in ["`bureau&#58;//show?id=1`", "bureau\\://show?id=1"] {
+            #expect(try sheet(d, d.note("Why", body)).checks.contains { $0.id == "bureau" && $0.result == .blocked }, "\(body)")
+        }
+        #expect(try sheet(d, d.note("", url)).checks.contains { $0.id == "empty" }, "nothing would be left")
         #expect(d.publishing.jobs.isEmpty && sites.requests.isEmpty)
     }
 

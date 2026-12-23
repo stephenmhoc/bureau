@@ -53,7 +53,7 @@ public enum Outside {
     /// What was shared as text, with that at the end.
     public static func text(_ text: String?, _ url: URL?) -> String? {
         let words = words(url)
-        return words.isEmpty || text == words ? text : [text ?? "", words].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return words.isEmpty || clean(text ?? "", limit: 3000, lines: false) == words ? text : [text ?? "", words].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }
 

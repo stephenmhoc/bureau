@@ -57,14 +57,14 @@ enum ImagePreparation {
     }
 
     /// Whether there's memory to draw it at all: a file of a few MB can hold an enormous one. ImageIO reads most in parts, and needs about
-    /// 100 MB at worst for a phone's 200 megapixels at a quarter of their size. A GIF, WebP, or picture that comes in passes is
+    /// 100 MB at worst for a phone's 200 megapixels at a quarter of their size. A GIF, WebP, camera raw or picture that comes in passes may be
     /// whole in memory first, at up to 8 bytes a pixel.
     static func canDraw(_ source: CGImageSource, sparingly: Bool = false) -> Bool {
         guard let size = dimensions(source), let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as NSDictionary? else { return false }
         let type = (CGImageSourceGetType(source) as String?).flatMap { UTType($0) }
         let inPasses = (p[kCGImagePropertyJFIFDictionary] as? NSDictionary)?[kCGImagePropertyJFIFIsProgressive] as? Bool == true
             || (p[kCGImagePropertyPNGDictionary] as? NSDictionary)?[kCGImagePropertyPNGInterlaceType] as? Int ?? 0 != 0
-        let inParts = !inPasses && type.map { t in [UTType.jpeg, .png, .heic, .heif, .tiff, .bmp, .rawImage].contains { t.conforms(to: $0) } } == true
+        let inParts = !inPasses && type.map { t in [UTType.jpeg, .png, .heic, .heif, .tiff, .bmp].contains { t.conforms(to: $0) } } == true
         return canDraw(size.width, size.height, inParts: inParts, sparingly: sparingly)
     }
 

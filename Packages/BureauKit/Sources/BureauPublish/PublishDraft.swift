@@ -58,7 +58,7 @@ public final class PublishDraft: Identifiable {
             guard newValue != excerpt else { return }
             let sites = ghosts.map(\.id), there = shared(\.excerpt)
             typedExcerpt = newValue.isEmpty || newValue == there ? nil : newValue
-            if newValue.isEmpty, !there.isEmpty { emptied.formUnion(sites) } else if !newValue.isEmpty, newValue == there { emptied.subtract(sites) }
+            if newValue.isEmpty, !excerptsDiffer { emptied.formUnion(sites) } else if !newValue.isEmpty, newValue == there { emptied.subtract(sites) }
         }
     }
     /// The Ghost posts it goes to have different ones, so the field starts empty.
@@ -166,9 +166,9 @@ public final class PublishDraft: Identifiable {
     }
 
     /// The pictures the chosen sites still need.
-    private var neededPictures: [UUID] {
+    private func neededPictures(_ jobs: [PublishJob]) -> [UUID] {
         var out: [UUID] = []
-        for job in makeJobs(date: .now) {
+        for job in jobs {
             let there = publishing.uploads(of: note, to: job.site)
             out += job.images.filter { there[$0] == nil && !out.contains($0) }
         }
@@ -176,7 +176,8 @@ public final class PublishDraft: Identifiable {
     }
 
     public var checks: [PublishCheck] {
-        let states: [PublishChecks.ImageState] = neededPictures.compactMap {
+        let jobs = makeJobs(date: .now)
+        let states: [PublishChecks.ImageState] = neededPictures(jobs).compactMap {
             switch pictures[$0] {
             case .loading: .loading
             case .ready: .ready
@@ -185,8 +186,8 @@ public final class PublishDraft: Identifiable {
             case nil: publishing.images?.kind(of: $0) == .image ? .loading : nil
             }
         }
-        let note = current, blog = blog
-        let typed = makeJobs(date: .now).contains { $0.fields.contains { PublishText.hasAddress($0) || PublishText.hasSetupLink($0) } }
+        let note = current, blog = blog(jobs)
+        let typed = jobs.contains { $0.fields.contains { PublishText.hasAddress($0) || RecordLink.hasSetupLink($0) } }
         let leads = blog?.leadsToBureau == true && !textChecks.contains { $0.result == .blocked }
         return PublishChecks.review(unreviewed: note?.unreviewed ?? 0, conflicts: note?.conflicts ?? 0)
             + html.checks(isAllowed: allowsActiveHTML, agent: agent, raw: blog, isRawAllowed: allowsRaw) + textChecks + linkCheck + (leads ? [PublishChecks.rawBureau] : []) + (typed ? [PublishChecks.fields] : []) + PublishChecks.images(states)
@@ -199,7 +200,7 @@ public final class PublishDraft: Identifiable {
     }
 
     /// What Micro.blog would get, if it goes there.
-    private var blog: PublishText.Raw? { makeJobs(date: .now).first(where: \.isSentAsMarkdown).map(raw(for:)) }
+    private func blog(_ jobs: [PublishJob]) -> PublishText.Raw? { jobs.first(where: \.isSentAsMarkdown).map(raw(for:)) }
     private func raw(for job: PublishJob) -> PublishText.Raw { job.form == .whole ? raw.whole : raw.start }
 
     private static let rawMark = "+markdown"
@@ -210,7 +211,7 @@ public final class PublishDraft: Identifiable {
     /// Lets the scripts in this text out. A change to it, whoever makes it, asks again.
     public func allowActiveHTML() {
         // Only what was shown: first what's in the note anywhere, then what Micro.blog may make of the rest.
-        let raw = blog?.active, isBoth = raw != nil && (html.active == nil || html.active == raw || allowsActiveHTML)
+        let raw = blog(makeJobs(date: .now))?.active, isBoth = raw != nil && (html.active == nil || html.active == raw || allowsActiveHTML)
         allowed = isBoth ? digest + Self.rawMark : digest
         var all = defaults.dictionary(forKey: Self.allowedKey) as? [String: String] ?? [:]
         all[note.uuidString] = allowed
@@ -238,6 +239,8 @@ public final class PublishDraft: Identifiable {
     public func toggle(_ site: String) {
         guard publishing.job(for: note, on: site) == nil else { return }
         if chosen.remove(site) == nil { chosen.insert(site) }
+        // A field emptied for one post looks the same as one left alone. An address can't be taken away, so it's that.
+        if typedSlug == "", slugsDiffer { typedSlug = nil }
         // It may be one added since.
         loadPictures()
     }

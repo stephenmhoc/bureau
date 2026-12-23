@@ -62,9 +62,8 @@ public enum RecordLink {
 
     /// Any address of Bureau's own, which may hold an id or a key. Not the full stop after it.
     private static let address = #"bureau://[^\s<>()\[\]"'`|\\]*[^\s<>()\[\]"'`|\\.,;:!?*_~]"#
-    /// A setup link holds a key, and a device's name may have anything in it, so all of it goes, up to the next space. Also one
-    /// written with entities or escapes, which is whole again once it's on a page.
-    private static let setup = #"bureau(?:\\?:|&#0*58;|&#x0*3a;|&colon;)(?:\\?/|&#0*47;|&#x0*2f;|&sol;)*connect\S*"#
+    /// A setup link holds a key, and a device's name may have anything in it, so all of it goes, up to the next space.
+    private static let setup = #"bureau[a-z.-]*:/*connect\S*"#
     private static let addresses = try! NSRegularExpression(pattern: "[<`]*" + setup + "|<?" + address + ">?", options: .caseInsensitive)
     /// But for the links to a note's own images and files, which whoever sends it out puts something in place of.
     private static let others = try! NSRegularExpression(pattern: "[<`]*" + setup + #"|(?:(?<!\]\()(?<!\]\(<)(?<!\]: )|(?=<?bureau://(?!attachment/)))<?"# + address + ">?", options: .caseInsensitive)
@@ -80,7 +79,7 @@ public enum RecordLink {
 
     /// Links to other things here, or written wrong, are their words too.
     private static func words(ofLinksIn markdown: String) -> String {
-        markdown.replacingOccurrences(of: #"\[([^\]\n]*)\]\(<?"# + setup, with: "$1", options: [.regularExpression, .caseInsensitive])
+        markdown.replacingOccurrences(of: #"!?\[([^\]\n]*)\]\(<?"# + setup, with: "$1", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(of: #"\[([^\]\n]*)\]\(<?bureau://(?!attachment/)[^)\s]*\)"#, with: "$1", options: [.regularExpression, .caseInsensitive])
     }
 
@@ -89,6 +88,20 @@ public enum RecordLink {
     public static func publishable(_ markdown: String, address: (UUID) -> URL? = { _ in nil }) -> String {
         guard mayHaveAddress(markdown) else { return markdown }
         return remove(notOwn, from: words(ofLinksIn: outside(markdown, address: address)))
+    }
+
+    /// Whether there's a setup link in it, however it's written.
+    public static func hasSetupLink(_ text: String) -> Bool { unescaped(text).range(of: setup, options: [.regularExpression, .caseInsensitive]) != nil }
+
+    /// As it reads once it's on a page: without the entities and escapes, nor the spaces some of those are.
+    public static func unescaped(_ text: String) -> String {
+        guard text.contains(where: { $0 == "&" || $0 == "\\" }) else { return text }
+        var out = text.replacingOccurrences(of: "\\", with: "").replacing(/&#(x[0-9a-f]+|[0-9]+);?/.ignoresCase()) { m in
+            let digits = m.output.1.lowercased(), code = digits.hasPrefix("x") ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)
+            return code.flatMap { $0 > 32 ? Unicode.Scalar($0) : nil }.map { String(Character($0)) } ?? ""
+        }
+        for (name, character) in ["&colon;": ":", "&sol;": "/", "&tab;": "", "&newline;": ""] { out = out.replacingOccurrences(of: name, with: character, options: .caseInsensitive) }
+        return out
     }
 
     public static func hasAddress(_ words: String) -> Bool { !places(of: addresses, in: words).isEmpty }
@@ -118,17 +131,26 @@ public enum RecordLink {
         return out as String
     }
 
-    private static func mayHaveAddress(_ s: String) -> Bool { s.range(of: "bureau", options: .caseInsensitive) != nil }
+    /// Written with entities or escapes, only a setup link is looked for: the rest is no secret.
+    private static func mayHaveAddress(_ s: String) -> Bool { s.range(of: "bureau", options: .caseInsensitive) != nil || hasSetupLink(s) }
 
-    private static func places(of what: NSRegularExpression, in s: String) -> [NSRange] {
-        guard mayHaveAddress(s) else { return [] }
-        let s = s as NSString
-        return what.matches(in: s as String, range: NSRange(location: 0, length: s.length)).map { m in
+    private static func places(of what: NSRegularExpression, in text: String) -> [NSRange] {
+        guard mayHaveAddress(text) else { return [] }
+        let s = text as NSString, all = NSRange(location: 0, length: s.length)
+        var found = what.matches(in: text, range: all).map(\.range)
+        if text.contains(where: { $0 == "&" || $0 == "\\" }), hasSetupLink(text) {
+            // The whole word it's in, as there's no telling where in it the link starts.
+            let words = word.matches(in: text, range: all).map(\.range).filter { hasSetupLink(s.substring(with: $0)) }
+            found = (found.filter { r in !words.contains { NSIntersectionRange($0, r).length > 0 } } + words).sorted { $0.location < $1.location }
+        }
+        return found.map { r in
             // And one of the spaces it was between.
-            let end = NSMaxRange(m.range), isBetween = m.range.location > 0 && s.character(at: m.range.location - 1) == 32 && end < s.length && s.character(at: end) == 32
-            return NSRange(location: m.range.location, length: m.range.length + (isBetween ? 1 : 0))
+            let end = NSMaxRange(r), isBetween = r.location > 0 && s.character(at: r.location - 1) == 32 && end < s.length && s.character(at: end) == 32
+            return NSRange(location: r.location, length: r.length + (isBetween ? 1 : 0))
         }
     }
+
+    private static let word = try! NSRegularExpression(pattern: #"\S+"#)
 
     private static func each(_ markdown: String, _ body: (_ outer: NSRange, _ inner: NSRange, UUID) -> Void) {
         let s = markdown as NSString, code = MarkdownEditing.codeBlocks(markdown)

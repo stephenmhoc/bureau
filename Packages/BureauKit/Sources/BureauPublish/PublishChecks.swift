@@ -28,24 +28,25 @@ public enum PublishChecks {
     public static func run(title: String, body: String, kind: (UUID) -> PublishAttachment) -> [PublishCheck] {
         var out: [PublishCheck] = []
         let outline = MarkdownOutline(body)
-        if title.allSatisfy(\.isWhitespace), body.allSatisfy(\.isWhitespace) {
+        let sent = RecordLink.publishable(body), name = RecordLink.withoutAddresses(title)
+        if name.allSatisfy(\.isWhitespace), sent.allSatisfy(\.isWhitespace) {
             out.append(PublishCheck(id: "empty", title: "There’s nothing to publish yet", result: .blocked))
         }
-        if PublishText.hasSetupLink(title) || PublishText.hasSetupLink(body) {
+        if RecordLink.hasSetupLink(title) || RecordLink.hasSetupLink(body) {
             out.append(PublishCheck(id: "key", title: "There’s a setup link in it", detail: "It holds a key to your Bureau. Take it out of the note to publish the rest.", result: .blocked))
         }
-        if PublishText.titleLeadsToBureau(title) || PublishText.hasAddress(RecordLink.withoutAddresses(title)) {
+        if PublishText.titleLeadsToBureau(title) || PublishText.hasAddress(name) {
             out.append(PublishCheck(id: "title", title: "The title opens your Bureau", detail: "Nobody else can go there. Take the address out of the title to publish the rest.", result: .blocked))
         }
         out += tables(body, outline)
         out += links(outline)
         out += attachments(body, outline, kind)
-        let sent = RecordLink.publishable(body)
-        if !out.contains(where: { $0.result == .blocked }), sent != body || RecordLink.hasAddress(title) {
-            // What's left is written so that it's one only on the page.
-            out.append(PublishText.hasAddress(PublishText.withoutOwnImages(sent))
-                ? PublishCheck(id: "bureau", title: "There’s an address in your Bureau in it", detail: "Nobody else can go there. Take it out to publish the rest.", result: .blocked)
-                : PublishCheck(id: "addresses", title: "Addresses in your Bureau stay behind", detail: "Nobody else can go there, so they’re left out of the post.", result: .warning))
+        guard !out.contains(where: { $0.result == .blocked }) else { return out }
+        if PublishText.hasAddress(PublishText.withoutOwnImages(sent)) {
+            // Written so that it's one only on the page.
+            out.append(PublishCheck(id: "bureau", title: "There’s an address in your Bureau in it", detail: "Nobody else can go there. Take it out to publish the rest.", result: .blocked))
+        } else if sent != body || name != title {
+            out.append(PublishCheck(id: "addresses", title: "Addresses in your Bureau stay behind", detail: "Nobody else can go there, so they’re left out of the post.", result: .warning))
         }
         return out
     }

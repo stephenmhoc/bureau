@@ -132,7 +132,7 @@ public enum NoteExport {
             out.text = out.text.replacingOccurrences(of: AttachmentLink.url(id), with: link, options: .caseInsensitive)
         }
         // One that couldn't be had is its words.
-        out.text = RecordLink.shareable(out.text.replacingOccurrences(of: #"!?\[([^\]\n]*)\]\(bureau://attachment/[^)\s]*\)"#, with: "$1", options: [.regularExpression, .caseInsensitive]))
+        out.text = RecordLink.withoutAddresses(RecordLink.shareable(out.text.replacingOccurrences(of: #"!?\[([^\]\n]*)\]\(bureau://attachment/[^)\s]*\)"#, with: "$1", options: [.regularExpression, .caseInsensitive])))
         let title = RecordLink.withoutAddresses(note.title)
         if !title.isEmpty { out.text = "# \(title)\n\n" + out.text }
         return out

@@ -33,12 +33,7 @@ enum PublishText {
     static func titleLeadsToBureau(_ title: String) -> Bool { Raw(title).leadsToBureau || !attachments(in: title).isEmpty }
 
     /// Whether there's an address of Bureau's own in it, if only as words. An entity or an escape is one once it's on a page.
-    static func hasAddress(_ text: String) -> Bool { RecordLink.hasAddress(text) || RecordLink.hasAddress(unescaped(text)) }
-
-    /// A setup link holds a key, so it's looked for however it's written.
-    static func hasSetupLink(_ text: String) -> Bool { unescaped(text).contains(/bureau[a-z.-]*:\/*connect/.ignoresCase()) }
-
-    private static func unescaped(_ text: String) -> String { decoded(text.replacingOccurrences(of: "\\", with: "")) }
+    static func hasAddress(_ text: String) -> Bool { RecordLink.hasAddress(text) || RecordLink.hasAddress(RecordLink.unescaped(text)) }
 
     private static func leadsToBureau(_ tags: [Tag]) -> Bool {
         tags.contains { $0.attributes.contains { name, value in

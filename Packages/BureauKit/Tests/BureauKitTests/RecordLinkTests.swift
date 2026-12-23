@@ -149,8 +149,8 @@ struct RecordLinkTests {
     @Test func nothingIsLeftOfASetupLink() {
         let link = "bureau://connect?u=https://a.example&k=KEY&d=Ada's%20Mac%20(2)&t=bud_SECRET"
         for body in [link, "x \(link) y", "[setup](\(link))", "![s](\(link))", "<\(link)>", "`\(link)`", "| a |\n|---|\n| \(link) |", "[a\\]b](\(link))", "```\n\(link)\n```", "[s][1]\n\n[1]: \(link)",
-                     "bureau:\\/\\/connect?t=bud_SECRET", "bureau&#58;//connect?t=bud_SECRET", "bureau://connect?u=x&t=bud\\_SECRET", "bureau:connect?t=bud_SECRET", "BUREAU://CONNECT?T=bud_SECRET", "bureau://connect?d=a\"b|c&t=bud_SECRET"] {
-            #expect(RecordLink.hasAddress(body), "\(body)")
+                     "bureau:\\/\\/connect?t=bud_SECRET", "bureau&#58;//connect?t=bud_SECRET", "bureau://connect?u=x&t=bud\\_SECRET", "bureau:connect?t=bud_SECRET", "bureau&#58//connect?t=bud_SECRET", "bureau&#9;://connect?t=bud_SECRET", "&#98;ureau://c&#x6f;nnect?t=bud_SECRET", "bureau-dev://connect?t=bud_SECRET", "bureau://\\connect?t=bud_SECRET", "BUREAU://CONNECT?T=bud_SECRET", "bureau://connect?d=a\"b|c&t=bud_SECRET"] {
+            #expect(RecordLink.hasSetupLink(body), "\(body)")
             for out in [RecordLink.shareable(body), RecordLink.withoutAddresses(body), RecordLink.publishable(body), RichText(markdown: body).html()] {
                 #expect(!out.contains("SECRET") && !out.contains("KEY"), "\(body) gave \(out)")
             }

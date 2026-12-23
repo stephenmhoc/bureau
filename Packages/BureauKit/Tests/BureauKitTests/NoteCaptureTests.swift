@@ -62,6 +62,7 @@ struct NoteCaptureTests {
         }
         #expect(NoteCapture(title: "T", url: URL(string: "obsidian://open?vault=a")).markdown(isNew: true) == "obsidian://open?vault=a", "not lost")
         #expect(NoteCapture(title: "T", url: URL(string: "obsidian://open?vault=a"), text: "Mine").markdown(isNew: true) == "Mine\n\nobsidian://open?vault=a")
+        #expect(NoteCapture(title: "T", url: URL(string: "obsidian://open?vault=a"), text: "obsidian://open?vault=a\n").markdown(isNew: true) == "obsidian://open?vault=a", "said twice")
         for bad in ["file:///Users/me/a", "bureau://connect?k=secret", "javascript:alert(1)"] { #expect(NoteCapture(title: "T", url: URL(string: bad)).markdown(isNew: true).isEmpty, "\(bad)") }
         for fine in ["https://a.example", "HTTP://a.example/b", "mailto:a@example.com", "tel:123"] { #expect(NoteCapture(title: "T", url: URL(string: fine)).link != nil, "\(fine)") }
     }
