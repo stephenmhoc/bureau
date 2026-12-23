@@ -68,6 +68,9 @@ final class NoteEditor: NSObject {
     /// Its revisions, once History has been opened, and whether it's open now.
     private(set) var history: NoteHistoryModel?
     var showsHistory = false
+    /// What a handwritten note shows, and whether it's one.
+    private(set) var shows = PageShows.chosen
+    @ObservationIgnored private(set) var paper: NotePaper?
     @ObservationIgnored private var attachments: [UUID: Attachment] = [:]
     /// Shown in the note, but not here yet: their records come with a sync of their own.
     @ObservationIgnored private var missing: Set<UUID> = []
@@ -142,6 +145,64 @@ final class NoteEditor: NSObject {
         view.addGestureRecognizer(tap)
         page.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: NotePage, _) in self?.restyle() }
         observe()
+    }
+
+    // MARK: A handwritten page
+
+    /// The page behind the note, which can be another image once it has been written on again.
+    func setPaper(_ new: NoteImage?, isUnread: Bool) {
+        let record = new.flatMap { files?.attachment($0.id) }, paper = new.map { NotePaper($0, width: record?.width, height: record?.height) }
+        // Its name can change while the record is on its way.
+        if paper != self.paper {
+            self.paper = paper
+            view.paper = paper
+            applyShows()
+        }
+        let words = paper == nil ? "Write something" : isUnread ? "Not transcribed yet. You can write what it says here." : "Nothing is written here."
+        if !isReadOnly, view.placeholder.text != words {
+            view.placeholder.text = words
+            view.setNeedsLayout()
+        }
+    }
+
+    func show(_ new: PageShows) {
+        guard new != shows else { return }
+        if new == .page { stopEditing() }
+        PageShows.chosen = new
+        change(to: new)
+    }
+
+    private func change(to new: PageShows) {
+        let anchor = shows == .page ? nil : anchor()
+        stopSettling()
+        shows = new
+        UIView.transition(with: view, duration: UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.24, options: [.transitionCrossDissolve, .allowUserInteraction]) { [self] in
+            applyShows()
+            view.layoutIfNeeded()
+            if let anchor, new != .page { restore(anchor, at: anchor.location) } else { view.contentOffset.y = -view.contentInset.top }
+        }
+    }
+
+    private func applyShows() {
+        view.shows = shows
+        // Out of sight, the text mustn't take the cursor.
+        let shown = !view.hidesText
+        if !isReadOnly, view.isEditable != shown { (view.isEditable, view.isSelectable) = (shown, shown) }
+    }
+
+    /// The text is about to be written in or gone to, so it has to show. That isn't choosing what to see from now on.
+    func showText() { if view.hidesText { change(to: .both) } }
+
+    /// The page full screen, or another try at loading it.
+    func openPage() { if let sheet = view.sheet { open(sheet, onStatus: false) } }
+
+    /// Whether the page is there to be opened.
+    var isHandwritten: Bool { paper != nil }
+
+    private func open(_ sheet: NotePaperView) {
+        guard let picture = sheet.picture, let files, let presenter else { return }
+        PictureViewer.present(picture, sheet.image, from: presenter, files: files, source: { [weak sheet] in sheet?.isHidden == false ? sheet : nil },
+                              shown: { [weak sheet] in sheet?.shown ?? 1 }, describe: nil, delete: nil)
     }
 
     private static func size(_ traits: UITraitCollection) -> CGFloat {
@@ -417,7 +478,8 @@ final class NoteEditor: NSObject {
         view.bodySize = size
         view.title.style(isJournal: isReadOnly)
         view.placeholder.font = styler.body
-        view.placeholder.text = isReadOnly ? "" : "Write something"
+        view.placeholder.numberOfLines = 0
+        view.placeholder.text = isReadOnly ? "" : view.placeholder.text ?? "Write something"
         view.placeholder.isHidden = !view.text.isEmpty
         titleChanged()
         guard view.markedTextRange == nil else { return }
@@ -472,6 +534,7 @@ final class NoteEditor: NSObject {
     private func filesChanged() {
         (attachments, missing) = ([:], [])
         setPictures()
+        view.setNeedsLayout()
     }
 
     /// Something synced: the records of images that weren't here may have come.
@@ -550,6 +613,7 @@ final class NoteEditor: NSObject {
     /// Puts the cursor in the title of a new note, or else in the text.
     func startEditing() {
         guard !isReadOnly else { return }
+        showText()
         page.focus(session.title.isEmpty && session.text.isEmpty ? view.title : view)
     }
 
@@ -559,7 +623,10 @@ final class NoteEditor: NSObject {
         view.resignFirstResponder()
     }
 
-    func find() { view.findInteraction?.presentFindNavigator(showingReplace: false) }
+    func find() {
+        showText()
+        view.findInteraction?.presentFindNavigator(showingReplace: false)
+    }
 
     func format(_ format: NoteFormat) {
         guard !isReadOnly, view.markedTextRange == nil else { return }
@@ -668,6 +735,7 @@ final class NoteEditor: NSObject {
         if v.trouble != nil { return v.load() }
         if onStatus { return askToRetry(v) }
         guard v.image != nil else { return }
+        if let sheet = v as? NotePaperView { return open(sheet) }
         let location = v.location
         PictureViewer.present(picture, v.image, from: presenter, files: files, source: { [weak self] in self?.view.picture(picture.id, near: location) },
                               describe: isReadOnly ? nil : { [weak self] in self?.describe(picture.id, near: location, $0) },
@@ -721,7 +789,7 @@ final class NoteEditor: NSObject {
                 Task { do { try await NoteFile.saveToPhotos(id, files: files) } catch { trouble("Couldn’t save the image", error) } }
             },
         ]
-        if !isReadOnly {
+        if !isReadOnly, !(v is NotePaperView) {
             items.append(UIMenu(options: .displayInline, children: [UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.remove(id, near: location) }]))
         }
         return UIMenu(children: items)
@@ -1242,7 +1310,8 @@ final class NotePage: UIView {
     /// A text view hides what's in it from VoiceOver, so the cells of its tables come after it here.
     override var accessibilityElements: [Any]? {
         get {
-            let cells = view.tableElements
+            let cells = view.hidesText ? [] : view.tableElements
+            if let paper = view.paperElements { return paper + cells + view.tableHandles.filter { $0.superview != nil && !$0.isHidden } + view.afterText + (barShows ? [bar] : []) }
             return cells.isEmpty ? super.accessibilityElements : view.beforeText + [view] + cells + view.tableHandles.filter { $0.superview != nil && !$0.isHidden } + (barShows ? [bar] : [])
         }
         set { super.accessibilityElements = newValue }

@@ -14,9 +14,11 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
     private var fitted = CGSize.zero
     private var hidesBars = false
 
-    /// - Parameter source: where it is in the page now, to grow out of and go back to.
+    /// - Parameters:
+    ///   - source: where it is in the page now, to grow out of and go back to.
+    ///   - shown: how much of the image that shows, from its top.
     static func present(_ picture: NoteImage, _ thumbnail: UIImage?, from presenter: UIViewController, files: AttachmentStore,
-                        source: @escaping () -> UIView?, describe: ((String) -> Void)?, delete: (() -> Void)?) {
+                        source: @escaping () -> UIView?, shown: @escaping () -> CGFloat = { 1 }, describe: ((String) -> Void)?, delete: (() -> Void)?) {
         let viewer = PictureViewer(picture, thumbnail, files, describe, delete), nav = UINavigationController(rootViewController: viewer)
         nav.isToolbarHidden = false
         nav.modalPresentationStyle = .fullScreen
@@ -26,6 +28,8 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
             guard let viewer else { return true }
             return context.willBegin && viewer.scroll.zoomScale <= viewer.scroll.minimumZoomScale + 0.01
         }
+        // The image lands on itself, not on the whole screen.
+        options.alignmentRectProvider = { [weak viewer] context in viewer?.place(of: shown(), in: context.zoomedViewController.view) }
         nav.preferredTransition = .zoom(options: options) { _ in source() }
         presenter.present(nav, animated: true)
     }
@@ -77,6 +81,14 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
         return item
     }
 
+    override var keyCommands: [UIKeyCommand]? { [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(leave))] }
+    override var canBecomeFirstResponder: Bool { true }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+    @objc private func leave() { dismiss(animated: true) }
+
     override func accessibilityPerformEscape() -> Bool {
         dismiss(animated: true)
         return true
@@ -107,6 +119,13 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
         imageView.frame = CGRect(origin: .zero, size: fitted)
         scroll.contentSize = fitted
         centre()
+    }
+
+    /// Where the top of the image is on screen.
+    private func place(of part: CGFloat, in view: UIView) -> CGRect? {
+        guard let size = imageView.image?.size, size.width > 0, size.height > 0, view.bounds.width > 0 else { return nil }
+        let scale = min(view.bounds.width / size.width, view.bounds.height / size.height), whole = CGSize(width: size.width * scale, height: size.height * scale)
+        return CGRect(x: (view.bounds.width - whole.width) / 2, y: (view.bounds.height - whole.height) / 2, width: whole.width, height: whole.height * part)
     }
 
     private func centre() {

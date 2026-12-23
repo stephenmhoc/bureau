@@ -22,6 +22,18 @@ final class NoteTextView: UITextView {
     var pictureMenu: (NotePictureView) -> UIMenu? = { _ in nil }
     /// And whether it was the note that it hasn't been sent that was tapped.
     var onOpenPicture: (NotePictureView, Bool) -> Void = { _, _ in }
+    /// The page it was written on, for a handwritten note, and what's under the text.
+    var paper: NotePaper? { didSet { if paper != oldValue { setNeedsLayout() } } }
+    var shows = PageShows.both { didSet { if shows != oldValue { setNeedsLayout() } } }
+    private(set) var sheet: NotePaperView?
+    /// What was searched for is on the page: said once it's on screen.
+    var lightsSheet = false { didSet { if lightsSheet { setNeedsLayout() } } }
+    private var footer: (any UIView & UIContentView)?
+    private var plan = PaperPlan(in: .zero, bodySize: 17, ratio: nil, shows: .text)
+    /// Where the page would be if nothing had scrolled, and the least the content can end at.
+    private var sheetTop: CGFloat = 0, end: CGFloat = 0
+    /// Only the page shows. The text is still there, far below where anything scrolls.
+    var hidesText: Bool { paper != nil && shows == .page }
     /// The tables on screen, each with its grid.
     private var tables: [NoteTableView] = []
     /// Over the cell being written in.
@@ -83,13 +95,27 @@ final class NoteTextView: UITextView {
         setNeedsLayout()
     }
 
+    /// What comes after the text.
+    func setFooter(_ configuration: (some UIContentConfiguration)?) {
+        if let configuration, let footer { footer.configuration = configuration } else if let configuration {
+            let view = configuration.makeContentView()
+            view.backgroundColor = .clear
+            addSubview(view)
+            footer = view
+        } else {
+            guard footer != nil else { return }
+            footer?.removeFromSuperview()
+            footer = nil
+        }
+        setNeedsLayout()
+    }
+
     // MARK: Layout
 
-    /// The longest line that's comfortable to read, or the margins of a narrow page.
-    private var side: CGFloat { max(bounds.width < 500 ? 20 : 40, (bounds.width - bodySize * 40) / 2) }
-
     override func layoutSubviews() {
-        let side = side, width = bounds.width - side * 2
+        plan = PaperPlan(in: bounds.size, bodySize: bodySize, ratio: paper?.ratio, shows: shows)
+        let side = plan.side, width = plan.column
+        var under: CGFloat = 0
         if width > 0 {
             var y: CGFloat = 4
             func place(_ view: UIView, _ height: CGFloat) {
@@ -106,16 +132,24 @@ final class NoteTextView: UITextView {
             place(title, title.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
             if let below { y += 6; placeHeader(below) }
             y += 16
-            let insets = UIEdgeInsets(top: y, left: side, bottom: 24, right: side)
+            (sheetTop, end) = (y, 0)
+            if let page = plan.page {
+                if plan.isBeside { end = y + page.height + 24 } else { y += page.height + 20 }
+            }
+            under = footer.map { ceil($0.systemLayoutSizeFitting(CGSize(width: plan.textWidth, height: UIView.layoutFittingCompressedSize.height), withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height) } ?? 0
+            if hidesText { end = y + (under > 0 ? under + 24 : 4) }
+            let insets = UIEdgeInsets(top: hidesText ? y + 100_000 : y, left: plan.textLeft, bottom: under > 0 ? under + 24 + footerGap : 24, right: bounds.width - plan.textLeft - plan.textWidth)
             if textContainerInset != insets { textContainerInset = insets }
-            if room != width {
-                room = width
+            if room != plan.textWidth {
+                room = plan.textWidth
                 onWidth()
             }
-            placeholder.frame = CGRect(x: side, y: y, width: width, height: placeholder.font.lineHeight)
+            placeholder.frame = CGRect(x: plan.textLeft, y: insets.top, width: room, height: placeholder.sizeThatFits(CGSize(width: room, height: .greatestFiniteMagnitude)).height)
         }
         super.layoutSubviews()
-        if contentSize.height < textHeight { contentSize.height = textHeight }
+        if hidesText ? contentSize.height != least : contentSize.height < least { contentSize.height = least }
+        layoutSheet()
+        if let footer { footer.frame = CGRect(x: plan.textLeft, y: hidesText ? end - under - 24 : textHeight - textContainerInset.bottom + footerGap, width: plan.textWidth, height: under) }
         layoutChecks()
         layoutPictures()
         layoutTables()
@@ -126,12 +160,42 @@ final class NoteTextView: UITextView {
     /// jumps back to its top. So it's never less than the text laid out so far.
     override var contentSize: CGSize {
         get { super.contentSize }
-        set { super.contentSize = CGSize(width: newValue.width, height: max(newValue.height, textHeight)) }
+        set { super.contentSize = CGSize(width: newValue.width, height: hidesText ? least : max(newValue.height, least)) }
+    }
+
+    /// An empty line at the end, which most transcripts have, is room enough.
+    private var footerGap: CGFloat { textStorage.mutableString.hasSuffix("\n") ? 2 : 20 }
+
+    private var least: CGFloat { hidesText ? end : max(end, textHeight) }
+
+    /// The page under the title, or beside the text, where it stays in sight as the text scrolls by.
+    private func layoutSheet() {
+        guard let paper, let size = plan.page else { sheet?.isHidden = true; return }
+        let view: NotePaperView
+        if let sheet { view = sheet } else {
+            view = NotePaperView()
+            view.menu = { [weak self] in self?.pictureMenu($0) }
+            view.onTap = { [weak self] in self?.onOpenPicture($0, $1) }
+            addSubview(view)
+            sheet = view
+        }
+        var y = sheetTop
+        let top = contentOffset.y + contentInset.top + 6
+        if plan.isBeside, size.height + 30 < bounds.height - contentInset.top { y = max(y, min(top, contentSize.height - 24 - size.height)) }
+        view.isHidden = false
+        view.whole = size.width * paper.ratio
+        view.frame = CGRect(origin: CGPoint(x: plan.side, y: y), size: size)
+        view.show(paper.image, from: pictureSource(), scale: traitCollection.displayScale)
+        if lightsSheet, window != nil {
+            lightsSheet = false
+            view.light()
+        }
     }
 
     private var textHeight: CGFloat {
         guard let height = textLayoutManager?.usageBoundsForTextContainer.maxY, height.isFinite else { return 0 }
-        return ceil(height + textContainerInset.top + textContainerInset.bottom)
+        // What there is to say while it's empty can take more lines.
+        return ceil(max(height, placeholder.isHidden ? 0 : placeholder.frame.height) + textContainerInset.top + textContainerInset.bottom)
     }
 
     /// The paragraphs on screen, with where they are in the page.
@@ -263,6 +327,12 @@ final class NoteTextView: UITextView {
         let under: [UIView] = header.map { [$0] } ?? []
         return headerIsAbove ? under + [title] : [title] + under
     }
+    /// The page as VoiceOver goes through it, when it's more than text.
+    var paperElements: [UIView]? {
+        guard paper != nil else { return nil }
+        return beforeText + [sheet].compactMap { $0?.isHidden == false ? $0 : nil } + (hidesText ? [] : [self])
+    }
+    var afterText: [UIView] { footer.map { [$0] } ?? [] }
     /// Cells for VoiceOver, for the page to put among its elements.
     var tableElements: [Any] { tables.flatMap { $0.elements() } }
 
@@ -306,7 +376,7 @@ final class NoteTextView: UITextView {
 
     func picture(at point: CGPoint) -> NotePictureView? { pictures.first { $0.frame.contains(point) } }
     func picture(_ id: UUID, near location: Int) -> NotePictureView? { pictures.filter { $0.id == id }.min { abs($0.location - location) < abs($1.location - location) } }
-    func retryPictures() { for v in pictures where v.trouble != nil { v.load() } }
+    func retryPictures() { for v in pictures + [sheet].compactMap(\.self) where v.trouble != nil { v.load() } }
 
     /// The line of the checkbox at a point, allowing for a finger.
     func check(at point: CGPoint) -> Int? {

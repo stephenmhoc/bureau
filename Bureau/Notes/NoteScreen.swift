@@ -53,9 +53,12 @@ struct NoteScreen: View {
 
     private var page: some View {
         let note = library.snapshot.note(editor.id)
+        let image = note.flatMap { n in n.page.map { NoteImage(id: $0, alt: n.scan?.pageName ?? "") } }
         return GeometryReader { geo in
-            let safe = geo.safeAreaInsets
-            Page(editor: editor, files: app.attachments, covered: UIEdgeInsets(top: safe.top + barHeight, left: 0, bottom: safe.bottom, right: 0),
+            let safe = geo.safeAreaInsets, showsBar = image != nil && !editor.isEditing, barGap = max(4, 34 - safe.bottom)
+            Page(editor: editor, files: app.attachments, covered: UIEdgeInsets(top: safe.top + barHeight, left: 0, bottom: safe.bottom + (image == nil ? 0 : barGap + PageBar.height), right: 0),
+                 paper: image, isUnread: note?.isUnread ?? false,
+                 footer: PageTodosBox.isWanted(note, in: library.snapshot) ? PageTodosBox(id: editor.id, model: model, isWide: sizeClass == .regular).environment(library).environment(app) : nil,
                  header: NoteHeader(id: editor.id, model: model, isNight: isNight, history: editor.history, review: Self.review(editor, library, app)).environment(library).environment(app))
                 .ignoresSafeArea()
                 .overlay(alignment: .top) {
@@ -76,6 +79,15 @@ struct NoteScreen: View {
                     if editor.adding > 0 { AddingPill(count: editor.adding).padding(.top, barHeight).transition(.opacity) }
                 }
                 .animation(.easeOut(duration: 0.2), value: editor.adding > 0)
+                .overlay(alignment: .bottom) {
+                    // Gives way to the format bar while I write.
+                    if showsBar {
+                        PageBar(editor: editor) { model.share(editor.id, as: $0, from: $1) }
+                            .padding(.horizontal, 16).padding(.bottom, barGap)
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(Motion.card(reduce: reduceMotion), value: showsBar)
         }
         .ignoresSafeArea(.keyboard)
         .overlay {
@@ -158,10 +170,14 @@ struct NoteScreen: View {
 }
 
 /// The editor's page, in whatever view shows it now: turning an iPad or resizing its window moves it, cursor and all.
-private struct Page<Header: View>: UIViewRepresentable {
+private struct Page<Header: View, Footer: View>: UIViewRepresentable {
     let editor: NoteEditor
     let files: AttachmentStore?
     let covered: UIEdgeInsets
+    /// The page a handwritten note was written on, and whether nobody has read it.
+    let paper: NoteImage?
+    let isUnread: Bool
+    let footer: Footer?
     let header: Header
 
     func makeUIView(context: Context) -> Holder { Holder(editor.page) }
@@ -170,6 +186,8 @@ private struct Page<Header: View>: UIViewRepresentable {
         // Before it's laid out, so images have their room from the start.
         editor.files = files
         editor.page.covered = covered
+        editor.setPaper(paper, isUnread: isUnread)
+        editor.view.setFooter(footer.map { f in UIHostingConfiguration { f }.margins(.all, 0) })
         editor.view.setHeader(UIHostingConfiguration { header }.margins(.all, 0))
     }
 
@@ -206,13 +224,18 @@ private struct NoteHeader: View {
     let review: () -> Void
     @Environment(Library.self) private var library
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         if let note = library.snapshot.note(id) {
             VStack(alignment: .leading, spacing: 12) {
                 FlowLayout(spacing: 12, lineSpacing: 4, minLineHeight: 22) {
                     badges(note)
-                    Text(date(note))
+                    if note.page != nil, let scan = note.scan {
+                        HStack(spacing: 5) { Glyph("pencil", size: 14).foregroundStyle(Palette.metaIcon); Text(scan.place).truncationMode(.middle) }.accessibilityElement(children: .combine)
+                        Text(DayText.written(note.written(library.calendar), today: library.today, calendar: library.calendar))
+                        Text(scan.readBy)
+                    } else { Text(date(note)) }
                     if let home = note.home(in: library.snapshot) {
                         Button { model.go(to: home.list) } label: {
                             HStack(spacing: 5) { Glyph(home.symbol, size: 14).foregroundStyle(Palette.metaIcon); Text(home.title) }
@@ -230,8 +253,9 @@ private struct NoteHeader: View {
                     if note.pinned { Image(systemName: "pin.fill").imageScale(.small).foregroundStyle(Palette.note).accessibilityLabel("Pinned") }
                     PublishStatusLine(note: note, publishing: app.publishing, size: 14) { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
                 }
-                .type(14).foregroundStyle(Palette.muted).lineLimit(1)
-                let todos = library.snapshot.linkedTodos(of: note.ref)
+                .type(14).foregroundStyle(Palette.muted).lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                // Those found on the page are under its text.
+                let found = Set(library.snapshot.pageTodos(of: note).map(\.id)), todos = library.snapshot.linkedTodos(of: note.ref).filter { !found.contains($0.id) }
                 if !todos.isEmpty { linked(todos, note) }
                 LinkedFrom(note: id, color: Palette.muted, size: 14) { model.follow(.record($0), inNote: true) }
             }

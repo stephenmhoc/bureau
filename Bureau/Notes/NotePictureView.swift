@@ -4,7 +4,7 @@ import UIKit
 
 /// An image in a note, over the room its line leaves: the space at once, then a picture no larger than it's shown, then, quietly,
 /// how sending it is getting on.
-final class NotePictureView: UIView {
+class NotePictureView: UIView {
     private(set) var id: UUID?
     private(set) var picture: NoteImage?
     /// Where its line starts in the text.
@@ -15,10 +15,18 @@ final class NotePictureView: UIView {
     var onTap: (NotePictureView, _ onStatus: Bool) -> Void = { _, _ in }
     var menu: (NotePictureView) -> UIMenu? = { _ in nil }
 
+    /// Whether another picture waits until it's here to take the place of the one that's showing.
+    var keepsOld: Bool { false }
+    /// How tall the whole picture is.
+    var pixelHeight: CGFloat { bounds.height }
+    /// A picture is in place.
+    func arrived() {}
+    func words(for failure: AttachmentStore.Failure) -> String { failure.description }
+
     private weak var files: AttachmentStore?
     private var pixels = 0
     private var loading: Task<Void, Never>?, waiting: Task<Void, Never>?
-    private let imageView = UIImageView()
+    let imageView = UIImageView()
     private let message = UIButton(configuration: .plain())
     private let status = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial)), statusLabel = UILabel()
 
@@ -64,10 +72,10 @@ final class NotePictureView: UIView {
     func show(_ picture: NoteImage, from files: AttachmentStore?, scale: CGFloat) {
         defer { self.picture = picture }
         // In steps, so turning or resizing a window finds most of them made already.
-        let pixels = Int((max(bounds.width, bounds.height) * scale / 256).rounded(.up)) * 256
+        let pixels = Int((max(bounds.width, pixelHeight) * scale / 256).rounded(.up)) * 256
         guard id != picture.id || self.pixels != pixels || self.files !== files else { return }
         let isNew = id != picture.id || self.files !== files
-        if id != picture.id { clear() }
+        if id != picture.id, !keepsOld { clear() }
         (id, self.files, self.pixels) = (picture.id, files, pixels)
         load()
         // Watching it goes on by itself.
@@ -91,6 +99,7 @@ final class NotePictureView: UIView {
         if let known = files?.knownThumbnail(for: id, maxPixels: pixels) {
             message.isHidden = true
             imageView.image = UIImage(cgImage: known)
+            arrived()
             return
         }
         loading = Task { [weak self] in
@@ -108,7 +117,7 @@ final class NotePictureView: UIView {
                 }
                 guard let self, self.id == id, !Task.isCancelled else { return }
                 self.message.isHidden = true
-                let show = { self.imageView.image = made }
+                let show = { self.imageView.image = made; self.arrived() }
                 if ContinuousClock.now - began < .milliseconds(60) || self.imageView.image != nil { show() } else {
                     UIView.transition(with: self.imageView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction], animations: show)
                 }
@@ -120,12 +129,17 @@ final class NotePictureView: UIView {
     }
 
     private func fail(_ failure: AttachmentStore.Failure) {
-        guard imageView.image == nil else { return }
-        trouble = failure.description
+        guard imageView.image == nil else { return retry(failure) }
+        trouble = words(for: failure)
+        arrived()
         let symbol = switch failure { case .offline, .notUploadedYet: "icloud.slash"; case .missing: "photo"; default: "exclamationmark.triangle" }
         message.configuration?.image = UIImage(systemName: symbol)
-        message.configuration?.title = bounds.width > 150 ? failure.description : nil
+        message.configuration?.title = bounds.width > 150 ? trouble : nil
         message.isHidden = false
+        retry(failure)
+    }
+
+    private func retry(_ failure: AttachmentStore.Failure) {
         guard failure == .offline || failure == .notUploadedYet else { return }
         // Another device may send it any moment, which nothing else would say.
         loading = Task { [weak self] in
