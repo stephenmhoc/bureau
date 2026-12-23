@@ -81,6 +81,8 @@ struct BureauMacApp: App {
             }
         }
         .defaultSize(width: 1100, height: 740)
+        // The app delegate opens links; SwiftUI would make a new window for each.
+        .handlesExternalEvents(matching: [])
         .windowToolbarStyle(.unified)
         .commands {
             BureauCommands(app: model, quickNote: quickNote)
@@ -112,12 +114,14 @@ struct BureauMacApp: App {
             }
         }
         .defaultSize(width: 640, height: 680)
+        .handlesExternalEvents(matching: [])
         .windowToolbarStyle(.unified)
         .commandsRemoved()
 
         Window("Keyboard Shortcuts", id: ShortcutsWindow.id) {
             ShortcutsWindow()
         }
+        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
 
         Settings {
