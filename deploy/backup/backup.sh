@@ -215,8 +215,19 @@ restore() {
   check=$(sqlite3 -readonly "$out/bureau.sqlite" 'PRAGMA integrity_check' | head -1)
   [ "$check" = ok ] || { log "the restored database failed its integrity check"; return 1; }
   log "restored $latest ($(size_of "$out/bureau.sqlite") bytes)"
+  if [ "$(sqlite3 -readonly "$out/bureau.sqlite" 'PRAGMA user_version')" = 1 ]; then
+    marked=yes
+    log "it's marked as a copy: a server started on it knows it was restored"
+  else
+    marked=no
+    # The file here is marked now, so it's safe to start a server on. The backup itself isn't.
+    sqlite3 "$out/bureau.sqlite" 'PRAGMA user_version = 1'
+    log "THE BACKUP WASN'T MARKED AS A COPY; $out/bureau.sqlite is now. If you unpack the backup any other way, run this once"
+    log "before the server starts, or its devices lose changes:"
+    log "    cd /opt/bureau && docker compose run --rm server admin restored"
+  fi
   restore_blobs "$out"
-  printf 'backup=%s\n' "$latest"
+  printf 'backup=%s\nmarked=%s\n' "$latest" "$marked"
 }
 
 # Checks the bucket holds every image and file the restored database names, then fetches some of them, or all, and

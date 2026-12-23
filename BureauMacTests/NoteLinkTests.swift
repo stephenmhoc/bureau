@@ -334,8 +334,7 @@ struct NoteLinkTests {
             #expect(app.connection == nil && app.pendingSetupLink?.hasPrefix("bureau://connect") == true && showedSettings)
             app.pendingSetupLink = nil
             go("\(scheme)://new-note")
-            go("\(scheme)://new-note")
-            #expect(library.snapshot.notes.count == before.count + 1 && model.noteEditor?.session.text == "")
+            #expect(library.snapshot.notes.map(\.body) == before && model.noteEditor?.id == plan, "a page can't make notes")
         }
     }
 

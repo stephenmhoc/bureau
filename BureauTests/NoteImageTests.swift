@@ -167,6 +167,7 @@ struct NoteImageTests {
         #expect(controller != nil && FileManager.default.fileExists(atPath: url.path))
         controller = nil
         #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(try await NoteFile.copy(id, named: "../a\u{202E}b.command", files: files).url.lastPathComponent.hasPrefix("ab.command."), "what it is says how it opens")
     }
 
     @Test func typingAndBackspaceBesideAnImageLeaveItWhole() async throws {

@@ -21,6 +21,7 @@ extension Device {
             while true {
                 let answer = try server.pull(store.nextPull(limit: page), as: principal)
                 if let lost = answer.lost { try store.rejoin(lost); return true }
+                if answer.resyncRequired { try store.resetForResync(); continue }
                 try store.apply(answer)
                 if !answer.more { return false }
             }
@@ -43,13 +44,14 @@ extension Device {
         } while lost
     }
 
-    /// As Bureau 0.2.0 syncs, which knows nothing of restores.
+    /// As Bureau 0.2.0 syncs, which knows nothing of restores: it pushes and then pulls, and stops at what it can't do.
     func syncAsBefore(with server: ServerStore) throws {
-        try push(to: server)
+        while case let ops = try store.pending(), !ops.isEmpty { try store.acknowledge(server.push(PushRequest(ops: ops), as: principal).results) }
         while true {
             var request = try store.nextPull(limit: 50)
             request.seen = nil
             let answer = try server.pull(request, as: principal)
+            if answer.resyncRequired { try store.resetForResync(); continue }
             try store.apply(answer)
             if !answer.more { break }
         }
@@ -259,25 +261,149 @@ extension Device {
         #expect(try !server.appliedOps().contains { if case .create(let f) = $0.kind { f["title"] == "secret" } else { false } })
     }
 
-    /// 0.2.0 goes on syncing with a restored server: it hears of every change made since, though it doesn't send back what was lost.
-    @Test func theAppBeforeThisGoesOnSyncing() throws {
+    /// 0.2.0 can't send back what the server lost, so where it holds some it's stopped with all of it, waiting changes too,
+    /// until it's updated.
+    @Test(arguments: [true, false], [true, false]) func theAppBeforeThisKeepsWhatWasLost(marked: Bool, waiting: Bool) throws {
+        let first = try ServerStore(), done = RecordRef(.todo, .v7())
+        try phone.store.perform(.create(["kind": "note", "body": "one\n"]), on: note)
+        try phone.store.perform(.create(["title": "Milk", "state": "open"]), on: todo)
+        try phone.syncAsBefore(with: first)
+        let backup = try first.backup(marked: marked)
+        try phone.store.editNote(note, body: "one\ntwo\n")
+        try phone.store.perform(.set(["title": "Oat milk", "state": "completed"]), on: todo)
+        try phone.syncAsBefore(with: first)
+        if waiting {
+            try phone.store.editNote(note, body: "one\ntwo\nthree\n")
+            try phone.store.perform(.create(["title": "Later", "state": "open"]), on: done)
+        }
+        let server = try ServerStore(path: backup.path)
+        for _ in 0..<2 { #expect(throws: PullError.updateRequired) { try phone.syncAsBefore(with: server) } }
+        #expect(try body(server) == "one\n" && phone.store.record(note)?.fields["body"] == (waiting ? "one\ntwo\nthree\n" : "one\ntwo\n"))
+        try phone.sync(with: server); try mac.sync(with: server)
+        #expect(try phone.agrees(with: server) && mac.agrees(with: server))
+        let text = waiting ? "one\ntwo\nthree\n" : "one\ntwo\n"
+        // Unmarked, it isn't known what the two have in common, so some of it is set aside.
+        let kept = try TextMerge.lines(([body(server)!] + server.conflictCopies(of: note.id)).joined())
+        #expect(TextMerge.lines(text).allSatisfy(kept.contains))
+        if marked { #expect(try body(server) == text && server.conflictCopies(of: note.id).isEmpty) }
+        #expect(try server.record(todo)?.fields["title"] == "Oat milk" && server.record(todo)?.fields["state"] == "completed")
+        #expect(try (server.record(done) != nil) == waiting)
+    }
+
+    /// The server had taken a change that hadn't come back yet: where the device's pulls go on from doesn't show it.
+    @Test(arguments: [false, true]) func theAppBeforeThisStopsEvenIfItLooksFine(resyncing: Bool) throws {
         let first = try ServerStore()
+        try phone.store.perform(.create(["title": "Milk", "state": "open"]), on: todo)
+        try phone.syncAsBefore(with: first)
+        let backup = try first.backup()
+        try phone.store.perform(.set(["title": "Oat milk"]), on: todo)
+        try phone.store.acknowledge(first.push(PushRequest(ops: phone.store.pending()), as: phone.principal).results)
+        if resyncing { try phone.store.resetForResync() }
+        let server = try ServerStore(path: backup.path)
+        #expect(throws: PullError.updateRequired) { try phone.syncAsBefore(with: server) }
+        try phone.sync(with: server)
+        #expect(try server.record(todo)?.fields["title"] == "Oat milk" && phone.agrees(with: server))
+    }
+
+    /// A push is refused too, whatever the device may see.
+    @Test(arguments: [true, false]) func aPushOfBeforeWaitsForAnUpdate(everything: Bool) throws {
+        let server = try ServerStore(), work = UUID.v7(), d = try Device("work", scope: everything ? .all : Scope(areas: [work]))
+        try mac.store.perform(.create(["title": "Work"]), on: RecordRef(.area, work)); try mac.sync(with: server); try d.syncAsBefore(with: server)
+        try server.beginAfterRestore()
+        try d.store.perform(.create(["title": "Milk", "state": "open", "area": .ref(work)]), on: todo)
+        #expect(throws: PullError.updateRequired) { try server.push(PushRequest(ops: d.store.pending()), as: d.principal) }
+        try d.sync(with: server)
+        #expect(try server.record(todo) != nil && d.store.unconfirmedCount() == 0)
+    }
+
+    /// Once one device has shown that it was restored, changes made here meanwhile can't hide it.
+    @Test func anUnmarkedRestoreAPushGaveAwayIsKept() throws {
+        let first = try ServerStore()
+        try phone.store.perform(.create(["kind": "note", "body": "one\n"]), on: note)
+        try phone.store.perform(.create(["title": "Milk", "state": "open"]), on: todo)
+        try phone.syncAsBefore(with: first); try mac.sync(with: first)
+        let backup = try first.backup(marked: false)
+        try phone.store.editNote(note, body: "one\ntwo\n")
+        try phone.store.perform(.set(["title": "Oat milk"]), on: todo)
+        try phone.syncAsBefore(with: first)
+        try phone.store.editNote(note, body: "one\ntwo\nthree\n")
+        let server = try ServerStore(path: backup.path)
+        #expect(throws: PullError.updateRequired) { try phone.syncAsBefore(with: server) }
+        for i in 0..<5 { try mac.store.perform(.set(["notes": .string("\(i)")]), on: todo); try mac.sync(with: server) }
+        try phone.sync(with: server)
+        #expect(try server.record(todo)?.fields["title"] == "Oat milk")
+    }
+
+    /// A device that doesn't see everything can't ask how often a note it can't see was changed.
+    @Test func aRevisionOutOfSightIsntTold() throws {
+        let server = try ServerStore(), scoped = Principal.device(name: "work", scope: Scope(areas: [.v7()]))
+        try mac.store.perform(.create(["kind": "note", "body": "one\n"]), on: note)
+        try mac.sync(with: server)
+        for (ref, base) in [(note, Int64(0)), (note, 1), (note, 900), (RecordRef(.note, .v7()), 900)] {
+            let op = Op(actor: .user(device: "work"), record: ref, kind: .noteEdit(baseRevision: base, body: "x"), clock: HLC(millis: 1, counter: 0, node: "work"))
+            guard case .rejected("not_found", _) = try #require(server.push(PushRequest(ops: [op]), as: scoped).results[op.id]) else { Issue.record("\(base)"); continue }
+        }
+    }
+
+    /// It stops like the others, though it had seen nothing that was lost, and a device that's new goes on.
+    @Test func aNewDeviceOfBeforeGoesOnSyncing() throws {
+        let first = try ServerStore()
+        try mac.store.perform(.create(["title": "Milk", "state": "open"]), on: todo)
+        try mac.sync(with: first); try phone.syncAsBefore(with: first)
+        let backup = try first.backup()
+        try mac.store.perform(.set(["title": "Oat milk"]), on: todo)
+        try mac.sync(with: first)
+        let server = try ServerStore(path: backup.path), new = try Device("new")
+        #expect(throws: PullError.updateRequired) { try phone.syncAsBefore(with: server) }
+        try new.syncAsBefore(with: server)
+        try new.store.perform(.create(["title": "From before", "state": "open"]), on: RecordRef(.todo, .v7()))
+        try new.syncAsBefore(with: server)
+        try mac.sync(with: server); try phone.sync(with: server); try new.syncAsBefore(with: server)
+        for d in [mac, phone, new] { #expect(try d.agrees(with: server)) }
+        #expect(try server.allRecords().count == 2 && server.record(todo)?.fields["title"] == "Oat milk")
+    }
+
+    /// An agent of before holds nothing, so it isn't held up: it starts again.
+    @Test func theAgentBeforeThisStartsAgain() throws {
+        let first = try ServerStore(), agent = Device(agent: "scout")
         try mac.store.perform(.create(["title": "Milk", "state": "open"]), on: todo)
         try mac.sync(with: first)
         let backup = try first.backup(), lost = RecordRef(.todo, .v7())
-        for i in 0..<10 { try mac.store.perform(.set(["title": .string("Milk \(i)")]), on: todo) }
         try mac.store.perform(.create(["title": "Lost", "state": "open"]), on: lost)
-        try mac.sync(with: first); try phone.syncAsBefore(with: first)
+        try mac.sync(with: first); try agent.syncAsBefore(with: first)
         let server = try ServerStore(path: backup.path)
-        try phone.syncAsBefore(with: server)
-        #expect(try phone.store.record(lost) != nil, "it keeps what it has")
-        let made = RecordRef(.todo, .v7())
-        try phone.store.perform(.create(["title": "From before", "state": "open"]), on: made)
-        try phone.syncAsBefore(with: server)
+        try agent.syncAsBefore(with: server)
+        #expect(try agent.store.record(todo) != nil && agent.store.record(lost) == nil)
+    }
+
+    /// A device comes back days later, when the note's revisions have been thinned out.
+    @Test(arguments: [false, true]) func whatTheBackupHadIsKeptToMergeFrom(deleting: Bool) throws {
+        let first = try ServerStore()
+        try mac.store.perform(.create(["kind": "note", "body": "a\n"]), on: note)
+        try mac.sync(with: first)
+        for body in ["a\nb\n", "a\nb\nc\n"] { try mac.store.editNote(note, body: body); try mac.sync(with: first) }
+        try phone.sync(with: first)
+        let backup = try first.backup()
+        try phone.store.editNote(note, body: "a\nb\nc\nphone\n"); try phone.sync(with: first)
+        let server = try ServerStore(path: backup.path)
         try mac.sync(with: server)
-        try phone.syncAsBefore(with: server)
-        #expect(try mac.agrees(with: server) && phone.agrees(with: server))
-        #expect(try server.record(made) != nil && server.record(lost) != nil && server.record(todo)?.fields["title"] == "Milk 9")
+        try mac.store.editNote(note, body: deleting ? "a\nb\n" : "mac\na\nb\nc\n"); try mac.sync(with: server)
+        let copy = try ServerStore(path: server.backup(marked: false).path)
+        try server.compactRevisions(now: Date().addingTimeInterval(3 * 86_400))
+        try phone.sync(with: server); try mac.sync(with: server)
+        let now = try #require(try body(server))
+        #expect(TextMerge.lines(now).count == Set(TextMerge.lines(now)).count && now.contains("c\n") != deleting, "\(now)")
+        #expect(try (now + server.conflictCopies(of: note.id).joined()).contains("phone\n"))
+        if !deleting { #expect(now == "mac\na\nb\nc\nphone\n") }
+        // Thinned by hand all the same, it's set aside rather than merged from something older.
+        try copy.db.write { try $0.execute(sql: "DELETE FROM revision WHERE rev IN (1, 2)") }
+        let late = try Device("phone")
+        try late.store.perform(.create(["kind": "note", "body": "x\n"]), on: note)
+        let after = try #require(try copy.db.read { try Row.fetchOne($0, sql: "SELECT start, after FROM restored") })
+        let shown = try #require(try body(copy))
+        let op = Op.recovered("a\nb\nc\nphone\n", seq: (after["after"] as Int64) + 1, over: shown, of: note, restore: after["start"], clock: HLC(millis: 1, counter: 0, node: "phone"), actor: .user(device: "phone"))
+        _ = try copy.push([op], as: phone.principal)
+        #expect(try body(copy) == shown && copy.conflictCopies(of: note.id) == ["a\nb\nc\nphone\n"])
     }
 
     /// Before the server knows of restores, or when it has never been restored, nobody starts again.
@@ -409,6 +535,9 @@ extension Device {
         var rng = Rng(state: seed)
         var server = try ServerStore(), backups: [URL] = [], restores = 0
         let devices = try (0..<count).map { try Device("d\($0)") }
+        // One still runs 0.2.0, until the end.
+        let old = seed % 4 == 1 ? "d0" : ""
+        func before(_ d: Device) throws { do { try d.syncAsBefore(with: server) } catch PullError.updateRequired {} }
         var made: [Op] = [], lines: [(line: String, note: RecordRef)] = [], purged: Set<RecordRef> = [], n = 0
         for step in 0..<steps {
             let d = devices[Int.random(in: 0..<count, using: &rng)]
@@ -437,6 +566,9 @@ extension Device {
                 text.insert(line + "\n", at: min(Int.random(in: 0...20, using: &rng), text.count))
                 try d.store.editNote(ref, body: text.joined())
             }
+            case 10 where d.name == old:
+                do { try d.store.acknowledge(server.push(PushRequest(ops: d.store.pending()), as: d.principal).results) } catch PullError.updateRequired {}
+            case 11...15 where d.name == old: try before(d)
             case 10: try d.store.acknowledge(server.push(d.store.nextPush(), as: d.principal).results)   // and closed before the answer mattered
             case 11 where step > steps / 4 && step < steps / 2: backups.append(try server.backup())
             default: try d.sync(with: server, page: Int.random(in: 1...20, using: &rng), batch: Int.random(in: 1...20, using: &rng))

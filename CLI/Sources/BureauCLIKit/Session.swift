@@ -180,6 +180,10 @@ public final class Session {
         guard !force, FileManager.default.fileExists(atPath: environment.replicaURL(connection).path) else { return }
         let session = try Session(connection, environment: environment)
         _ = await session.sync()
+        // The server was restored from a backup, and this may be all that has what it lost.
+        if (try? session.store.isRejoining()) ?? true {
+            throw CLIError.failure("\(connection.serverURL.host() ?? "The server") was restored from a backup, and this device hasn't sent back what it lost yet. Try again online, or use --force to lose it.")
+        }
         // The server refused to take the kept ones, so this is their only copy too.
         let count = session.unsent + ((try? session.store.rejectedChanges().count(where: \.kept)) ?? 0)
         if count > 0 {

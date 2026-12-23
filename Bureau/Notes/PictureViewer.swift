@@ -1,8 +1,8 @@
 import BureauKit
+import BureauPublish
 import Photos
 import QuickLook
 import UIKit
-import UniformTypeIdentifiers
 
 /// One image, full screen: pinch or double-tap to zoom, drag down to put it back.
 final class PictureViewer: UIViewController, UIScrollViewDelegate {
@@ -227,11 +227,7 @@ enum NoteFile {
     static func copy(_ id: UUID, named name: String, files: AttachmentStore) async throws -> Copy {
         guard let a = files.attachment(id) else { throw AttachmentStore.Failure.missing }
         let round = tidied, data = try await files.data(for: id), place = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        var name = String(name.map { $0 == "/" || $0 == ":" || $0.isNewline ? "-" : $0 }.prefix(80)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        if name.isEmpty { name = a.isImage ? "Image" : "File" }
-        // What it is says how it opens, not what someone called it.
-        if let type = UTType(mimeType: a.mime), let ending = type.preferredFilenameExtension, UTType(filenameExtension: (name as NSString).pathExtension) != type { name += "." + ending }
-        let url = place.appending(path: name)
+        let url = place.appending(path: NoteExport.fileName(name, for: a))
         guard round == tidied else { throw CancellationError() }
         let copy = Copy(url)
         try await Task.detached {

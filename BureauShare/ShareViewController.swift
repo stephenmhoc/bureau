@@ -6,6 +6,24 @@ import UIKit
 /// app uses, so it works offline and with the app closed.
 @objc(ShareViewController)
 final class ShareViewController: UIViewController {
+    /// The copies of what was shared, and whether they're being read.
+    private var folder: URL?
+    private var isSaving = false, hasGone = false
+
+    /// Swiped away, which nothing else says.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard presentedViewController == nil else { return }
+        hasGone = true
+        tidy()
+    }
+
+    private func tidy() {
+        guard !isSaving, let folder else { return }
+        try? FileManager.default.removeItem(at: folder)
+        self.folder = nil
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(Palette.pane)
@@ -18,12 +36,14 @@ final class ShareViewController: UIViewController {
         waiting.startAnimating()
         SharedInput.tidy()
         Task {
-            let input = await SharedInput(items), folder = input.folder
+            let input = await SharedInput(items)
+            folder = input.folder
+            guard !hasGone else { return tidy() }
             let choices = try? Replica.read { s in
                 ShareForm.Choices(snapshot: s, tags: Set(s.todos.flatMap(\.tags)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
             }
-            func finish(_ error: CocoaError? = nil) {
-                try? FileManager.default.removeItem(at: folder)
+            @MainActor func finish(_ error: CocoaError? = nil) {
+                tidy()
                 if let error { context?.cancelRequest(withError: error) } else { context?.completeRequest(returningItems: nil) }
             }
             waiting.removeFromSuperview()
@@ -32,10 +52,13 @@ final class ShareViewController: UIViewController {
                            defaults: Replica.group.flatMap(UserDefaults.init(suiteName:)) ?? .standard,
                            notes: { (try? await Replica.notes(matching: $0)) ?? [] },
                            save: { new in
+                self.isSaving = true
+                defer { self.isSaving = false; if self.hasGone { self.tidy() } }
                 switch new {
                 case .todo(let todo): _ = try await Replica.change { try todo.add(to: $0) }
                 case .note(let note): try await Replica.add(note)
                 }
+                self.isSaving = false
                 finish()
             }, close: { finish(CocoaError(.userCancelled)) }))
         }

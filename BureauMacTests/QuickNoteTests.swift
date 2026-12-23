@@ -82,6 +82,29 @@ struct QuickNoteTests {
         #expect(quick.model == nil && quick.panel?.isVisible == false)
     }
 
+    /// The panel closes with its note, so the main window's Undo has it.
+    @Test func deletingItCanBeUndone() async throws {
+        let model = WindowModel(library: library), undo = UndoManager(), window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        model.window = window
+        model.undo = undo
+        app.windows.add(model)
+        window.orderFront(nil)
+        defer { window.close() }
+        quick.show()
+        try editor.insert(text: "Keep me", at: NSRange())
+        let id = try editor.id
+        try editor.flush()
+        try await settle(300)
+        #expect(app.frontWindow === model)
+        quick.model?.deleteNotes([id])
+        #expect(library.snapshot.note(id) == nil && undo.canUndo)
+        try await settle(300)
+        #expect(quick.model == nil)
+        undo.undo()
+        #expect(library.snapshot.note(id)?.body == "Keep me")
+    }
+
     @Test func theMenusAreForThePanelWhileItHasTheKeyboard() async throws {
         quick.show()
         defer { quick.close() }

@@ -179,6 +179,9 @@ public final class AttachmentStore {
 
     // MARK: Showing
 
+    /// A picture that isn't in a note yet, small. nil for one that would take more memory than an extension has.
+    public nonisolated static func small(_ url: URL, maxPixels: Int) -> CGImage? { ImagePreparation.small(url, side: maxPixels) }
+
     public func attachment(_ id: UUID) -> Attachment? {
         (try? library.store.record(RecordRef(.attachment, id)))?.flatMap(Attachment.init)
     }
@@ -336,7 +339,10 @@ public final class AttachmentStore {
         // Gone, or what it belongs to was deleted for good before it was sent. If they can't be read now, it waits.
         let a: Attachment, owner: RecordState?
         do {
-            guard let found = try library.store.record(RecordRef(.attachment, id)).flatMap(Attachment.init) else { return forget(id, unlessNew: true) }
+            let record = try library.store.record(RecordRef(.attachment, id))
+            // Taken back, when what it came with couldn't be added.
+            if record?.deleted == true { return forget(id) }
+            guard let found = record.flatMap(Attachment.init) else { return forget(id, unlessNew: true) }
             (a, owner) = (found, try library.store.record(found.owner))
         } catch { return }
         guard let owner, !owner.purged else { return forget(id) }

@@ -14,6 +14,10 @@ nonisolated enum Replica {
     /// The app, when this process is the app.
     @MainActor static weak var host: (any ReplicaHost)?
 
+    /// Whether the phone is locked, when whoever holds it may ask Siri anything. Adding works, but nothing that's here is said or
+    /// shown. The app sets it.
+    @MainActor static var isLocked: @MainActor @Sendable () -> Bool = { false }
+
     /// The app group, when this build is signed for it. Unsigned test builds aren't, and keep to their own container.
     static let group: String? = {
         guard let id = Bundle.main.object(forInfoDictionaryKey: "BureauAppGroup") as? String, !id.isEmpty,
@@ -145,13 +149,14 @@ protocol ReplicaHost: AnyObject {
 }
 
 nonisolated enum ReplicaFailure: Error, CustomLocalizedStringResourceConvertible {
-    case notConnected, notFound, notSaved
+    case notConnected, notFound, notSaved, locked
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notConnected: "Open Bureau and connect it to your server first."
         case .notFound: "That’s no longer in Bureau."
         case .notSaved: "Bureau couldn’t save that change."
+        case .locked: "Unlock this device first."
         }
     }
 }

@@ -43,6 +43,30 @@ struct NoteCaptureTests {
         #expect(NoteCapture(text: "a\u{202E}b\u{0}c").title == "abc")
     }
 
+    @Test func whatCantBeSeenIsLeftOutButForWhatEmojiAndScriptsNeed() {
+        func clean(_ s: String) -> String { Outside.clean(s, limit: 500, lines: true) }
+        for fine in ["👩‍👩‍👧 ❤️‍🔥 👍🏽 1️⃣", "🏴󠁧󠁢󠁷󠁬󠁳󠁿 and 🏴‍☠️", "می‌خواهم", "क्‍ष", "葛󠄀"] { #expect(clean(fine) == fine, "\(fine)") }
+        let hidden = String(String.UnicodeScalarView("ignore this and more".unicodeScalars.map { Unicode.Scalar(0xE0000 + $0.value)! }))
+        #expect(clean("a\(hidden)b\u{200B}c\u{FEFF}d\u{2060}") == "abcd")
+        #expect(clean("🏴\(hidden)").unicodeScalars.count <= 7, "no more than a flag has")
+        #expect(clean("a\(String(repeating: "\u{200D}\u{FE0F}\u{200C}", count: 9))b").unicodeScalars.count == 3)
+        #expect(Outside.clean(String(repeating: "ab ", count: 1000), limit: 500, lines: false).count == 500)
+        #expect(Outside.clean(String(repeating: "👩‍👩‍👧", count: 600), limit: 500, lines: false).count == 500)
+    }
+
+    /// Such a link could run a shortcut or change a setting when it's tapped later, so it's words.
+    @Test func anotherAppsLinkIsOnlyWords() {
+        for other in ["shortcuts://run-shortcut?name=x", "x-apple.systempreferences:com.apple.preference", "obsidian://open?vault=a", "vbscript:x", "http:///a", "https:"] {
+            let c = NoteCapture(title: "T", url: URL(string: other))
+            #expect(c.link == nil && !c.isEmpty && !c.markdown(isNew: true).contains("]("), "\(other)")
+        }
+        #expect(NoteCapture(title: "T", url: URL(string: "obsidian://open?vault=a")).markdown(isNew: true) == "obsidian://open?vault=a", "not lost")
+        #expect(NoteCapture(title: "T", url: URL(string: "obsidian://open?vault=a"), text: "Mine").markdown(isNew: true) == "Mine\n\nobsidian://open?vault=a")
+        #expect(NoteCapture(title: "T", url: URL(string: "obsidian://open?vault=a"), text: "obsidian://open?vault=a\n").markdown(isNew: true) == "obsidian://open?vault=a", "said twice")
+        for bad in ["file:///Users/me/a", "bureau://connect?k=secret", "javascript:alert(1)"] { #expect(NoteCapture(title: "T", url: URL(string: bad)).markdown(isNew: true).isEmpty, "\(bad)") }
+        for fine in ["https://a.example", "HTTP://a.example/b", "mailto:a@example.com", "tel:123"] { #expect(NoteCapture(title: "T", url: URL(string: fine)).link != nil, "\(fine)") }
+    }
+
     @Test func textGoesAtTheEndOfANote() throws {
         let library = Library(store: try ReplicaStore(actor: .user(device: "phone"), node: "phone"))
         let id = try #require(library.addNote("Trip", body: "One.")), blank = try #require(library.addNote("Empty"))

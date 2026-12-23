@@ -1,5 +1,4 @@
 import BureauKit
-import ImageIO
 import SwiftUI
 
 /// Add to Bureau, in the share sheet: the to-do or the note as it will be, with where it goes along the bottom.
@@ -58,7 +57,7 @@ struct ShareForm: View {
             .navigationTitle("Add to Bureau")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark", role: .cancel, action: close) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark", role: .cancel, action: close).disabled(saving) }
                 if choices != nil, !isOnlyFiles {
                     ToolbarItem(placement: .principal) {
                         Picker("Add as", selection: $isNote) {
@@ -282,6 +281,7 @@ struct ShareForm: View {
     }
 
     private func add() {
+        guard !saving else { return }
         saving = true
         var new = note
         new.target = target?.id
@@ -296,8 +296,9 @@ struct ShareForm: View {
             } catch {
                 failure = (error as? ReplicaFailure).map { String(localized: $0.localizedStringResource) }
                     ?? (error as? AttachmentStore.Failure == .tooLarge ? "One of the files is too large. The most is 25 MB." : "Bureau couldn’t save it.")
+                // Saved, it stays as it is until the sheet has gone, or a second tap would add another.
+                saving = false
             }
-            saving = false
         }
     }
 }
@@ -380,11 +381,7 @@ private struct SmallPicture: View {
         static let shared = Reader()
 
         func read(_ url: URL, pixels: Int) -> CGImage? {
-            guard !Task.isCancelled else { return nil }
-            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
-                CGImageSourceCreateThumbnailAtIndex($0, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                                            kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary)
-            }
+            Task.isCancelled ? nil : AttachmentStore.small(url, maxPixels: pixels)
         }
     }
 }

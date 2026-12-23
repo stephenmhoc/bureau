@@ -405,8 +405,13 @@ extension ServerStore {
             SELECT r.id, r.kind, r.review, r.actor, r.seq, o.at FROM revision r LEFT JOIN oplog o ON o.seq = r.seq WHERE r.note_id = ? ORDER BY r.id
             """, arguments: [note])
         let edits = rows.indices.filter { rows[$0]["kind"] == "edit" }
+        // What a backup had when it was restored: a device that comes back later sends its text to be merged from that.
+        let restored = try Set(Int64.fetchAll(db, sql: "SELECT after FROM restored").compactMap { after in
+            edits.last { (rows[$0]["seq"] as Int64) <= after }.map { rows[$0]["id"] as Int64 }
+        })
         for (n, i) in edits.enumerated().dropFirst().dropLast() {
             let row = rows[i]
+            if restored.contains(row["id"]) { continue }
             guard (row["review"] as String?) == nil, !(row["actor"] as String).hasPrefix("agent/"), let made = row["at"] as Int64?, at - made > day else { continue }
             let next = rows[edits[n + 1]]
             // The next is an agent's, or a conflict copy came right after it.

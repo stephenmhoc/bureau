@@ -96,8 +96,16 @@ public struct Connection: Codable, Sendable, Equatable, CustomStringConvertible,
             URLQueryItem(name: "t", value: token),
             URLQueryItem(name: "d", value: deviceName),
         ]
-        // URLComponents leaves `:` and `/` alone in queries, which is fine, but `+` must not be read as a space.
-        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return parts.link
+    }
+}
+
+private extension URLComponents {
+    /// URLComponents leaves `:` and `/` alone in queries, which is fine, but `+` must not be read as a space, nor may a quote or
+    /// a bracket in a device's name end the link early where it's pasted.
+    var link: String {
+        var parts = self
+        for (c, with) in [("+", "%2B"), ("'", "%27"), ("(", "%28"), (")", "%29")] { parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: c, with: with) }
         return parts.string ?? ""
     }
 }
@@ -179,7 +187,7 @@ public struct Invitation: Sendable, Equatable, CustomStringConvertible, CustomDe
             URLQueryItem(name: "k", value: keyConfig.base64URLEncodedString()),
             URLQueryItem(name: "c", value: code),
         ] + (suggestedName.map { [URLQueryItem(name: "d", value: $0)] } ?? [])
-        return parts.string ?? ""
+        return parts.link
     }
 
     /// A client with no token, for registering.

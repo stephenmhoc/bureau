@@ -88,12 +88,16 @@ struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
     }
 
     func entities(for identifiers: [UUID]) async throws -> [TodoEntity] {
-        try await MainActor.run { try Replica.read { s in identifiers.compactMap { s.todo($0) }.map { TodoEntity($0, in: s) } } }
+        try await MainActor.run {
+            guard !Replica.isLocked() else { throw ReplicaFailure.locked }
+            return try Replica.read { s in identifiers.compactMap { s.todo($0) }.map { TodoEntity($0, in: s) } }
+        }
     }
 
     /// Open to-dos by any of their words, best first, as the app's search finds them.
     func entities(matching string: String) async throws -> [TodoEntity] {
         try await MainActor.run {
+            guard !Replica.isLocked() else { throw ReplicaFailure.locked }
             guard let library = Replica.host?.currentLibrary() else { throw ReplicaFailure.notConnected }
             return library.search(string, limit: 30).filter(\.isOpen).map { TodoEntity($0, in: library.snapshot) }
         }
@@ -102,6 +106,7 @@ struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
     /// Today's, which are the likeliest to be completed.
     func suggestedEntities() async throws -> [TodoEntity] {
         try await MainActor.run {
+            guard !Replica.isLocked() else { throw ReplicaFailure.locked }
             guard let library = Replica.host?.currentLibrary() else { throw ReplicaFailure.notConnected }
             return library.list(.today).allTodos.filter(\.isOpen).map { TodoEntity($0, in: library.snapshot) }
         }
@@ -109,7 +114,8 @@ struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
 
     func entities(matching comparators: [Test], mode: ComparatorMode, sortedBy: [EntityQuerySort<TodoEntity>], limit: Int?) async throws -> [TodoEntity] {
         var found = try await MainActor.run {
-            try Replica.read { s in s.todos.filter { $0.isOpen || $0.isDone }.map { TodoEntity($0, in: s) } }
+            guard !Replica.isLocked() else { throw ReplicaFailure.locked }
+            return try Replica.read { s in s.todos.filter { $0.isOpen || $0.isDone }.map { TodoEntity($0, in: s) } }
         }
         if !comparators.isEmpty {
             found = found.filter { t in mode == .and ? comparators.allSatisfy { $0(t) } : comparators.contains { $0(t) } }
@@ -182,7 +188,10 @@ struct NoteEntity: IndexedEntity {
 
 struct NoteQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [NoteEntity] {
-        try await MainActor.run { try Replica.read { s in identifiers.compactMap { s.note($0) }.map { NoteEntity($0, in: s) } } }
+        try await MainActor.run {
+            guard !Replica.isLocked() else { throw ReplicaFailure.locked }
+            return try Replica.read { s in identifiers.compactMap { s.note($0) }.map { NoteEntity($0, in: s) } }
+        }
     }
 
     func entities(matching string: String) async throws -> [NoteEntity] { try await found { $0.searchNotes(string, limit: 30).filter { [.note, .handwritten].contains($0.kind) } } }
@@ -192,6 +201,7 @@ struct NoteQuery: EntityStringQuery {
 
     private func found(_ notes: @escaping @MainActor (Library) -> [Note]) async throws -> [NoteEntity] {
         try await MainActor.run {
+            guard !Replica.isLocked() else { throw ReplicaFailure.locked }
             guard let library = Replica.host?.currentLibrary() else { throw ReplicaFailure.notConnected }
             return notes(library).map { NoteEntity($0, in: library.snapshot) }
         }
@@ -243,8 +253,9 @@ struct AddTodoIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<TodoEntity> & ProvidesDialog {
-        let (text, notes) = (text, notes ?? ""), list = list?.list, when = when, date = date
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw $text.needsValueError("What’s the to-do?") }
+        // It may come from anywhere: a page, a message, another app's shortcut.
+        let text = Outside.clean(text, limit: Outside.longestText, lines: true), notes = Outside.clean(notes ?? "", limit: Outside.longestText, lines: true), list = list?.list, when = when, date = date
+        guard !text.isEmpty else { throw $text.needsValueError("What’s the to-do?") }
         let (todo, place) = try await Replica.change { library in
             let calendar = library.calendar
             var new = NewTodo(line: text, in: library.snapshot, today: library.today, calendar: calendar)
@@ -254,9 +265,13 @@ struct AddTodoIntent: AppIntent {
             else if let when { new.when = when.choice(today: library.today, calendar: calendar) }
             let id = try new.add(to: library)
             guard let t = library.snapshot.todo(id) else { throw ReplicaFailure.notSaved }
-            return (TodoEntity(t, in: library.snapshot), Self.place(of: t, in: library))
+            let made = TodoEntity(t, in: library.snapshot)
+            // The title is what was just said, but not the project's name, which may only have been guessed at.
+            if Replica.isLocked() { made.list = nil }
+            return (made, Replica.isLocked() ? nil : Self.place(of: t, in: library))
         }
-        return .result(value: todo, dialog: "Added “\(todo.title)” to \(place).")
+        let answer: IntentDialog = if let place { "Added “\(todo.title)” to \(place)." } else { "Added “\(todo.title)”." }
+        return .result(value: todo, dialog: answer)
     }
 
     /// Where it went, for Siri to say.
@@ -297,6 +312,8 @@ struct CompleteTodoIntent: AppIntent {
 struct ShowListIntent: OpenIntent {
     static let title: LocalizedStringResource = "Show List"
     static let description = IntentDescription("Opens Bureau at a list.", categoryName: "Lists")
+    /// Which one is asked by name, and Siri may be asked by whoever is near a locked phone.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "List", requestValueDialog: "Which list?") var target: ListEntity
 
@@ -313,6 +330,8 @@ struct ShowListIntent: OpenIntent {
 struct ShowTodoIntent: OpenIntent {
     static let title: LocalizedStringResource = "Show To-Do"
     static let description = IntentDescription("Opens Bureau at a to-do.", categoryName: "To-Dos")
+    /// Which one is asked by name.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "To-Do", requestValueDialog: "Which to-do?") var target: TodoEntity
 
@@ -329,6 +348,8 @@ struct ShowTodoIntent: OpenIntent {
 struct ShowNoteIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Note"
     static let description = IntentDescription("Opens Bureau at a note.", categoryName: "Notes")
+    /// Which one is asked by name.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Note", requestValueDialog: "Which note?") var target: NoteEntity
 
@@ -360,7 +381,7 @@ struct CreateNoteIntent: AppIntent {
     /// The lists a note can be in.
     struct PlaceOptions: DynamicOptionsProvider {
         func results() async throws -> [ListEntity] {
-            try await MainActor.run { try Replica.read { s in ListEntity.all(in: s).filter { NotePlace($0.list) != NotePlace() } } }
+            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { s in ListEntity.all(in: s).filter { NotePlace($0.list) != NotePlace() } } }
         }
     }
 
@@ -370,7 +391,9 @@ struct CreateNoteIntent: AppIntent {
         let note = try await Replica.change { library in
             let id = try new.add(to: library)
             guard let n = library.snapshot.note(id) else { throw ReplicaFailure.notSaved }
-            return NoteEntity(n, in: library.snapshot)
+            let made = NoteEntity(n, in: library.snapshot)
+            if Replica.isLocked() { made.list = nil }
+            return made
         }
         return .result(value: note, dialog: "Created “\(note.title)”.")
     }

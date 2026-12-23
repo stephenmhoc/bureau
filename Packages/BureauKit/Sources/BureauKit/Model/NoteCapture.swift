@@ -3,23 +3,32 @@ import BureauEngine
 import Foundation
 import GRDB
 
-/// Text and links that come from outside Bureau: another app, a web page, Siri. They're only ever text, and only links a
-/// browser or an app would open.
+/// Text and links that come from outside Bureau: another app, a web page, Siri. They're only ever text, and links to a
+/// page, a message or a call.
 public enum Outside {
     public static let longestTitle = 500
     /// Far more than anyone selects on purpose, and little enough to sync.
     public static let longestText = 200_000
 
-    /// Text as typed: no control characters, nor the marks that make text read in another order than it's stored.
+    /// Text as typed: no control characters, nor the marks that make text read in another order than it's stored, nor any that
+    /// can't be seen but for those that belong to an emoji or a letter.
     public static func clean(_ text: String, limit: Int, lines: Bool) -> String {
-        var out = String.UnicodeScalarView(), last: Unicode.Scalar?
-        for c in text.unicodeScalars {
+        // What's left of the flag of a place such as Wales, which is spelled in such marks.
+        var out = String.UnicodeScalarView(), last: Unicode.Scalar?, flag = 0
+        // Enough for as many characters, and no more of something huge.
+        for c in text.unicodeScalars.prefix(limit * 8) {
+            defer { flag = c == "\u{1F3F4}" ? 6 : ("\u{E0020}"..."\u{E007E}").contains(c) ? max(0, flag - 1) : 0 }
             switch c {
             // Old line endings, and the ones a browser's selection has.
             case "\r", "\u{2028}", "\u{2029}": out.append(lines ? "\n" : " ")
             case "\n": if last != "\r" { out.append(lines ? c : " ") }
             case "\t": out.append(lines ? c : " ")
             case "\u{202A}"..."\u{202E}", "\u{2066}"..."\u{2069}": break
+            case "\u{200B}", "\u{2060}"..."\u{2064}", "\u{FEFF}", "\u{180E}": break
+            case "\u{E0000}"..."\u{E007F}": if flag > 0 { out.append(c) }
+            // They join or change the one before, once.
+            case "\u{200C}", "\u{200D}": if let before = out.last, !isJoiner(before) { out.append(c) }
+            case "\u{FE00}"..."\u{FE0F}", "\u{E0100}"..."\u{E01EF}": if let before = out.last, !isJoiner(before), !before.properties.isVariationSelector { out.append(c) }
             default: if c.properties.generalCategory != .control { out.append(c) }
             }
             last = c
@@ -27,9 +36,24 @@ public enum Outside {
         return String(String(out).prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Nil for a link that reads a file, runs something or leads back into Bureau.
+    private static func isJoiner(_ c: Unicode.Scalar) -> Bool { c == "\u{200C}" || c == "\u{200D}" }
+
+    /// Nil for any that isn't to a page, a message or a call, as in `RichText.safe`: another app's could run or change something.
     public static func link(_ url: URL?) -> URL? {
-        url.flatMap { ["", "file", "javascript", "data", "blob", "about", "bureau"].contains($0.scheme?.lowercased() ?? "") ? nil : $0 }
+        guard let url, let scheme = url.scheme?.lowercased() else { return nil }
+        return ["mailto", "tel"].contains(scheme) || ["http", "https"].contains(scheme) && url.host()?.isEmpty == false ? url : nil
+    }
+
+    /// Another app's link, as words, so that sharing it isn't sharing nothing. Not one that's no use to read, or holds a key.
+    static func words(_ url: URL?) -> String {
+        guard let url, link(url) == nil, let scheme = url.scheme?.lowercased(), !["file", "javascript", "data", "blob", "about"].contains(scheme), !scheme.hasPrefix("bureau") else { return "" }
+        return clean(url.absoluteString, limit: 3000, lines: false)
+    }
+
+    /// What was shared as text, with that at the end.
+    public static func text(_ text: String?, _ url: URL?) -> String? {
+        let words = words(url)
+        return words.isEmpty || clean(text ?? "", limit: 3000, lines: false) == words ? text : [text ?? "", words].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }
 
@@ -50,7 +74,7 @@ public struct NoteCapture: Equatable, Sendable {
     ///   - text: the text shared, or selected on the page.
     public init(title: String? = nil, url: URL? = nil, text: String? = nil) {
         let name = Outside.clean(title ?? "", limit: Outside.longestTitle, lines: false)
-        var text = Outside.clean(text ?? "", limit: Outside.longestText, lines: true)
+        var text = Outside.clean(Outside.text(text, url) ?? "", limit: Outside.longestText, lines: true)
         var link = Outside.link(url)
         // Many apps share a link as text.
         if link == nil, !text.contains(where: \.isWhitespace), let only = URL(string: text), ["http", "https"].contains(only.scheme?.lowercased()), only.host() != nil {

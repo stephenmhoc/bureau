@@ -1,6 +1,7 @@
 import AppKit
 import BureauCore
 import BureauKit
+import BureauPublish
 import Quartz
 import UniformTypeIdentifiers
 
@@ -223,7 +224,7 @@ extension NoteTextView {
     func save(_ spot: NoteFileSpot) {
         guard let editor, let window else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = NoteFiles.name(spot.words, editor.files.record(spot.id))
+        panel.nameFieldStringValue = NoteExport.fileName(spot.words, for: editor.files.record(spot.id))
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             Task {
@@ -441,7 +442,7 @@ final class NoteFileWriter: NSObject, NSFilePromiseProviderDelegate {
 
     init(_ spot: NoteFileSpot, _ files: NoteFiles) { (self.spot, self.files) = (spot, files) }
 
-    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { NoteFiles.name(spot.words, files.record(spot.id)) }
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { NoteExport.fileName(spot.words, for: files.record(spot.id)) }
 
     func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping ((any Error)?) -> Void) {
         Task {

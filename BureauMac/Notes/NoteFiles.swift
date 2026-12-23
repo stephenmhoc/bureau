@@ -1,6 +1,7 @@
 import AppKit
 import BureauCore
 import BureauKit
+import BureauPublish
 import Observation
 import UniformTypeIdentifiers
 
@@ -171,21 +172,10 @@ final class NoteFiles {
 
     // MARK: Files of their own
 
-    /// A name for the file, from its words in the note, that can't lead anywhere but the folder it's saved in.
-    static func name(_ words: String, _ a: Attachment?) -> String {
-        var name = words.components(separatedBy: CharacterSet(charactersIn: "/:\\").union(.controlCharacters)).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        while let first = name.first, first == "." || first.isWhitespace { name.removeFirst() }
-        name = String(name.prefix(120))
-        if name.isEmpty { name = a?.isImage == true ? "Image" : "File" }
-        guard let a, let type = UTType(mimeType: a.mime), type != .data, let ext = type.preferredFilenameExtension else { return name }
-        if let has = UTType(filenameExtension: (name as NSString).pathExtension), has.conforms(to: type) || type.conforms(to: has) { return name }
-        return name + "." + ext
-    }
-
     /// The decrypted file, where Quick Look can read it. It's the caller's to delete, with its folder.
     func openable(_ id: UUID, words: String) async throws -> URL {
         guard let store else { throw AttachmentStore.Failure.offline }
-        let data = try await store.data(for: id), name = Self.name(words, record(id))
+        let data = try await store.data(for: id), name = NoteExport.fileName(words, for: record(id))
         return try await Task.detached(priority: .userInitiated) {
             let folder = try NoteOpened.newFolder()
             let url = folder.appending(path: name)
