@@ -177,10 +177,10 @@ public enum MarkdownEditing {
     }
 
     /// The styles in a line. One can't reach from one of a table's cells into another.
-    private static func spans(_ l: (range: NSRange, line: MarkdownLine, text: String)) -> [MarkdownInline.Span] {
-        let all = MarkdownInline.spans(l.text, from: l.line.prefix)
+    private static func spans(_ l: (range: NSRange, line: MarkdownLine, text: String), _ text: String? = nil) -> [MarkdownInline.Span] {
+        let text = text ?? l.text, all = MarkdownInline.spans(text, from: l.line.prefix)
         guard l.line.kind == .table else { return all }
-        return all.filter { !(l.text as NSString).substring(with: $0.outer).contains(/(?:^|[^\\])\|/) }
+        return all.filter { !(text as NSString).substring(with: $0.outer).contains(/(?:^|[^\\])\|/) }
     }
 
     /// The fenced code blocks, with their fences. One left open goes on to the end.
@@ -283,7 +283,8 @@ public enum MarkdownEditing {
         guard selection.length > 0 else { return wrapAtCursor(s, selection.location, mark, kind) }
 
         /// Some words of one line: where they are in it, whether they're styled, and what's in the way of saying so.
-        struct Part { var line: (range: NSRange, line: MarkdownLine, text: String); var words: NSRange; var spans: [MarkdownInline.Span]; var isOn: Bool }
+        struct Part { var line: (range: NSRange, line: MarkdownLine, text: String); var words: NSRange; var spans: [MarkdownInline.Span]; var isOn: Bool; var styled: StyledLine?; var touched: [Int] = [] }
+        let style = StyledLine.Style(kind)
         var parts: [Part] = [], code = false
         for l in lines(s, in: selection) {
             if l.line.kind == .fence { code.toggle(); continue }
@@ -295,6 +296,12 @@ public enum MarkdownEditing {
             for r in l.line.kind == .table ? cells(ns, from, to) : [NSRange(location: from, length: to - from)] {
                 let r = trimmed(ns, r)
                 guard r.length > 0 else { continue }
+                if let style {
+                    let styled = StyledLine(ns, from: l.line.prefix, spans: spans), touched = styled.touched(by: r).filter { !styled.pieces[$0].isSpace }
+                    guard !touched.isEmpty else { continue }
+                    parts.append(Part(line: l, words: r, spans: spans, isOn: touched.allSatisfy { styled.pieces[$0].style.contains(style) }, styled: styled, touched: touched))
+                    continue
+                }
                 var marks = IndexSet(), on = IndexSet()
                 for x in spans {
                     marks.insert(integersIn: x.outer.location..<x.inner.location)
@@ -333,6 +340,13 @@ public enum MarkdownEditing {
                 put(NSMaxRange(r), 0, mark)
             }
             mine = mine.enumerated().sorted { ($0.element.range.location, $0.offset) < ($1.element.range.location, $1.offset) }.map(\.element)
+            var words = p.words
+            if let style, let styled = p.styled {
+                guard let right = styled.setting(style, !isOff, on: p.touched, first: mine, read: { spans(p.line, $0) }) else { continue }
+                // Written another way, what stays selected is the words themselves.
+                if right != mine { words = NSUnionRange(styled.pieces[p.touched[0]].range, styled.pieces[p.touched[p.touched.count - 1]].range) }
+                mine = right
+            }
             // The words stay selected, without the marks around them.
             func place(_ i: Int, isEnd: Bool) -> Int {
                 var by = 0
@@ -341,8 +355,8 @@ public enum MarkdownEditing {
                 }
                 return at + i + by + moved
             }
-            if start == nil { start = place(p.words.location, isEnd: false) }
-            end = place(NSMaxRange(p.words), isEnd: true)
+            if start == nil { start = place(words.location, isEnd: false) }
+            end = place(NSMaxRange(words), isEnd: true)
             moved += mine.reduce(0) { $0 + $1.text.utf16.count - $1.range.length }
             edits += mine.map { TextEdit(NSRange(location: at + $0.range.location, length: $0.range.length), $0.text) }
         }
@@ -354,12 +368,29 @@ public enum MarkdownEditing {
         guard l.line.kind != .rule else { return nil }
         let c = min(max(caret - at, l.line.prefix), ns.length), spans = spans(l)
         func edit(_ r: NSRange, _ new: String, _ caret: Int) -> TextEdit { TextEdit(NSRange(location: at + r.location, length: r.length), new, selection: NSRange(location: at + caret, length: 0)) }
+        /// The edit if it does what's asked to some words, or else another that does.
+        func checked(_ e: TextEdit, _ words: NSRange, _ isOn: Bool) -> TextEdit? {
+            guard let style = StyledLine.Style(kind) else { return e }
+            let styled = StyledLine(ns, from: l.line.prefix, spans: spans)
+            var touched = styled.touched(by: words)
+            // In a link's address, it's the link.
+            if touched.isEmpty { touched = styled.touched(by: NSRange(location: e.range.location - at, length: e.range.length)) }
+            touched.removeAll { styled.pieces[$0].isSpace }
+            guard !touched.isEmpty else { return e }
+            let first = [TextEdit(NSRange(location: e.range.location - at, length: e.range.length), e.text)]
+            guard let right = styled.setting(style, isOn, on: touched, first: first, read: { self.spans(l, $0) }) else { return nil }
+            if right == first { return e }
+            // The cursor keeps its place among the words.
+            var caret = c
+            for x in right { if x.range.length > 0 { caret -= max(0, min(c, NSMaxRange(x.range)) - x.range.location) } else if x.range.location < c || x.range.location == c && c < NSMaxRange(words) { caret += x.text.utf16.count } }
+            return joined(right.map { TextEdit(NSRange(location: at + $0.range.location, length: $0.range.length), $0.text) }, in: s, selection: NSRange(location: at + caret, length: 0))
+        }
         if let x = spans.last(where: { $0.kind == kind && $0.outer.location <= c && c <= NSMaxRange($0.outer) }) {
             let words = ns.substring(with: x.inner), last = NSMaxRange(x.inner)
             // Only other marks between here and the end, such as bold's inside italic's.
             if c >= x.inner.location, c <= last, ns.substring(with: NSRange(location: c, length: last - c)).allSatisfy({ "*_~`".contains($0) }) { return edit(NSRange(location: c, length: 0), "", NSMaxRange(x.outer)) }
             if c == NSMaxRange(x.outer) { return edit(NSRange(location: c, length: 0), "", last) }
-            return edit(x.outer, words, x.outer.location + min(max(0, c - x.inner.location), x.inner.length))
+            return checked(edit(x.outer, words, x.outer.location + min(max(0, c - x.inner.location), x.inner.length)), x.inner, false)
         }
         // Between marks with nothing in them yet, which would take it off again.
         let sign = (mark as NSString).character(at: 0)
@@ -378,7 +409,7 @@ public enum MarkdownEditing {
         while b < ns.length, let r = word(b) { b = NSMaxRange(r) }
         guard b > a else { return edit(NSRange(location: c, length: 0), mark + mark, c + m) }
         let r = whole(NSRange(location: a, length: b - a), spans)
-        return edit(r, mark + ns.substring(with: r) + mark, c + m)
+        return checked(edit(r, mark + ns.substring(with: r) + mark, c + m), NSRange(location: a, length: b - a), true)
     }
 
     private static func isSpace(_ c: unichar) -> Bool { c == 32 || c == 9 || c == 0xA0 }
