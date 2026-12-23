@@ -203,4 +203,14 @@ struct RichTextTests {
             if words.count < 1000 { #expect(out.replacing(/\\([!-\/:-@\[-`{-~])/) { String($0.output.1) } == words) }
         }
     }
+
+    /// Nor when taking one address away brings the ends of another together, or it's inside a link to the web.
+    @Test func noAddressOfBureausIsLeftInAPage() {
+        let split = "burea<bureau://x>u://connect?server=https://s.example&token=abc"
+        for text in [split, "a **\(split)** b", "```\n\(split)\n```", "[x](https://example.com/?next=bureau://connect?token=abc)", "| a |\n|---|\n| \(split) |"] {
+            let html = RichText(markdown: text).html()
+            #expect(!html.contains("abc") && !html.lowercased().contains("bureau:"), "\(html)")
+        }
+        #expect(RichText(markdown: "[x](https://example.com/?a=1)").html().contains("<a href=\"https://example.com/?a=1\">x</a>"))
+    }
 }

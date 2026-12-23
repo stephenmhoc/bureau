@@ -400,7 +400,7 @@ public struct RichText: Hashable, Sendable {
             }
             switch b.kind {
             case .heading(let n): out += "<h\(n)>\(Self.html(b.runs))</h\(n)>"
-            case .code: out += "<pre><code>\(Self.escaped(RecordLink.withoutAddresses(b.runs.map(\.text).joined())))</code></pre>"
+            case .code: out += "<pre><code>\(Self.escaped(Self.withoutAddresses(b.runs).map(\.text).joined()))</code></pre>"
             case .rule: out += "<hr>"
             case .table(let rows):
                 out += "<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\" style=\"border-collapse:collapse\">"
@@ -421,15 +421,22 @@ public struct RichText: Hashable, Sendable {
         return "<html><head><meta charset=\"utf-8\">\(Self.generator)</head><body>\(out)</body></html>"
     }
 
+    /// Taking one away can bring the ends of another together.
+    private static func withoutAddresses(_ runs: [Run]) -> [Run] {
+        var out = runs
+        while case let less = RecordLink.withoutAddresses(out), less != out { out = less }
+        return out
+    }
+
     private static func html(_ runs: [Run]) -> String {
-        RecordLink.withoutAddresses(runs).map { r in
+        withoutAddresses(runs).map { r in
             var s = escaped(r.text)
             if r.style.code { s = "<code>\(s)</code>" }
             if r.style.strike { s = "<s>\(s)</s>" }
             if r.style.italic { s = "<i>\(s)</i>" }
             if r.style.bold { s = "<b>\(s)</b>" }
             // Outside Bureau, a link into it is only its words.
-            if let link = r.style.link, RecordLink.id(link) == nil { s = "<a href=\"\(escaped(link))\">\(s)</a>" }
+            if let link = r.style.link, !RecordLink.hasAddress(link), !RecordLink.hasSetupLink(link) { s = "<a href=\"\(escaped(link))\">\(s)</a>" }
             return s
         }.joined()
     }

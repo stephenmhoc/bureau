@@ -79,7 +79,9 @@ struct StyledLine {
             guard zip(edits, edits.dropFirst()).allSatisfy({ NSMaxRange($0.range) <= $1.range.location }) else { return false }
             let out = NSMutableString(string: line)
             for e in edits.reversed() { out.replaceCharacters(in: e.range, with: e.text) }
-            return MarkdownLine(out as String).kind != .rule && Self.seen(StyledLine(out, from: from, spans: read(out as String)).pieces) == expected
+            // A star that's only itself can't be left to make a list of the line.
+            let line = MarkdownLine(out as String)
+            return line.kind != .rule && line.prefix == from && Self.seen(StyledLine(out, from: from, spans: read(out as String)).pieces) == expected
         }
         // Beside words that have it already, it's one stretch with them.
         let joins = isOn && (pieces[..<a].last { !$0.isSpace }?.style.contains(style) == true || pieces[(b + 1)...].first { !$0.isSpace }?.style.contains(style) == true)

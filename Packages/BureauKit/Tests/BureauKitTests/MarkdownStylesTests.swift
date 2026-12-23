@@ -30,6 +30,9 @@ struct MarkdownStylesTests {
         #expect(String(decoding: seen(part).map(\.unit), as: UTF16.self) == "one two three" && seen(part).allSatisfy { $0.unit == 32 || $0.style.contains(.italic) }, "\(part)")
         #expect((part as NSString).substring(with: words) == "two")
         #expect(try #require(toggled("**", part, words)).0 == "***one two three***")
+        // Taking marks away doesn't make a list of the line.
+        let (unlisted, _) = try #require(toggled("*", "_* a_*two", NSRange(location: 2, length: 0)))
+        #expect(MarkdownLine(unlisted).prefix == 0 && seen(unlisted).map(\.unit) == Array("* a*two".utf16), "\(unlisted)")
     }
 
     /// Part of a word can be italic too, but a sum isn't, nor is a name with underscores.
@@ -44,7 +47,7 @@ struct MarkdownStylesTests {
         let seed = UInt64.random(in: 0...UInt64.max)
         var random = Seeded(state: seed), done = 0, refused = 0
         let bits = ["one", "two ", " three", "a", " ", " ", "*", "**", "*", "**", "***", "_", "~~", " `co*de`", "[link *w*](https://a.com/x_y)", " https://a.com/b_c ", "é", "😀", ".", "(", "\"", "\\*", "2", "日本"]
-        for n in 0..<6000 {
+        for n in 0..<(ProcessInfo.processInfo.environment["FUZZ"].flatMap(Int.init) ?? 6000) {
             let text = ["", "- ", "# ", ""].randomElement(using: &random)! + (0..<Int.random(in: 1...9, using: &random)).map { _ in bits.randomElement(using: &random)! }.joined(), s = text as NSString
             let line = MarkdownLine(text)
             guard line.kind != .table, line.kind != .rule, line.kind != .fence, s.length > line.prefix else { continue }
