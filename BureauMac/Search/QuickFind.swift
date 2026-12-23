@@ -32,7 +32,8 @@ final class QuickFind {
         guard event.type == .keyDown, let window = model.window, event.window === window,
               window.attachedSheet == nil, !model.isEditing, model.popover == nil else { return false }
         // Typing goes to a text field when one has focus (its field editor is an NSText), and shortcuts aren't text.
-        if window.firstResponder is NSText { return false }
+        // A note with only its page showing has the keyboard for Quick Look, and nothing to type in.
+        if window.firstResponder is NSText, (window.firstResponder as? NoteTextView)?.hidesText != true { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .function])
         guard mods.isEmpty, event.specialKey == nil, let chars = event.characters, !chars.isEmpty else { return false }
         // Space and Return keep their list meanings (a new to-do below, open the selection).

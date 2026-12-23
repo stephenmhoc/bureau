@@ -108,7 +108,7 @@ extension NoteTextView {
 
     /// The table under a point, or beside it on one of its rows.
     func tableHit(at point: NSPoint) -> NoteTableHit? {
-        guard let textContainer, let storage = textStorage, storage.length > 0, marks.numberOfGlyphs > 0 else { return nil }
+        guard !hidesText, let textContainer, let storage = textStorage, storage.length > 0, marks.numberOfGlyphs > 0 else { return nil }
         let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         let glyph = marks.glyphIndex(for: p, in: textContainer), line = marks.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
         guard line.minY <= p.y, p.y < line.maxY, let (range, grid) = NoteTables.table(at: min(marks.characterIndexForGlyph(at: glyph), storage.length - 1), in: storage),
@@ -161,9 +161,10 @@ extension NoteTextView {
         return out
     }
 
-    override func accessibilityValue() -> String? { spoken(NSRange(location: 0, length: textStorage?.length ?? 0))?.string ?? super.accessibilityValue() }
-    override func accessibilityString(for range: NSRange) -> String? { spoken(range)?.string }
+    override func accessibilityValue() -> String? { hidesText ? "" : spoken(NSRange(location: 0, length: textStorage?.length ?? 0))?.string ?? super.accessibilityValue() }
+    override func accessibilityString(for range: NSRange) -> String? { hidesText ? nil : spoken(range)?.string }
     override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
+        if hidesText { return nil }
         let isInTable = textStorage.map { s in NSMaxRange(range) <= s.length && (0..<range.length).contains { s.attribute(.noteTable, at: range.location + $0, effectiveRange: nil) != nil } } ?? false
         return isInTable ? spoken(range) : super.accessibilityAttributedString(for: range)
     }

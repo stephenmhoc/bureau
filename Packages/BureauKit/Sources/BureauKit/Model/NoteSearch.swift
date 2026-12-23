@@ -138,18 +138,24 @@ public struct FoundNote: Identifiable, Hashable, Sendable {
     public var title: MarkedText
     /// The words around the match, or how the note starts when it's only the title or a tag that matches.
     public var excerpt: MarkedText
+    /// What was looked for is written on its page.
+    public var isOnPage: Bool
     public var id: UUID { note.id }
 
     init(_ note: Note, _ words: SearchWords) {
         self.note = note
         title = MarkedText(note.displayTitle, words.marks(in: note.displayTitle))
-        excerpt = Self.excerpt(note.body, words) ?? MarkedText(note.preview, [])
+        // A page found by its notebook says which that is.
+        let place = note.page == nil ? nil : note.scan.map { ($0.place, words.marks(in: $0.place)) }
+        excerpt = Self.excerpt(note.body, words) ?? (title.pieces.contains(where: \.isMatch) ? nil : place.flatMap { $0.1.isEmpty ? nil : MarkedText($0.0, $0.1) })
+            ?? MarkedText(note.isUnread ? note.scan?.readBy ?? "" : note.preview, [])
+        isOnPage = note.page != nil && words.place(in: note.body) != nil
     }
 
     /// Long enough for the two lines a row has.
     private static let length = 220, before = 28
 
-    private static func excerpt(_ body: String, _ words: SearchWords) -> MarkedText? {
+    static func excerpt(_ body: String, _ words: SearchWords) -> MarkedText? {
         guard let place = words.place(in: body) else { return nil }
         let s = body as NSString
         var line = s.lineRange(for: place)
@@ -200,7 +206,7 @@ public extension Library {
     /// Changes whenever something in the library has, for a view to look again.
     var version: String? { loadedVersion }
 
-    /// Notes with every word of a search in their title, text or tags, best first, with the words around each match. Without
+    /// Notes with every word of a search in their title, text, tags or, for handwritten ones, notebook, best first, with the words around each match. Without
     /// what an agent and I say to each other at night.
     func findNotes(_ query: String, in list: ListID? = nil, limit: Int = 100) async -> [FoundNote] {
         await Self.findNotes(query, in: list, limit: limit, store, snapshot)
@@ -216,10 +222,11 @@ public extension Library {
         return out
     }
 
-    /// What the index finds, then what has the words among its tags, which the index hasn't.
-    internal nonisolated static func matches(_ query: String, _ store: ReplicaStore, _ s: LibrarySnapshot, limit: Int = 300) -> [Note] {
+    /// What the index finds, then what has the words among its tags or in its notebook's name, which the index hasn't.
+    /// - Parameter indexed: what the index found, when that's known.
+    internal nonisolated static func matches(_ query: String, _ store: ReplicaStore, _ s: LibrarySnapshot, limit: Int = 300, indexed: [RecordRef]? = nil) -> [Note] {
         let words = SearchWords(query)
-        var out = ((try? store.search(query, types: [.note], limit: limit)) ?? []).compactMap { s.note($0.id) }.filter { !words.isOnlyInAttachments($0) }
+        var out = (indexed ?? (try? store.search(query, types: [.note], limit: limit)) ?? []).compactMap { s.note($0.id) }.filter { !words.isOnlyInAttachments($0) }
         let typed = query.split(whereSeparator: \.isWhitespace).map(String.init).map { (text: $0, words: SearchWords($0)) }.filter { !$0.words.isEmpty }
         let have = Set(out.map(\.id))
         // The notes with a word in their title or text, looked up once and only if a tag has another.
@@ -228,9 +235,19 @@ public extension Library {
             if elsewhere[word] == nil { elsewhere[word] = Set(((try? store.search(word, types: [.note], limit: 10_000)) ?? []).map(\.id)) }
             return elsewhere[word]!.contains(id)
         }
-        for note in s.notes where !note.tags.isEmpty && !have.contains(note.id) {
-            let rest = typed.filter { word in !note.tags.contains { !word.words.marks(in: $0).isEmpty } }
-            if rest.count < typed.count, rest.allSatisfy({ isElsewhere($0.text, note.id) }) { out.append(note) }
+        // Many pages share a few notebooks, so which words a name has is worked out once.
+        var known: [String: Set<Int>] = [:]
+        func matched(in name: String) -> Set<Int> {
+            if let known = known[name] { return known }
+            let made = Set(typed.indices.filter { !typed[$0].words.marks(in: name).isEmpty })
+            known[name] = made
+            return made
+        }
+        for note in s.notes where (!note.tags.isEmpty || note.page != nil) && !have.contains(note.id) {
+            if Task.isCancelled { break }
+            let has = (note.tags + (note.page == nil ? [] : note.scan?.notebook ?? [])).reduce(into: Set<Int>()) { $0.formUnion(matched(in: $1)) }
+            let rest = typed.indices.filter { !has.contains($0) }.map { typed[$0] }
+            if rest.count < typed.count, rest.allSatisfy({ isElsewhere($0.text, note.id) && !$0.words.isOnlyInAttachments(note) }) { out.append(note) }
         }
         return out
     }

@@ -145,7 +145,7 @@ struct NoteFindingTests {
         library.notesHere.setOrder(NoteOrder(by: .created), of: .notes)
         #expect(library.noteSections(in: .notes).map(\.id) == ["pinned", "today"])
         // Its own, and still so after a launch.
-        #expect(library.notesHere.order(of: .handwritten) == NoteOrder())
+        #expect(library.notesHere.order(of: .handwritten) == NoteOrder(by: .created))
         let again = NotesHere()
         again.defaults = defaults
         #expect(again.order(of: .notes) == NoteOrder(by: .created))

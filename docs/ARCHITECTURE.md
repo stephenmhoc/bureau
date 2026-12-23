@@ -599,6 +599,10 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
   - FTS5 runs on the server (for agents) and on each device (offline, scoped).
   - A hit in a handwritten note highlights **the page**.
   - Line-level highlights come later, using Apple's Vision framework on the Mac to fill `page_lines`.
+- **In the apps.**
+  - `Note.page` is the page's image, which the note's text doesn't show. Whatever takes a note's images along (export, sharing, printing) asks for `Note.attachments`. Publishing goes by the text alone, so a page never reaches a site.
+  - `LibrarySnapshot.pageTodos(of:)` has a page's to-dos. Today offers only those of pages written in the last week, so a notebook brought in whole doesn't bury it; the others wait on their page.
+  - In Dark Mode a page is light ink on dark paper (`PageLook`). Copies, files, Quick Look and paper get the image as it is.
 
 ## Publishing
 

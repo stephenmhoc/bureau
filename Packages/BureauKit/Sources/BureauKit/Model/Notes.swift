@@ -160,12 +160,15 @@ public struct Link: Hashable, Sendable, Identifiable {
     public var id: UUID
     public var from: RecordRef
     public var to: RecordRef
+    /// `same` when the two say the same thing.
+    public var kind: String?
+    public static let same = "same"
 
     public init?(_ s: RecordState) {
         guard s.ref.type == .link, !s.deleted, let from = s.fields["from"]?.string.flatMap(Schema.parseRef),
               let to = s.fields["to"]?.string.flatMap(Schema.parseRef) else { return nil }
         id = s.ref.id
-        (self.from, self.to) = (from, to)
+        (self.from, self.to, kind) = (from, to, s.fields["kind"]?.string)
     }
 
     func other(than ref: RecordRef) -> RecordRef? { from == ref ? to : to == ref ? from : nil }
@@ -222,7 +225,14 @@ public extension LibrarySnapshot {
     }
 
     internal func noteSections(of all: [Note], in list: ListID, today: Day, calendar: Calendar, order: NoteOrder) -> [NoteSection] {
-        let isJournal = list == .journal, all = isJournal || order.by != .created ? all : all.sorted { $0.createdAt > $1.createdAt }
+        let isJournal = list == .journal
+        if !isJournal, order.by == .notebook { return notebooks(all, calendar) }
+        let all = isJournal || order.by != .created ? all : all.map { ($0, $0.written(calendar)) }.sorted { a, b in
+            // Pages of one day, the last written first, as notes are.
+            if a.1 != b.1 { return a.1 > b.1 }
+            let x = a.0.scan?.page ?? 0, y = b.0.scan?.page ?? 0
+            return x != y ? x > y : a.0.id.uuidString > b.0.id.uuidString
+        }.map(\.0)
         let pinned = isJournal ? [] : all.filter(\.pinned)
         var out = pinned.isEmpty ? [] : [NoteSection(id: "pinned", title: "Pinned", notes: pinned)]
         if !isJournal, !order.isGrouped {
@@ -236,7 +246,7 @@ public extension LibrarySnapshot {
         // Newest first, so most notes are in the group of the one before, which a date tells without the calendar.
         var start = Date.distantFuture
         for note in all where list == .journal || !note.pinned {
-            let date = isJournal || order.by == .created ? note.createdAt : note.editedAt
+            let date = note.date(in: list, by: order, calendar: calendar)
             if date >= start, !out.isEmpty { out[out.count - 1].notes.append(note); continue }
             let day = Day(date, calendar: calendar), ago = day.days(until: today, calendar: calendar)
             let (id, title) = switch ago {
@@ -259,6 +269,29 @@ public extension LibrarySnapshot {
             }
         }
         return out
+    }
+
+    /// Pinned pages, then each notebook with its pages in order, the one written in last first.
+    private func notebooks(_ all: [Note], _ calendar: Calendar) -> [NoteSection] {
+        let pinned = all.filter(\.pinned), rest = all.filter { !$0.pinned }
+        let books: [[String]: [Note]] = Dictionary(grouping: rest) { $0.scan?.notebook ?? [] }
+        let names: [String: [[String]]] = Dictionary(grouping: books.keys) { $0.last ?? "" }
+        var sections: [(latest: Date, section: NoteSection)] = []
+        for (key, notes) in books {
+            let name = key.last ?? "", folder = key.dropLast().joined(separator: " › ")
+            // Only two of one name need telling apart.
+            let isShared = names[name, default: []].count > 1 && !folder.isEmpty
+            let title = name.isEmpty ? "Other" : isShared ? "\(name) (\(folder))" : name
+            let pages = notes.sorted { a, b in
+                let x = a.scan?.page ?? 0, y = b.scan?.page ?? 0
+                return x != y ? x < y : a.id.uuidString < b.id.uuidString
+            }
+            let latest = notes.map { $0.written(calendar) }.max() ?? .distantPast
+            sections.append((latest, NoteSection(id: "notebook/" + key.joined(separator: "\u{1F}"), title: title, notes: pages)))
+        }
+        sections.sort { a, b in a.latest != b.latest ? a.latest > b.latest : a.section.id < b.section.id }
+        let first = pinned.isEmpty ? [] : [NoteSection(id: "pinned", title: "Pinned", notes: pinned)]
+        return first + sections.map(\.section)
     }
 
     /// What's linked to a record, either way round, leaving out what's gone.

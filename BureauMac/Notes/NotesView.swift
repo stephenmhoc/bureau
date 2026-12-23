@@ -171,7 +171,7 @@ private struct NoteRow: View {
         let lit = selected && strong, quiet = lit ? Color.white.opacity(0.85) : Palette.muted
         HStack(spacing: 10) {
             words(lit: lit, quiet: quiet)
-            if let id = NoteImages.first(in: note.body) { NoteThumbnail(id: id).id(id) }
+            if let page = note.page { PageThumbnail(id: page) } else if let id = NoteImages.first(in: note.body) { NoteThumbnail(id: id).id(id) }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -188,9 +188,9 @@ private struct NoteRow: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
-                Text(NoteDates.row(note.kind == .journal || library.notesHere.order(of: list).by == .created ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar))
+                Text(NoteDates.row(note, in: list, by: library.notesHere.order(of: list), today: library.today, calendar: library.calendar))
                     .foregroundStyle(lit ? .white : Palette.ink).fixedSize()
-                Text(note.preview.isEmpty ? "No more text" : note.preview)
+                Text(note.isUnread ? note.scan?.readBy ?? "" : note.preview.isEmpty ? "No more text" : note.preview)
             }
             .font(.system(size: 12))
             .foregroundStyle(quiet)

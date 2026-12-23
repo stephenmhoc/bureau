@@ -53,7 +53,7 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Print…") { print() }
                 .keyboardShortcut("p")
-                .disabled(noteHost?.host.noteEditor == nil && (model == nil || (model?.list.isNotes == true && model?.isSearching != true)))
+                .disabled(noteHost?.host.shownEditor == nil && (model == nil || (model?.list.isNotes == true && model?.isSearching != true)))
         }
 
         // In the app menu after Settings, as Things has it. Holding Option, as in the Finder, it doesn't ask first.
@@ -91,7 +91,7 @@ struct BureauCommands: Commands {
 
         CommandGroup(after: .textEditing) {
             // While a note is being read or written, ⌘F looks in it.
-            if let editor = noteHost?.host.noteEditor, model?.isSearching != true, editor.isFocused || editor.isFinding || quickFind == nil {
+            if let editor = noteHost?.host.shownEditor, editor.isFocused || editor.isFinding || quickFind == nil {
                 Button("Find in Note…") { editor.showFind() }.keyboardShortcut("f")
                 FindAgainItems(editor: editor)
                 Button("Quick Find") { quickFind?.show() }.disabled(quickFind == nil)
@@ -100,7 +100,7 @@ struct BureauCommands: Commands {
                     .keyboardShortcut("f")
                     .disabled(quickFind == nil)
                 // From the list too, such as after opening what a search found.
-                FindAgainItems(editor: model?.isSearching == true ? nil : noteHost?.host.noteEditor)
+                FindAgainItems(editor: noteHost?.host.shownEditor)
             }
             Button("Search") { run { $0.searchPresented = true } }
                 .keyboardShortcut("f", modifiers: [.command, .option])
@@ -130,8 +130,8 @@ struct BureauCommands: Commands {
             if let host = noteHost?.host, !notes.isEmpty {
                 Button(!host.pinnable.isEmpty && host.pinnable.allSatisfy(\.pinned) ? "Unpin Note" : "Pin Note") { host.togglePinned() }
                     .disabled(host.pinnable.isEmpty)
-                Button("Link To-Do…") { host.noteEditor?.isLinking = true }.disabled(host.noteEditor?.isEditable != true)
-                Button("New To-Do from Selection") { host.noteEditor?.newTodoFromSelection() }.disabled(host.noteEditor?.hasSelection != true)
+                Button("Link To-Do…") { host.shownEditor?.isLinking = true }.disabled(host.shownEditor?.isEditable != true)
+                Button("New To-Do from Selection") { host.shownEditor?.newTodoFromSelection() }.disabled(host.shownEditor?.hasSelection != true)
             } else {
                 Button("Link to Note…") { model?.show(.linkNote) }.disabled(!canAct || (model?.targets.count ?? 0) != 1)
             }
@@ -171,7 +171,7 @@ struct BureauCommands: Commands {
             // No shortcut, as in Things, where ⌘I is italic in notes.
             Button("Get Info") { model?.getInfo() }
                 .disabled(!canAct || (model?.isEditing ?? true))
-            if let host = noteHost?.host, host.noteEditor != nil, model?.isSearching != true {
+            if let host = noteHost?.host, host.shownEditor != nil {
                 Button(host.showsNoteHistory ? "Hide History" : "Show History") { host.showsNoteHistory.toggle() }
             } else {
                 Button("History…") { model?.showHistory() }
@@ -238,7 +238,7 @@ struct BureauCommands: Commands {
     private var notes: [UUID] { noteHost?.host.noteTargets ?? [] }
     private var showsNotes: Bool { model?.showsNotes ?? (noteHost != nil) }
     /// A note's text has the keyboard, and with it the shortcuts notes and to-dos both use.
-    private var isWriting: Bool { noteHost?.host.noteEditor.map { $0.isFocused && $0.isEditable } ?? false }
+    private var isWriting: Bool { noteHost?.host.shownEditor.map { $0.isFocused && $0.isEditable } ?? false }
 
     /// ⌘⌫ in the title, the find bar or a search field is that field's own: it clears back to the start of the line.
     private func deleteNotes() {
@@ -251,7 +251,7 @@ struct BureauCommands: Commands {
 
     /// The note showing, or else the list.
     private func print() {
-        if let editor = noteHost?.host.noteEditor, model?.isSearching != true {
+        if let editor = noteHost?.host.shownEditor {
             editor.flush()
             if let note = editor.note { NotePrint.print(note, app: app, window: NSApp.keyWindow) }
         } else if let model {
@@ -276,8 +276,13 @@ struct BureauCommands: Commands {
 private struct FindAgainItems: View {
     let editor: NoteEditor?
 
+    private func again(_ action: NSTextFinder.Action) {
+        editor?.showText()
+        editor?.page.find(action)
+    }
+
     var body: some View {
-        Button("Find Next") { editor?.page.find(.nextMatch) }.keyboardShortcut("g").disabled(editor == nil)
-        Button("Find Previous") { editor?.page.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(editor == nil)
+        Button("Find Next") { again(.nextMatch) }.keyboardShortcut("g").disabled(editor == nil)
+        Button("Find Previous") { again(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(editor == nil)
     }
 }

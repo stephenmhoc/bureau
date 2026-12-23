@@ -86,3 +86,44 @@ struct NoteExportTests {
         #expect(["a.png", "A.png", "a.png"].map { NoteExport.unused($0, &taken) } == ["a.png", "A 2.png", "a 3.png"])
     }
 }
+
+/// A handwritten note goes out with its page, and is published without it.
+@MainActor
+struct PageExportTests {
+    @Test func aPageGoesWithItsNoteButNotToASite() async throws {
+        let library = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+        let store = try AttachmentStore(library: library, folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), transport: nil)
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
+        let id = UUID.v7(), image = UUID.v7(), away = UUID.v7(), kept = try store.keepSample(png), gone = try store.keepSample(Data(png.reversed()), isAway: true)
+        func bring(_ image: UUID, _ kept: (blob: String, key: String), title: String) throws -> Note {
+            let scan = Scan(from: "reMarkable", document: "Trip [1]", page: 2, pages: 3, written: nil, image: image), at = try library.store.cursor()
+            let records: [(RecordRef, Fields)] = [
+                (RecordRef(.attachment, image), ["owner": .string("note/\(id.uuidString.lowercased())"), "blob": .string(kept.blob), "key": .string(kept.key), "mime": "image/png"]),
+                (RecordRef(.note, id), ["kind": "handwritten", "title": .string(title), "body": "- the words\n", "scan": scan.value])]
+            try library.store.apply(PullResponse(records: records.enumerated().map { i, r in
+                RecordState(ref: r.0, fields: r.1, clocks: [:], deleted: false, createdBy: .system(job: "remarkable"), updatedBy: .system(job: "remarkable"), seq: at + Int64(i) + 1)
+            }, cursor: at + 2, more: false))
+            library.reload()
+            return try #require(library.snapshot.note(id))
+        }
+        for title in ["Boat", ""] {
+            let note = try bring(image, kept, title: title)
+            for page in [await NoteExport.page(note, files: store), await NoteExport.text(note, files: store)] {
+                #expect(page.missing == 0 && page.html.components(separatedBy: "<img ").count == 2)
+                let at = try #require(page.html.range(of: "<img src=\"data:image/png;base64,")), words = try #require(page.html.range(of: "the words"))
+                #expect(at.lowerBound < words.lowerBound)
+            }
+            let out = await NoteExport.markdown(note, files: store)
+            #expect(out.text == (title.isEmpty ? "" : "# Boat\n\n") + "![Page 2 of Trip 1](Attachments/Page%202%20of%20Trip%20%5B1%5D.png)\n\n- the words\n")
+            #expect(out.files.map(\.path) == ["Attachments/Page 2 of Trip [1].png"] && out.files.first?.data == png)
+        }
+        let note = try bring(away, gone, title: "Boat")
+        #expect(await NoteExport.page(note, files: store).missing == 1)
+        #expect(await NoteExport.markdown(note, files: store).missing == 1)
+
+        // What's published is the text, and nothing in it names the page.
+        let site = PublishSite(kind: .ghost, name: "Site", address: URL(string: "https://blog.example.com")!, key: "sample:" + String(repeating: "ab", count: 32))
+        let job = PublishJob(note: note.id, site: site, title: note.title, body: note.body)
+        #expect(PublishText.attachments(in: job.body).isEmpty)
+    }
+}
