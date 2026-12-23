@@ -43,80 +43,69 @@ struct NoteStyleItems: View {
     let shortcuts: Bool
 
     var body: some View {
-        block(.title, "t", [.command, .shift])
-        block(.heading, "h", [.command, .shift])
-        block(.subheading, "j", [.command, .shift])
-        block(.body, "b", [.command, .shift])
+        block(.title)
+        block(.heading)
+        block(.subheading)
+        block(.body)
         Divider()
-        item("Bold", .bold, "b")
-        item("Italic", .italic, "i")
-        item("Strikethrough", .strikethrough, "x", [.command, .shift])
+        item("Bold", .bold)
+        item("Italic", .italic)
+        item("Strikethrough", .strikethrough)
         item("Code", .code)
-        item("Add Link", .link, "k")
+        item("Add Link…", .link)
         Divider()
-        block(.check, "l", [.command, .shift])
-        block(.bullet, "7", [.command, .shift])
-        block(.number, "9", [.command, .shift])
-        block(.quote, "'")
+        block(.check)
+        block(.bullet)
+        block(.number)
+        block(.quote)
         Divider()
-        item("Check Item", .tick, "u", [.command, .shift]).disabled(editor.map { $0.block != .check } ?? true)
+        item("Check Item", .tick).disabled(editor.map { $0.block != .check } ?? true)
         Menu("Checklist Items") {
             item("Check All", .tickAll(true))
             item("Uncheck All", .tickAll(false))
             item("Move Checked to Bottom", .moveTicked)
         }
         .disabled(editor.map { $0.block != .check } ?? true)
-        item("Move Up", .move(up: true), .upArrow, [.command, .control])
-        item("Move Down", .move(up: false), .downArrow, [.command, .control])
+        item("Move Up", .move(up: true))
+        item("Move Down", .move(up: false))
         Divider()
         item("Table", .table)
         Divider()
-        item("Indent", .indent, "]").disabled(editor.map { !$0.isInList } ?? true)
-        item("Outdent", .outdent, "[").disabled(editor.map { !$0.isInList } ?? true)
+        item("Indent", .indent).disabled(editor.map { !$0.isInList } ?? true)
+        item("Outdent", .outdent).disabled(editor.map { !$0.isInList } ?? true)
     }
 
-    /// The same shortcuts for a key press, where the menu bar can't be relied on: see `QuickNotePanel`.
+    /// The commands' shortcuts, for the menu bar and for a key press where the menu bar can't be relied on: see `QuickNotePanel`.
+    static let shortcuts: [NoteEditor.Command: KeyboardShortcut] = [
+        .block(.title): .init("t", modifiers: [.command, .shift]), .block(.heading): .init("h", modifiers: [.command, .shift]),
+        .block(.subheading): .init("j", modifiers: [.command, .shift]), .block(.body): .init("b", modifiers: [.command, .shift]),
+        .bold: .init("b"), .italic: .init("i"), .strikethrough: .init("x", modifiers: [.command, .shift]), .link: .init("k"),
+        .block(.check): .init("l", modifiers: [.command, .shift]), .block(.bullet): .init("7", modifiers: [.command, .shift]),
+        .block(.number): .init("9", modifiers: [.command, .shift]), .block(.quote): .init("'"),
+        .tick: .init("u", modifiers: [.command, .shift]),
+        .move(up: true): .init(.upArrow, modifiers: [.command, .control]), .move(up: false): .init(.downArrow, modifiers: [.command, .control]),
+        .indent: .init("]"), .outdent: .init("["),
+    ]
+
     static func command(for event: NSEvent) -> NoteEditor.Command? {
         // As the menus match them: by the letter, whatever Shift makes of it.
-        guard let key = event.characters(byApplyingModifiers: [])?.lowercased() else { return nil }
-        return switch event.modifierFlags.intersection([.command, .shift, .option, .control]) {
-        case [.command, .shift]:
-            switch key {
-            case "t": .block(.title)
-            case "h": .block(.heading)
-            case "j": .block(.subheading)
-            case "b": .block(.body)
-            case "x": .strikethrough
-            case "l": .block(.check)
-            case "7": .block(.bullet)
-            case "9": .block(.number)
-            default: nil
-            }
-        case .command:
-            switch key {
-            case "b": .bold
-            case "i": .italic
-            case "k": .link
-            case "'": .block(.quote)
-            case "]": .indent
-            case "[": .outdent
-            default: nil
-            }
-        default: nil
-        }
+        // The arrows have no letter, only a key.
+        guard let key = event.specialKey.map({ String($0.unicodeScalar) }) ?? event.characters(byApplyingModifiers: [])?.lowercased() else { return nil }
+        let flags = event.modifierFlags
+        var modifiers: EventModifiers = []
+        for (flag, m) in [(NSEvent.ModifierFlags.command, EventModifiers.command), (.shift, .shift), (.option, .option), (.control, .control)] where flags.contains(flag) { modifiers.insert(m) }
+        return shortcuts.first { String($0.value.key.character) == key && $0.value.modifiers == modifiers }?.key
     }
 
-    private func block(_ b: MarkdownEditing.Block, _ key: KeyEquivalent, _ modifiers: EventModifiers = .command) -> some View {
+    private func block(_ b: MarkdownEditing.Block) -> some View {
         Toggle(NoteEditor.name(b), isOn: Binding(get: { editor?.block == b }, set: { _ in editor?.perform(.block(b)) }))
-            .keyboardShortcut(shortcut(key, modifiers))
+            .keyboardShortcut(shortcut(.block(b)))
     }
 
-    private func item(_ title: String, _ command: NoteEditor.Command, _ key: KeyEquivalent? = nil, _ modifiers: EventModifiers = .command) -> some View {
-        Button(title) { editor?.perform(command) }.keyboardShortcut(key.flatMap { shortcut($0, modifiers) })
+    private func item(_ title: String, _ command: NoteEditor.Command) -> some View {
+        Button(title) { editor?.perform(command) }.keyboardShortcut(shortcut(command))
     }
 
     /// Only while there's a note to use them on, so they never hide a to-do command's.
-    private func shortcut(_ key: KeyEquivalent, _ modifiers: EventModifiers) -> KeyboardShortcut? {
-        shortcuts && editor != nil ? KeyboardShortcut(key, modifiers: modifiers) : nil
-    }
+    private func shortcut(_ command: NoteEditor.Command) -> KeyboardShortcut? { shortcuts && editor != nil ? Self.shortcuts[command] : nil }
 }

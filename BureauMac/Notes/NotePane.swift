@@ -226,6 +226,18 @@ struct NoteLinkedTodos: View {
     }
 }
 
+/// Below the title: the linked to-dos, then the notes that link here.
+struct NoteBelowTitle: View {
+    let editor: NoteEditor
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            NoteLinkedTodos(editor: editor)
+            LinkedFrom(note: editor.id, color: editor.isNight ? NightStyle.quiet : Palette.muted, size: 11.5) { editor.linking.follow(.record($0), inNewWindow: NSEvent.modifierFlags.contains(.command)) }
+        }
+    }
+}
+
 /// Where a note is, for its context line and its rows.
 struct NotePlaceName {
     var list: ListID

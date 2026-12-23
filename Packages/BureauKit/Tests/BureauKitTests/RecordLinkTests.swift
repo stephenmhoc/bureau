@@ -72,7 +72,18 @@ struct RecordLinkTests {
         #expect(MarkdownEditing.link(in: text, at: NSRange(location: 32, length: 0))?.isBare == true)
         for inside in ["![p", "[z]"] { #expect(MarkdownEditing.link(in: text, at: NSRange(location: (text as NSString).range(of: inside).location + 2, length: 0)) == nil) }
         #expect(after(MarkdownEditing.unlink(l), text).hasPrefix("a b *c* d"))
-        #expect(after(MarkdownEditing.link(at: l.range, words: l.words, to: RecordLink.url(id)), text).hasPrefix("a [b *c*](\(RecordLink.url(id))) d"))
+        #expect(MarkdownEditing.canLink(text, NSRange(location: 0, length: 24)) && !MarkdownEditing.canLink(text, NSRange(location: 0, length: 6)), "all of a link, or none")
+        #expect(!MarkdownEditing.canLink(text, NSRange(location: 40 + 6, length: 0)) && !MarkdownEditing.canLink("a\nb", NSRange(location: 0, length: 3)))
+    }
+
+    @Test func writingALink() {
+        #expect(MarkdownEditing.link(named: "b c", as: "b *c*", to: "https://x.com") == "[b *c*](https://x.com)")
+        #expect(MarkdownEditing.link(named: "a b d", as: "a [b](https://y.com) d", to: "https://x.com") == "[a b d](https://x.com)", "no link in a link")
+        #expect(MarkdownEditing.link(named: "x]", as: "x]", to: "https://x.com") == "[x\\]](https://x.com)")
+        #expect(MarkdownEditing.link(named: " ", to: "https://x.com/a") == "https://x.com/a")
+        #expect(MarkdownEditing.link(named: "", to: "https://x.com/a b)") .hasPrefix("[https://x.com/a b)]("))
+        #expect(MarkdownEditing.link(named: "", to: "mailto:me@a.com") == "[me@a.com](mailto:me@a.com)")
+        #expect(MarkdownEditing.link(named: "Plan", to: RecordLink.url(id)) == RecordLink.markdown("Plan", id))
     }
 
     @Test func whatIsAnAddress() {

@@ -108,7 +108,7 @@ final class NoteTextView: NSTextView {
             [above, below].forEach { $0?.removeFromSuperview() }
             (above, below) = (nil, nil)
         } else if above == nil {
-            setSurroundings(above: NoteContextLine(editor: editor).environment(editor.library), below: NoteLinkedTodos(editor: editor).environment(editor.library))
+            setSurroundings(above: NoteContextLine(editor: editor).environment(editor.library), below: NoteBelowTitle(editor: editor).environment(editor.library))
         }
     }
 
@@ -261,6 +261,7 @@ final class NoteTextView: NSTextView {
     private var isPlainCaret: Bool { isEditable && !hasMarkedText() && selectedRange().length == 0 }
 
     override func insertNewline(_ sender: Any?) {
+        if editor?.linking.key(.take) == true { return }
         // Return on an image goes on below it, rather than replacing it.
         if isEditable, let image = selectedImage {
             setSelectedRange(NSRange(location: NSMaxRange(image.range), length: 0))
@@ -279,6 +280,7 @@ final class NoteTextView: NSTextView {
     override func insertNewlineIgnoringFieldEditor(_ sender: Any?) { super.insertNewline(sender) }
 
     override func insertTab(_ sender: Any?) {
+        if editor?.linking.key(.take) == true { return }
         editor?.catchUp()
         if isEditable, !hasMarkedText(), let editor, let edit = MarkdownEditing.indent(editor.text, selectedRange(), by: 1) {
             editor.apply(edit, name: "Indent")
@@ -333,7 +335,10 @@ final class NoteTextView: NSTextView {
         super.keyDown(with: event)
     }
 
+    override func moveDown(_ sender: Any?) { if editor?.linking.key(.down) != true { super.moveDown(sender) } }
+
     override func moveUp(_ sender: Any?) {
+        if editor?.linking.key(.up) == true { return }
         if isEditable, selectedRange().length == 0, isOnFirstLine { title.focusAtEnd() } else { super.moveUp(sender) }
     }
 
@@ -347,7 +352,7 @@ final class NoteTextView: NSTextView {
 
     /// Esc closes the find bar, then leaves the text. While composing, the input method has it first.
     override func cancelOperation(_ sender: Any?) {
-        if hasMarkedText() { return }
+        if hasMarkedText() || editor?.linking.key(.leave) == true { return }
         if let scroll = enclosingScrollView, scroll.isFindBarVisible {
             find(.hideFindInterface)
             return
@@ -445,7 +450,7 @@ final class NoteTextView: NSTextView {
         }
         // A link opens with ⌘, or with a plain click while the note is only being read.
         if event.clickCount == 1, let url = link(at: point), event.modifierFlags.contains(.command) || !isEditable || window?.firstResponder !== self {
-            NoteLinks.open(url)
+            editor?.linking.follow(url, inNewWindow: event.modifierFlags.contains(.command))
             return
         }
         super.mouseDown(with: event)
@@ -488,7 +493,7 @@ final class NoteTextView: NSTextView {
         let selected = selectedRange()
         if pasteFiles(from: .general) { return }
         if isEditable, !hasMarkedText(), selected.length > 0, selectedImage == nil, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           NoteLinks.isAddress(pasted), !MarkdownEditing.isLiteral(editor.text, at: selected.location), !(string as NSString).substring(with: selected).contains(where: \.isNewline),
+           NoteLinks.isAddress(pasted) || RecordLink.id(pasted) != nil, !MarkdownEditing.isLiteral(editor.text, at: selected.location), !(string as NSString).substring(with: selected).contains(where: \.isNewline),
            !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
             editor.apply(MarkdownEditing.link(editor.text, selected, to: pasted), name: "Add Link")
         } else if let editor, !hasMarkedText(), selectedImage == nil, editor.pasteRich(from: .general) {
@@ -549,12 +554,18 @@ final class NoteTextView: NSTextView {
             item.representedObject = object
             mine.append(item)
         }
+        let place = character(at: convert(event.locationInWindow, from: nil)), linked = place.flatMap { MarkdownEditing.link(in: string, at: NSRange(location: $0 + 1, length: 0)) }
         if let url = link(at: convert(event.locationInWindow, from: nil)) {
             add("Open Link", #selector(openLink(_:)), url)
+            if AppLink(url) != nil { add("Open Link in New Window", #selector(openLinkInNewWindow(_:)), url) }
             add("Copy Link", #selector(copyLink(_:)), url)
         }
+        if isEditable, let linked {
+            add("Edit Link…", #selector(editLink(_:)), linked)
+            add("Remove Link", #selector(removeLink(_:)), linked)
+        }
         if selectedRange().length > 0, selectedImage == nil { add("New To-Do from Selection", #selector(makeTodo)) }
-        if isEditable, selectedImage == nil { add("Add Link…", #selector(addLink)) }
+        if isEditable, selectedImage == nil, linked == nil { add("Add Link…", #selector(addLink)) }
         if !mine.isEmpty {
             for (i, item) in (mine + [.separator()]).enumerated() { menu.insertItem(item, at: i) }
         }
@@ -567,20 +578,25 @@ final class NoteTextView: NSTextView {
         return menu
     }
 
-    @objc private func openLink(_ item: NSMenuItem) { (item.representedObject as? URL).map(NoteLinks.open) }
+    @objc private func openLink(_ item: NSMenuItem) { (item.representedObject as? URL).map { editor?.linking.follow($0) } }
+    @objc private func openLinkInNewWindow(_ item: NSMenuItem) { (item.representedObject as? URL).map { editor?.linking.follow($0, inNewWindow: true) } }
+    @objc private func editLink(_ item: NSMenuItem) { (item.representedObject as? MarkdownEditing.Link).map { editor?.linking.edit($0) } }
+    @objc private func removeLink(_ item: NSMenuItem) { (item.representedObject as? MarkdownEditing.Link).map { editor?.linking.remove($0) } }
     @objc private func copyLink(_ item: NSMenuItem) {
         guard let url = item.representedObject as? URL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        NoteLinks.copy(url, titled: RecordLink.id(url.absoluteString).flatMap { editor?.library.snapshot.title(of: $0) })
     }
     @objc private func makeTodo() { editor?.newTodoFromSelection() }
     @objc private func addLink() { editor?.perform(.link) }
 }
 
-/// Links in notes, which agents write too: only the kinds that open a page or a new message, never a file or another
-/// app's own scheme.
+/// Links in notes, which agents write too: only the kinds that open a page or a new message, or show something in Bureau.
+/// Never a file or another app's own scheme, and nothing that would fill in or connect anything.
 enum NoteLinks {
     static func url(_ raw: String) -> URL? {
+        if let url = URL(string: raw), let link = AppLink(url) {
+            switch link { case .route(.list), .route(.record): return url; default: return nil }
+        }
         let hasScheme = raw.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*:"#, options: .regularExpression) != nil
         guard let url = URL(string: hasScheme ? raw : "https://" + raw), let scheme = url.scheme?.lowercased() else { return nil }
         switch scheme {
@@ -596,7 +612,15 @@ enum NoteLinks {
         return url(s) != nil
     }
 
-    static func open(_ url: URL) { NSWorkspace.shared.open(url) }
+    /// A link's address, and for something in Bureau its title too, which is what's pasted in a note.
+    static func copy(_ url: URL, titled title: String? = nil, to board: NSPasteboard = .general) {
+        board.clearContents()
+        board.setString(url.absoluteString, forType: .string)
+        if let title, let id = RecordLink.id(url.absoluteString) { board.setString(RecordLink.html(title, id), forType: .html) }
+    }
+
+    /// Copy Link on a note, a to-do or a project.
+    static func copy(_ id: UUID, in s: LibrarySnapshot) { if let url = URL(string: RecordLink.url(id)) { copy(url, titled: s.title(of: id)) } }
 }
 
 /// The title at the top of the page. Return, Tab and ↓ go on to the text.

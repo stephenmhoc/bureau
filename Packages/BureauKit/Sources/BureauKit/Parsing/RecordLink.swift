@@ -189,15 +189,30 @@ public extension MarkdownEditing {
         return nil
     }
 
-    /// Whether a link can go in place of a selection: on one line, and not in code.
+    /// Whether a link can go in place of a selection: on one line, not in code, and not through part of an image or another link.
     static func canLink(_ text: String, _ selection: NSRange) -> Bool {
-        !isLiteral(text, at: selection.location) && !(text as NSString).substring(with: selection).contains(where: \.isNewline)
+        guard !isLiteral(text, at: selection.location), !(text as NSString).substring(with: selection).contains(where: \.isNewline) else { return false }
+        let l = line(text as NSString, at: selection.location), from = selection.location - l.range.location, to = from + selection.length
+        return !MarkdownInline.spans(l.text, from: l.line.prefix).contains { x in
+            switch x.kind {
+            case .image, .link, .address, .code: from < NSMaxRange(x.outer) && to > x.outer.location && !(from <= x.outer.location && NSMaxRange(x.outer) <= to)
+            default: false
+            }
+        }
     }
 
-    /// - Parameter words: as they go in the note, with their own marks.
-    static func link(at range: NSRange, words: String, to url: String) -> TextEdit {
-        let new = "[\(words)](\(MarkdownInline.destination(url)))"
-        return TextEdit(range, new, selection: NSRange(location: range.location + new.utf16.count, length: 0))
+    /// A link as it's written in a note.
+    /// - Parameters:
+    ///   - name: the words to show, or nothing for the address alone.
+    ///   - markdown: the same words as they were in the note, kept with their own marks when that makes a link.
+    static func link(named name: String, as markdown: String? = nil, to url: String) -> String {
+        func made(_ words: String) -> String { "[\(words)](\(MarkdownInline.destination(url)))" }
+        func only(_ s: String) -> MarkdownInline.Span? { MarkdownInline.spans(s).first { $0.outer == NSRange(location: 0, length: s.utf16.count) } }
+        if let markdown, !markdown.isEmpty, case .link(let to)? = only(made(markdown))?.kind, to == url { return made(markdown) }
+        let words = RecordLink.words(name)
+        if !words.isEmpty { return made(words) }
+        if case .address(let to)? = only(url)?.kind, to == url { return url }
+        return made(RecordLink.words(url.hasPrefix("mailto:") ? String(url.dropFirst(7)) : url))
     }
 
     /// The words alone.

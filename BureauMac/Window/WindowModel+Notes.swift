@@ -75,6 +75,10 @@ extension WindowModel: NoteHost {
         editor.onEscape = { [weak self] in self?.leaveText() }
         editor.onOpenTodo = { [weak self] in self?.reveal($0) }
         editor.onOpenList = { [weak self] in self?.go(to: $0) }
+        editor.onFollow = { [weak self] route, inNewWindow in
+            guard let self else { return }
+            if inNewWindow { OpenedLinks.inNewWindow(route, library) { self.follow(route) } } else { follow(route) }
+        }
         editor.onShowHistory = { [weak self] in self?.showsNoteHistory = true }
         editor.undoManager = { [weak self] in self?.undo }
         recentEditors.append(editor)

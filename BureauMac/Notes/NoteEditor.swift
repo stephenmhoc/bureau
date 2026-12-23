@@ -50,7 +50,10 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     @ObservationIgnored var onOpenTodo: (UUID) -> Void = { _ in }
     @ObservationIgnored var onShowHistory: () -> Void = {}
     @ObservationIgnored var onOpenList: (ListID) -> Void = { _ in }
+    /// Shows what a link in the note goes to, in this window or a new one.
+    @ObservationIgnored var onFollow: (AppRoute, _ inNewWindow: Bool) -> Void = { _, _ in }
     @ObservationIgnored var undoManager: () -> UndoManager? = { nil }
+    @ObservationIgnored private(set) lazy var linking = NoteLinker(self)
 
     @ObservationIgnored private var hasKeyboard = false
     /// The lines showing their Markdown marks.
@@ -177,6 +180,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         session.edit(text: text, from: base)
         if session.text != text { pull() }
         updateFormat()
+        linking.typed(name == NoteHistory.typing && change.removed.isEmpty ? change.inserted : nil)
     }
 
     /// Puts replacements into the page, last first, without them counting as typing.
@@ -264,6 +268,12 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         page.typingAttributes = styler.base
     }
 
+    /// A link into Bureau says what it goes to now, which may have been renamed since.
+    func textView(_ view: NSTextView, willDisplayToolTip tooltip: String, forCharacterAt index: Int) -> String? {
+        guard let id = RecordLink.id(tooltip) else { return tooltip }
+        return library.snapshot.title(of: id) ?? "Deleted, or not on this Mac"
+    }
+
     /// The cursor never stops inside a list's mark, which isn't there to see: it goes to the words, or on to the line above.
     func textView(_ view: NSTextView, willChangeSelectionFromCharacterRange old: NSRange, toCharacterRange new: NSRange) -> NSRange {
         guard new.length == 0, !isApplying, !view.hasMarkedText(), let end = endOfHiddenMark(at: new.location) else { return new }
@@ -304,10 +314,12 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
             if shows { files.redraw() }
         }
         updateFormat()
+        linking.moved()
     }
 
     func focusChanged(_ focused: Bool) {
         hasKeyboard = focused
+        if !focused { linking.closeCompletion() }
         showMarks()
         // Later, because focus can move during a SwiftUI update.
         Task { if self.isFocused != self.hasKeyboard { self.isFocused = self.hasKeyboard } }
@@ -683,6 +695,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     func perform(_ command: Command) {
         guard isEditable, !page.hasMarkedText() else { return }
         catchUp()
+        if command == .link { return linking.edit() }
         let selection = page.selectedRange()
         let (edit, name): (TextEdit?, String) = switch command {
         case .block(let b): (MarkdownEditing.toggle(b, text, selection), Self.name(b))
@@ -690,7 +703,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         case .italic: (MarkdownEditing.wrap("*", text, selection), "Italic")
         case .strikethrough: (MarkdownEditing.wrap("~~", text, selection), "Strikethrough")
         case .code: (MarkdownEditing.wrap("`", text, selection), "Code")
-        case .link: (link(selection), "Add Link")
+        case .link: (nil, "")
         case .indent: (MarkdownEditing.indent(text, selection, by: 1), "Indent")
         case .outdent: (MarkdownEditing.indent(text, selection, by: -1), "Outdent")
         case .table: (table(selection), "Insert Table")
@@ -715,13 +728,6 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         case .check: "Checklist"
         case .quote: "Quote"
         }
-    }
-
-    /// With an address copied, it's the one linked to.
-    private func link(_ selection: NSRange) -> TextEdit? {
-        guard !(text as NSString).substring(with: selection).contains(where: \.isNewline) else { return nil }
-        let copied = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return MarkdownEditing.link(text, selection, to: selection.length > 0 && NoteLinks.isAddress(copied) ? copied : "")
     }
 
     /// An empty table below the line the cursor is on, with its first heading selected to type over.

@@ -5,6 +5,7 @@ import SwiftUI
 struct BureauMacApp: App {
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var model: AppModel
     @State private var quickEntry: QuickEntryController
     @State private var quickNote: QuickNoteController
@@ -66,6 +67,10 @@ struct BureauMacApp: App {
         .onChange(of: ObjectIdentifier(quickNote), initial: true) {
             quickNote.openWindow = { openWindow(id: NoteWindow.sceneID, value: $0) }
             quickNote.openMainWindow = { openWindow(id: MainWindow.sceneID) }
+            OpenedLinks.openNote = quickNote.openWindow
+            OpenedLinks.openList = { openWindow(id: MainWindow.sceneID, value: $0.storageKey) }
+            OpenedLinks.openMain = quickNote.openMainWindow
+            OpenedLinks.openSettings = { NSApp.activate(); openSettings() }
         }
         .onChange(of: model.reminders.revealing) { _, id in
             guard id != nil else { return }

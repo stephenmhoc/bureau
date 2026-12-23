@@ -65,6 +65,7 @@ struct NoteContextMenu: View {
         let notes = ids.compactMap { library.snapshot.note($0) }, mine = notes.filter { $0.kind != .journal }
         if !notes.isEmpty {
             Button("Open in New Window") { for n in notes { openWindow(id: NoteWindow.sceneID, value: n.id) } }
+            if notes.count == 1 { Button("Copy Link") { NoteLinks.copy(notes[0].id, in: library.snapshot) } }
             if !mine.isEmpty {
                 Divider()
                 Button(mine.allSatisfy(\.pinned) ? "Unpin" : "Pin") { library.setPinned(mine.map(\.id), !mine.allSatisfy(\.pinned), undo: model.undo) }

@@ -58,6 +58,7 @@ struct NoteWindow: View {
         // To-dos and lists are shown in the main window.
         m.noteEditor?.onOpenTodo = { todo in app.run({ $0.reveal(todo) }) { openWindow(id: MainWindow.sceneID) } }
         m.noteEditor?.onOpenList = { list in app.run({ $0.go(to: list) }) { openWindow(id: MainWindow.sceneID) } }
+        m.noteEditor?.followsLinks { command in app.run(command) { openWindow(id: MainWindow.sceneID) } }
         m.noteEditor?.onShowHistory = { [weak m] in m?.showsNoteHistory = true }
         m.noteEditor?.undoManager = { [weak m] in m?.undo }
         model = m
