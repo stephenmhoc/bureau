@@ -227,6 +227,7 @@ struct TodoMenu: View {
             Button("Move…", systemImage: "arrow.right") { model.edit(.move, ids) }
             Divider()
             Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicate(ids) }
+            if ids.count == 1 { Button("Copy Link", systemImage: "link") { NoteLinker.copy(ids[0], in: library.snapshot) } }
             Button("Delete", systemImage: "trash", role: .destructive) { model.delete(ids) }
         }
     }

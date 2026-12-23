@@ -43,7 +43,7 @@ struct BureauCommands: Commands {
                 Button("Italic") { editor?.format(.wrap("*")) }.keyboardShortcut("i")
                 Button("Strikethrough") { editor?.format(.wrap("~~")) }.keyboardShortcut("x", modifiers: [.command, .shift])
                 Button("Code") { editor?.format(.wrap("`")) }
-                Button("Add Link") { editor?.format(.link) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("k"))
+                Button("Add Link…") { editor?.format(.link) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("k"))
                 Divider()
                 Button("Indent") { editor?.format(.indent(1)) }.keyboardShortcut("]")
                 Button("Outdent") { editor?.format(.indent(-1)) }.keyboardShortcut("[")

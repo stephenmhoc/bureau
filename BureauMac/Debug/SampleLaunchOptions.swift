@@ -29,6 +29,22 @@ enum SampleLaunchOptions {
         }
         // `-BureauSampleNote Offsite`: that note open, over the list or beside its column.
         if let title = d.string(forKey: "BureauSampleNote"), let n = s.notes(in: .notes).first(where: { $0.title.hasPrefix(title) }) { model.openNoteOverList(n.id) }
+        // `-BureauSampleTypeInNote " >>pl"` types at its end, and `-BureauSampleLink YES` opens ⌘K's popover, on the last word.
+        if d.string(forKey: "BureauSampleTypeInNote") != nil || d.bool(forKey: "BureauSampleLink") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard let editor = model.noteEditor else { return }
+                editor.focusText()
+                let s = editor.page.string as NSString, word = s.range(of: " ", options: .backwards)
+                editor.page.setSelectedRange(NSRange(location: s.length, length: 0))
+                for c in d.string(forKey: "BureauSampleTypeInNote") ?? "" { editor.page.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+                if d.bool(forKey: "BureauSampleLink") {
+                    if word.location != NSNotFound { editor.page.setSelectedRange(NSRange(location: NSMaxRange(word), length: s.length - NSMaxRange(word))) }
+                    editor.linking.pasteboard = NSPasteboard.withUniqueName()
+                    editor.perform(.link)
+                }
+            }
+        }
         // `-BureauSamplePublish YES`: with its publish sheet. The blogs are `SamplePublishing`'s.
         if d.bool(forKey: "BureauSamplePublish") {
             Task { @MainActor in

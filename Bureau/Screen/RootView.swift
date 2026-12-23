@@ -73,6 +73,7 @@ struct MainView: View {
             let n = model.completingProject.map { model.library.openTodos(inProject: $0).count } ?? 0
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
+        .alert("That Link Can’t Be Opened", isPresented: Binding(get: { model.missingLink != nil }, set: { if !$0 { model.missingLink = nil } })) {} message: { Text(model.missingLink ?? "") }
         .focusedSceneValue(\.screen, model)
         .modifier(RouteHandler(model: model, isRestored: restored))
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
@@ -103,22 +104,24 @@ struct MainView: View {
                     switch place {
                     case .list(let list) where list.isNotes: NoteListScreen(model: model, list: list, fillsWindow: true).id(list)
                     case .list(let list): ListScreen(model: model, list: list, fillsWindow: true).id(list)
-                    case .note(let id): NoteDestination(model: model, id: id).id(id)
+                    case .note(let id, _): NoteDestination(model: model, id: id).id(id)
                     }
                 }
         }
     }
 
-    /// What the iPhone's stack holds: a list, and a note over it.
-    private enum Place: Hashable { case list(ListID), note(UUID) }
+    /// What the iPhone's stack holds: a list, a note over it, and any it links to that were followed, one over the other.
+    private enum Place: Hashable { case list(ListID), note(UUID, depth: Int) }
 
     private var path: [Place] {
         guard let list = model.shown else { return [] }
-        return [.list(list)] + (model.noteID.map { [.note($0)] } ?? [])
+        guard let id = model.noteID else { return [.list(list)] }
+        return [.list(list)] + (model.trail.map(\.id) + [id]).enumerated().map { .note($1, depth: $0) }
     }
 
     private func go(back new: [Place]) {
-        if !new.contains(where: { if case .note = $0 { true } else { false } }) { model.closeNote() }
+        let notes = new.count { if case .note = $0 { true } else { false } }
+        if notes == 0 { model.closeNote() } else if notes <= model.trail.count { model.leaveNote(to: notes - 1) }
         if new.isEmpty { model.shown = nil }
     }
 

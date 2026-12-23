@@ -42,6 +42,12 @@ struct NoteHistoryView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark", role: .close, action: close) } }
             .navigationDestination(for: NoteHistoryModel.Item.self) { VersionView(item: $0, history: history, editor: editor, close: close) }
         }
+        // Over the page, it makes way for what's opened.
+        .environment(\.openURL, OpenURLAction { url in
+            if AppLink(url) != nil { close() }
+            editor.openLink(url.absoluteString)
+            return .handled
+        })
         .task { await history.load() }
         .alert("Couldn’t undo them all", isPresented: $couldntFetch) {} message: { Text(HistoryWords.couldntUndoAll) }
         .onChange(of: app.syncStatus.lastSynced) { Task { await history.syncChanged() } }
@@ -293,7 +299,7 @@ private struct VersionView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
                 ForEach(Array((lines ?? []).enumerated()), id: \.offset) { _, line in
-                    Text(DiffView.shown(line).isEmpty ? " " : DiffView.shown(line)).font(.system(.body, design: .serif)).foregroundStyle(Palette.ink).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(DiffView.line(line)).font(.system(.body, design: .serif)).foregroundStyle(Palette.ink).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 8)
@@ -359,7 +365,12 @@ struct DiffView: View {
 
     private static func text(_ line: NoteDiff.Line) -> AttributedString {
         let spans = NoteImages.image(in: line.text) == nil ? line.spans.map { ($0.text, $0.changed) } : [(shown(line.text), true)]
-        return spans.reduce(into: AttributedString()) { out, span in
+        var changed: [NSRange] = [], at = 0
+        for s in spans {
+            if s.1 { changed.append(NSRange(location: at, length: s.0.utf16.count)) }
+            at += s.0.utf16.count
+        }
+        var out = spans.reduce(into: AttributedString()) { out, span in
             var part = AttributedString(span.0)
             if !span.1 { part.foregroundColor = Palette.muted } else if line.kind == .removed {
                 part.foregroundColor = red
@@ -370,6 +381,15 @@ struct DiffView: View {
             }
             out += part
         }
+        out.followLinks(changed: changed, url: NoteEditor.url)
+        return out
+    }
+
+    /// A line of a whole version.
+    static func line(_ line: String) -> AttributedString {
+        var out = AttributedString(shown(line).isEmpty ? " " : shown(line))
+        out.followLinks(changed: [], url: NoteEditor.url)
+        return out
     }
 }
 

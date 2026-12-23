@@ -30,7 +30,12 @@ final class NoteCompletion {
     private(set) var choices: [NoteLinkChoice] = []
     private(set) var highlighted: Int?
     @ObservationIgnored private(set) var query: LinkTyping.Query
+    #if os(macOS)
     private static let most = 7
+    #else
+    // Over a phone's keyboard there's room for a few.
+    private static let most = 4
+    #endif
 
     init(_ query: LinkTyping.Query, for note: UUID, in library: Library) {
         self.query = query
@@ -81,7 +86,7 @@ struct NoteCompletionRows: View {
     let completion: NoteCompletion
     let choose: (NoteLinkChoice) -> Void
     #if os(macOS)
-    static let row: CGFloat = 24, inset: CGFloat = 5, width: CGFloat = 300
+    static let row: CGFloat = 24, inset: CGFloat = 5, width: CGFloat = 320
     private let size: CGFloat = 13, corner: CGFloat = 6
     #else
     static let row: CGFloat = 44, inset: CGFloat = 6, width: CGFloat = 320
@@ -97,7 +102,7 @@ struct NoteCompletionRows: View {
                 Button { choose(c) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: c.symbol).font(.system(size: size - 1)).foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(Palette.metaIcon)).frame(width: size + 5)
-                        Text(c.title).foregroundStyle(isOn ? .white : Palette.ink)
+                        Text(c.title).foregroundStyle(isOn ? .white : Palette.ink).layoutPriority(1)
                         Spacer(minLength: 8)
                         if let place = c.place { Text(place).font(.system(size: size - 2)).foregroundStyle(isOn ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(Palette.muted)) }
                     }
@@ -143,10 +148,15 @@ final class LinkDraft: Identifiable {
     /// nil where there can't be a link: in code, over several lines, on an image.
     /// - Parameter copied: an address to start with, when it isn't a link already.
     init?(_ text: String, at selection: NSRange, note: UUID, in library: Library, copied: String? = nil) {
+        // Selecting by word or by line takes in the space or the line's end, which aren't the link's.
+        let s = text as NSString, blank = CharacterSet.whitespacesAndNewlines
+        var selection = selection
+        while selection.length > 0, let c = Unicode.Scalar(s.character(at: NSMaxRange(selection) - 1)), blank.contains(c) { selection.length -= 1 }
+        while selection.length > 0, let c = Unicode.Scalar(s.character(at: selection.location)), blank.contains(c) { selection.location += 1; selection.length -= 1 }
         let link = MarkdownEditing.link(in: text, at: selection), range = link?.range ?? selection
         guard link != nil || MarkdownEditing.canLink(text, selection) else { return nil }
         (self.library, self.note, self.link, self.range) = (library, note, link, range)
-        original = (text as NSString).substring(with: range)
+        original = s.substring(with: range)
         let words = RichText(markdown: link?.words ?? original).blocks.flatMap(\.runs).map(\.text).joined().trimmingCharacters(in: .whitespaces)
         let isAddress = link == nil && LinkAddress.read(original).map { !$0.hasPrefix("mailto:") } == true
         let start = link?.isBare == true || isAddress ? "" : words

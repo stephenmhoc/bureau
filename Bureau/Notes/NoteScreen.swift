@@ -87,7 +87,10 @@ struct NoteScreen: View {
         .environment(\.colorScheme, isNight ? .dark : scheme).environment(\.isNight, isNight)
         .toolbarVisibility(.hidden, for: .navigationBar)
         .background { if fillsWindow { SwipeBackEnabler(isNight: isNight) } }
-        .onAppear { editor.openLink = { [app] in Self.open($0, app) } }
+        .onAppear { editor.openLink = Self.opener(model) }
+        .sheet(item: Binding(get: { editor.linker?.draft }, set: { editor.linker?.draft = $0 }), onDismiss: { editor.linker?.sheetClosed() }) { draft in
+            LinkSheet(draft: draft, done: { editor.linker?.finish() }, remove: { editor.linker?.finish(removing: true) })
+        }
         .onChange(of: app.syncStatus.lastSynced) { editor.syncChanged() }
         .onChange(of: note == nil) { _, isGone in if isGone { editor.stopEditing() } }
     }
@@ -97,7 +100,7 @@ struct NoteScreen: View {
     private func bar(_ note: Note?) -> some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
-                if let back { BackButton(title: back) { model.closeNote() } }
+                if let back { BackButton(title: back) { model.leaveNote() } }
                 Spacer(minLength: 0)
                 // Where there's room. On an iPhone it's in the menu.
                 if let note, !isNight, sizeClass == .regular { PublishPill { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) } }
@@ -146,9 +149,11 @@ struct NoteScreen: View {
 
     /// Links come from whoever wrote the note, agents included, so only ones that can do no harm are opened.
     // Static, since the editor keeps it, and this view keeps the editor.
-    private static func open(_ link: String, _ app: AppModel) {
-        guard let url = NoteEditor.url(link) else { return }
-        if url.scheme?.lowercased() == "bureau" { app.open(url) } else { UIApplication.shared.open(url) }
+    private static func opener(_ model: ScreenModel) -> (String) -> Void {
+        { [weak model] link in
+            guard let url = NoteEditor.url(link) else { return }
+            if case .route(let route)? = AppLink(url) { model?.follow(route, inNote: true) } else { UIApplication.shared.open(url) }
+        }
     }
 }
 
@@ -221,6 +226,7 @@ private struct NoteHeader: View {
                 .type(14).foregroundStyle(Palette.muted).lineLimit(1)
                 let todos = library.snapshot.linkedTodos(of: note.ref)
                 if !todos.isEmpty { linked(todos, note) }
+                LinkedFrom(note: id, color: Palette.muted, size: 14) { model.follow(.record($0), inNote: true) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

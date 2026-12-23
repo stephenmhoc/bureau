@@ -342,6 +342,10 @@ private struct RevisionChanges: View {
                 .textSelection(.enabled)
             }
         }
+        .environment(\.openURL, OpenURLAction { url in
+            review.editor?.linking.follow(url, inNewWindow: NSEvent.modifierFlags.contains(.command))
+            return .handled
+        })
         .task(id: id) { await review.load(id) }
     }
 
@@ -354,7 +358,10 @@ private struct RevisionChanges: View {
             if line.kind == .removed { words.strikethroughStyle = .single }
             return words
         }
+        var changed: [NSRange] = [], at = 0
         for span in line.joined {
+            if span.changed { changed.append(NSRange(location: at, length: span.text.utf16.count)) }
+            at += span.text.utf16.count
             var part = AttributedString(span.text)
             part.foregroundColor = Palette.muted
             if span.changed {
@@ -368,6 +375,7 @@ private struct RevisionChanges: View {
             }
             out += part
         }
+        out.followLinks(changed: changed, url: NoteLinks.url)
         return out
     }
 }

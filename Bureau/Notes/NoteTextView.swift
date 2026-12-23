@@ -274,9 +274,19 @@ final class NoteTextView: UITextView {
         // Also asked while the title, which is in it, has the keyboard.
         guard isEditable, isFirstResponder, markedTextRange == nil else { return super.keyCommands }
         let tabs = [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tab)), UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(backTab))]
-        for c in tabs { c.wantsPriorityOverSystemBehavior = true }
-        return (super.keyCommands ?? []) + tabs
+        // While `>>` has a list open, they're its.
+        let list = choosesWithKeys() ? [UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(chooseUp)), UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(chooseDown)),
+                                        UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(chooseNone))] : []
+        for c in tabs + list { c.wantsPriorityOverSystemBehavior = true }
+        return (super.keyCommands ?? []) + tabs + list
     }
+
+    var choosesWithKeys: () -> Bool = { false }
+    /// By how many rows, or nil to close the list.
+    var onChoose: (Int?) -> Void = { _ in }
+    @objc private func chooseUp() { onChoose(-1) }
+    @objc private func chooseDown() { onChoose(1) }
+    @objc private func chooseNone() { onChoose(nil) }
 
     @objc private func tab() { onTab(1) }
     @objc private func backTab() { onTab(-1) }

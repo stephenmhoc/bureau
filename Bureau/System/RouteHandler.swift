@@ -27,8 +27,15 @@ struct RouteHandler: ViewModifier {
 }
 
 extension ScreenModel {
-    func follow(_ route: AppRoute) {
+    /// - Parameter inNote: from a link in the open note, which another note opens over.
+    func follow(_ route: AppRoute, inNote: Bool = false) {
         let s = library.snapshot
+        switch route {
+        case .record(let id), .list(.project(let id)), .list(.area(let id)):
+            if s.title(of: id) == nil { missingLink = library.missing(id); return }
+            if inNote, s.note(id) != nil { return openLinked(id) }
+        default: break
+        }
         // Whatever was open over the lists would hide where this goes.
         editor = nil
         noteRequest = nil

@@ -58,7 +58,7 @@ extension ScreenModel {
                 if let i = all.firstIndex(of: id) { next = i + 1 < all.count ? all[i + 1] : i > 0 ? all[i - 1] : nil }
             }
             // Left before it goes, or its page would say for a moment that another device deleted it, and could stay there.
-            if let next { openNote(next) } else { closeNote() }
+            if let next { openNote(next) } else { leaveNote() }
         }
         // A blank one is gone already.
         guard library.snapshot.note(id) != nil else { return }
