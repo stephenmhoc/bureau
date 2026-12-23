@@ -63,6 +63,26 @@ struct NotesTests {
         #expect(library.snapshot.note(id)?.body == "one, mine\ntwo\n")
     }
 
+    /// Keep Mine is about the lines that clash. What else came with the other version isn't mine to lose.
+    @Test(arguments: [true, false]) func keepingMineKeepsTheOtherChangesThatArrived(saved: Bool) throws {
+        let id = try #require(library.addNote("Trip", body: "one\n\ntwo\n\nthree\n\nfour\n\nend\n"))
+        try synced(id)
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "one, mine\n\ntwo\n\nthree\n\nfour, mine too\n\nend\n")
+        if saved { session.save() }
+        try arrive(id) { $0.fields["body"] = "one, theirs\n\ntwo, theirs\n\nthree\n\nfour\n\nend\nfive, theirs\n" }
+        #expect(session.conflict != nil)
+        // Typed over the other version before choosing, on the line that clashed and on another.
+        session.edit(text: session.text.replacingOccurrences(of: "one, theirs", with: "one, theirs still").replacingOccurrences(of: "three", with: "three, since"))
+        session.keepMine()
+        #expect(session.conflict == nil)
+        #expect(session.text == library.snapshot.note(id)?.body)
+        for line in ["one, mine", "two, theirs", "three, since", "four, mine too", "five, theirs"] {
+            #expect(session.text.components(separatedBy: "\n").filter { $0 == line }.count == 1, "\(line)")
+        }
+        #expect(!session.text.contains("theirs still"))
+    }
+
     /// An input method was composing when the change arrived, so the editor's text is based on the one before it.
     /// The usual case: written here already when the other change to the same line turns out to have got there first.
     @Test(arguments: [true, false]) func aSavedLineThatLosesIsOfferedBackToo(sent: Bool) throws {
