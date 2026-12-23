@@ -16,6 +16,7 @@ final class ShareViewController: UIViewController {
         waiting.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin, .flexibleRightMargin]
         view.addSubview(waiting)
         waiting.startAnimating()
+        SharedInput.tidy()
         Task {
             let input = await SharedInput(items), folder = input.folder
             let choices = try? Replica.read { s in
@@ -27,9 +28,9 @@ final class ShareViewController: UIViewController {
             }
             waiting.removeFromSuperview()
             show(ShareForm(item: SharedItem(title: input.title, url: input.url, text: input.text),
-                           capture: NoteCapture(title: input.title, url: input.url, text: input.text), files: input.files, choices: choices,
+                           capture: NoteCapture(title: input.title, url: input.url, text: input.text), files: input.files, missed: input.missed, choices: choices,
                            defaults: Replica.group.flatMap(UserDefaults.init(suiteName:)) ?? .standard,
-                           notes: { (try? Replica.notes(matching: $0)) ?? [] },
+                           notes: { (try? await Replica.notes(matching: $0)) ?? [] },
                            save: { new in
                 switch new {
                 case .todo(let todo): _ = try await Replica.change { try todo.add(to: $0) }

@@ -829,6 +829,10 @@ final class Device {
         #expect(second.slug == "slug-b" && second.excerpt == "About b" && !second.slugsDiffer, "shows the one it goes to")
         second.excerpt = ""
         #expect(jobs(second).map(\.excerpt) == [""], "taken out there")
+        let grown = try sheet(d, id, on: [two])
+        grown.excerpt = ""
+        grown.toggle(one.id)
+        #expect(grown.excerptsDiffer && jobs(grown).map(\.excerpt) == [nil, nil], "emptied for one, which says nothing about the other")
         both.slug = "new"
         #expect(jobs(both).map(\.slug) == ["new", "new"], "said for both")
         both.slug = ""

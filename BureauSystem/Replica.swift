@@ -59,7 +59,7 @@ nonisolated enum Replica {
     }
 
     /// Notes to add something to: the ones edited last, or those with the words of `query`.
-    @MainActor static func notes(matching query: String) throws -> [NoteSummary] {
+    @concurrent static func notes(matching query: String) async throws -> [NoteSummary] {
         let store = try open().store
         defer { try? store.close() }
         return try NoteSummary.notes(in: store, matching: query)

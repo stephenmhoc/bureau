@@ -70,6 +70,12 @@ struct ShareNoteTests {
             }
         }
         #expect(library.snapshot.notes.map(\.id) == [kept] && library.snapshot.note(kept)?.body == "Pack.")
+        // One that turns out unreadable, after the picture is in.
+        let gone = SharedFile(url: folder.appending(path: "Gone.pdf"), type: .pdf)
+        await #expect(throws: (any Error).self) {
+            try await NewNote(capture: NoteCapture(text: "Film"), files: [picture(), gone]).add(to: library, attaching: files(library))
+        }
+        #expect(library.snapshot.notes.map(\.id) == [kept] && library.trashCount == 0, "nor in the Trash")
     }
 
     @Test func aNoteOrPlaceThatIsGoneIsSaid() throws {

@@ -380,7 +380,7 @@ struct AddToNoteIntent: AppIntent {
     static var parameterSummary: some ParameterSummary { Summary("Add \(\.$text) to \(\.$note)") }
 
     func perform() async throws -> some IntentResult & ReturnsValue<NoteEntity> & ProvidesDialog {
-        let new = NewNote(capture: NoteCapture(text: text), target: note.id)
+        let new = NewNote(capture: NoteCapture(adding: text), target: note.id)
         guard !new.isEmpty else { throw $text.needsValueError("What should I add?") }
         let changed = try await Replica.change { library in
             let id = try new.add(to: library)

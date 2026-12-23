@@ -35,11 +35,16 @@ struct QuickEntryShortcuts {
 
     var quickNote: HotKey.Combo { read(Self.quickNoteKey) ?? defaultQuickNote }
 
-    /// ⌃⌥⇧Space, or ⌃⌥⌘Space for someone who already gave another that one.
-    var defaultAutofill: HotKey.Combo { [quickEntry, read(Self.quickNoteKey)].contains(.autofill) ? .autofillAlternative : .autofill }
+    /// ⌃⌥⇧Space, or ⌃⌥⌘Space for someone who already gave another that one. Two others can have two, so there's a third.
+    var defaultAutofill: HotKey.Combo { first(of: HotKey.Combo.autofills, besides: Self.quickNoteKey) }
 
     /// ⌃⌥N, or ⌃⌥⇧N for someone who already gave another that one.
-    var defaultQuickNote: HotKey.Combo { [quickEntry, read(Self.autofillKey)].contains(.quickNote) ? .quickNoteAlternative : .quickNote }
+    var defaultQuickNote: HotKey.Combo { first(of: HotKey.Combo.quickNotes, besides: Self.autofillKey) }
+
+    private func first(of combos: [HotKey.Combo], besides key: String) -> HotKey.Combo {
+        let taken = [quickEntry, read(key)]
+        return combos.first { !taken.contains($0) } ?? combos[0]
+    }
 
     /// Off until turned on: it needs macOS's permission to read from other apps.
     var autofillEnabled: Bool {

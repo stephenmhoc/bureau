@@ -42,6 +42,8 @@ public struct NoteCapture: Equatable, Sendable {
     public let linkTitle: String
     /// What was selected on the page.
     public let quote: String
+    /// Text on its own, as it came, before its first line became the title.
+    public let whole: String
 
     /// - Parameters:
     ///   - title: the page's title, when the app gave one.
@@ -55,6 +57,7 @@ public struct NoteCapture: Equatable, Sendable {
             (link, text) = (only, "")
         }
         self.link = link
+        whole = link == nil ? text : ""
         if let link {
             linkTitle = name.isEmpty ? Self.short(link) : name
             // Some share the link again, or the title, as text.
@@ -71,6 +74,12 @@ public struct NoteCapture: Equatable, Sendable {
         } else {
             (self.title, self.text) = ("", text)
         }
+    }
+
+    /// Text for the end of a note, which has a title already.
+    public init(adding text: String) {
+        self.init(text: text)
+        if link == nil { (title, self.text) = ("", whole) }
     }
 
     public var isEmpty: Bool { (title + text + quote).allSatisfy(\.isWhitespace) && link == nil }
@@ -111,14 +120,15 @@ public struct NoteSummary: Identifiable, Hashable, Sendable {
 
     /// Notes text can be added to: the ones edited last, or those with every word of `query`, best first.
     public static func notes(in store: ReplicaStore, matching query: String = "", limit: Int = 30) throws -> [NoteSummary] {
-        let found = query.allSatisfy(\.isWhitespace) ? nil : try store.search(query, types: [.note], limit: limit).map(\.id.uuidString)
+        // Some of what's found is the journal's.
+        let found = query.allSatisfy(\.isWhitespace) ? nil : try store.search(query, types: [.note], limit: limit * 4).map(\.id.uuidString)
         if found?.isEmpty == true { return [] }
         let rows = try store.db.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT id, json_extract(state, '$.fields.title') AS title, substr(json_extract(state, '$.fields.body'), 1, 2000) AS body,
                     json_extract(state, '$.fields.area') AS area, json_extract(state, '$.fields.project') AS project,
                     MAX(COALESCE(json_extract(state, '$.clocks.title'), ''), COALESCE(json_extract(state, '$.clocks.body'), '')) AS edited
-                FROM view WHERE type = 'note' AND deleted = 0 AND COALESCE(json_extract(state, '$.fields.kind'), 'note') = 'note'
+                FROM view WHERE type = 'note' AND deleted = 0 AND COALESCE(json_extract(state, '$.fields.kind'), 'note') IN ('note', 'handwritten')
                 \(found.map { "AND id IN (\($0.map { _ in "?" }.joined(separator: ", ")))" } ?? "")
                 ORDER BY edited DESC LIMIT ?
                 """, arguments: StatementArguments(found ?? []) + [limit])
@@ -146,7 +156,7 @@ public extension Library {
             guard !body.allSatisfy(\.isWhitespace) else { return text }
             return body + (body.hasSuffix("\n\n") ? "" : body.hasSuffix("\n") ? "\n" : "\n\n") + text
         }
-        guard let s = try? store.record(ref), !s.deleted, s.fields["kind"]?.string ?? NoteKind.note.rawValue == NoteKind.note.rawValue else { return false }
+        guard let s = try? store.record(ref), !s.deleted, s.fields["kind"]?.string != NoteKind.journal.rawValue else { return false }
         if let open = noteSessions.allObjects.first(where: { $0.id == id }) {
             // What's being typed goes in first.
             open.save()

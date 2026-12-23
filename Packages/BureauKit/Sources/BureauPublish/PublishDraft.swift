@@ -201,6 +201,9 @@ public final class PublishDraft: Identifiable {
     public func toggle(_ site: String) {
         guard publishing.job(for: note, on: site) == nil else { return }
         if chosen.remove(site) == nil { chosen.insert(site) }
+        // A field emptied for one post says nothing about another's, and looks the same as one left alone.
+        if typedSlug == "", slugsDiffer { typedSlug = nil }
+        if typedExcerpt == "", excerptsDiffer { typedExcerpt = nil }
         // It may be one added since.
         loadPictures()
     }

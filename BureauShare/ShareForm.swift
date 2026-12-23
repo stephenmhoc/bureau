@@ -15,12 +15,14 @@ struct ShareForm: View {
     let item: SharedItem
     let capture: NoteCapture
     var files: [SharedFile] = []
+    /// How many files couldn't be read, such as a folder.
+    var missed = 0
     /// nil when Bureau isn't connected.
     let choices: Choices?
     /// Remembers what was made last.
     var defaults = UserDefaults.standard
     /// Notes to add it to: the latest, or those with these words.
-    let notes: (String) -> [NoteSummary]
+    let notes: (String) async -> [NoteSummary]
     let save: (New) async throws -> Void
     let close: () -> Void
     @State var picksNote = false
@@ -43,7 +45,7 @@ struct ShareForm: View {
     private enum Field { case title, notes }
     private static let lastWasNote = "ShareMakesNote"
     /// A to-do holds words and links.
-    private var isOnlyFiles: Bool { !files.isEmpty && capture.isEmpty }
+    private var isOnlyFiles: Bool { !(files.isEmpty && missed == 0) && capture.isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -76,7 +78,7 @@ struct ShareForm: View {
         .onAppear {
             (title, details) = (item.title, item.notes)
             note = NewNote(capture: capture, files: files)
-            isNote = !files.isEmpty || defaults.bool(forKey: Self.lastWasNote)
+            isNote = !files.isEmpty || isOnlyFiles || defaults.bool(forKey: Self.lastWasNote)
         }
         .alert(isNote ? "Couldn’t save the note" : "Couldn’t add the to-do", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
         } message: { Text(failure ?? "") }
@@ -138,6 +140,10 @@ struct ShareForm: View {
             TextField(target == nil ? "Text" : "Add to the note", text: $note.capture.text, axis: .vertical).lineLimit(2...12).focused($focus, equals: .notes)
             if let link = capture.link { LinkCard(title: capture.linkTitle, address: NoteCapture.short(link), quote: capture.quote) }
             if !files.isEmpty { FileStrip(files: files) }
+            if missed > 0 {
+                Label(missed == 1 ? "One file couldn’t be read, so it isn’t included." : "\(missed) files couldn’t be read, so they aren’t included.", systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(Palette.muted)
+            }
             ChipFlow(spacing: 8) {
                 Button { picksNote = true } label: {
                     chip(target?.title ?? "New Note", target == nil ? "square.and.pencil" : "note.text", tint: Palette.note, opens: true)
@@ -164,7 +170,7 @@ struct ShareForm: View {
             if new == nil {
                 note.capture = NoteCapture(text: c.text)
             } else {
-                note.capture.text = [c.title, c.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                note.capture.text = c == capture ? c.whole : [c.title, c.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
                 note.capture.title = ""
             }
         }
@@ -329,7 +335,7 @@ private struct FileStrip: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            LazyHStack(spacing: 8) {
                 ForEach(files) { file in
                     Group { if file.isImage { SmallPicture(url: file.url, side: side) } else { label(file) } }
                         .frame(height: side)
@@ -338,6 +344,7 @@ private struct FileStrip: View {
                 }
             }
         }
+        .frame(height: side)
         .scrollIndicators(.hidden).scrollClipDisabled()
     }
 
@@ -365,13 +372,19 @@ private struct SmallPicture: View {
             if let image { Image(decorative: image, scale: scale).resizable().scaledToFill() }
         }
         .frame(width: side, height: side)
-        .task { image = await Self.read(url, pixels: Int(side * scale * 1.5)) }
+        .task { image = await Reader.shared.read(url, pixels: Int(side * scale * 1.5)) }
     }
 
-    @concurrent nonisolated private static func read(_ url: URL, pixels: Int) async -> CGImage? {
-        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
-            CGImageSourceCreateThumbnailAtIndex($0, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                                        kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary)
+    /// One picture at a time, for the sake of an extension's memory.
+    private actor Reader {
+        static let shared = Reader()
+
+        func read(_ url: URL, pixels: Int) -> CGImage? {
+            guard !Task.isCancelled else { return nil }
+            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
+                CGImageSourceCreateThumbnailAtIndex($0, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                            kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary)
+            }
         }
     }
 }
@@ -380,7 +393,7 @@ private struct SmallPicture: View {
 private struct NotePick: View {
     let target: NoteSummary?
     let snapshot: LibrarySnapshot
-    let notes: (String) -> [NoteSummary]
+    let notes: (String) async -> [NoteSummary]
     let pick: (NoteSummary?) -> Void
     @State private var query = ""
     @State private var found: [NoteSummary]?
@@ -407,7 +420,8 @@ private struct NotePick: View {
             .task(id: query) {
                 // Not at every letter of a fast typist.
                 if !query.isEmpty, (try? await Task.sleep(for: .milliseconds(120))) == nil { return }
-                found = notes(query)
+                let latest = await notes(query)
+                if !Task.isCancelled { found = latest }
             }
             .navigationTitle("Add To").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() } } }

@@ -288,6 +288,10 @@ struct QuickEntryShortcutsTests {
         let shortcuts = QuickEntryShortcuts(defaults: defaults)
         #expect(shortcuts.quickNote.display == "⌃⌥N")
         #expect(!shortcuts.set(.quickNote, .quickEntry) && shortcuts.holder(of: .quickEntry, besides: .quickNote) == .quickEntry)
+        // Both others have what it would suggest.
+        #expect(shortcuts.set(.quickEntry, .quickNote) && shortcuts.set(.autofill, .quickNoteAlternative))
+        #expect(shortcuts.quickNote.display == "⌃⌥⇧⌘N")
+        defaults.removePersistentDomain(forName: suite)
         // Quick Entry had it before Quick Note was there.
         #expect(shortcuts.set(.quickEntry, .quickNote) && shortcuts.quickNote == .quickNoteAlternative)
         #expect(shortcuts.set(.quickEntry, .quickEntry) && shortcuts.set(.quickNote, .autofill))

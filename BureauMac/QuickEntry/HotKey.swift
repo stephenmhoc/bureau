@@ -18,6 +18,10 @@ final class HotKey {
         static let quickNote = Combo(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey))
         static let quickNoteAlternative = Combo(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey | shiftKey))
 
+        /// Suggestions, best first.
+        static let autofills = [autofill, autofillAlternative, Combo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey))]
+        static let quickNotes = [quickNote, quickNoteAlternative, Combo(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey))]
+
         init(keyCode: UInt32, modifiers: UInt32) {
             self.keyCode = keyCode
             self.modifiers = modifiers

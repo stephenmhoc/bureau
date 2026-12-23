@@ -191,7 +191,9 @@ final class QuickNotePanel: NSPanel {
         case ("-", .command): if NoteZoom.canStep(-1) { NoteZoom.step(-1) }
         case ("0", .command): NoteZoom.set(NoteZoom.normal)
         // Editing, and the app's own: ⌘Q, ⌘H, ⌘comma, ⌘`, and ⌃⌘Space for emoji.
-        case _ where ["a", "c", "v", "x", "z", "q", "h", ",", "`", " "].contains(key): return super.performKeyEquivalent(with: event)
+        case ("a", .command), ("c", .command), ("v", .command), ("v", [.command, .option, .shift]), ("x", .command), ("z", .command), ("z", [.command, .shift]),
+             ("q", .command), ("h", .command), ("h", [.command, .option]), (",", .command), ("`", .command), ("`", [.command, .shift]), (" ", [.command, .control]):
+            return super.performKeyEquivalent(with: event)
         default:
             if !super.performKeyEquivalent(with: event) { firstResponder?.keyDown(with: event) }
         }

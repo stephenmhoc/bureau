@@ -31,6 +31,7 @@ struct NoteCaptureTests {
         #expect(c.markdown(isNew: true) == "- milk\n- eggs" && c.markdown(isNew: false) == "Groceries\n\n- milk\n- eggs")
         let long = String(repeating: "word ", count: 60).trimmingCharacters(in: .whitespaces)
         #expect(NoteCapture(text: long).title.isEmpty && NoteCapture(text: long).text == long, "a paragraph is no title")
+        #expect(NoteCapture(adding: "- [ ] Milk\n- [ ] Eggs").markdown(isNew: false) == "- [ ] Milk\n- [ ] Eggs", "just as it is")
         #expect(NoteCapture(text: " \n ").isEmpty && NoteCapture().isEmpty)
     }
 
