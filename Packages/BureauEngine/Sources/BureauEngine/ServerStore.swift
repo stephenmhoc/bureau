@@ -322,8 +322,8 @@ public final class ServerStore: Sendable {
             } else if sent.id == Op.retakenID(op.record, restore: start, seq: s) { again.append((s, sent)) }
             else if sent.isRecovered { isMixed = true }
         }
-        // Someone sent back a text from another history first, so what the note has in common with this one isn't known.
-        if isMixed, from == after { base = nil }
+        // Someone sent back a text from another history, so what the note has in common with this one isn't known.
+        if isMixed { base = nil }
         if from >= seq { return Reducer.Outcome(state: note) }
         guard op.isRecovered else { return try recover(op, note, from: isMixed ? nil : shown, db) }
         for (s, edit) in again.sorted(by: { $0.seq < $1.seq }) where s > from && s <= seq && base != nil {

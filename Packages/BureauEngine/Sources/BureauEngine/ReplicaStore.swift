@@ -520,10 +520,11 @@ public final class ReplicaStore: @unchecked Sendable {
                 let op = try JSON.decode(Op.self, row["op"]), seq = row["acked_seq"] as Int64?
                 switch op.kind {
                 case .noteEdit:
-                    guard let restore = lost.restore, let after = lost.after, let seq, seq > after else { continue }
-                    // One that clashed was only partly in the note, so there's nothing to merge it from (no restore is 0): what
-                    // the note doesn't have of it is set aside again.
-                    let again = op.retaken(restore: row["clashed"] ? 0 : restore, seq: seq)
+                    guard let seq, seq > lost.after ?? 0 else { continue }
+                    // Another device may send back a text that has it. One that clashed was only partly in the note, and without
+                    // knowing the restore there's no telling what was: then there's nothing to merge it from (0 is no
+                    // restore), and what the note doesn't have of it is set aside.
+                    let again = op.retaken(restore: row["clashed"] ? 0 : lost.restore ?? 0, seq: seq)
                     try db.execute(sql: "UPDATE outbox SET op = ?, op_id = ? WHERE local = ?", arguments: [JSON.encode(again), again.id.uuidString, row["local"] as Int64])
                 case .review, .undoSession:
                     // Revisions made since the backup are numbered anew, so it could be about another one now, unless the
