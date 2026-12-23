@@ -56,10 +56,12 @@ public struct ScanChanges: Sendable, Equatable {
 /// before they could have. So when the database is restored from a backup, bringing the same page in again makes the same
 /// records its devices still have, and whatever the owner did to those is newer.
 extension ServerStore {
-    static let scanJob = "remarkable"
+    static let scanJob = "remarkable", scanNode = "server"
     /// To-dos suggested from pages in one of my days, the same as an agent's standard. The rest wait for the next: they're
     /// mine, so none is dropped, but a pile of old notebooks shouldn't fill Today.
     static let scanSuggestionsADay = AgentLimits.standard.suggestions
+    /// For how long after a page was written what's to do on it is suggested. Later it's done, or no longer to be done.
+    static let scanSuggestedDays = 30
     /// What its suggestions are counted under. No agent can be called that.
     private static let scanUsage = "system/\(scanJob)"
     /// How long after a restore nothing is brought in, so that what devices send back, my corrections in it, comes first.
@@ -73,7 +75,7 @@ extension ServerStore {
         try db.read { db in
             let row = try scanRow(page, db)
             guard let row else {
-                if try wasJustRestored(now, db) { return .nothing }
+                if try wasJustRestored(now, db) || isUnsure(page, db) { return .nothing }
                 guard let note = try scanFound(page, db).flatMap({ try load($0, db) }) else { return .image }
                 if note.deleted { return try isWrittenOnSince(note, page, db) ? .image : .record }
                 return try scanImage(page, of: note.ref, db).stored != nil ? .record : .image
@@ -98,7 +100,7 @@ extension ServerStore {
             let known = try scanRow(page, db)
             var row = try known ?? ScanRow(note: scanFound(page, db) ?? scanRef(page, scanNotes(page, db).count), hash: page.hash)
             var note = try load(row.note, db)
-            if try wasJustRestored(now, db) { return done }
+            if try wasJustRestored(now, db) || (known == nil && isUnsure(page, db)) { return done }
             if let n = note, n.deleted {
                 // I threw it away. It stays away, until I write on the page again: that's new, so it comes back with it.
                 guard try known != nil || isWrittenOnSince(n, page, db) else { return try save(row, page, db, done) }
@@ -162,7 +164,8 @@ extension ServerStore {
                 try perform(.create(fields), on: RecordRef(.attachment, id), nil, job: Self.scanJob, clock: begun, now: now, db)
                 done.images += 1
             }
-            if let said { done.todos = try suggest(from: said, before: before, &row, page, note!, now: now, db) }
+            // One that hasn't been read since it was written on may have some of it crossed out.
+            if isRewritten, page.transcript == nil { row.waiting = false } else if let said { done.todos = try suggest(from: said, before: before, &row, page, note!, now: now, db) }
             return try save(row, page, db, done)
         }
     }
@@ -280,7 +283,7 @@ extension ServerStore {
         // Lines that aren't there any more may be there in other words.
         var gone = before.map { was in ScanTodo.open(in: was).filter { i in row.todos.contains(i.hash) && !items.contains { $0.hash == i.hash } } } ?? []
         var left = Self.scanSuggestionsADay - (try usage(of: Self.scanUsage, now: now, db).suggestions), made = 0
-        let clock = scanBegun(page, now), at = Self.day(in: note.ref.id)
+        let clock = scanBegun(page, now), zone = try timeZone(db), isRecent = (Scan(note.fields[Schema.scan])?.written ?? page.firstSeen) >= LocalDay.of(now - Double(Self.scanSuggestedDays) * 86_400, in: zone)
         var mine: [String: RecordRef]?
         func link(_ todo: RecordRef, kind: String?) throws { try linkScan(todo, to: note.ref, kind: kind, clock: clock, now: now, db) }
         for item in news {
@@ -289,12 +292,13 @@ extension ServerStore {
                 row.todos.insert(item.hash)
                 continue
             }
-            let ref = RecordRef(.todo, .derived(from: note.ref.id, "scan/todo/\(item.hash)", at: at))
+            let ref = scanTodo(item.hash, of: note.ref)
             if let made = try load(ref, db) {
                 if !made.deleted { try link(ref, kind: nil) }
             } else {
                 if mine == nil { mine = try todosThatMayBeSame(since: page.written.flatMap { try day($0, in: timeZone(db)) }.map { $0 - 12 * 3600 } ?? now - 86_400, db) }
                 if let same = mine![item.words] { try link(same, kind: "same") } else {
+                    guard isRecent else { row.todos.insert(item.hash); continue }
                     guard left > 0 else { row.waiting = true; continue }
                     var f: Fields = ["title": .string(item.title), "state": .string(TodoState.suggested.rawValue),
                                      "source": .string("scan:\(note.ref.id.uuidString.lowercased())#\(item.hash)")]
@@ -363,10 +367,27 @@ extension ServerStore {
         RecordRef(.note, .derived(from: page.page, "scan/note/\(page.key)/\(n)", at: scanDay(page)))
     }
 
+    func scanTodo(_ hash: String, of note: RecordRef) -> RecordRef { RecordRef(.todo, .derived(from: note.id, "scan/todo/\(hash)", at: Self.day(in: note.id))) }
+
     /// The note of a page that isn't in the table, as after a restore: its own, or one made under a stand-in's id.
     private func scanFound(_ page: ScanPage, _ db: Database) throws -> RecordRef? {
-        let own = try scanNotes(page, db).last { try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scan_page WHERE note = ?)", arguments: [$0.id.uuidString]) == false }
+        let own = try scanOwn(page, db).last { try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scan_page WHERE note = ?)", arguments: [$0.id.uuidString]) == false }
         return try own ?? strays(db).first { try hasPicture($0.ref, page.hash, db) }?.ref
+    }
+
+    /// Those that may be the page's note. An agent can't have sent one back, only made one with that id.
+    private func scanOwn(_ page: ScanPage, _ db: Database) throws -> [RecordRef] {
+        try scanNotes(page, db).filter { ref in
+            try load(ref, db).map { $0.purged || (!$0.createdBy.isAgent && $0.fields["kind"]?.string == NoteKind.handwritten.rawValue) } ?? false
+        }
+    }
+
+    /// Whether the page's note was sent back only by a device that hasn't the whole library, and maybe not all that became of
+    /// it: it may have been moved out of that one's sight. One that has says so when it's back, and until then the page waits.
+    private func isUnsure(_ page: ScanPage, _ db: Database) throws -> Bool {
+        guard let start = try Int64.fetchOne(db, sql: "SELECT MAX(start) FROM restored"), let ref = try scanFound(page, db), let note = try load(ref, db), !note.purged,
+              case .user = note.createdBy, try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scan_sent WHERE note = ?)", arguments: [ref.id.uuidString]) == false else { return false }
+        return try !String.fetchAll(db, sql: "SELECT scope FROM device_pull WHERE start = ?", arguments: [start]).contains { try JSON.decode(Scope.self, $0).everything }
     }
 
     /// The notes the page has had, the last of them last. Not by the whole id: the day in it may have been another.
@@ -434,7 +455,7 @@ extension ServerStore {
         return c.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
     }
 
-    private func clock(_ date: Date) -> HLC { HLC(millis: UInt64(max(0, Self.millis(date))), counter: 0, node: "server") }
-    private func after(_ clock: HLC) -> HLC { HybridClock.next(millis: clock.millis, after: clock.counter, node: "server") }
+    private func clock(_ date: Date) -> HLC { HLC(millis: UInt64(max(0, Self.millis(date))), counter: 0, node: Self.scanNode) }
+    private func after(_ clock: HLC) -> HLC { HybridClock.next(millis: clock.millis, after: clock.counter, node: Self.scanNode) }
     func later(_ note: RecordState, _ now: Date) -> HLC { max(clock(now), after(note.clocks.values.max() ?? .zero)) }
 }

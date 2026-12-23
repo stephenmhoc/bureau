@@ -314,6 +314,32 @@ import Testing
         #expect(try pages.allSatisfy { try server.need(of: $0, now: Self.monday + 3 * Self.day) == .nothing } && todos().count == 60)
     }
 
+    /// An old notebook's are done by now, or won't be.
+    @Test func onlyWhatWasWrittenLatelyIsSuggested() throws {
+        let old = Self.page("a", text: "- [ ] Paint the fence\n- [ ] Order the gravel\n", written: "2026-11-06"), mine = RecordRef(.todo, .v7())
+        try mac.store.perform(.create(["title": "Order the gravel", "state": "open"]), on: mine); try mac.sync(with: server)
+        #expect(try bring(old).todos == 0 && todos().count == 1)
+        #expect(try server.need(of: old, now: Self.monday) == .nothing)
+        #expect(try server.allRecords().contains { $0.ref.type == .link && $0.fields["from"] == .string(mine.description) }, "one I have is linked all the same")
+        // Written on since: only the new line is about now.
+        #expect(try bring(version(old, "b", old.transcript! + "- [ ] Call Dan about the shed\n", "2026-12-07")).todos == 1)
+        #expect(try todos().contains { $0.fields["title"] == "Call Dan about the shed" } && todos().count == 2)
+        #expect(try bring(Self.page("a", text: "- [ ] Buy twine\n", written: "2026-11-08")).todos == 1)
+        // Its folder has forgotten since when it has it. And one that's written on isn't read by what it said before.
+        #expect(try bring(version(old, "b", old.transcript! + "- [ ] Call Dan about the shed\n- [ ] Oil the gate\n", "2026-12-07")).todos == 1)
+        let reset = Self.page("a", written: "2026-11-01")
+        try bring(reset)
+        #expect(try bring(version(reset, "a", "- [ ] Prune the roses\n", "2026-12-07")).todos == 0)
+        // One that waited its turn for too long doesn't get it.
+        let pile = Self.page("a", text: (1...30).map { "- [ ] Matter \($0) of the pile\n" }.joined())
+        #expect(try bring(pile).todos == 17 && bring(pile, on: Self.monday + 40 * Self.day).todos == 0)
+        #expect(try server.need(of: pile, now: Self.monday + 41 * Self.day) == .nothing)
+        let crossed = Self.page("a", text: (1...30).map { "- [ ] Thing \($0) to cross out\n" }.joined() + "- [ ] Water the lemon tree\n", written: "2027-01-20"), later = Self.monday + 44 * Self.day
+        #expect(try bring(crossed, on: later).todos == 20)
+        #expect(try bring(version(crossed, "b"), on: later + Self.day).todos == 0, "it hasn't been read since")
+        #expect(try bring(version(crossed, "b", "- [ ] Water the lemon tree\n"), on: later + Self.day).todos == 1)
+    }
+
     // MARK: Restores
 
     /// From a backup of before the page came in, or after. Its devices still have it, with what I did to it.
@@ -354,6 +380,37 @@ import Testing
         #expect(try pictures(restored).filter { try restored.record(RecordRef(.attachment, $0))?.fields["owner"] == .string(ref.description) } == [scan.image])
         #expect(try todos(restored).count == 1 && todos(restored)[0].fields["state"] == "dismissed")
         #expect(try restored.need(of: later, now: now + 2 * ServerStore.scanRestorePause) == .nothing)
+    }
+
+    /// The page is back before the only device that has what I did to it. The job may also have forgotten since when it has it,
+    /// which gives the note another id.
+    @Test(arguments: [false, true], ["2026-12-01", "2026-12-20"]) func aLateDeviceStillHasItsSay(isDeleted: Bool, firstSeen: String) throws {
+        let backup = try server.backup(), area = RecordRef(.area, .v7()), page = Self.page("a", text: "Garden plan\n- [ ] Call Dan about the shed\n", written: "2026-12-02")
+        try bring(page); try phone.sync(with: server)
+        let ref = try notes()[0].ref
+        at(ISO8601DateFormatter().date(from: "2026-12-02T09:00:00Z")!)
+        if isDeleted { try phone.store.perform(.delete, on: ref) } else {
+            try phone.store.perform(.create(["title": "Home"]), on: area)
+            try phone.store.perform(.set(["title": "The garden", "area": .string(area.id.uuidString.lowercased())]), on: ref)
+        }
+        try phone.store.perform(.set(["state": "dismissed"]), on: todos()[0].ref)
+
+        let restored = try ServerStore(path: backup.path), now = Date() + 2 * ServerStore.scanRestorePause
+        var again = page
+        (again.firstSeen, again.written) = (firstSeen, firstSeen == "2026-12-20" ? firstSeen : page.written)
+        func importer() throws {
+            try bring(again, on: now, to: restored)
+            for s in try restored.strayScans() { try restored.gather(s.note, now: now) }
+        }
+        try importer(); try importer()
+        try phone.sync(with: restored); try importer(); try phone.sync(with: restored); try mac.sync(with: restored)
+        #expect(try phone.agrees(with: restored) && mac.agrees(with: restored))
+        let left = try notes(restored).filter { !$0.deleted }
+        #expect(left.count == (isDeleted ? 0 : 1))
+        if !isDeleted { #expect(left[0].fields["title"] == "The garden" && left[0].fields["area"]?.string?.lowercased() == area.id.uuidString.lowercased()) }
+        #expect(try todos(restored).filter { !$0.deleted && $0.fields["state"] == "suggested" }.isEmpty)
+        try importer()
+        #expect(try notes(restored).filter { !$0.deleted }.count == left.count)
     }
 
     /// Everyone writes at random, apart, and ends up with the same, with every line I wrote somewhere.

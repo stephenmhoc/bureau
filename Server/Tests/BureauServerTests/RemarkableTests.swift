@@ -46,7 +46,9 @@ final class Tablet {
     static func sha(_ data: Data) -> String { Blob.hex(SHA256.hash(data: data)) }
 
     private var runs = 0
-    func sync() throws {
+    /// - Parameter diesAfter: how many changed notebooks it gets done before it fails.
+    func sync(diesAfter: Int = .max) throws {
+        var left = diesAfter
         runs += 1
         try status("running", at: "\(runs)")
         func base(_ n: Notebook) -> String { String(n.path.split(separator: "/").last!) }
@@ -56,6 +58,8 @@ final class Tablet {
             let job = names[base(n)]!.count == 1 ? base(n) : n.path.replacingOccurrences(of: "/", with: "__"), old = entries[job], digest = Self.digest(n)
             order.append(job)
             if let old, old["sha256"] as? String == digest { now[job] = old; continue }
+            if left == 0 { return try status("error", at: "\(runs) failed") }
+            left -= 1
             raw[base(n)] = n
             try write("raw/\(base(n)).rmdoc", Self.zip(n))
             var d: [String: Any] = ["id": job, "file": base(n) + ".rmdoc", "sha256": digest, "path": n.path, "updated_at": today + "T09:00:00+00:00", "first_seen": old?["first_seen"] ?? today + "T09:00:00+00:00"]
@@ -69,6 +73,7 @@ final class Tablet {
             }
             now[job] = d
         }
+        if diesAfter < .max { return try status("error", at: "\(runs) failed") }
         for job in order {
             var d = now[job]!
             let was = Dictionary(uniqueKeysWithValues: (entries[job]?["page_records"] as? [[String: Any]] ?? []).map { ($0["page"] as! Int, $0) })
@@ -389,27 +394,32 @@ final class Tablet {
         #expect(try notes(parts) == ["Plans, page 1": "Says a\n", "Plans, page 2": "Says b\n"])
     }
 
-    /// After a restore a device sends back a note of a page that was written on since, and can't come in yet: they're put together when it can.
+    /// After a restore a device sends back a note of the page as it is, whose picture can't be read yet: it's put together with
+    /// the page's when it can.
     @Test func aNoteSentBackWaitsForItsPage() async throws {
-        let parts = try parts(), importer = try #require(parts.remarkable), picture = Tablet.png("aa bb cc"), file = "pages/Plans/page-01.png"
+        let parts = try parts(), importer = try #require(parts.remarkable), file = "pages/Plans/page-01.png"
         defer { try? FileManager.default.removeItem(at: folder) }
-        tablet.notebooks = [.init(path: "Plans", pages: Self.pages(["aa bb cc dd"]))]
+        tablet.notebooks = [.init(path: "Plans", pages: Self.pages(["aa"]))]
         try tablet.save()
+        #expect(await importer.run(logger: logger).made == 1)
+        try await parts.store.db.write { try $0.execute(sql: "INSERT INTO restored (start, after) VALUES (0, 0)") }
+        tablet.notebooks[0].pages[0].ink = "aa bb"
+        try tablet.save()
+        let picture = Tablet.png("aa bb"), blob = try Blob.seal(picture), note = RecordRef(.note, .v7()), image = RecordRef(.attachment, .derived(from: note.id, "scan/image/\(Tablet.sha(picture))/0"))
         try tablet.write(file, Data())
-        let blob = try Blob.seal(picture), note = RecordRef(.note, .v7()), image = RecordRef(.attachment, .derived(from: note.id, "scan/image/\(Tablet.sha(picture))/0"))
         try await #require(parts.blobs).add(blob)
         let clock = HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: 0, node: "mac")
         _ = try parts.store.push([
-            Op(actor: .user(device: "mac"), record: note, kind: .create(["kind": "handwritten", "title": "Plans", "body": "Mine.\n"]), clock: clock),
+            Op(actor: .user(device: "mac"), record: note, kind: .create(["kind": "handwritten", "title": "Mine", "body": "Mine.\n"]), clock: clock),
             Op(actor: .user(device: "mac"), record: image, kind: .create(["owner": .string(note.description), "blob": .string(blob.id), "key": .string(blob.key), "mime": "image/png", "size": .int(Int64(picture.count))]), clock: clock),
         ], as: .device(name: "mac", scope: .all))
         for _ in 0..<3 { await importer.run(logger: logger) }
-        #expect(try notes(parts) == ["Plans": "Mine.\n"] && scan(parts, "Plans")?.image == image.id)
-        try tablet.write(file, Tablet.png("aa bb cc dd"))
+        #expect(try notes(parts) == ["Plans": "Says aa\n", "Mine": "Mine.\n"] && scan(parts, "Mine")?.image == image.id)
+        try tablet.write(file, picture)
         for _ in 0..<2 { await importer.run(logger: logger) }
         let left = try parts.store.allRecords().filter { $0.ref.type == .note && !$0.deleted }
         let texts = try left.flatMap { try [$0.fields["body"]?.string ?? ""] + parts.store.conflictCopies(of: $0.ref.id) }
-        #expect(left.count == 1 && texts.contains { $0.contains("Mine.") } && texts.contains { $0.contains("Says aa bb cc dd") }, "\(texts)")
+        #expect(left.count == 1 && left[0].fields["title"] == "Mine" && texts.contains { $0.contains("Mine.") } && texts.contains { $0.contains("Says aa") }, "\(texts)")
     }
 
     /// A notebook that says it has no end of pages doesn't keep the next one out.
@@ -507,11 +517,90 @@ final class Tablet {
         try tablet.save()
         try await parts.store.db.write { try $0.execute(sql: "CREATE TRIGGER bad BEFORE INSERT ON scan_page WHEN NEW.title = 'Bad' BEGIN SELECT RAISE(ABORT, 'no'); END") }
         #expect(await importer.run(logger: logger, now: now).made == 2)
-        let bytes = try parts.store.blobBytes()
-        await importer.run(logger: logger, now: now + 300)
-        #expect(try parts.store.blobBytes() == bytes, "not a picture every few minutes")
+        let bytes = try parts.store.blobBytes(), files = try BlobFiles(directory: folder.path)
+        #expect(try files.all().count == 2, "no picture is left of a page that didn't come in")
+        // Soon again, and then less often.
+        #expect(await importer.run(logger: logger, now: now + 300).made == 0)
+        #expect(try parts.store.blobBytes() == bytes && files.all().count == 2)
         try await parts.store.db.write { try $0.execute(sql: "DROP TRIGGER bad") }
-        #expect(await importer.run(logger: logger, now: now + 90_000).made == 1)
+        #expect(await importer.run(logger: logger, now: now + 600).made == 0)
+        #expect(await importer.run(logger: logger, now: now + 900).made == 1)
+        #expect(try files.all().count == 3)
+    }
+
+    /// It fails after it has replaced a notebook's pictures, and before it says so.
+    @Test func aRunThatFailedHalfwayMixesNothingUp() async throws {
+        let parts = try parts(), importer = try #require(parts.remarkable)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        tablet.notebooks = [.init(path: "Home/Plans", pages: Self.pages(["bean pole", "shed roof", "pond"])), .init(path: "Work/Plans", pages: Self.pages(["desk"]))]
+        try tablet.save()
+        await importer.run(logger: logger)
+        let seq = try parts.store.currentSeq(), before = try notes(parts)
+        tablet.notebooks[0].pages.insert(.init(id: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!, ink: "hedge"), at: 0)
+        tablet.notebooks[0].pages.removeLast()
+        try tablet.sync(diesAfter: 1)
+        await importer.run(logger: logger)
+        #expect(try parts.store.currentSeq() == seq && before.count == 4)
+        #expect(try RemarkableCheck.run(RemarkableSource(directory: tablet.root.path)).contains("4\tleft or incomplete: pages waiting for the job's next good run"))
+        try tablet.save()
+        await importer.run(logger: logger)
+        for note in try parts.store.allRecords() where note.ref.type == .note {
+            let scan = try #require(Scan(note.fields["scan"])), ink = String(try #require(note.fields["body"]?.string).dropFirst(5).dropLast())
+            #expect(try picture(parts, scan) == Tablet.png(ink), "\(ink)")
+        }
+        #expect(try notes(parts).values.contains("Says hedge\n"))
+    }
+
+    /// Cut off for good, it would keep everything waiting, and nobody would know.
+    @Test func aJobAtWorkForHoursIsMentionedOnce() async throws {
+        final class Said: @unchecked Sendable, LogHandler {
+            var said: [String] = [], metadata: Logger.Metadata = [:], logLevel = Logger.Level.info
+            subscript(metadataKey key: String) -> Logger.Metadata.Value? { get { metadata[key] } set { metadata[key] = newValue } }
+            func log(event: LogEvent) { if event.level >= .warning { said.append("\(event.message) \(event.metadata ?? [:])") } }
+        }
+        let parts = try parts(), importer = try #require(parts.remarkable), said = Said(), logger = Logger(label: "test") { _ in said }, now = Date()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        tablet.notebooks = [.init(path: "Plans", pages: Self.pages(["a"]))]
+        try tablet.save()
+        try tablet.status("running")
+        for hours in [0.0, 1] { await importer.run(logger: logger, now: now + hours * 3600) }
+        #expect(said.said.isEmpty)
+        for hours in [2.5, 3, 4] { await importer.run(logger: logger, now: now + hours * 3600) }
+        #expect(said.said.count == 1 && said.said[0].contains("for hours") && !said.said[0].contains("Plans"))
+        try tablet.status("ok", at: "2")
+        #expect(await importer.run(logger: logger, now: now + 5 * 3600).made == 1)
+    }
+
+    /// Hashing a whole folder takes a while, and needn't be done twice for the same files.
+    @Test func whatWasReadIsRemembered() async throws {
+        let parts = try parts(), importer = try #require(parts.remarkable), file = tablet.root.appending(path: "pages/Plans/page-01.png"), raw = tablet.root.appending(path: "raw/Plans.rmdoc")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        tablet.notebooks = [.init(path: "Plans", pages: Self.pages(["a"]))]
+        try tablet.save()
+        // A look that ends early.
+        try await parts.store.db.write { try $0.execute(sql: "CREATE TRIGGER bad BEFORE INSERT ON scan_book BEGIN SELECT RAISE(ABORT, 'no'); END") }
+        await importer.run(logger: logger)
+        let kept = await importer.memory
+        #expect(kept.pictures.count == 1 && kept.raw.count == 1)
+        try await parts.store.db.write { try $0.execute(sql: "DROP TRIGGER bad") }
+
+        // Neither is what it should be, and they stay so while nobody touches them.
+        var memory = RemarkableFolder.Memory()
+        func swap(_ url: URL, _ data: Data) throws {
+            let handle = try FileHandle(forWritingTo: url), date = Date(timeIntervalSince1970: 1_780_000_000)
+            try handle.write(contentsOf: data); try handle.truncate(atOffset: UInt64(data.count)); try handle.close()
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+        let picture = try Data(contentsOf: file), zip = try Data(contentsOf: raw)
+        try swap(file, Data(count: picture.count)); try swap(raw, Data(count: zip.count))
+        let reader = try RemarkableFolder(RemarkableSource(directory: tablet.root.path))
+        #expect(try reader.read(&memory).found.isEmpty)
+        #expect(memory.pictures.count == 1 && memory.raw.count == 1)
+        try swap(file, picture); try swap(raw, zip)
+        #expect(try reader.read(&memory).found.isEmpty, "it didn't look again")
+        try tablet.write("pages/Plans/page-01.png", picture); try tablet.write("raw/Plans.rmdoc", zip)
+        let found = try reader.read(&memory).found
+        #expect(found.count == 1 && found[0].book.own != nil)
     }
 
     @Test func aRunThatBeganMeanwhileIsNoticed() throws {

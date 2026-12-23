@@ -16,12 +16,13 @@ public struct ScanInk: Codable, Sendable, Equatable {
     public var isBlank: Bool { bits.allSatisfy { $0 == 0 } }
 
     /// How alike two pages are, from 0 to 1, or nil when they're different pages. Writing adds ink where there was none, so
-    /// one of them has nearly all of the other's.
+    /// one of them has nearly all of the other's, and far more than any two pages with so much ink would share: one that's
+    /// inked all over has every other's, and is like none.
     func likeness(_ other: ScanInk) -> Double? {
         guard width == other.width else { return nil }
         let a = count, b = other.count, both = zip(bits, other.bits).reduce(0) { $0 + ($1.0 & $1.1).nonzeroBitCount }
         // A dot or two could be on any page.
-        guard min(a, b) >= 8, both * 4 >= min(a, b) * 3 else { return nil }
+        guard min(a, b) >= 8, both * 4 >= min(a, b) * 3, both * min(bits.count, other.bits.count) * 8 >= 2 * a * b else { return nil }
         return Double(both) / Double(a + b - both)
     }
 }

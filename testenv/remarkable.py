@@ -3,8 +3,10 @@
 
 It goes through what that job does, run by run, and leaves what that leaves: namesakes whose files overwrite each other's,
 folders for the slashes in a name, and pages whose text went when their notebook changed. See "reMarkable" in
-docs/ARCHITECTURE.md. The same every time, so a test server that keeps its data finds nothing new.
+docs/ARCHITECTURE.md. The same every time but for the dates, which are of the last days: a test server that
+keeps its data finds nothing new.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -150,12 +152,13 @@ def tablet():
 
 
 def runs(job):
+    first, second = (str(datetime.date.today() - datetime.timedelta(days=n)) for n in (3, 2))
     notebooks = tablet()
-    job.sync(notebooks, "2026-12-02")
+    job.sync(notebooks, first)
     job.transcribe(TEXTS, notebooks)
     # Written on, so the text of its other page goes, and isn't read again.
     notebooks[5].pages[1][1] = "hooks rail"
-    job.sync(notebooks, "2026-12-03")
+    job.sync(notebooks, second)
     job.transcribe(TEXTS, notebooks)
 
 
