@@ -166,7 +166,7 @@ The first slice that goes from the server all the way to the Mac.
 - **The editor, based on Quill's:**
   - live Markdown styling;
   - task lists;
-  - tables as Markdown text;
+  - tables as grids, edited cell by cell;
   - images (paste, drop, camera), encrypted on the device and uploaded with tickets.
 - **All Notes**, pinned notes on Today, and note links on to-dos.
 - **Note search.**
@@ -268,7 +268,6 @@ The first slice that goes from the server all the way to the Mac.
 - Line-level highlights on handwriting, using Vision on the Mac.
 - OAuth, for claude.ai connectors.
 - Agent publishing.
-- A grid editor for tables.
 - Moving to a VPS, if home uptime becomes a problem.
 
 ## Running order

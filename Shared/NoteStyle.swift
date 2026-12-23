@@ -34,11 +34,12 @@ final class NoteStyler {
     private let fonts: [String: PlatformFont]
     private var fences = 0
 
-    init(size: CGFloat) {
+    /// - Parameter isCell: for a table's cells, which are set in the interface's face rather than the page's.
+    init(size: CGFloat, isCell: Bool = false) {
         self.size = size
         func serif(_ scale: CGFloat, _ weight: PlatformFont.Weight, italic: Bool = false) -> PlatformFont {
             var d = PlatformFont.systemFont(ofSize: size * scale, weight: weight).fontDescriptor
-            d = d.withDesign(.serif) ?? d
+            if !isCell { d = d.withDesign(.serif) ?? d }
             #if os(macOS)
             if italic { d = d.withSymbolicTraits(d.symbolicTraits.union(.italic)) }
             return NSFont(descriptor: d, size: size * scale) ?? .systemFont(ofSize: size * scale, weight: weight)
@@ -48,7 +49,7 @@ final class NoteStyler {
             #endif
         }
         fonts = ["body": serif(1, .regular), "bold": serif(1, .bold), "italic": serif(1, .regular, italic: true), "both": serif(1, .bold, italic: true),
-                 "h1": serif(1.5, .semibold), "h2": serif(1.25, .semibold), "h3": serif(1.08, .semibold),
+                 "h1": serif(1.5, .semibold), "h2": serif(1.25, .semibold), "h3": serif(1.08, .semibold), "row": serif(1, .semibold),
                  "code": .monospacedSystemFont(ofSize: size * 0.86, weight: .regular), "none": .systemFont(ofSize: 0.01)]
     }
 
@@ -107,6 +108,25 @@ final class NoteStyler {
         return target
     }
 
+    /// Sets a table cell's words. Its lines are only ever words: a dash that starts one isn't a list.
+    /// - Parameter active: the selection, while the cell is written in.
+    func styleCell(_ cell: NSMutableAttributedString, heading: Bool, alignment: NSTextAlignment, active: NSRange?) {
+        let p = NSMutableParagraphStyle(), s = cell.string as NSString
+        p.lineSpacing = (size * 0.12).rounded()
+        p.alignment = alignment
+        cell.setAttributes([.font: heading ? fonts["row"]! : body, .foregroundColor: Self.ink, .paragraphStyle: p], range: NSRange(location: 0, length: s.length))
+        var at = 0
+        while at < s.length {
+            var end = 0, contents = 0
+            s.getLineStart(nil, end: &end, contentsEnd: &contents, for: NSRange(location: at, length: 0))
+            let line = NSRange(location: at, length: contents - at), isActive = active.map { $0.location <= contents && NSMaxRange($0) >= at } ?? false
+            inline(cell, s.substring(with: line), at: at, from: 0, heading: heading) { r in
+                cell.addAttributes(isActive ? [.foregroundColor: Self.quiet] : [.font: fonts["none"]!, .foregroundColor: PlatformColor.clear], range: r)
+            }
+            at = end
+        }
+    }
+
     private static func isLineEnd(_ c: unichar) -> Bool { c == 10 || c == 13 || c == 0x2028 || c == 0x2029 || c == 0x85 }
 
     /// Where the fenced code blocks are, and how many fences there are. This reads the whole note at every keystroke, so it
@@ -135,10 +155,12 @@ final class NoteStyler {
 
     private func styleLine(_ storage: NSTextStorage, _ s: NSString, _ l: NSRange, active: Bool, inCode: Bool) {
         guard l.length > 0 else { return }
-        storage.setAttributes(base, range: l)
         var end = l.length
         while end > 0, Self.isLineEnd(s.character(at: l.location + end - 1)) { end -= 1 }
         let text = s.substring(with: NSRange(location: l.location, length: end)), line = MarkdownLine(text)
+        // `NoteTables`, which comes after this, has the lines that are in a grid already.
+        if !inCode, line.kind == .table, storage.attribute(.noteTable, at: l.location, effectiveRange: nil) != nil { return }
+        storage.setAttributes(base, range: l)
         let mark = NSRange(location: l.location, length: line.prefix)
         func hide(_ r: NSRange) {
             storage.addAttributes(active ? [.foregroundColor: Self.quiet] : [.font: fonts["none"]!, .foregroundColor: PlatformColor.clear], range: r)
@@ -197,7 +219,7 @@ final class NoteStyler {
     }
 
     /// - Parameter at: where the line starts in the note, whose words start at `from`.
-    private func inline(_ storage: NSTextStorage, _ line: String, at start: Int, from: Int, heading: Bool, hide: (NSRange) -> Void) {
+    private func inline(_ storage: NSMutableAttributedString, _ line: String, at start: Int, from: Int, heading: Bool, hide: (NSRange) -> Void) {
         let spans = MarkdownInline.spans(line, from: from)
         guard !spans.isEmpty else { return }
         func moved(_ r: NSRange) -> NSRange { NSRange(location: r.location + start, length: r.length) }

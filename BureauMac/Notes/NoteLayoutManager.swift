@@ -26,7 +26,20 @@ nonisolated final class NoteLayoutManager: NSLayoutManager {
 
     /// Selected text that's hidden takes no room, and would leave a sliver the height of its line.
     override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
-        let seen = UnsafeBufferPointer(start: rects, count: count).filter { $0.width > 1 }
+        var seen = UnsafeBufferPointer(start: rects, count: count).filter { $0.width > 1 }
+        // A selected table is coloured in by its grid.
+        nonisolated(unsafe) let me = self
+        let origin = MainActor.assumeIsolated { me.firstTextView?.textContainerOrigin }
+        if let storage = textStorage, let origin {
+            storage.enumerateAttribute(.noteTable, in: NSIntersectionRange(range, NSRange(location: 0, length: storage.length))) { value, line, _ in
+                guard value != nil else { return }
+                let row = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: line.location), effectiveRange: nil).offsetBy(dx: origin.x, dy: origin.y)
+                seen = seen.flatMap { r -> [NSRect] in
+                    guard r.maxY > row.minY, r.minY < row.maxY else { return [r] }
+                    return [NSRect(x: r.minX, y: r.minY, width: r.width, height: row.minY - r.minY), NSRect(x: r.minX, y: row.maxY, width: r.width, height: r.maxY - row.maxY)].filter { $0.height > 0.5 }
+                }
+            }
+        }
         if !seen.isEmpty { super.fillBackgroundRectArray(seen, count: seen.count, forCharacterRange: range, color: color) }
     }
 
@@ -34,12 +47,7 @@ nonisolated final class NoteLayoutManager: NSLayoutManager {
         guard let storage = textStorage, glyphs.length > 0 else { return }
         let shown = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         let whole = NSRange(location: 0, length: storage.length)
-        storage.enumerateAttribute(.noteTableLine, in: shown) { value, range, _ in
-            guard let strong = value as? Bool, let container = textContainers.first else { return }
-            let line = lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: range.location), effectiveRange: nil)
-            NSColor(strong ? Palette.checkBorder : Palette.separator).withAlphaComponent(strong ? 0.6 : 1).setFill()
-            NSRect(x: origin.x, y: (origin.y + line.maxY - size * 0.12).rounded(), width: container.size.width, height: 1).fill()
-        }
+        drawTables(in: shown, origin)
         drawTints(in: shown, origin)
         drawFiles(in: shown, origin)
         storage.enumerateAttribute(.noteMark, in: shown) { value, range, _ in
@@ -56,6 +64,31 @@ nonisolated final class NoteLayoutManager: NSLayoutManager {
         }
     }
 
+    @MainActor private func drawTables(in shown: NSRange, _ origin: NSPoint) {
+        guard let storage = textStorage, let context = NSGraphicsContext.current?.cgContext else { return }
+        let view = firstTextView, selection = view?.selectedRange() ?? NSRange()
+        let isActive = view?.window?.isKeyWindow == true && view?.window?.firstResponder === view
+        let color = isActive ? view?.selectedTextAttributes[.backgroundColor] as? NSColor ?? .selectedTextBackgroundColor : .unemphasizedSelectedTextBackgroundColor
+        storage.enumerateAttribute(.noteTable, in: shown) { value, range, _ in
+            guard let row = value as? NoteTableRow, let index = row.index, index < row.grid.table.rowCount else { return }
+            let line = storage.mutableString.lineRange(for: NSRange(location: range.location, length: 0))
+            let top = NSPoint(x: origin.x, y: origin.y + lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: line.location), effectiveRange: nil).minY)
+            var table = row.grid.table
+            table.start = line.location - (table.line(index).location - table.start)
+            let written = tints.filter { NSIntersectionRange($0.range, line).length > 0 }
+            row.grid.draw(index, at: top, in: context, selection: selection.length > 0 && selection.location <= table.start && NSMaxRange(selection) >= NSMaxRange(table.contents) ? color.cgColor : nil) { p in
+                written.first { NSIntersectionRange($0.range, table.range(p.row, p.column)).length > 0 }.map { NSColor(AgentStyle.tint($0.agent)).cgColor }
+            }
+            if index == table.rowCount - 1 { row.grid.drawScroller(at: NSPoint(x: top.x, y: top.y - row.grid.lineTop(index)), in: context) }
+        }
+    }
+
+    /// The first line of the table a place is in, in the text container's coordinates.
+    @MainActor func tableTop(at character: Int) -> CGFloat? {
+        guard let storage = textStorage, let table = NoteTables.table(at: character, in: storage) else { return nil }
+        return lineFragmentRect(forGlyphAt: glyphIndexForCharacter(at: table.range.location), effectiveRange: nil).minY
+    }
+
     @MainActor private func drawTints(in shown: NSRange, _ origin: NSPoint) {
         guard !tints.isEmpty, let container = textContainers.first, let length = textStorage?.length else { return }
         for tint in tints where NSIntersectionRange(tint.range, shown).length > 0 && NSMaxRange(tint.range) <= length {
@@ -65,7 +98,7 @@ nonisolated final class NoteLayoutManager: NSLayoutManager {
                 guard part.length > 0 else { return }
                 let words = self.boundingRect(forGlyphRange: part, in: container), base = line.minY + self.location(forGlyphAt: part.location).y
                 MainActor.assumeIsolated {
-                    guard words.width > 1 else { return }
+                    guard words.width > 1, self.textStorage?.attribute(.noteTable, at: self.characterIndexForGlyph(at: part.location), effectiveRange: nil) == nil else { return }
                     // Headings are larger than the text.
                     let font = self.textStorage?.attribute(.font, at: self.characterIndexForGlyph(at: NSMaxRange(part) - 1), effectiveRange: nil) as? NSFont
                     let type = max(self.size * 0.7, min(font?.pointSize ?? self.size, self.size * 2))
