@@ -32,17 +32,15 @@ nonisolated enum PageLook {
     private static let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false])
 
     static func make(_ image: CGImage, dark: Bool) -> CGImage? {
-        var page = CIImage(cgImage: image, options: [.colorSpace: NSNull()])
-        let paper: [CGFloat], ink: [CGFloat]
-        if dark {
-            page = page.applyingFilter("CIColorInvert").applyingFilter("CIHueAdjust", parameters: [kCIInputAngleKey: Double.pi])
-            (paper, ink) = ([0x2E, 0x2D, 0x2B], [0xF2, 0xF1, 0xEE])
-        } else {
-            (paper, ink) = ([0, 0, 0], [0xF9, 0xF8, 0xF4])
+        let paper: [CGFloat] = dark ? [0x2E, 0x2D, 0x2B] : [0xF9, 0xF8, 0xF4], ink: [CGFloat] = dark ? [0xF2, 0xF1, 0xEE] : [0, 0, 0], light: [CGFloat] = [0.299, 0.587, 0.114]
+        // How much ink there is goes from 0 on white to 1 on black. In the dark a colour is turned light with its hue kept: twice its
+        // lightness less itself.
+        func row(_ i: Int) -> CIVector {
+            let c = (0..<3).map { j in (paper[i] - ink[i]) / 255 * (dark ? 2 * light[j] - (i == j ? 1 : 0) : i == j ? 1 : 0) }
+            return CIVector(x: c[0], y: c[1], z: c[2], w: 0)
         }
-        func row(_ i: Int) -> CIVector { CIVector(x: i == 0 ? (ink[0] - paper[0]) / 255 : 0, y: i == 1 ? (ink[1] - paper[1]) / 255 : 0, z: i == 2 ? (ink[2] - paper[2]) / 255 : 0, w: 0) }
-        page = page.applyingFilter("CIColorMatrix", parameters: ["inputRVector": row(0), "inputGVector": row(1), "inputBVector": row(2),
-                                                                "inputBiasVector": CIVector(x: paper[0] / 255, y: paper[1] / 255, z: paper[2] / 255, w: 0)])
+        let page = CIImage(cgImage: image, options: [.colorSpace: NSNull()]).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": row(0), "inputGVector": row(1), "inputBVector": row(2), "inputBiasVector": CIVector(x: ink[0] / 255, y: ink[1] / 255, z: ink[2] / 255, w: 0)])
         return context.createCGImage(page, from: page.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
     }
 }
