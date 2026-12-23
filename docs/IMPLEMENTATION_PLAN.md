@@ -158,7 +158,7 @@ The first slice that goes from the server all the way to the Mac.
 
 ## M4: Notes (about 3 weeks)
 
-> **Status, 2026-12-23: built and released (Mac 0.2.0, TestFlight), with images, History, publishing and `bureau mcp`; hands-on Apple Notes comparison and real-device tests still to do.**
+> **Status, 2026-12-23: built and released (0.3.0 on the Mac and TestFlight), with images, History, publishing, `bureau mcp`, tables edited as grids, note links, Quick Note, tags and export; hands-on Apple Notes comparison and real-device tests still to do.**
 
 **Deliverables**
 - **Note bodies and revisions:** full bodies, compaction of my revisions, and merging on the server with conflict revisions.
