@@ -52,6 +52,7 @@ struct Device {
     func pull(from server: ServerStore, pageSize: Int = 50) throws {
         while true {
             let page = try server.pull(store.nextPull(limit: pageSize), as: principal)
+            if page.resyncRequired { try store.resetForResync(); continue }
             try store.apply(page)
             if !page.more { break }
         }

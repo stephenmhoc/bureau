@@ -223,23 +223,25 @@ has stopped uploading (check `scripts/deploy.sh logs`).
 2. Put the backup's `bureau.sqlite` in `/opt/bureau/data`, and remove `bureau.sqlite-wal` and `-shm`.
 3. Put back the images and files: `rclone copy store:bureau-backups/bureau-blobs /opt/bureau/data/blobs`, with the
    settings in `deploy/backup/backup.sh`. Files already there are kept. Everything in `data` belongs to `10001:10001`.
-4. **Only for a backup from before backups were marked, or a copy made another way:** say that it was restored, once,
-   before the server starts and any device reaches it. From `/opt/bureau`:
+4. Say that it was restored, once, before the server starts and any device reaches it. From `/opt/bureau`:
 
    ```sh
    docker compose run --rm server admin restored
    ```
 
-   `sqlite3 bureau.sqlite 'PRAGMA user_version'` says `1` for a marked one, which needs nothing: the server sees to it.
+   A backup that's marked as a copy needs no telling, and this changes nothing more for it; one from before backups were
+   marked, or a copy made another way, does. `backup.sh restore` and the drill say which it is.
 5. Start the server. It matches its records to the files within minutes.
 6. Open Bureau on each device. Each notices that it has seen more than the server, fetches everything again and sends
    back what the server lost, images and files included. Two devices that send the same thing make one of it, whatever is
    newer stays, and what was deleted stays deleted.
 
+Bureau 0.2.0 and older can't send anything back. A device running it stops with "Update Bureau to keep syncing" and keeps
+everything it has. Update it and it does the rest. Don't disconnect it before that: 0.2.0 may say that everything is on the
+server. One connected since the restore goes on, and agents only start again.
+
 What doesn't come back by itself:
 
-- what only a device running Bureau 0.2.0 or older had. It goes on syncing with the restored server, but doesn't notice,
-  and once it has synced it can't tell any more. Update Bureau on it before step 5, or keep it offline until then;
 - devices and agents' keys made since the backup: connect those again. One revoked since then works again, so revoke it
   again (`BureauServer admin devices`, `admin agents`);
 - the versions of a note between the backup's and the newest one, and what was still waiting for review. What a device

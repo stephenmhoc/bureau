@@ -161,6 +161,8 @@ public struct InnerRouter: Sendable {
             }
         } catch PullError.revoked {
             return Self.error(403, "revoked")
+        } catch PullError.updateRequired {
+            return Self.error(426, "update Bureau")
         } catch PullError.agentPaused {
             return Self.error(423, "paused")
         } catch OpError.invalid where request.path == Wire.Route.history {

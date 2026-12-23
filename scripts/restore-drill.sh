@@ -89,6 +89,7 @@ fetched=$(printf '%s\n---AGE-IDENTITY---\n%s\n' "$settings" "$identity" |
     --security-opt no-new-privileges -v '$DIR/restore':/restore $IMAGE restore")
 unset identity settings
 backup=$(sed -n 's/^backup=//p' <<<"$fetched")
+marked=$(sed -n 's/^marked=//p' <<<"$fetched")
 blobs_named=$(sed -n 's/^blobs=//p' <<<"$fetched")
 blobs_checked=$(sed -n 's/^blobs_checked=//p' <<<"$fetched")
 # backup.sh refuses links; this checks again, on the host, where following one would read the host's files.
@@ -109,6 +110,9 @@ PY
 )
 
 detail+=$'\n'"  images:  ${blobs_named:-0} images and files, all in the bucket; ${blobs_checked:-0} fetched"
+
+if [[ $marked == yes ]]; then detail+=$'\n'"  marked:  yes, a server started on it knows it was restored"
+else detail+=$'\n'"  marked:  NO. If it is unpacked by hand, run once before the server starts: cd /opt/bureau && docker compose run --rm server admin restored"; fi
 
 echo "==> starting $BUREAU_TEST_NAME on the restored database"
 BUREAU_TEST_RESTORE="$DIR/restore/bureau.sqlite" scripts/testenv.sh up

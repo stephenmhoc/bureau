@@ -163,6 +163,20 @@ struct CLITests {
         #expect(!FileManager.default.fileExists(atPath: env.replicaURL(old).path))
         #expect(FileManager.default.fileExists(atPath: env.replicaURL(connection("new")).path))
     }
+
+    /// After the server was restored, what it lost may be only here, though nothing is waiting to be sent.
+    @Test func disconnectingWaitsForWhatTheServerLost() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "bureau-cli-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let env = CLIEnvironment(keychainService: "unused", environment: ["BUREAU_CLI_DATA_DIR": dir.path, "BUREAU_CLI_SYNC_TIMEOUT": "2"])
+        let key = Envelope.KeyConfig(keyID: 1, publicKey: Curve25519.KeyAgreement.PrivateKey().publicKey).encoded
+        let connection = Connection(serverURL: URL(string: "http://127.0.0.1:9")!, keyConfig: key, token: "bud_test", deviceName: "old")
+        do { _ = try Session(connection, environment: env) }
+        try await Session.checkNothingUnsent(connection, environment: env, force: false)
+        do { try Session(connection, environment: env).store.rejoin(LostHistory(restore: 10, after: 5)) }
+        await #expect(throws: CLIError.self) { try await Session.checkNothingUnsent(connection, environment: env, force: false) }
+        try await Session.checkNothingUnsent(connection, environment: env, force: true)
+    }
     #endif
 
     // MARK: add → placement

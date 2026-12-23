@@ -170,6 +170,22 @@ struct AppLinkTests {
         #expect(app.disconnectWarning.hasPrefix("3 changes and"))
     }
 
+    /// After the server was restored, what it lost isn't counted until it's fetched everything, nor its images until they're checked.
+    @Test @MainActor func erasingCantTellWhileTheServerIsPutBack() throws {
+        let app = try offline("restored")
+        defer { app.disconnect(eraseLocalData: true) }
+        let store = try #require(app.library).store
+        #expect(app.disconnectWarning.hasPrefix("Everything is on the server.") && !app.canSendFirst)
+        try store.rejoin(LostHistory(restore: 10, after: 5))
+        #expect(try store.unconfirmedCount() == 0 && store.isRejoining())
+        #expect(app.disconnectWarning.hasPrefix("Bureau can’t tell") && app.canSendFirst)
+        try store.apply(PullResponse(records: [], cursor: 10, more: false))
+        #expect(try !store.isRejoining() && store.needsFileCheck())
+        #expect(app.disconnectWarning.hasPrefix("Bureau can’t tell") && app.canSendFirst)
+        try store.filesChecked()
+        #expect(app.disconnectWarning.hasPrefix("Everything is on the server.") && !app.canSendFirst)
+    }
+
     @Test @MainActor func aNewTokenKeepsThePinnedKey() throws {
         final class Kept: ConnectionKeeping {
             var saved: Connection?
