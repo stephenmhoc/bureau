@@ -112,6 +112,17 @@ struct HandwrittenTests {
         #expect(e.shows == .both && e.view.isEditable && PageMode.saved == .page)
     }
 
+    @Test func writingBringsTheTextBack() throws {
+        PageMode.save(.page)
+        let e = try open()
+        // Return in the title goes on to the text.
+        _ = e.textView(e.view.title, shouldChangeTextIn: NSRange(location: 0, length: 0), replacementText: "\n")
+        #expect(e.shows == .both && e.view.isEditable && PageMode.saved == .page)
+        e.show(.page)
+        e.format(.tickAll(true))
+        #expect(e.shows == .both, "nothing changes out of sight")
+    }
+
     @Test func aPageThatComesAgainTakesTheOldOnesPlaceOnceItsHere() async throws {
         let e = try open(), n = try note("Offsite — sync and agents")
         let sheet = try #require(e.view.sheet)

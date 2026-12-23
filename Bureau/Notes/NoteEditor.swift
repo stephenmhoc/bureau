@@ -112,7 +112,7 @@ final class NoteEditor: NSObject {
         view.onPaste = { [weak self] in self?.paste(isPlain: $0) ?? false }
         view.title.onTab = { [weak self] in
             guard let self else { return }
-            page.focus(view)
+            focusText()
         }
         view.onReturn = { [weak self] in self?.newline($0) ?? false }
         view.onDeleteMark = { [weak self] in self?.deleteMark($0) ?? false }
@@ -192,6 +192,12 @@ final class NoteEditor: NSObject {
 
     /// The text is about to be written in or gone to, so it has to show. That isn't choosing what to see from now on.
     func showText() { if view.hidesText { change(to: .both) } }
+
+    /// From the title.
+    private func focusText() {
+        showText()
+        page.focus(view)
+    }
 
     /// The page full screen, or another try at loading it.
     func openPage() { if let sheet = view.sheet, presenter?.presentedViewController == nil { open(sheet, onStatus: false) } }
@@ -630,6 +636,7 @@ final class NoteEditor: NSObject {
 
     func format(_ format: NoteFormat) {
         guard !isReadOnly, view.markedTextRange == nil else { return }
+        showText()
         if format == .link { linker?.edit(); return }
         if format == .table { return insertTable() }
         if tables.isOpen { return view.cell.format(format) }
@@ -1008,6 +1015,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
                 // There's no other way to write above a table that a note starts with.
                 if tableRange(at: 0) != nil { apply(TextEdit(NSRange(location: 0, length: 0), "\n", selection: NSRange(location: 0, length: 0))) }
                 view.selectedRange = NSRange(location: 0, length: 0)
+                showText()
                 view.becomeFirstResponder()
             } else if let a = textView.position(from: textView.beginningOfDocument, offset: range.location), let b = textView.position(from: a, offset: range.length),
                       let r = textView.textRange(from: a, to: b) {
