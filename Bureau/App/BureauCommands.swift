@@ -18,6 +18,9 @@ struct BureauCommands: Commands {
     private var isInNotes: Bool { screen.map { $0.note != nil || $0.shown?.isNotes ?? false } ?? false }
     private var editor: NoteEditor? { screen?.note.flatMap { $0.isInText ? $0 : nil } }
 
+    /// The open handwritten note.
+    private var page: NoteEditor? { screen?.note.flatMap { $0.isHandwritten ? $0 : nil } }
+
     /// The open note, unless it's the journal's.
     private var taggable: UUID? { screen?.note.flatMap { $0.isReadOnly ? nil : $0.id } }
 
@@ -72,6 +75,15 @@ struct BureauCommands: Commands {
             Button("Find") { if let screen { if let note = screen.note { note.find() } else { screen.isSearching = true } } }
                 .keyboardShortcut("f")
                 .disabled(screen == nil)
+        }
+        CommandGroup(before: .toolbar) {
+            ForEach(Array(PageMode.allCases.enumerated()), id: \.element) { i, shows in
+                Toggle(shows.command, isOn: Binding(get: { page?.shows == shows }, set: { _ in page?.show(shows) }))
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
+            }
+            .disabled(page == nil)
+            Button("Open Page") { page?.openPage() }.keyboardShortcut("y").disabled(page == nil || page?.shows == .text)
+            Divider()
         }
         CommandMenu("Items") {
             Group {

@@ -1,18 +1,22 @@
 import BureauKit
+import BureauPublish
 import LinkPresentation
 import SwiftUI
 
 /// A note on its way to the share sheet or a printer.
 struct NoteShare: Equatable {
-    enum Kind { case text, pdf, markdown, print }
+    /// `page` is a handwritten note's image alone, and `words` what it says alone.
+    enum Kind { case text, pdf, markdown, print, page, words }
     var note: UUID
     var kind: Kind
+    /// What an iPad's sheet points at, in the window. nil is the note's More button.
+    var place: CGRect?
 }
 
 extension ScreenModel {
-    func share(_ id: UUID, as kind: NoteShare.Kind) {
+    func share(_ id: UUID, as kind: NoteShare.Kind, from place: CGRect? = nil) {
         flushEdits()
-        noteShare = NoteShare(note: id, kind: kind)
+        noteShare = NoteShare(note: id, kind: kind, place: place)
     }
 }
 
@@ -29,7 +33,7 @@ struct NoteSharer: ViewModifier {
                 guard let share = model.noteShare, let note = model.library.snapshot.note(share.note) else { model.noteShare = nil; return }
                 let slow = Task { try await Task.sleep(for: .milliseconds(400)); isSlow = true }
                 var ready: (() -> Void)?
-                do { ready = try await Self.make(share.kind, note, app.attachments) } catch is CancellationError {} catch {
+                do { ready = try await Self.make(share, note, app.attachments) } catch is CancellationError {} catch {
                     ready = { Self.top?.present(NoteFile.alert("Couldn’t share this note", error), animated: true) }
                 }
                 slow.cancel()
@@ -41,15 +45,22 @@ struct NoteSharer: ViewModifier {
     }
 
     /// Gives what shows it, once it's made.
-    private static func make(_ kind: NoteShare.Kind, _ note: Note, _ files: AttachmentStore?) async throws -> () -> Void {
-        if kind == .text {
-            let made = try await NoteFileMaker.text(of: note, files: files)
-            return { say(made.missing) { sheet([SharedText(made.text, title: NoteFileMaker.title(of: note))], nil) } }
+    private static func make(_ share: NoteShare, _ note: Note, _ files: AttachmentStore?) async throws -> () -> Void {
+        let kind = share.kind, place = share.place
+        if kind == .page {
+            guard let page = note.page, let files else { throw AttachmentStore.Failure.missing }
+            let copy = try await NoteFile.copy(page, named: NoteExport.pageWords(note), files: files)
+            return { sheet([copy.url], copy, place) }
+        }
+        if kind == .text || kind == .words {
+            // Without the files, no image goes along, which is what was asked for.
+            let made = try await NoteFileMaker.text(of: note, files: kind == .text ? files : nil)
+            return { say(kind == .text ? made.missing : 0) { sheet([SharedText(made.text, title: NoteFileMaker.title(of: note))], nil, place) } }
         }
         let folder = try NoteFile.newFolder()
         do {
             let made = try await NoteFileMaker.make(kind == .markdown ? .markdown : .pdf, of: note, files: files, in: folder, zipped: true), copy = NoteFile.Copy(made.url)
-            return { say(made.missing) { if kind == .print { printed(copy, NoteFileMaker.title(of: note)) } else { sheet([copy.url], copy) } } }
+            return { say(made.missing) { if kind == .print { printed(copy, NoteFileMaker.title(of: note)) } else { sheet([copy.url], copy, place) } } }
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
@@ -65,12 +76,12 @@ struct NoteSharer: ViewModifier {
         top?.present(alert, animated: true)
     }
 
-    private static func sheet(_ items: [Any], _ copy: NoteFile.Copy?) {
+    private static func sheet(_ items: [Any], _ copy: NoteFile.Copy?, _ place: CGRect?) {
         guard let top else { return }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         copy?.keep(with: sheet)
         sheet.popoverPresentationController?.sourceView = top.view
-        sheet.popoverPresentationController?.sourceRect = corner(top.view)
+        sheet.popoverPresentationController?.sourceRect = place.map { top.view.convert($0, from: nil) } ?? corner(top.view)
         top.present(sheet, animated: true)
     }
 

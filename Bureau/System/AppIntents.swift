@@ -157,6 +157,9 @@ struct NoteEntity: IndexedEntity {
     /// The text as it reads, without its Markdown, for Spotlight.
     var plain: String?
     private var tags: [String] = []
+    /// Where a handwritten note was written, and whether anybody has read it.
+    private var page: String?
+    private var isUnread = false
 
     init(_ n: Note, in s: LibrarySnapshot, plain: String? = nil) {
         self.plain = plain
@@ -166,10 +169,14 @@ struct NoteEntity: IndexedEntity {
         text = n.body
         list = s.project(n.project)?.title ?? s.area(n.area)?.title
         edited = n.editedAt
+        if n.page != nil, let scan = n.scan {
+            (page, isUnread) = (scan.place, n.isUnread)
+            tags += ["handwritten", scan.document] + scan.folder
+        }
     }
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(title)", subtitle: list.map { "\($0)" }, image: .init(systemName: "note.text"))
+        DisplayRepresentation(title: "\(title)", subtitle: (page ?? list).map { "\($0)" }, image: .init(systemName: page == nil ? "note.text" : "pencil"))
     }
 
     var attributeSet: CSSearchableItemAttributeSet {
@@ -178,7 +185,8 @@ struct NoteEntity: IndexedEntity {
         a.displayName = title
         // A note Shortcuts gives to Spotlight hasn't been read yet.
         let words = plain ?? ""
-        a.contentDescription = String(words.prefix(300)).replacing("\n", with: " ")
+        // A page nobody has read has no words, so it says which it is.
+        a.contentDescription = isUnread ? page.map { $0 + ". Not transcribed yet." } : String(words.prefix(300)).replacing("\n", with: " ")
         a.textContent = words
         a.keywords = tags
         a.contentModificationDate = edited

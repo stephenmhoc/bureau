@@ -13,11 +13,17 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
     private var words: String
     private var fitted = CGSize.zero
     private var hidesBars = false
+    private var isPaper = false
+    private var loading: Task<Void, Never>?
 
-    /// - Parameter source: where it is in the page now, to grow out of and go back to.
+    /// - Parameters:
+    ///   - source: where it is in the page now, to grow out of and go back to.
+    ///   - shown: how much of the image that shows, from its top.
+    ///   - isPaper: a handwritten page, on dark paper in the dark. What's shared and saved is the page as it is.
     static func present(_ picture: NoteImage, _ thumbnail: UIImage?, from presenter: UIViewController, files: AttachmentStore,
-                        source: @escaping () -> UIView?, describe: ((String) -> Void)?, delete: (() -> Void)?) {
+                        source: @escaping () -> UIView?, shown: @escaping () -> CGFloat = { 1 }, isPaper: Bool = false, describe: ((String) -> Void)?, delete: (() -> Void)?) {
         let viewer = PictureViewer(picture, thumbnail, files, describe, delete), nav = UINavigationController(rootViewController: viewer)
+        viewer.isPaper = isPaper
         nav.isToolbarHidden = false
         nav.modalPresentationStyle = .fullScreen
         let options = UIViewController.Transition.ZoomOptions()
@@ -26,6 +32,8 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
             guard let viewer else { return true }
             return context.willBegin && viewer.scroll.zoomScale <= viewer.scroll.minimumZoomScale + 0.01
         }
+        // The image lands on itself, not on the whole screen.
+        options.alignmentRectProvider = { [weak viewer] context in viewer?.place(of: shown(), in: context.zoomedViewController.view) }
         nav.preferredTransition = .zoom(options: options) { _ in source() }
         presenter.present(nav, animated: true)
     }
@@ -63,9 +71,21 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
         if delete != nil { items += [.flexibleSpace(), button("Delete", "trash") { $0.confirmDelete($1) }] }
         toolbarItems = items
 
-        Task { [weak self, files, picture] in
+        if isPaper { registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: PictureViewer, _) in v.load(v.traitCollection) } } else { load(traitCollection) }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // Only now is it known whether it's dark.
+        if isPaper, loading == nil { load(traitCollection) }
+    }
+
+    private func load(_ traits: UITraitCollection) {
+        loading?.cancel()
+        loading = Task { [weak self, files, picture, isPaper, isDark = traits.userInterfaceStyle == .dark] in
             // Enough to zoom into, without holding a camera's whole frame.
-            guard let full = try? await files.thumbnail(for: picture.id, maxPixels: 3072), let self else { return }
+            let full = isPaper ? try? await PageCache.load(picture.id, 3072, dark: isDark, from: files) : try? await files.thumbnail(for: picture.id, maxPixels: 3072)
+            guard let full, !Task.isCancelled, let self else { return }
             self.imageView.image = UIImage(cgImage: full)
             self.fit(resets: self.scroll.zoomScale <= self.scroll.minimumZoomScale)
         }
@@ -76,6 +96,18 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
         item.primaryAction = UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self, weak item] _ in if let self, let item { action(self, item) } }
         return item
     }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let leave = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(leave))
+        leave.wantsPriorityOverSystemBehavior = true
+        return [leave]
+    }
+    override var canBecomeFirstResponder: Bool { true }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+    @objc private func leave() { dismiss(animated: true) }
 
     override func accessibilityPerformEscape() -> Bool {
         dismiss(animated: true)
@@ -107,6 +139,13 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
         imageView.frame = CGRect(origin: .zero, size: fitted)
         scroll.contentSize = fitted
         centre()
+    }
+
+    /// Where the top of the image is on screen.
+    private func place(of part: CGFloat, in view: UIView) -> CGRect? {
+        guard let size = imageView.image?.size, size.width > 0, size.height > 0, view.bounds.width > 0 else { return nil }
+        let scale = min(view.bounds.width / size.width, view.bounds.height / size.height), whole = CGSize(width: size.width * scale, height: size.height * scale)
+        return CGRect(x: (view.bounds.width - whole.width) / 2, y: (view.bounds.height - whole.height) / 2, width: whole.width, height: whole.height * part)
     }
 
     private func centre() {

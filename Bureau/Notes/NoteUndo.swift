@@ -11,8 +11,9 @@ final class NoteUndo: UndoManager {
         disableUndoRegistration()
     }
 
-    override var canUndo: Bool { editor?.steps.canUndo ?? false }
-    override var canRedo: Bool { editor?.steps.canRedo ?? false }
+    /// Nothing changes out of sight, while only a handwritten note's page shows.
+    override var canUndo: Bool { editor.map { $0.steps.canUndo && !$0.view.hidesText } ?? false }
+    override var canRedo: Bool { editor.map { $0.steps.canRedo && !$0.view.hidesText } ?? false }
     override var undoActionName: String { editor?.steps.undos.last?.name ?? "" }
     override var redoActionName: String { editor?.steps.redos.last?.name ?? "" }
     override var undoMenuItemTitle: String { undoMenuTitle(forUndoActionName: undoActionName) }

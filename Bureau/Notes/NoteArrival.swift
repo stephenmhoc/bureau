@@ -10,7 +10,7 @@ extension NoteEditor {
     func arrive() {
         guard let place = library.notesHere.place(in: id) else { return }
         put(cursor: place.cursor.location(in: view.text))
-        if place.top != nil { go(.left(place)) }
+        if place.top != nil, !view.hidesText { go(.left(place)) }
     }
 
     /// To the first match of a search, lit up for a moment, with Find ready to go on from it. A note found by its title or a tag
@@ -21,9 +21,11 @@ extension NoteEditor {
             put(cursor: 0)
             return view.setContentOffset(CGPoint(x: 0, y: -view.contentInset.top), animated: false)
         }
+        showText()
         put(cursor: NSMaxRange(match))
         view.findInteraction?.searchText = (view.text as NSString).substring(with: match)
         go(.match(match))
+        view.lightsSheet = true
     }
 
     private func put(cursor: Int) {
@@ -115,7 +117,7 @@ extension NoteEditor {
     /// Remembers where I am, for the next time it's opened on this device.
     func keepReadingPlace() {
         // Not there yet, so this isn't where I left it.
-        guard view.window != nil, view.bounds.width > 0, arrival == nil, library.snapshot.note(id) != nil else { return }
+        guard view.window != nil, view.bounds.width > 0, arrival == nil, !view.hidesText, library.snapshot.note(id) != nil else { return }
         let text: String = view.text, top = anchor()
         library.leave(id, at: ReadingPlace(top: top.map { TextSpot(at: $0.location, in: text) }, offset: Double((top?.y ?? 0) - view.contentInset.top), cursor: TextSpot(at: tables.isOpen ? tables.location : view.selectedRange.location, in: text)))
     }

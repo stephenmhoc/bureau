@@ -15,6 +15,24 @@ struct NoteRow: View {
 
     var body: some View {
         let s = library.snapshot, unread = note.kind == .journal && note.readAt == nil, big = textSize.isAccessibilitySize
+        HStack(alignment: .top, spacing: 12) {
+            if let page = note.page, !big { PageThumb(page: page, isFound: found?.isOnPage ?? false) }
+            words(s, unread: unread, big: big)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// When it was edited, or written, as its list goes by.
+    private var date: String {
+        // Found by a search, a page has the date its own list gives it.
+        let list = list ?? (note.page != nil ? .handwritten : nil), order = list.map { library.notesHere.order(of: $0) } ?? NoteOrder(), date = note.kind == .journal ? note.createdAt : list.map { note.date(in: $0, by: order, calendar: library.calendar) } ?? note.editedAt
+        return note.page != nil && order.by != .edited && order.by != .title ? DayText.written(date, today: library.today, calendar: library.calendar) : DayText.edited(date, today: library.today, calendar: library.calendar)
+    }
+
+    private func words(_ s: LibrarySnapshot, unread: Bool, big: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 7) {
                 if unread {
@@ -23,9 +41,8 @@ struct NoteRow: View {
                 }
                 Text(found?.title.attributed ?? AttributedString(note.displayTitle)).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(big ? 3 : 1)
             }
-            let date = DayText.edited(note.kind == .journal || list.map { library.notesHere.order(of: $0).by == .created } ?? false ? note.createdAt : note.editedAt, today: library.today, calendar: library.calendar)
-            Text("\(Text(date).foregroundStyle(Palette.ink.opacity(0.8)))  \(Text(found?.excerpt.attributed ?? AttributedString(note.preview)))")
-                .type(15).foregroundStyle(Palette.muted).lineLimit(big ? 4 : found == nil ? 1 : 2)
+            Text("\(Text(date).foregroundStyle(Palette.ink.opacity(0.8)))  \(Text(found?.excerpt.attributed ?? AttributedString(note.isUnread ? note.scan?.readBy ?? "" : note.preview)))")
+                .type(15).foregroundStyle(Palette.muted).lineLimit(big ? 4 : found == nil && note.page == nil ? 1 : 2)
             let home = showsHome ? note.home(in: s) : nil
             if home != nil || note.agentName != nil || !note.tags.isEmpty {
                 FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
@@ -39,9 +56,6 @@ struct NoteRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -59,8 +73,10 @@ struct NoteMenu: View {
             Button("Publish…", systemImage: "paperplane") { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
         }
         Menu("Share", systemImage: "square.and.arrow.up") {
-            Button("Text", systemImage: "text.alignleft") { model.share(note.id, as: .text) }
-            Button("PDF", systemImage: "doc.richtext") { model.share(note.id, as: .pdf) }
+            if note.page != nil { PageShareItems { model.share(note.id, as: $0) } } else {
+                Button("Text", systemImage: "text.alignleft") { model.share(note.id, as: .text) }
+                Button("PDF", systemImage: "doc.richtext") { model.share(note.id, as: .pdf) }
+            }
             Button("Markdown", systemImage: "number") { model.share(note.id, as: .markdown) }
         }
         Button("Copy Link", systemImage: "link") { NoteLinker.copy(note.id, in: model.library.snapshot) }
