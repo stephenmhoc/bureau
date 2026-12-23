@@ -6,6 +6,22 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.2.0</title>
+      <pubDate>Wed, 23 Dec 2026 10:54:29 GMT</pubDate>
+      <sparkle:version>215</sparkle:version>
+      <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;&lt;b&gt;Notes.&lt;/b&gt; Write in Markdown with headings, checklists, tables and code, beside your to-dos and in the same Areas.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Images.&lt;/b&gt; Paste, drop or pick pictures; they sync to your other devices.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;History.&lt;/b&gt; See who changed what, compare versions, restore one, and keep or undo an agent's edits.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Publishing.&lt;/b&gt; Send a note to Ghost or Micro.blog. Add your blogs in Settings.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Agents.&lt;/b&gt; &lt;code&gt;bureau mcp&lt;/code&gt; connects Claude Code and other agents, with daily limits and their name on every change.&lt;/li&gt;
+&lt;li&gt;Undo takes back only your own changes.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.2.0-mac/Bureau-0.2.0.dmg" length="16874117" type="application/octet-stream" sparkle:edSignature="xbZDjqkT84hDvREHjY7rj3/Fwy2pYRXFLawN4/wgxff1sL/+5SLeJpyxpTD6n2tg3gl91izagnteLw1QnWtZCQ==" />
+    </item>
+    <item>
       <title>Version 0.1.1</title>
       <pubDate>Tue, 22 Dec 2026 18:55:44 GMT</pubDate>
       <sparkle:version>130</sparkle:version>
