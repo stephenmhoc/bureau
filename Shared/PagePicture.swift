@@ -9,7 +9,18 @@ enum PageMode: String, CaseIterable, Identifiable {
     static let key = "note.pageMode"
     static var saved: PageMode { UserDefaults.standard.string(forKey: key).flatMap(PageMode.init) ?? .both }
 
+    /// The one chosen last is what the next note opens with.
+    static func save(_ mode: PageMode) { UserDefaults.standard.set(mode.rawValue, forKey: key) }
+
     var id: Self { self }
+    /// In the menu bar.
+    var command: String {
+        switch self {
+        case .both: "Page and Text"
+        case .page: "Page Only"
+        case .text: "Text Only"
+        }
+    }
     var title: String {
         switch self {
         case .both: "Both"

@@ -63,11 +63,11 @@ struct HandwrittenPageTests {
             page.draw(below)
             NSGraphicsContext.restoreGraphicsState()
             #expect(UnsafeBufferPointer(start: rep.bitmapData, count: rep.bytesPerRow * 60).allSatisfy { $0 == 0 })
-            model.noteEditor?.focusText()
-            #expect(window.firstResponder !== page)
+            model.noteEditor?.focus()
+            #expect(window.firstResponder !== page && page.hidesText)
             // Finding needs the text.
             model.noteEditor?.showFind()
-            #expect(PageMode.saved == .both && !page.hidesText && page.isEditable)
+            #expect(PageMode.saved == .page && !page.hidesText && page.isEditable, "only for now")
 
             // So does taking back what was typed in it, and nothing hidden is selected.
             let editor = try #require(model.noteEditor), was = page.string
@@ -76,10 +76,73 @@ struct HandwrittenPageTests {
             NoteEditor.setPageMode(.page)
             #expect(page.selectedRange().length == 0 && page.accessibilityValue() == "")
             editor.undoLast()
-            #expect(page.string == was && !page.hidesText)
+            #expect(page.string == was && !page.hidesText && PageMode.saved == .page)
 
             NoteEditor.setPageMode(.text)
             #expect(paper.isHidden && page.isEditable && text(page).height > 60)
+        }
+    }
+
+    /// A command that needs the text shows it, there and then.
+    @Test func whatNeedsTheTextBringsItBackHereOnly() async throws {
+        let id = UUID.v7()
+        try await inWindow { model, app, window in
+            try bring(id, 0, app)
+            let other = NSWindow(contentRect: window.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            other.isReleasedWhenClosed = false
+            other.contentView = NSHostingView(rootView: MainWindow().environment(library).environment(app))
+            other.orderBack(nil)
+            defer { other.close() }
+            try await settle(400)
+            let second = try #require(app.windows.allObjects.first { $0 !== model })
+            for m in [model, second] { m.revealNote(id) }
+            try await settle()
+            let editor = try #require(model.noteEditor), page = editor.page, there = try #require(second.noteEditor).page
+            NoteEditor.setPageMode(.page)
+            #expect(page.hidesText && there.hidesText, "chosen, it's for every window")
+            let needs: [(String, () -> Void)] = [
+                ("Checklist", { editor.perform(.block(.check)) }), ("Table", { editor.perform(.table) }), ("Return in the title", { page.title.insertNewline(nil) }),
+                ("Return in the list", { editor.focusText() }), ("Find Next", { editor.showText() }),
+            ]
+            for (name, act) in needs {
+                NoteEditor.setPageMode(.page)
+                let was = page.string
+                act()
+                #expect(!page.hidesText && page.isEditable && there.hidesText && PageMode.saved == .page, "\(name)")
+                if name == "Checklist" || name == "Table" { #expect(page.string != was, "\(name)") }
+                editor.tables.close()
+            }
+            // Written, and then only the page: ⌘Z still finds it.
+            editor.focusText()
+            NoteEditor.setPageMode(.text)
+            let was = page.string
+            page.insertText("Mine ", replacementRange: NSRange(location: 0, length: 0))
+            NoteEditor.setPageMode(.page)
+            #expect(window.firstResponder === page)
+            page.undo(nil)
+            #expect(page.string == was && !page.hidesText)
+            // Back to it later, it's as I chose.
+            let next = try #require(library.addNote("Other", body: "x"))
+            model.revealNote(next)
+            try await settle()
+            model.revealNote(id)
+            try await settle()
+            #expect(model.noteEditor === editor && page.hidesText)
+        }
+    }
+
+    @Test func aFoundPageShowsWhatWasFound() async throws {
+        let id = UUID.v7()
+        try await inWindow { model, app, _ in
+            try bring(id, 0, app)
+            NoteEditor.setPageMode(.page)
+            model.searchText = "agents"
+            try await settle(500)
+            model.selection = [id]
+            try await settle(400)
+            let page = try #require(model.foundEditor).page
+            #expect(!page.hidesText && PageMode.saved == .page && page.selectedRange().location > 0)
+            #expect(page.paper?.subviews.contains { $0.accessibilityIdentifier() == "pageMatch" } == true)
         }
     }
 
@@ -167,6 +230,16 @@ struct HandwrittenPageTests {
                 printed.textStorage!.enumerateAttribute(.noteImage, in: NSRange(location: 0, length: printed.textStorage!.length)) { v, _, _ in if let v = v as? NoteImage { pages.append(v.id) } }
                 #expect(pages == [note.page] && printed.string.contains("Personal sync") == !only)
             }
+        }
+    }
+
+    @Test func sharingItsTextLeavesThePageOut() async throws {
+        let id = UUID.v7()
+        try await inWindow { _, app, _ in
+            try bring(id, 0, app)
+            let made = try await NoteSharing.text(of: try #require(library.snapshot.note(id)), files: app.attachments)
+            #expect(made.text.string.contains("Personal sync") && made.missing == 0)
+            #expect(!made.text.string.contains("\u{FFFC}") && !made.text.string.contains("Page 2"))
         }
     }
 

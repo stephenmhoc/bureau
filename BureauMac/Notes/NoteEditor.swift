@@ -31,6 +31,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     private(set) var isFocused = false
     /// The find bar is open, and ⌘F and ⌘G are its.
     private(set) var isFinding = false
+    /// How it's shown when it's handwritten: as I chose, or with its text until I leave it, for something that needed that.
+    private(set) var shows = PageMode.saved
     /// The kind of block the cursor is in, for the Format menu's ticks.
     private(set) var block: MarkdownEditing.Block = .body
     private(set) var isInList = false
@@ -461,14 +463,27 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         return place(key).location
     }
 
-    /// How a handwritten note is shown, in every window.
+    /// How handwritten notes are shown, in every window and from now on.
     static func setPageMode(_ mode: PageMode) {
-        UserDefaults.standard.set(mode.rawValue, forKey: PageMode.key)
-        for editor in open.allObjects { editor.page.layOutPage() }
+        PageMode.save(mode)
+        for editor in open.allObjects { editor.show(mode) }
     }
 
-    /// For what's about to happen in the text, when only the page is showing.
-    func showText() { if page.hidesText { Self.setPageMode(.both) } }
+    private func show(_ mode: PageMode) {
+        guard mode != shows else { return }
+        shows = mode
+        page.layOutPage()
+    }
+
+    /// For what's about to happen in the text, when only the page is showing. That isn't choosing what to see from now on.
+    func showText() { if shows == .page, note?.page != nil { show(.both) } }
+
+    /// Opened again: as I chose, from its top if that isn't how it was left.
+    func showAsChosen() {
+        guard shows != PageMode.saved else { return }
+        show(PageMode.saved)
+        arrival = NoteArrival(place: .top)
+    }
 
     /// Where some of the text is on the screen, in the page or in a cell.
     func screenRect(_ range: NSRange) -> NSRect {
@@ -894,6 +909,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// The Format menu, the toolbar and their shortcuts.
     func perform(_ command: Command) {
         guard isEditable, !page.hasMarkedText() else { return }
+        showText()
         catchUp()
         if command == .link { return linking.edit() }
         if command == .table { return insertTable() }
@@ -1045,7 +1061,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     // MARK: Focus and to-dos
 
     func focusText(atStart: Bool = false) {
-        guard !page.hidesText else { return }
+        showText()
         if atStart {
             // There's no other way to write above a table that a note starts with.
             if isEditable, tableRange(at: 0) != nil { apply(TextEdit(NSRange(location: 0, length: 0), "\n", selection: NSRange(location: 0, length: 0)), name: NoteHistory.typing) }
@@ -1056,7 +1072,11 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Where writing starts: the title of a new note, otherwise the text.
     func focus() {
-        guard session.title.isEmpty, session.text.isEmpty, isEditable else { return focusText() }
+        guard session.title.isEmpty, session.text.isEmpty, isEditable else {
+            // Opening one isn't writing in it.
+            if !page.hidesText { focusText() }
+            return
+        }
         page.title.focusAtEnd()
     }
 

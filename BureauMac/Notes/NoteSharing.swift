@@ -62,7 +62,7 @@ enum NoteSharing {
                 let item: Any, missing: Int, folder: URL?
                 switch kind {
                 case .text:
-                    let made = try await NoteFileMaker.text(of: note, files: files)
+                    let made = try await text(of: note, files: files)
                     (item, missing, folder) = (made.text, made.missing, nil)
                 case .page:
                     guard let page = note.page, let files else { throw AttachmentStore.Failure.offline }
@@ -94,6 +94,12 @@ enum NoteSharing {
                 picker.show(relativeTo: NSRect(x: room.maxX - 60, y: view.isFlipped ? room.minY : room.maxY - 1, width: 1, height: 1), of: view, preferredEdge: view.isFlipped ? .maxY : .minY)
             } catch { await say(kind.isPage ? "The page couldn’t be shared." : "The note couldn’t be shared.", (error as? AttachmentStore.Failure)?.description ?? error.localizedDescription, window) }
         }
+    }
+
+    /// A handwritten note's text is what it says and no more: its page goes by itself, or with the text in a PDF.
+    static func text(of note: Note, files: AttachmentStore?) async throws -> (text: NSAttributedString, missing: Int) {
+        let isPage = note.page != nil, made = try await NoteFileMaker.text(of: note, files: isPage ? nil : files)
+        return (made.text, isPage ? 0 : made.missing)
     }
 
     /// The picker keeps no hold of its delegate.
@@ -128,10 +134,10 @@ struct NoteShareMenu: View {
 
     var body: some View {
         Menu("Share", systemImage: "square.and.arrow.up") {
-            Button("Text…") { share(.text) }
-            Button("PDF…") { share(.file(.pdf)) }
-            Button("Markdown…") { share(.file(.markdown)) }
             if hasPage { Button("Page Image…") { share(.page) } }
+            Button("Text…") { share(.text) }
+            Button(hasPage ? "Page and Text (PDF)…" : "PDF…") { share(.file(.pdf)) }
+            Button("Markdown…") { share(.file(.markdown)) }
         }
     }
 }

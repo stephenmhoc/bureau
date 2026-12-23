@@ -2,14 +2,6 @@ import BureauCore
 import BureauKit
 import UIKit
 
-extension PageMode {
-    /// In the menu bar.
-    var command: String { switch self { case .both: "Page and Text"; case .page: "Page Only"; case .text: "Text Only" } }
-
-    /// The one chosen last is what the next note opens with.
-    static func save(_ mode: PageMode) { UserDefaults.standard.set(mode.rawValue, forKey: key) }
-}
-
 extension Note {
     /// Its page, called what the page is.
     var pageImage: NoteImage? { page.map { NoteImage(id: $0, alt: scan?.pageName ?? "") } }

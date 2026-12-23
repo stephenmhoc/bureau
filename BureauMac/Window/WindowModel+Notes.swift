@@ -124,6 +124,7 @@ extension WindowModel: NoteHost {
             let editor = recentEditors.remove(at: i)
             recentEditors.append(editor)
             editor.pull()
+            editor.showAsChosen()
             return editor
         }
         guard let session = library.noteSession(id) else { return nil }

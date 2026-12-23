@@ -172,12 +172,14 @@ final class NoteEditor: NSObject {
         if new == .page { stopEditing() }
         PageMode.save(new)
         change(to: new)
+        if view.hidesText { page.becomeFirstResponder() }
     }
 
     private func change(to new: PageMode) {
         let anchor = shows == .page ? nil : anchor()
         stopSettling()
         shows = new
+        if page.isFirstResponder { page.resignFirstResponder() }
         UIView.transition(with: view, duration: UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.24, options: [.transitionCrossDissolve, .allowUserInteraction]) { [self] in
             applyShows()
             view.layoutIfNeeded()
@@ -387,12 +389,16 @@ final class NoteEditor: NSObject {
 
     func undo() {
         finishComposing()
-        if !isReadOnly, !view.hidesText, let step = steps.takeUndo() { replay(step.changes.reversed().map(\.reversed), selecting: step.before) }
+        guard !isReadOnly, steps.canUndo else { return }
+        showText()
+        if let step = steps.takeUndo() { replay(step.changes.reversed().map(\.reversed), selecting: step.before) }
     }
 
     func redo() {
         finishComposing()
-        if !isReadOnly, !view.hidesText, let step = steps.takeRedo() { replay(step.changes, selecting: step.after) }
+        guard !isReadOnly, steps.canRedo else { return }
+        showText()
+        if let step = steps.takeRedo() { replay(step.changes, selecting: step.after) }
     }
 
     private func replay(_ changes: [NoteHistory.Change], selecting selection: NSRange) {
@@ -455,6 +461,7 @@ final class NoteEditor: NSObject {
     /// An earlier or set-aside version in place of the text: an edit like any other, so Undo takes it back.
     func use(_ text: String) {
         guard !isReadOnly else { return }
+        showText()
         finishComposing()
         pull()
         session.edit(text: text)
@@ -1222,6 +1229,21 @@ final class NotePage: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// While only its page shows, a note has nowhere to type, but ⌘Z, a shake and three fingers still find what was written.
+    override var canBecomeFirstResponder: Bool { view.hidesText }
+    override var undoManager: UndoManager? { view.hidesText ? view.undo : super.undoManager }
+    /// ⌘Z's own, which a text view has and a plain view doesn't.
+    @objc func undo(_ sender: Any?) { undoManager?.undo() }
+    @objc func redo(_ sender: Any?) { undoManager?.redo() }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        switch action {
+        case #selector(undo(_:)): view.hidesText && undoManager?.canUndo == true
+        case #selector(redo(_:)): view.hidesText && undoManager?.canRedo == true
+        default: super.canPerformAction(action, withSender: sender)
+        }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()

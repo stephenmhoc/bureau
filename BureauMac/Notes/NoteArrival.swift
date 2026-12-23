@@ -22,12 +22,13 @@ extension NoteEditor {
     /// To the first match of a search, pointed out as Find does, with Find Next going on from there. A note found by its title
     /// or a tag opens at the top.
     func find(_ words: SearchWords) {
-        guard !(note?.page != nil && PageMode.saved == .page), let match = words.place(in: text) else {
+        guard let match = words.place(in: text) else {
             page.setSelectedRange(NSRange(location: 0, length: 0))
             // One kept from before may have been scrolled down, and only has its insets back once it's in a window.
             arrival = NoteArrival(place: .top)
             return settle()
         }
+        showText()
         finding {
             page.setSelectedRange(match)
             page.find(.setSearchString)
@@ -55,6 +56,7 @@ extension NoteEditor {
             scroll(to: range.location, offset: (page.visibleRect.height / 3).rounded())
             if !now.isShown {
                 now.isShown = true
+                page.paper?.light()
                 Task { [weak self] in
                     // Once the page is still, or it would point at where the words were.
                     try? await Task.sleep(for: .milliseconds(350))

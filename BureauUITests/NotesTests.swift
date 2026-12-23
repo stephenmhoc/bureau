@@ -272,5 +272,23 @@ final class NotesTests: XCTestCase {
         XCTAssert(add.waitForExistence(timeout: 3))
         add.tap()
         XCTAssert(add.waitForNonExistence(timeout: 3))
+        // What I write can be undone with only the page showing: the text comes back with it.
+        let text = app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Personal sync")).firstMatch
+        XCTAssert(text.waitForExistence(timeout: 3))
+        text.tap()
+        app.typeText("Mine")
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssert(button("Page").waitForExistence(timeout: 3) && button("Page").isSelected)
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssert(button("Both").wait(for: \.isSelected, toEqual: true, timeout: 3))
+        // Turned down, with an x big enough to touch.
+        app.terminate()
+        app.launch()
+        button("Text").tap()
+        if isPhone { button("Show To-Dos").tap() }
+        let not = button("Not Now, Write the API spec for agents")
+        XCTAssert(not.waitForExistence(timeout: 5) && not.frame.width >= 44 && not.frame.height >= 44)
+        not.tap()
+        XCTAssert(add.waitForNonExistence(timeout: 3))
     }
 }
