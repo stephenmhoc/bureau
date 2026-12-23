@@ -248,12 +248,15 @@ final class NoteEditor: NSObject {
         }
     }
 
+    /// The text in a string of Swift's own. Comparing UIKit's takes several times as long, which is felt when typing in a long note.
+    private var words: String { String(decoding: Array(view.text.utf16), as: UTF16.self) }
+
     /// The text changed, by typing or by an edit here. Half a word being composed isn't handed over: it would be saved and sent.
     /// - Parameter known: what changed, if that needn't be looked for.
     private func typed(_ name: String = NoteHistory.typing, _ known: NoteHistory.Change? = nil) {
         view.placeholder.isHidden = !view.text.isEmpty
         guard view.markedTextRange == nil else { return }
-        var new: String = view.text
+        var new = words
         let base = synced
         // Composing that was given up changes nothing, and what arrived meanwhile can go in.
         guard let change = known ?? NoteHistory.Change(from: base, to: new) else {
@@ -269,7 +272,7 @@ final class NoteEditor: NSObject {
             changes += put(numbers)
             selectApplied(selection)
             lastCaret = selection.location
-            new = view.text
+            new = words
         }
         styleEdited()
         if name != NoteHistory.typing || Date().timeIntervalSince(lastTyped) > 4 { steps.close() }
@@ -327,7 +330,7 @@ final class NoteEditor: NSObject {
         view.placeholder.isHidden = length > 0
         styleEdited()
         let base = synced, after = view.selectedRange
-        synced = view.text
+        synced = words
         (settled, lastCaret) = (view.selectedRange, view.selectedRange.location)
         session.edit(text: synced, from: base)
         tables.follow()
@@ -355,7 +358,7 @@ final class NoteEditor: NSObject {
         styleEdited()
         tables.follow()
         view.placeholder.isHidden = !text.isEmpty
-        (synced, settled) = (view.text, view.selectedRange)
+        (synced, settled) = (words, view.selectedRange)
         view.undo.changed()
     }
 
