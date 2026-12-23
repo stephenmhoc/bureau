@@ -305,6 +305,17 @@ extension Device {
         #expect(try server.record(todo)?.fields["title"] == "Oat milk" && phone.agrees(with: server))
     }
 
+    /// A push is refused too, whatever the device may see.
+    @Test(arguments: [true, false]) func aPushOfBeforeWaitsForAnUpdate(everything: Bool) throws {
+        let server = try ServerStore(), work = UUID.v7(), d = try Device("work", scope: everything ? .all : Scope(areas: [work]))
+        try mac.store.perform(.create(["title": "Work"]), on: RecordRef(.area, work)); try mac.sync(with: server); try d.syncAsBefore(with: server)
+        try server.beginAfterRestore()
+        try d.store.perform(.create(["title": "Milk", "state": "open", "area": .ref(work)]), on: todo)
+        #expect(throws: PullError.updateRequired) { try server.push(PushRequest(ops: d.store.pending()), as: d.principal) }
+        try d.sync(with: server)
+        #expect(try server.record(todo) != nil && d.store.unconfirmedCount() == 0)
+    }
+
     /// Once one device has shown that it was restored, changes made here meanwhile can't hide it.
     @Test func anUnmarkedRestoreAPushGaveAwayIsKept() throws {
         let first = try ServerStore()
