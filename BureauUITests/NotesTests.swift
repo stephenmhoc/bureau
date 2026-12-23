@@ -62,13 +62,14 @@ final class NotesTests: XCTestCase {
         pause()
         XCTAssertFalse(row("Camping").exists)
 
-        button("Lists").tap()
+        // The widest iPad has them beside the notes all along.
+        if button("Lists").exists { button("Lists").tap() }
         pause()
         button("Trash").tap()
         XCTAssert(row("Camping").waitForExistence(timeout: 3), "it isn't in the Trash")
         button("Put Back").tap()
         pause()
-        button("Lists").tap()
+        if button("Lists").exists { button("Lists").tap() }
         pause()
         row("All Notes").tap()
         XCTAssert(row("Camping").waitForExistence(timeout: 3), "it didn't come back")
@@ -83,7 +84,11 @@ final class NotesTests: XCTestCase {
         pause()
         app.typeText("Flats:")
         // At the bar's end, which a phone has to scroll to.
-        if !button("Table").isHittable { button("Italic").swipeLeft() }
+        if !button("Table").isHittable {
+            // Well past the button it starts on, which a short swipe would press.
+            let from = button("Italic").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: -200, dy: 0)), withVelocity: 600, thenHoldForDuration: 0.1)
+        }
         pause()
         button("Table").tap()
         let cell = app.textViews["noteCell"].firstMatch
