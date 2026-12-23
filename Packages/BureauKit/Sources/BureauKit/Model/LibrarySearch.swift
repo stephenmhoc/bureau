@@ -131,24 +131,30 @@ public extension Library {
     @concurrent private nonisolated static func findEverything(_ query: String, limit: Int, _ store: ReplicaStore, _ s: LibrarySnapshot) async -> SearchResults {
         let words = SearchWords(query)
         var out = SearchResults(), done: [SearchHit] = []
+        var shown: [SearchScope: Int] = [:]
         func isRoom(_ scope: SearchScope) -> Bool {
             out.counts[scope, default: 0] += 1
-            return out.counts[scope]! <= limit
+            guard shown[scope, default: 0] < limit else { return false }
+            shown[scope, default: 0] += 1
+            return true
         }
         let refs = (try? store.search(query, types: [.todo, .note], limit: 5000)) ?? []
         // Those with a word only in a tag or a notebook's name, which the index hasn't, come after.
-        let notes = matches(query, store, s, limit: 5000), kept = Set(notes.map(\.id)), indexed = Set(refs.map(\.id))
+        let notes = matches(query, store, s, indexed: refs.filter { $0.type == .note }), kept = Set(notes.map(\.id)), indexed = Set(refs.map(\.id))
         for ref in refs + notes.filter({ !indexed.contains($0.id) }).map(\.ref) {
             if Task.isCancelled { break }
             if ref.type == .todo {
-                guard let t = s.todo(ref.id), t.isOpen || t.isDone, isRoom(.todos) else { continue }
-                let hit = SearchHit.todo(FoundTodo(t, words))
-                if t.isDone { done.append(hit) } else { out.hits.append(hit) }
+                guard let t = s.todo(ref.id), t.isOpen || t.isDone else { continue }
+                // Many done ones never take the place of those that are open.
+                if t.isDone {
+                    out.counts[.todos, default: 0] += 1
+                    if done.count < limit { done.append(.todo(FoundTodo(t, words))) }
+                } else if isRoom(.todos) { out.hits.append(.todo(FoundTodo(t, words))) }
             } else if kept.contains(ref.id), let n = s.note(ref.id), let scope = SearchScope(n), isRoom(scope) {
                 out.hits.append(.note(FoundNote(n, words)))
             }
         }
-        out.hits += done
+        out.hits += done.prefix(max(0, limit - shown[.todos, default: 0]))
         return out
     }
 }

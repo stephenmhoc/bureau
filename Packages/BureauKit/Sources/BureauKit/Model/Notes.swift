@@ -229,7 +229,9 @@ public extension LibrarySnapshot {
         if !isJournal, order.by == .notebook { return notebooks(all, calendar) }
         let all = isJournal || order.by != .created ? all : all.map { ($0, $0.written(calendar)) }.sorted { a, b in
             // Pages of one day, the last written first, as notes are.
-            a.1 != b.1 ? a.1 > b.1 : (a.0.scan?.page ?? 0) > (b.0.scan?.page ?? 0)
+            if a.1 != b.1 { return a.1 > b.1 }
+            let x = a.0.scan?.page ?? 0, y = b.0.scan?.page ?? 0
+            return x != y ? x > y : a.0.id.uuidString > b.0.id.uuidString
         }.map(\.0)
         let pinned = isJournal ? [] : all.filter(\.pinned)
         var out = pinned.isEmpty ? [] : [NoteSection(id: "pinned", title: "Pinned", notes: pinned)]
@@ -285,7 +287,7 @@ public extension LibrarySnapshot {
                 return x != y ? x < y : a.id.uuidString < b.id.uuidString
             }
             let latest = notes.map { $0.written(calendar) }.max() ?? .distantPast
-            sections.append((latest, NoteSection(id: "notebook/" + key.joined(separator: "/"), title: title, notes: pages)))
+            sections.append((latest, NoteSection(id: "notebook/" + key.joined(separator: "\u{1F}"), title: title, notes: pages)))
         }
         sections.sort { a, b in a.latest != b.latest ? a.latest > b.latest : a.section.id < b.section.id }
         let first = pinned.isEmpty ? [] : [NoteSection(id: "pinned", title: "Pinned", notes: pinned)]

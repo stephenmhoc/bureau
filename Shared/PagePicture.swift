@@ -39,7 +39,9 @@ nonisolated enum PageLook {
             let c = (0..<3).map { j in (paper[i] - ink[i]) / 255 * (dark ? 2 * light[j] - (i == j ? 1 : 0) : i == j ? 1 : 0) }
             return CIVector(x: c[0], y: c[1], z: c[2], w: 0)
         }
-        let page = CIImage(cgImage: image, options: [.colorSpace: NSNull()]).applyingFilter("CIColorMatrix", parameters: [
+        // What isn't drawn on is white too.
+        let drawn = CIImage(cgImage: image, options: [.colorSpace: NSNull()])
+        let page = drawn.composited(over: CIImage(color: .white).cropped(to: drawn.extent)).applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": row(0), "inputGVector": row(1), "inputBVector": row(2), "inputBiasVector": CIVector(x: ink[0] / 255, y: ink[1] / 255, z: ink[2] / 255, w: 0)])
         return context.createCGImage(page, from: page.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
     }
@@ -55,9 +57,15 @@ private enum PageCache {
 
     static func known(_ id: UUID, _ pixels: Int, dark: Bool, in store: AttachmentStore?) -> CGImage? { store === self.store ? images.object(forKey: key(id, pixels, dark)) : nil }
 
+    static func clear() {
+        images.removeAllObjects()
+        store = nil
+    }
+
     static func load(_ id: UUID, _ pixels: Int, dark: Bool, from store: AttachmentStore) async throws -> CGImage {
         if let known = known(id, pixels, dark: dark, in: store) { return known }
         guard let page = try await store.thumbnail(for: id, maxPixels: pixels) else { throw AttachmentStore.Failure.notAnImage }
+        try Task.checkCancellation()
         guard let shown = await Task.detached(priority: .userInitiated, operation: { PageLook.make(page, dark: dark) }).value else { throw AttachmentStore.Failure.notAnImage }
         if store !== self.store { (self.store, _) = (store, images.removeAllObjects()) }
         images.setObject(shown, forKey: key(id, pixels, dark), cost: shown.bytesPerRow * shown.height)
@@ -89,6 +97,9 @@ struct PagePicture: View {
 
     static let paper = Color(light: Color(hex: 0xF9F8F4), dark: Color(hex: 0x2E2D2B))
 
+    /// Disconnected: no page stays in memory.
+    static func forget() { PageCache.clear() }
+
     /// The page's own shape, or a tablet's until its record is here.
     static func size(_ id: UUID, in store: AttachmentStore?) -> CGSize {
         guard let a = store?.attachment(id), let w = a.width, let h = a.height, w > 0, h > 0 else { return CGSize(width: 1404, height: 1872) }
@@ -98,8 +109,8 @@ struct PagePicture: View {
     var body: some View {
         GeometryReader { geo in
             // In steps, so resizing doesn't load it again each time.
-            let pixels = isSmall ? 256 : max(1, Int((max(geo.size.width, geo.size.height) * scale / 512).rounded(.up))) * 512, isDark = scheme == .dark
-            let shown = load.image ?? PageCache.known(id, pixels, dark: isDark, in: app.attachments)
+            let pixels = geo.size.height < 1 ? 0 : isSmall ? 256 : max(1, Int((max(geo.size.width, geo.size.height) * scale / 512).rounded(.up))) * 512, isDark = scheme == .dark
+            let shown = PageCache.known(id, pixels, dark: isDark, in: app.attachments) ?? load.image
             ZStack {
                 Self.paper
                 if let shown {
@@ -130,6 +141,8 @@ struct PagePicture: View {
     }
 
     private func show(_ pixels: Int, _ isDark: Bool) async {
+        // Not laid out, such as while only the text is showing.
+        guard pixels > 0 else { return }
         let waiting = Task {
             try? await Task.sleep(for: .milliseconds(400))
             if !Task.isCancelled { isSlow = true }

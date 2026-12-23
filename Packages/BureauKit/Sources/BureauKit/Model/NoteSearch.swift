@@ -223,9 +223,10 @@ public extension Library {
     }
 
     /// What the index finds, then what has the words among its tags or in its notebook's name, which the index hasn't.
-    internal nonisolated static func matches(_ query: String, _ store: ReplicaStore, _ s: LibrarySnapshot, limit: Int = 300) -> [Note] {
+    /// - Parameter indexed: what the index found, when that's known.
+    internal nonisolated static func matches(_ query: String, _ store: ReplicaStore, _ s: LibrarySnapshot, limit: Int = 300, indexed: [RecordRef]? = nil) -> [Note] {
         let words = SearchWords(query)
-        var out = ((try? store.search(query, types: [.note], limit: limit)) ?? []).compactMap { s.note($0.id) }.filter { !words.isOnlyInAttachments($0) }
+        var out = (indexed ?? (try? store.search(query, types: [.note], limit: limit)) ?? []).compactMap { s.note($0.id) }.filter { !words.isOnlyInAttachments($0) }
         let typed = query.split(whereSeparator: \.isWhitespace).map(String.init).map { (text: $0, words: SearchWords($0)) }.filter { !$0.words.isEmpty }
         let have = Set(out.map(\.id))
         // The notes with a word in their title or text, looked up once and only if a tag has another.
@@ -243,9 +244,10 @@ public extension Library {
             return made
         }
         for note in s.notes where (!note.tags.isEmpty || note.page != nil) && !have.contains(note.id) {
+            if Task.isCancelled { break }
             let has = (note.tags + (note.page == nil ? [] : note.scan?.notebook ?? [])).reduce(into: Set<Int>()) { $0.formUnion(matched(in: $1)) }
             let rest = typed.indices.filter { !has.contains($0) }.map { typed[$0] }
-            if rest.count < typed.count, rest.allSatisfy({ isElsewhere($0.text, note.id) }) { out.append(note) }
+            if rest.count < typed.count, rest.allSatisfy({ isElsewhere($0.text, note.id) && !$0.words.isOnlyInAttachments(note) }) { out.append(note) }
         }
         return out
     }

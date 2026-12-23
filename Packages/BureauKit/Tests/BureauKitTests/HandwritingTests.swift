@@ -138,5 +138,9 @@ struct HandwritingTests {
         // Counted, though only so many are shown.
         let few = await library.findEverything("sync serv", limit: 1)
         #expect(few.count(.todos) == 3 && few.hits(in: .todos).count == 1)
+        // Many done ones don't take the place of an open one.
+        for _ in 0..<5 { library.complete(try #require(library.addTodo("sync server", at: .inbox))) }
+        #expect(await library.findEverything("sync serv", limit: 2).hits(in: .todos).allSatisfy { $0.id != done })
+        #expect(await library.findEverything("sync serv", limit: 3).hits(in: .todos).count == 3)
     }
 }
