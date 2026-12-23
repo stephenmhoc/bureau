@@ -59,16 +59,17 @@ public struct PageTodo: Hashable, Sendable, Identifiable {
 }
 
 public extension LibrarySnapshot {
-    /// The to-dos on a handwritten page, those I turned down left out. In the order they were found.
+    /// The to-dos on a handwritten page, those I turned down left out. Mine from before come first, then the others as they were found.
     func pageTodos(of note: Note) -> [PageTodo] {
         guard note.page != nil else { return [] }
-        var same: Set<UUID> = [], found: [UUID] = []
+        var same: Set<UUID> = [], found: Set<UUID> = []
         for l in links {
             guard let other = l.other(than: note.ref), other.type == .todo else { continue }
             if l.kind == Link.same { same.insert(other.id) }
-            if !found.contains(other.id) { found.append(other.id) }
+            found.insert(other.id)
         }
-        return found.compactMap { id -> PageTodo? in
+        // Ids sort by when they were made.
+        return found.sorted { $0.uuidString < $1.uuidString }.compactMap { id -> PageTodo? in
             guard let t = todo(id), t.state != .dismissed else { return nil }
             // One made from this page is never a copy of itself.
             let isFound = t.pageNote == note.id
