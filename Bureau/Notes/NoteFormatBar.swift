@@ -3,7 +3,7 @@ import UIKit
 
 /// What the format bar and the keyboard can do to a note.
 enum NoteFormat: Hashable {
-    case block(MarkdownEditing.Block), wrap(String), indent(Int), link, table
+    case block(MarkdownEditing.Block), wrap(String), indent(Int), link, table, tick, tickAll(Bool), moveTicked, move(up: Bool)
 }
 
 /// Formatting on glass over the keyboard, and hiding the keyboard on its own at the end. The formats scroll when there
@@ -13,6 +13,10 @@ final class NoteFormatBar: UIView {
     var perform: (NoteFormat) -> Void = { _ in }
     var hide: () -> Void = {}
     var add: (NoteEditor.Source) -> Void = { _ in }
+    /// For a table's cell, whose own buttons take the lists' place.
+    var tables: () -> NoteTableEditor? = { nil }
+    var breakLine: () -> Void = {}
+    private var forText: [UIView] = [], forCell: [UIView] = []
     private var toggles: [MarkdownEditing.Block: UIButton] = [:]
     private let formats = UIVisualEffectView(effect: UIGlassEffect()), scroll = UIScrollView()
 
@@ -26,12 +30,25 @@ final class NoteFormatBar: UIView {
         let picture = button("Add Image or File", "photo")
         picture.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] in $0(self?.sources ?? []) }])
         picture.showsMenuAsPrimaryAction = true
+        let table = button("Table Options", "tablecells")
+        table.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] in $0(self?.tables().map(NoteTableMenu.submenus) ?? []) }])
+        table.showsMenuAsPrimaryAction = true
+        func act(_ title: String, _ symbol: String, _ run: @escaping (NoteFormatBar) -> Void) -> UIButton {
+            let b = button(title, symbol)
+            b.addAction(UIAction { [weak self] _ in if let self { run(self) } }, for: .primaryActionTriggered)
+            return b
+        }
+        forCell = [table, act("Previous Cell", "arrow.left.to.line") { $0.tables()?.tab(back: true) }, act("Next Cell", "arrow.right.to.line") { $0.tables()?.tab(back: false) },
+                   act("Line Break", "return") { $0.breakLine() }, act("Add Row Below", "rectangle.split.1x2") { $0.tables()?.perform(.addRowBelow) },
+                   act("Add Column After", "rectangle.split.2x1") { $0.tables()?.perform(.addColumnAfter) }]
+        for v in forCell { v.isHidden = true }
         let items = [styles, button("Checklist", "checklist", .block(.check)), button("Bulleted List", "list.bullet", .block(.bullet)), picture,
                      button("Bold", "bold", .wrap("**")), button("Italic", "italic", .wrap("*")),
                      button("Outdent", "decrease.indent", .indent(-1)), button("Indent", "increase.indent", .indent(1)),
                      button("Link", "link", .link), button("Table", "tablecells", .table)]
         (toggles[.check], toggles[.bullet]) = (items[1], items[2])
-        let stack = UIStackView(arrangedSubviews: items)
+        forText = [styles, items[1], items[2], items[6], items[7], items[9]]
+        let stack = UIStackView(arrangedSubviews: forCell + items)
         scroll.showsHorizontalScrollIndicator = false
         scroll.alwaysBounceHorizontal = false
         scroll.cornerConfiguration = .capsule()
@@ -78,6 +95,14 @@ final class NoteFormatBar: UIView {
         }
     }
 
+    /// What there is for a table's cell, or for the text.
+    func show(isInCell: Bool) {
+        guard forCell[0].isHidden == isInCell else { return }
+        for v in forCell { v.isHidden = !isInCell }
+        for v in forText { v.isHidden = isInCell }
+        scroll.contentOffset = .zero
+    }
+
     private var sources: [UIMenuElement] {
         func action(_ title: String, _ symbol: String, _ source: NoteEditor.Source) -> UIAction {
             UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in self?.add(source) }
@@ -97,6 +122,10 @@ final class NoteFormatBar: UIView {
             ]),
             UIMenu(options: .displayInline, children: [action("Numbered List", "list.number", .block(.number)), action("Quote", "text.quote", .block(.quote))]),
             UIMenu(options: .displayInline, children: [action("Strikethrough", "strikethrough", .wrap("~~")), action("Code", "chevron.left.forwardslash.chevron.right", .wrap("`"))]),
+            UIMenu(title: "Checklist Items", image: UIImage(systemName: "checklist"), children: [
+                action("Check All", "checkmark.circle", .tickAll(true)), action("Uncheck All", "circle", .tickAll(false)),
+                action("Move Checked to Bottom", "arrow.down.to.line", .moveTicked),
+            ]),
         ])
     }
 

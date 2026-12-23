@@ -23,8 +23,32 @@ public enum NoteExport {
 
     public nonisolated static let folder = "Attachments"
 
-    /// - Parameter asText: to be read as rich text, which has no boxes to tick, so they're characters.
-    public static func page(_ note: Note, files: AttachmentStore?, asText: Bool = false) async -> Page {
+    public static func page(_ note: Note, files: AttachmentStore?) async -> Page {
+        let (pictures, missing) = await pictures(note, files)
+        return Page(html: await html(title: note.title, body: note.body, pictures: pictures), missing: missing)
+    }
+
+    /// The HTML a copy gives, with the note's images in it.
+    public static func text(_ note: Note, files: AttachmentStore?) async -> Page {
+        let (pictures, missing) = await pictures(note, files)
+        return Page(html: await text(title: note.title, body: note.body, pictures: pictures), missing: missing)
+    }
+
+    @concurrent private nonisolated static func text(title: String, body: String, pictures: [UUID: String]) async -> String {
+        var body = body, marks: [(mark: String, image: String)] = []
+        // `RichText` has only words, so each image is one until it's HTML. Nobody could have guessed it.
+        for (id, image) in pictures {
+            let mark = "image" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            marks.append((mark, "<img src=\"\(image)\">"))
+            body = body.replacingOccurrences(of: #"!\[[^\]\n]*\]\("# + NSRegularExpression.escapedPattern(for: AttachmentLink.url(id)) + #"\)"#, with: mark, options: [.regularExpression, .caseInsensitive])
+        }
+        let heading = title.isEmpty ? [] : [RichText.Block(.heading(1), [RichText.Run(title)])]
+        var html = RichText(heading + RichText(markdown: body).blocks).html()
+        for m in marks { html = html.replacingOccurrences(of: m.mark, with: m.image) }
+        return html
+    }
+
+    private static func pictures(_ note: Note, _ files: AttachmentStore?) async -> ([UUID: String], missing: Int) {
         let ids = AttachmentLink.ids(in: note.body)
         var pictures: [UUID: String] = [:], missing = 0
         // All of them are in memory at once, so many are a little less sharp.
@@ -35,11 +59,7 @@ public enum NoteExport {
             guard let image = try? await files?.webImage(for: id, maxPixels: pixels) else { missing += 1; continue }
             pictures[id] = "data:\(image.mime);base64,\(image.data.base64EncodedString())"
         }
-        var html = await html(title: note.title, body: note.body, pictures: pictures)
-        if asText {
-            for (box, sign) in [(" checked=\"\"", "☑︎"), ("", "☐")] { html = html.replacingOccurrences(of: "<input type=\"checkbox\"\(box) disabled=\"\" />", with: sign) }
-        }
-        return Page(html: html, missing: missing)
+        return (pictures, missing)
     }
 
     @concurrent nonisolated static func html(title: String, body: String, pictures: [UUID: String]) async -> String {
@@ -92,7 +112,7 @@ public enum NoteExport {
         code { font: .86em ui-monospace, Menlo, monospace; background: #0000000d; border-radius: 4px; padding: .1em .3em; }
         pre { background: #0000000d; border-radius: 8px; padding: .8em 1em; white-space: pre-wrap; } pre code { background: none; padding: 0; }
         hr { border: 0; border-top: 1px solid #d9d5cd; margin: 1.4em 0; }
-        table { border-collapse: collapse; } tr { break-inside: avoid; }
+        table { border-collapse: collapse; width: 100%; } tr { break-inside: avoid; }
         th, td { border: 1px solid #d9d5cd; padding: .35em .7em; text-align: left; vertical-align: top; min-width: 2em; }
         th[align=right], td[align=right] { text-align: right; } th[align=center], td[align=center] { text-align: center; }
         th { font-weight: 600; background: #00000008; }

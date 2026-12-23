@@ -15,7 +15,7 @@ extension NoteEditor {
     /// To where I left it, which is only the start for a note never opened here.
     func arrive() {
         guard let place = library.notesHere.place(in: id) else { return }
-        page.setSelectedRange(NSRange(location: place.cursor.location(in: text), length: 0))
+        page.setSelectedRange(NSRange(location: NoteTables.outside(place.cursor.location(in: text), in: page.string), length: 0))
         arrival = NoteArrival(place: .left(place))
     }
 
@@ -28,9 +28,12 @@ extension NoteEditor {
             arrival = NoteArrival(place: .top)
             return settle()
         }
-        page.setSelectedRange(match)
-        page.find(.setSearchString)
-        page.setSelectedRange(NSRange(location: NSMaxRange(match), length: 0))
+        finding {
+            page.setSelectedRange(match)
+            page.find(.setSearchString)
+            // In a table the words stay selected, which is what shows their cell.
+            if tableRange(at: match.location) == nil { page.setSelectedRange(NSRange(location: NSMaxRange(match), length: 0)) }
+        }
         arrival = NoteArrival(place: .match(match))
         settle()
     }
@@ -46,6 +49,8 @@ extension NoteEditor {
         case .match(let range):
             guard NSMaxRange(range) <= page.string.utf16.count else { arrival = nil; return }
             // A third of the way down, where the eye is.
+            let cell = NoteTables.cell(at: range.location, in: tableText)
+            if let cell { cell.grid.reveal(cell.place) }
             scroll(to: range.location, offset: (page.visibleRect.height / 3).rounded())
             if !now.isShown {
                 now.isShown = true
@@ -53,7 +58,9 @@ extension NoteEditor {
                     // Once the page is still, or it would point at where the words were.
                     try? await Task.sleep(for: .milliseconds(350))
                     guard let self, page.window != nil, case .match(let same)? = arrival?.place, same == range else { return }
-                    page.showFindIndicator(for: range)
+                    guard NoteTables.cell(at: range.location, in: tableText) != nil else { return page.showFindIndicator(for: range) }
+                    try? await Task.sleep(for: .seconds(2))
+                    clearFound()
                 }
             }
         }
@@ -65,6 +72,6 @@ extension NoteEditor {
         // Not there yet, so this isn't where I left it.
         guard page.window != nil, note != nil, arrival == nil || arrival?.began != nil else { return }
         let top = firstLineShown()
-        library.leave(id, at: ReadingPlace(top: top.map { TextSpot(at: $0.character, in: text) }, offset: Double(top?.offset ?? 0), cursor: TextSpot(at: page.selectedRange().location, in: text)))
+        library.leave(id, at: ReadingPlace(top: top.map { TextSpot(at: $0.character, in: text) }, offset: Double(top?.offset ?? 0), cursor: TextSpot(at: tables.isOpen ? tables.location : page.selectedRange().location, in: text)))
     }
 }

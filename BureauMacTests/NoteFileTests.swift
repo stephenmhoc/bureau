@@ -54,6 +54,6 @@ struct NoteFileTests {
         #expect(!words.contains("**") && !words.contains("|---"))
         #expect(words.components(separatedBy: "tides at Dunmore").count == 61)
         let text = try await NoteFileMaker.text(of: try #require(library.snapshot.note(id)), files: nil).text.string
-        #expect(text.contains("☑︎ Ask about the deposit") && text.contains("☐ Visit both") && !text.contains("•\t☐") && !text.contains("◦"), "\(text)")
+        #expect(text.contains("☑ Ask about the deposit") && text.contains("☐ Visit both") && !text.contains("•\t☐") && !text.contains("◦"), "\(text)")
     }
 }

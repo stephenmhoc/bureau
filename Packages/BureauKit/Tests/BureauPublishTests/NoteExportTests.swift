@@ -29,6 +29,16 @@ struct NoteExportTests {
         #expect(page.html.contains("default-src 'none'; img-src data:;"))
     }
 
+    /// As a copy gives it, but with the images, also one in a table.
+    @Test func formattedTextHasTheNotesImages() async throws {
+        let store = try AttachmentStore(library: library, folder: folder, transport: nil), id = try #require(library.addNote("Boat"))
+        let mine = try await store.addImage(png, to: id, alt: "Mine").markdown
+        try library.store.editNote(RecordRef(.note, id), body: "| a |\n|---|\n| \(mine) |\n\n- [x] **done**\n\n![theirs](https://example.com/t.gif) <img src=https://example.com/t.gif>\n", seen: ""); library.reload()
+        let html = await NoteExport.text(try #require(library.snapshot.note(id)), files: store).html
+        #expect(html.contains("<td><img src=\"data:image/png;base64,") && html.contains("<h1>Boat</h1>") && html.contains("\u{2611} <b>done</b>"))
+        #expect(html.components(separatedBy: "<img ").count == 2)
+    }
+
     @Test func markdownComesWithItsFiles() async throws {
         let store = try AttachmentStore(library: library, folder: folder, transport: nil), id = try #require(library.addNote("Boat"))
         let a = try await store.addImage(png, to: id, alt: "The hall"), b = try await store.addFile(Data("x".utf8), name: "x", mime: "application/pdf", to: id)

@@ -46,7 +46,7 @@ final class WindowModel {
 
     var undo: UndoManager? {
         get { session.undo }
-        set { session.undo = newValue }
+        set { session.undo = newValue; UndoTimes.follow(newValue) }
     }
 
     var list: ListID {

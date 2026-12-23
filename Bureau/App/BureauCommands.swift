@@ -32,6 +32,7 @@ struct BureauCommands: Commands {
         }
         CommandMenu("Format") {
             Group {
+                Button("Title") { editor?.format(.block(.title)) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("t", modifiers: [.command, .shift]))
                 Button("Heading") { editor?.format(.block(.heading)) }.keyboardShortcut("h", modifiers: [.command, .shift])
                 Button("Subheading") { editor?.format(.block(.subheading)) }.keyboardShortcut("j", modifiers: [.command, .shift])
                 Button("Body") { editor?.format(.block(.body)) }.keyboardShortcut("b", modifiers: [.command, .shift])
@@ -39,13 +40,31 @@ struct BureauCommands: Commands {
                 Button("Checklist") { editor?.format(.block(.check)) }.keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Bulleted List") { editor?.format(.block(.bullet)) }.keyboardShortcut("7", modifiers: [.command, .shift])
                 Button("Numbered List") { editor?.format(.block(.number)) }.keyboardShortcut("9", modifiers: [.command, .shift])
+                Button("Quote") { editor?.format(.block(.quote)) }.keyboardShortcut("'")
                 Divider()
                 Button("Bold") { editor?.format(.wrap("**")) }.keyboardShortcut("b")
                 Button("Italic") { editor?.format(.wrap("*")) }.keyboardShortcut("i")
+                Button("Strikethrough") { editor?.format(.wrap("~~")) }.keyboardShortcut("x", modifiers: [.command, .shift])
+                Button("Code") { editor?.format(.wrap("`")) }
                 Button("Add Link") { editor?.format(.link) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("k"))
+                Divider()
+                Button("Insert Table") { editor?.format(.table) }.keyboardShortcut("t", modifiers: [.command, .option])
+                TableItems(editor: editor)
                 Divider()
                 Button("Indent") { editor?.format(.indent(1)) }.keyboardShortcut("]")
                 Button("Outdent") { editor?.format(.indent(-1)) }.keyboardShortcut("[")
+            }
+            .disabled(editor == nil)
+            Divider()
+            Group {
+                Button("Check Item") { editor?.format(.tick) }.keyboardShortcut("u", modifiers: [.command, .shift])
+                Menu("Checklist Items") {
+                    Button("Check All") { editor?.format(.tickAll(true)) }
+                    Button("Uncheck All") { editor?.format(.tickAll(false)) }
+                    Button("Move Checked to Bottom") { editor?.format(.moveTicked) }
+                }
+                Button("Move Up") { editor?.format(.move(up: true)) }.keyboardShortcut(.upArrow, modifiers: [.command, .control])
+                Button("Move Down") { editor?.format(.move(up: false)) }.keyboardShortcut(.downArrow, modifiers: [.command, .control])
             }
             .disabled(editor == nil)
         }
@@ -60,8 +79,9 @@ struct BureauCommands: Commands {
                 Button("Move…") { screen?.edit(.move) }.keyboardShortcut("m", modifiers: [.command, .shift])
             }
             .disabled(!canEdit)
+            // While writing it's Title, as in the Format menu.
             Button("Tags…") { if let screen { if let taggable { screen.editTags(ofNotes: [taggable]) } else { screen.edit(.tags) } } }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .keyboardShortcut(editor == nil ? KeyboardShortcut("t", modifiers: [.command, .shift]) : nil)
                 .disabled(!canEdit && taggable == nil)
             Group {
                 Button("Deadline…") { screen?.edit(.deadline) }.keyboardShortcut("d", modifiers: [.command, .shift])
@@ -100,5 +120,19 @@ struct BureauCommands: Commands {
 
     private func act(_ body: (ScreenModel, [UUID]) -> Void) {
         if let screen { body(screen, screen.targets) }
+    }
+}
+
+/// What can be done to the table being written in.
+private struct TableItems: View {
+    let editor: NoteEditor?
+
+    var body: some View {
+        Menu("Table") {
+            ForEach(NoteTableCommand.row + NoteTableCommand.column + [NoteTableCommand.align] + NoteTableCommand.table, id: \.self) { group in
+                Section { ForEach(group, id: \.self) { command in Button(command.alignment == nil ? command.title : "Align \(command.title)") { editor?.tables.perform(command) } } }
+            }
+        }
+        .disabled(editor?.isInCell != true)
     }
 }

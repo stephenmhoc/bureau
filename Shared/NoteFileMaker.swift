@@ -69,7 +69,7 @@ enum NoteFileMaker {
 
     /// As it looks, for pasting into a message or another app's page.
     static func text(of note: Note, files: AttachmentStore?) async throws -> (text: NSAttributedString, missing: Int) {
-        let page = await NoteExport.page(note, files: files, asText: true)
+        let page = await NoteExport.text(note, files: files)
         let text = try NSMutableAttributedString(data: Data(page.html.utf8), options: [.documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf8.rawValue], documentAttributes: nil)
         // A box is mark enough: it needs no bullet too.
         for m in try! NSRegularExpression(pattern: "[•◦▪]\t(?=[☐☑])").matches(in: text.string, range: NSRange(location: 0, length: text.length)).reversed() { text.deleteCharacters(in: m.range) }

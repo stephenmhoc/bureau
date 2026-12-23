@@ -56,12 +56,15 @@ struct NoteFindingTests {
         #expect(y > 0 && y < e.view.bounds.height - 144, "\(y)")
         #expect(!e.view.isFirstResponder)
         #expect(e.view.findInteraction?.searchText == "Lifeb")
-        #expect(e.view.subviews.contains { $0.accessibilityIdentifier == "match" && $0.frame.width > 10 })
+        // The cell it's in is lit, and the cursor isn't among the table's marks.
+        #expect(NoteTables.cell(at: (e.view.text as NSString).range(of: "Lifeboat").location, in: e.view.textStorage)?.grid.found == .init(1, 1))
+        #expect(e.tableRange(at: e.view.selectedRange.location) == nil)
         // Again, in the note that's open already, and once more before it got there: only one is lit.
         model.reveal(note: id, finding: SearchWords("line 7 of"))
         try await Task.sleep(for: .milliseconds(60))
         model.reveal(note: id, finding: SearchWords("line 9 of"))
         try await settled(e)
+        #expect(e.view.subviews.count { $0.accessibilityIdentifier == "match" && $0.frame.width > 10 } == 1)
         let again = try place(of: "Line 9 of", in: e)
         #expect(again > 0 && again < e.view.bounds.height / 2, "\(again)")
         try await Task.sleep(for: .milliseconds(1800))
@@ -111,6 +114,21 @@ struct NoteFindingTests {
         #expect(!e.view.isFirstResponder)
     }
 
+    @Test func aPlaceLeftInACellComesBackBesideTheTable() async throws {
+        let id = try #require(library.addNote("Trip", body: "above\n| a | b |\n|---|---|\n| c | d |\nbelow"))
+        model.openNote(id)
+        var e = try show()
+        e.page.focus(e.view)
+        e.tables.open(.init(1, 1), at: 6, .end)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.tables.isOpen)
+        model.closeNote()
+        model.openNote(id)
+        e = try show()
+        try await settled(e)
+        #expect(e.view.selectedRange == NSRange(location: 5, length: 0) && !e.tables.isOpen && !e.view.isWriting)
+    }
+
     @Test func notesTakeTagsLikeToDosAndTheListFiltersByThem() throws {
         let a = try #require(library.addNote("Venue")), b = try #require(library.addNote("Bread"))
         let undo = UndoManager()
@@ -148,7 +166,7 @@ struct NoteFindingTests {
             let page = try #require(pdf.page(at: 0))
             try page.thumbnail(of: CGSize(width: 1000, height: 1300), for: .mediaBox).pngData()?.write(to: URL(filePath: out).appending(path: "ios-export.png"))
         }
-        #expect(try await NoteFileMaker.text(of: note, files: nil).text.string.contains("☑︎ Paid"))
+        #expect(try await NoteFileMaker.text(of: note, files: nil).text.string.contains("☑ Paid"))
     }
 
     @Test func nothingIsWrittenOnceThisDeviceWasErased() async throws {

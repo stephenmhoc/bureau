@@ -41,6 +41,9 @@ struct NoteFindingTests {
             let e = try #require(model.noteEditor)
             try await settle(500)
             #expect(shown(e).contains("The **Lifeboat"))
+            // Pointed out as Find does: its cell, and only for a while.
+            let cell = try #require(NoteTables.cell(at: (e.page.string as NSString).range(of: "Lifeboat").location, in: e.tableText))
+            #expect(cell.place == .init(1, 1) && cell.grid.found == cell.place)
             #expect(NSPasteboard(name: .find).string(forType: .string) == "Lifeboat")
             #expect(e.page.window?.firstResponder !== e.page)
             // The same note, opened by its title: at the top.
@@ -52,6 +55,23 @@ struct NoteFindingTests {
             try await settle(200)
             #expect((e.page.string as NSString).substring(with: e.page.selectedRange()) == "Line 60")
             #expect(e.page.selectedRange().location > Self.long.utf16.count)
+        }
+    }
+
+    @Test func aPlaceLeftInACellComesBackBesideTheTable() async throws {
+        let id = try #require(library.addNote("Trip", body: "above\n| a | b |\n|---|---|\n| c | d |\nbelow"))
+        try await inWindow { model, _ in
+            model.revealNote(id)
+            let e = try #require(model.noteEditor)
+            try await settle(200)
+            e.tables.open(.init(1, 1), at: 6, .end)
+            #expect(e.tables.isOpen)
+        }
+        try await inWindow { model, _ in
+            model.revealNote(id)
+            let e = try #require(model.noteEditor)
+            try await settle(300)
+            #expect(e.page.selectedRange() == NSRange(location: 5, length: 0) && !e.tables.isOpen)
         }
     }
 
@@ -144,6 +164,8 @@ struct NoteFindingTests {
                 try await shoot("search")
                 model.revealNote(offsite, finding: SearchWords("review"))
                 try await shoot("tags")
+                model.revealNote(library.snapshot.notes.first { $0.title == "Why I switched tools" }!.id, finding: SearchWords("scheme"))
+                try await shoot("found-table")
                 model.tagFilter = "work"
                 library.notesHere.setOrder(NoteOrder(by: .title), of: .notes)
                 try await shoot("sorted")

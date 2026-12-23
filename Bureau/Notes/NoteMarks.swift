@@ -16,13 +16,6 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     fileprivate var font: UIFont?
     fileprivate var chip = UIColor.secondarySystemFill, fileTint = UIColor.secondaryLabel
 
-    /// A table's row, when it's drawn here rather than set as text.
-    fileprivate(set) var row: NoteTableRow?
-    /// The line under a table's row.
-    fileprivate var line: UIColor?
-    /// How far below its words' line that is: TextKit puts a row's spacing over the words, and this evens it out.
-    fileprivate var lineDrop: CGFloat = 0
-
     /// Whether a file's name is among its words, to draw as a chip.
     fileprivate var hasFile = false
 
@@ -31,9 +24,9 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     override var topMargin: CGFloat { above > 0 ? above : super.topMargin }
 
     override var renderingSurfaceBounds: CGRect {
-        guard mark != nil || row != nil || line != nil || hasFile else { return super.renderingSurfaceBounds }
+        guard mark != nil || hasFile else { return super.renderingSurfaceBounds }
         let width = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
-        return super.renderingSurfaceBounds.union(CGRect(x: -layoutFragmentFrame.minX, y: 0, width: width, height: layoutFragmentFrame.height + lineDrop))
+        return super.renderingSurfaceBounds.union(CGRect(x: -layoutFragmentFrame.minX, y: 0, width: width, height: layoutFragmentFrame.height))
     }
 
     /// The first line's baseline and the mark's place on it, from the fragment's origin.
@@ -45,7 +38,6 @@ nonisolated final class NoteFragment: NSTextLayoutFragment {
     override func draw(at point: CGPoint, in context: CGContext) {
         if hasFile { drawFiles(at: point, in: context) }
         super.draw(at: point, in: context)
-        drawRow(at: point, in: context)
         guard let mark, let at = markOrigin else { return }
         let left = point.x - layoutFragmentFrame.minX
         let font = font ?? .preferredFont(forTextStyle: .body)
@@ -100,40 +92,21 @@ private nonisolated extension NoteFragment {
             }
         }
     }
-
-    func drawRow(at point: CGPoint, in context: CGContext) {
-        guard row != nil || line != nil else { return }
-        UIGraphicsPushContext(context)
-        defer { UIGraphicsPopContext() }
-        let left = point.x - layoutFragmentFrame.minX
-        row?.draw(at: CGPoint(x: left, y: point.y))
-        if let line {
-            line.setFill()
-            let width = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
-            context.fill(CGRect(x: left, y: point.y + layoutFragmentFrame.height - 1 + lineDrop, width: width, height: 1))
-        }
-    }
 }
 
 /// Gives each paragraph of a note a fragment that knows its mark.
 nonisolated final class NoteFragments: NSObject, NSTextLayoutManagerDelegate {
-    private let ink: UIColor, quiet: UIColor, chip: UIColor, file: UIColor, headingLine: UIColor, rowLine: UIColor
+    private let ink: UIColor, quiet: UIColor, chip: UIColor, file: UIColor
 
     @MainActor override init() {
         (ink, quiet) = (UIColor(Palette.ink), UIColor(Palette.checkBorder))
         (chip, file) = (UIColor(Palette.pill), UIColor(Palette.metaIcon))
-        (headingLine, rowLine) = (UIColor(Palette.checkBorder.opacity(0.6)), UIColor(Palette.separator))
     }
 
     func textLayoutManager(_ manager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation, in element: NSTextElement) -> NSTextLayoutFragment {
         let fragment = NoteFragment(textElement: element, range: element.elementRange)
         guard let text = (element as? NSTextParagraph)?.attributedString else { return fragment }
-        if text.length > 0, text.attribute(.noteTable, at: 0, effectiveRange: nil) != nil {
-            fragment.row = text.attribute(.noteTableRow, at: 0, effectiveRange: nil) as? NoteTableRow
-            fragment.line = (text.attribute(.noteTableLine, at: 0, effectiveRange: nil) as? Bool).map { $0 ? headingLine : rowLine }
-            if fragment.row == nil, let p = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle { fragment.lineDrop = p.lineSpacing * 0.45 }
-            return fragment
-        }
+        if text.length > 0, text.attribute(.noteTable, at: 0, effectiveRange: nil) != nil { return fragment }
         if text.length > 0, let room = text.attribute(.noteImageRoom, at: 0, effectiveRange: nil) as? CGFloat { fragment.above = room }
         text.enumerateAttribute(.noteFile, in: NSRange(location: 0, length: text.length)) { value, _, stop in
             if value != nil { fragment.hasFile = true; (fragment.chip, fragment.fileTint) = (chip, file); stop.pointee = true }

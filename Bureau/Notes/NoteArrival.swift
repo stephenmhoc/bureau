@@ -27,7 +27,7 @@ extension NoteEditor {
     }
 
     private func put(cursor: Int) {
-        view.selectedRange = NSRange(location: cursor, length: 0)
+        view.selectedRange = NSRange(location: NoteTables.outside(cursor, in: view.text), length: 0)
     }
 
     private func go(_ to: NoteArrival) {
@@ -45,7 +45,7 @@ extension NoteEditor {
     func settle() {
         guard let to = arrival, settling == nil, view.window != nil, view.bounds.width > 0 else { return }
         settling = Task { [weak self] in
-            var still = 0, glow: UIView?
+            var still = 0, glow: UIView?, lit: NoteGrid?
             let selection = self?.view.selectedRange
             for i in 0..<60 where i < 20 || still < 6 {
                 guard let self, !Task.isCancelled else { break }
@@ -57,14 +57,36 @@ extension NoteEditor {
                     guard NSMaxRange(range) <= view.textStorage.length else { break }
                     // A third of the way down what's in sight.
                     scroll(to: range.location, below: (view.bounds.height - view.contentInset.top - view.contentInset.bottom) / 3)
-                    glow = glow ?? light()
-                    if let glow { glow.frame = frame(of: range) }
+                    if let cell = NoteTables.cell(at: range.location, in: view.textStorage) {
+                        // The words themselves aren't drawn: their cell is lit.
+                        if lit == nil { cell.grid.reveal(cell.place) }
+                        lit = cell.grid
+                        cell.grid.found = cell.place
+                        view.setNeedsLayout()
+                    } else {
+                        glow = glow ?? light()
+                        glow?.frame = frame(of: range)
+                    }
                 }
                 still = abs(view.contentOffset.y - was) < 0.5 ? still + 1 : 0
                 try? await Task.sleep(for: .milliseconds(16))
             }
-            guard let self, !Task.isCancelled else { glow?.removeFromSuperview(); return }
+            guard let self, !Task.isCancelled else {
+                glow?.removeFromSuperview()
+                lit?.found = nil
+                self?.view.setNeedsLayout()
+                return
+            }
             (settling, arrival) = (nil, nil)
+            if let lit {
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    // Unless another search is there now.
+                    guard self.settling == nil else { return }
+                    lit.found = nil
+                    view.setNeedsLayout()
+                }
+            }
             if let glow { UIView.animate(withDuration: 0.6, delay: 0.9, options: .curveEaseOut) { glow.alpha = 0 } completion: { _ in glow.removeFromSuperview() } }
         }
     }
@@ -81,7 +103,7 @@ extension NoteEditor {
         return light
     }
 
-    /// Around the words, or their whole line where they aren't drawn as text, as in a table.
+    /// Around the words, or their whole line where they aren't drawn, as in an image's name.
     private func frame(of range: NSRange) -> CGRect {
         guard let r = view.textRange(range) else { return .null }
         let words = view.selectionRects(for: r).map(\.rect).filter { $0.width > 1 && $0.height > 1 && !$0.isInfinite }
@@ -95,6 +117,6 @@ extension NoteEditor {
         // Not there yet, so this isn't where I left it.
         guard view.window != nil, view.bounds.width > 0, arrival == nil, library.snapshot.note(id) != nil else { return }
         let text: String = view.text, top = anchor()
-        library.leave(id, at: ReadingPlace(top: top.map { TextSpot(at: $0.location, in: text) }, offset: Double((top?.y ?? 0) - view.contentInset.top), cursor: TextSpot(at: view.selectedRange.location, in: text)))
+        library.leave(id, at: ReadingPlace(top: top.map { TextSpot(at: $0.location, in: text) }, offset: Double((top?.y ?? 0) - view.contentInset.top), cursor: TextSpot(at: tables.isOpen ? tables.location : view.selectedRange.location, in: text)))
     }
 }
