@@ -248,7 +248,7 @@ extension ServerStore {
         while let row = try rows.next() {
             let shows: Bool = row["shows"], isUndo: Bool = row["is_undo"]
             if shows, !wasShown, !isUndo {
-                isMine = if case .user? = Actor(row["actor"] as String) { true } else { row["review"] == Revision.Review.kept.rawValue }
+                isMine = if case .user? = Actor(row["actor"] as String) { true } else { row["review"] as String? == Revision.Review.kept.rawValue }
             }
             wasShown = shows
         }

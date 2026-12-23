@@ -19,7 +19,7 @@ enum PagePicture {
     static func ink(_ data: Data) -> ScanInk? {
         guard let (width, height) = size(data) else { return nil }
         let b = [UInt8](data)
-        guard b[24] == 8, let channels = [0: 1, 2: 3, 4: 2, 6: 4][b[25]], b[28] == 0 else { return nil }
+        guard b[24] == 8, let channels = [0: 1, 2: 3][b[25]], b[28] == 0 else { return nil }
         var packed: [UInt8] = [], i = 8
         while i + 12 <= b.count {
             let n = number(b, i)
@@ -28,7 +28,7 @@ enum PagePicture {
             i += 12 + n
         }
         guard packed.count > 2, packed[0] & 0x0F == 8, packed[1] & 0x20 == 0 else { return nil }
-        let side = ScanInk.square, colours = channels < 3 ? 1 : 3, line = width * channels
+        let side = ScanInk.square, line = width * channels
         var ink = ScanInk(width: (width + side - 1) / side, height: (height + side - 1) / side)
         var last = [UInt8](repeating: 0, count: line), row = last, filter: UInt8 = 0, x = -1, y = 0, isSound = true
         let isWhole = Inflate.run(packed, from: 2, limit: (line + 1) * height) { piece in
@@ -45,7 +45,7 @@ enum PagePicture {
                 }
                 let value = byte &+ UInt8(truncatingIfNeeded: guess)
                 row[x] = value
-                if value < 200, x % channels < colours { ink.mark(x / channels / side, y / side) }
+                if value < 200 { ink.mark(x / channels / side, y / side) }
                 x += 1
                 if x == line { swap(&row, &last); (x, y) = (-1, y + 1) }
             }

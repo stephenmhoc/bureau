@@ -128,18 +128,18 @@ struct RemarkableFolder {
             if d.failed { leave(.undrawn); continue }
             let count = d.pages ?? 0
             guard d.strokes != 0, count > 0 else { leave(.empty); continue }
+            guard count <= Self.maxPages - total else { leave(.waiting); continue }
             total += count
-            guard total <= Self.maxPages else { leave(.waiting); continue }
 
             var own = notebook(d, &memory, &still)
             // Then it isn't what was drawn.
             if own?.pages.count != count { own = nil }
             if let id = own?.id, !seen.insert(id).inserted { leave(.badEntry); continue }
             let records = Dictionary(d.page_records.compactMap(\.value).map { ($0.page, $0) }, uniquingKeysWith: { a, _ in a }), changed = d.updated_at.map { String($0.prefix(10)) }.flatMap { Schema.isDay($0) ? $0 : nil }
-            var pages: [Page] = [], inks: [ScanInk?] = [], ids: [UUID] = [], missing = 0
+            var pages: [Page] = [], inks: [ScanInk?] = [], ids: [UUID] = [], missing = 0, unseen: Set<UUID> = []
             for n in 1...count {
                 let file = "page-\(n < 10 ? "0" : "")\(n)", picture = ["pages", d.id, file + ".png"]
-                guard let (mark, hash, ink) = look(picture, &memory, &still) else { missing += 1; continue }
+                guard let (mark, hash, ink) = look(picture, &memory, &still) else { missing += 1; own.map { _ = unseen.insert($0.pages[n - 1]) }; continue }
                 var page = Page(hash: hash, written: changed, picture: picture, isBlank: ink?.isBlank ?? false || records[n]?.strokes == 0)
                 if let own {
                     ids.append(own.pages[n - 1])
@@ -168,8 +168,8 @@ struct RemarkableFolder {
             leave(.noPicture, missing)
             leave(.blank, pages.count { $0.isBlank })
             let (name, folder) = Self.name(own?.name, path, last)
-            out.found.append(Found(book: ScanBook(job: d.id, path: d.path, digest: d.sha256, name: name, folder: folder, pages: zip(pages, inks).map { .init(hash: $0.hash, ink: $1) },
-                                                  own: own.map { .init(document: $0.id, pages: ids, places: $0.places, count: $0.count) }),
+            out.found.append(Found(book: ScanBook(job: d.id, path: d.path, digest: d.sha256, name: name, folder: folder, pages: zip(pages, inks).map { .init(hash: $0.hash, ink: $1, isBlank: $0.isBlank) },
+                                                  own: own.map { .init(document: $0.id, pages: ids, places: $0.places, count: $0.count, missing: unseen) }),
                                    pages: pages, firstSeen: String(d.first_seen?.prefix(10) ?? "")))
         }
         memory = still
@@ -244,7 +244,9 @@ struct RemarkableFolder {
         let sorted = ids.map(\.1), name = member(".metadata").flatMap { zip.data($0, limit: maxJSON) }.flatMap { try? JSONDecoder().decode(Metadata.self, from: $0) }?.visibleName
         guard zip.entries.count(where: { $0.name.hasSuffix(".content") && !$0.name.contains("/") }) <= 1 else { return nil }
         var out = Notebook(id: id, name: name, pages: sorted, sorted: sorted, places: Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($1, $0 + 1) }), count: sorted.count)
-        guard let content = member(".content").flatMap({ zip.data($0, limit: maxJSON) }).flatMap({ try? JSONDecoder().decode(Content.self, from: $0) }) else { return out }
+        guard let list = member(".content") else { return out }
+        // Without its order, what's remembered of the notebook is better.
+        guard let content = zip.data(list, limit: maxJSON).flatMap({ try? JSONDecoder().decode(Content.self, from: $0) }) else { return nil }
         let drawn = content.listed.filter(Set(sorted).contains)
         if !drawn.isEmpty { out.pages = drawn }
         guard Set(out.pages).count == out.pages.count else { return nil }

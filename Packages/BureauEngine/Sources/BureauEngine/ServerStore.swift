@@ -429,11 +429,11 @@ public final class ServerStore: Sendable {
         return try recover(op, note, from: base, db)
     }
 
-    /// The lines of one text that are in another too, in the same order.
+    /// The lines of one text that are in another too, in the same order. None when they're too long to compare.
     static func shared(_ a: String, _ b: String) -> String {
-        let lines = TextMerge.lines(a).map(String.init)
-        var gone = Set<Int>()
-        for case .remove(let i, _, _) in TextMerge.lines(b).map(String.init).difference(from: lines) { gone.insert(i) }
+        let lines = TextMerge.lines(a)
+        guard let changes = TextMerge.changes(from: lines, to: TextMerge.lines(b)) else { return "" }
+        let gone = Set(changes.flatMap(\.old))
         return lines.indices.filter { !gone.contains($0) }.map { lines[$0] }.joined()
     }
 

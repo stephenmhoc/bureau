@@ -75,7 +75,7 @@ extension ServerStore {
             guard let row else {
                 if try wasJustRestored(now, db) { return .nothing }
                 guard let note = try scanFound(page, db).flatMap({ try load($0, db) }) else { return .image }
-                if note.deleted { return .record }
+                if note.deleted { return try isWrittenOnSince(note, page, db) ? .image : .record }
                 return try scanImage(page, of: note.ref, db).stored != nil ? .record : .image
             }
             guard let note = try load(row.note, db) else { return .image }
@@ -101,9 +101,9 @@ extension ServerStore {
             if try wasJustRestored(now, db) { return done }
             if let n = note, n.deleted {
                 // I threw it away. It stays away, until I write on the page again: that's new, so it comes back with it.
-                guard let known else { return try save(row, page, db, done) }
-                guard known.hash != page.hash, image != nil else { return done }
-                if n.purged {
+                guard try known != nil || isWrittenOnSince(n, page, db) else { return try save(row, page, db, done) }
+                guard known?.hash != page.hash, image != nil else { return done }
+                if let known, n.purged {
                     row = ScanRow(note: scanRef(page, try scanNotes(page, db).count), hash: page.hash, todos: known.todos)
                     note = nil
                 } else {
@@ -165,6 +165,12 @@ extension ServerStore {
             if let said { done.todos = try suggest(from: said, before: before, &row, page, note!, now: now, db) }
             return try save(row, page, db, done)
         }
+    }
+
+    /// Whether a deleted note that nothing is known of any more, after a restore, was of an earlier version of the page. Only if
+    /// it still has a picture of one: without any there's no telling, and it stays away.
+    private func isWrittenOnSince(_ note: RecordState, _ page: ScanPage, _ db: Database) throws -> Bool {
+        try !note.purged && strayImage(note, db) != nil && !hasPicture(note.ref, page.hash, db)
     }
 
     /// Purges pictures of pages that nothing shows any more: the page was written on since, or a device sent one back after a
@@ -243,9 +249,8 @@ extension ServerStore {
     private static func adopting(_ current: String, into base: String, where said: Set<String>) -> String {
         let old = TextMerge.lines(base).map(String.init), new = TextMerge.lines(current).map(String.init)
         var removed = Set<Int>(), inserted = Set<Int>(), out: [String] = [], i = 0, j = 0
-        for change in new.difference(from: old) {
-            switch change { case .remove(let n, _, _): removed.insert(n); case .insert(let n, _, _): inserted.insert(n) }
-        }
+        guard let changes = TextMerge.changes(from: TextMerge.lines(base), to: TextMerge.lines(current)) else { return base }
+        for c in changes { removed.formUnion(c.old); inserted.formUnion(c.new) }
         while i < old.count || j < new.count {
             var was: [String] = [], mine: [String] = []
             while removed.contains(i) || inserted.contains(j) {

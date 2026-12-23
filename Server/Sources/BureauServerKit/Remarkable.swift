@@ -78,7 +78,9 @@ public actor RemarkableImporter {
                     unread += 1
                 }
             }
-            for stray in try await blocking({ try store.strayScans() }) where gathered[stray.note] != stray.seq {
+            // Any of them may be of a page that has only now come in.
+            if done.made + done.images > 0 { gathered = [:] }
+            if problem != "busy" { for stray in try await blocking({ try store.strayScans() }) where gathered[stray.note] != stray.seq {
                 let files = blobs.files
                 let isDone = try await blocking {
                     // Its picture may still be on its way.
@@ -87,7 +89,7 @@ public actor RemarkableImporter {
                     return true
                 }
                 if isDone { gathered[stray.note] = stray.seq }
-            }
+            } }
             try await blocking { try store.dropOldScans(now: now) }
         } catch RemarkableFolder.Trouble.busy { problem = "busy"
         } catch RemarkableFolder.Trouble.missing { problem = "the folder isn't there"

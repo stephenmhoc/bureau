@@ -14,6 +14,8 @@ struct Desk {
     var notebooks: [Notebook] = []
     var raw: [String: (id: UUID, digest: String)] = [:]
     var copies: [String: Copy] = [:]
+    /// Pages whose picture can't be read just now.
+    var hidden: Set<UUID> = []
     /// Which page each picture ever made was of, and its ink.
     var pictures: [String: (page: UUID, ink: ScanInk)] = [:]
 
@@ -34,7 +36,7 @@ struct Desk {
             if let old = copies[job], Self.digest(old.notebook) == Self.digest(n) { now[job] = old; continue }
             raw[base] = (n.id, Self.digest(n))
             now[job] = Copy(notebook: n, job: job)
-            for p in n.pages { pictures[Self.hash(p)] = (p.id, Self.ink(p.ink)) }
+            for p in n.pages where !p.ink.isEmpty { pictures[Self.hash(p)] = (p.id, Self.ink(p.ink)) }
         }
         copies = now
     }
@@ -47,10 +49,11 @@ struct Desk {
     static func drawn(_ n: Notebook) -> [Page] { n.pages.sorted { $0.id.uuidString < $1.id.uuidString } }
 
     func books() -> [(book: ScanBook, texts: [String?])] {
-        copies.values.sorted { $0.job < $1.job }.map { c in
-            let n = c.notebook, parts = n.path.split(separator: "/").map(String.init), pages = Self.drawn(n), isOwn = raw[Self.base(n.path)]! == (n.id, Self.digest(n))
-            let own = ScanBook.Own(document: n.id, pages: pages.map(\.id), places: Dictionary(uniqueKeysWithValues: n.pages.enumerated().map { ($1.id, $0 + 1) }), count: n.pages.count)
-            return (ScanBook(job: c.job, path: n.path, digest: Self.digest(n), name: parts.last!, folder: Array(parts.dropLast()), pages: pages.map { .init(hash: Self.hash($0), ink: Self.ink($0.ink)) }, own: isOwn ? own : nil),
+        copies.values.sorted { $0.job < $1.job }.compactMap { c in
+            let n = c.notebook, parts = n.path.split(separator: "/").map(String.init), all = Self.drawn(n), pages = all.filter { !hidden.contains($0.id) }, isOwn = raw[Self.base(n.path)]! == (n.id, Self.digest(n))
+            let own = ScanBook.Own(document: n.id, pages: pages.map(\.id), places: Dictionary(uniqueKeysWithValues: n.pages.enumerated().map { ($1.id, $0 + 1) }), count: n.pages.count, missing: Set(all.map(\.id)).intersection(hidden))
+            if !isOwn, pages.count < all.count { return nil }
+            return (ScanBook(job: c.job, path: n.path, digest: Self.digest(n), name: parts.last!, folder: Array(parts.dropLast()), pages: pages.map { .init(hash: Self.hash($0), ink: Self.ink($0.ink), isBlank: $0.ink.isEmpty) }, own: isOwn ? own : nil),
                     pages.map { c.texts[$0.id] })
         }
     }
@@ -61,7 +64,7 @@ struct Desk {
         if try store.db.read({ try store.wasJustRestored(now, $0) }) { return }
         for (places, (book, texts)) in zip(try store.settle(books.map(\.book), now: now), books) {
             for (i, place) in places.enumerated() {
-                guard let place else { continue }
+                guard let place, !book.pages[i].isBlank else { continue }
                 let page = ScanPage(document: place.document, page: place.page, hash: book.pages[i].hash, from: "reMarkable", name: place.name, folder: place.folder, place: place.place, places: place.places,
                                     firstSeen: "2026-12-01", written: "2026-12-02", transcript: texts[i], reader: "scribe")
                 switch try store.need(of: page, now: now) {
@@ -92,7 +95,7 @@ struct Desk {
             for line in n.fields["body"]?.string?.split(separator: "\n") ?? [] where line.hasPrefix("page ") { #expect(line == "page \(page)", why) }
         }
         for n in notebooks {
-            for p in n.pages {
+            for p in n.pages where !p.ink.isEmpty {
                 let found = of[p.id] ?? []
                 #expect(all ? found.count == 1 : found.count <= 1, why)
                 if all, let f = found.first {
@@ -111,6 +114,7 @@ struct Desk {
         let id = UUID()
         return Desk.Page(id: id, ink: Set((0..<60).map { _ in Int.random(in: 0..<2400, using: &rng) }), words: "page \(id)\n")
     }
+    static func blank() -> Desk.Page { let id = UUID(); return Desk.Page(id: id, ink: [], words: "page \(id)\n") }
     static func write(_ p: inout Desk.Page, _ rng: inout Rng) {
         for _ in 0..<20 { p.ink.insert(Int.random(in: 0..<2400, using: &rng)) }
         p.words += "- line \(Int.random(in: 0..<1_000_000, using: &rng))\n"
@@ -194,6 +198,68 @@ struct Desk {
         #expect(try notes().count == 12)
     }
 
+    /// Every blank page looks the same, and that makes no two notebooks one.
+    @Test func aBlankPageTellsNothing() throws {
+        var rng = Rng(state: 6), d = Desk()
+        d.notebooks = [.init(path: "Home/Plans", pages: [Self.page(&rng), Self.blank()])]
+        d.sync(); d.transcribe()
+        try d.bring(to: server)
+        let ref = try #require(try note(d.notebooks[0].pages[0].id)).ref, seq = try server.record(ref)?.seq, gone = d.notebooks[0].id
+        // It goes, and another comes in its place, whose file is hidden by yet another's.
+        d.notebooks = [.init(path: "Home/Plans", pages: [Self.page(&rng), Self.blank()]), .init(path: "Work/Plans", pages: [Self.page(&rng), Self.blank()])]
+        d.sync(); d.transcribe()
+        #expect(d.books()[0].book.own == nil)
+        try d.bring(to: server); try d.check(server)
+        #expect(try notes().count == 3 && server.record(ref)?.seq == seq)
+        let known = try server.settle(d.books().map(\.book))
+        #expect(known.count == 2 && !known.joined().contains { $0?.document == gone })
+    }
+
+    /// A stand-in's page whose picture is missing just when the notebook's file turns up.
+    @Test func aPageWithoutItsPictureIsHandedOverLater() throws {
+        var rng = Rng(state: 7), d = namesakes(&rng)
+        try d.bring(to: server)
+        let refs = try Set(notes().map(\.ref)), hidden = d.notebooks[0].pages[1].id
+        d.raw["Plans"] = (d.notebooks[0].id, Desk.digest(d.notebooks[0]))
+        d.hidden = [hidden]
+        try d.bring(to: server)
+        d.hidden = []
+        try d.bring(to: server); try d.check(server)
+        #expect(try Set(notes().map(\.ref)) == refs)
+        // The other way about: it's missing, and then the file is another's again.
+        d.hidden = [hidden]
+        try d.bring(to: server)
+        d.hidden = []
+        d.raw["Plans"] = (d.notebooks[1].id, Desk.digest(d.notebooks[1]))
+        let ids = try server.settle(d.books().map(\.book))[0].map { $0?.page }
+        #expect(Set(ids) == Set(d.notebooks[0].pages.map(\.id)))
+    }
+
+    /// Two notes of a page become one, and an image I put in the other is still there when that's deleted for good.
+    @Test func myImageOutlivesTheNoteItWasIn() throws {
+        var rng = Rng(state: 8), d = namesakes(&rng, 1)
+        try d.bring(to: server); try mac.sync(with: server)
+        let page = d.notebooks[0].pages[0].id, first = try #require(try note(page)).ref
+        let blob = try Blob.seal(Data("mine".utf8)), image = RecordRef(.attachment, UUID())
+        try server.blobStored(blob.id, bytes: blob.ciphertext.count) { true }
+        try mac.store.perform(.create(["owner": .string(first.description), "blob": .string(blob.id), "key": .string(blob.key), "mime": "image/png", "size": .int(4)]), on: image)
+        try mac.store.editNote(first, body: "page \(page)\n![](\(AttachmentLink.url(image.id)))\n")
+        try mac.sync(with: server)
+        // The page has a note under its true ids too, of a newer version.
+        let true_ = ScanPage(document: d.notebooks[0].id, page: page, hash: String(repeating: "e", count: 64), from: "reMarkable", name: "Plans", folder: ["Home"], place: 1, places: 1, firstSeen: "2026-12-01", written: "2026-12-02", transcript: "page \(page)\n", reader: "scribe")
+        let picture = try Blob.seal(Data("p".utf8))
+        try server.blobStored(picture.id, bytes: picture.ciphertext.count) { true }
+        _ = try server.bring(true_, image: ScanImage(blob: picture, size: 1, width: 10, height: 10))
+        Self.write(&d.notebooks[0].pages[0], &rng); d.notebooks[0].turn += 1
+        d.sync(); d.transcribe()
+        try d.bring(to: server); try mac.sync(with: server); try d.check(server)
+        let kept = try #require(try note(page)).ref
+        #expect(try kept != first && server.record(first)?.deleted == true)
+        try mac.store.perform(.purge, on: first); try mac.sync(with: server)
+        let a = try #require(try server.record(image))
+        #expect(!a.purged && a.fields["owner"]?.string == kept.description && a.fields["key"]?.string == blob.key)
+    }
+
     /// With pictures that can't be compared, what names the whole notebook or its place has to do.
     @Test func anUnchangedNotebookNeedsNoInk() throws {
         let id = UUID(), page = UUID(), other = UUID()
@@ -234,7 +300,7 @@ struct Desk {
     }
 
     /// Whatever happens on the tablet, in the job, on my devices and to the server, in any order.
-    @Test(arguments: 1...60) func eachPageIsOneNoteInAnyOrder(seed: Int) throws {
+    @Test(arguments: Array(1...60) + [276, 486, 1075, 1115, 2461, 2965]) func eachPageIsOneNoteInAnyOrder(seed: Int) throws {
         var rng = Rng(state: UInt64(seed) &* 0x9E37_79B9), d = Desk(), store = server, backup: URL?, mine: [String] = [], log = "seed \(seed):"
         let paths = ["Home/Plans", "Work/Plans", "Plans", "Home/10/26", "Work/10/26", "Work/Lists"]
         func add() {
@@ -250,7 +316,7 @@ struct Desk {
                 log += " \(what)"
                 switch what {
                 case 0: add()
-                case 1: if let i { d.notebooks[i].pages.insert(Self.page(&rng), at: Int.random(in: 0...d.notebooks[i].pages.count, using: &rng)); d.notebooks[i].turn += 1 }
+                case 1: if let i { d.notebooks[i].pages.insert(Int.random(in: 0..<3, using: &rng) == 0 ? Self.blank() : Self.page(&rng), at: Int.random(in: 0...d.notebooks[i].pages.count, using: &rng)); d.notebooks[i].turn += 1 }
                 case 2: if let i, d.notebooks[i].pages.count > 1 { d.notebooks[i].pages.remove(at: Int.random(in: 0..<d.notebooks[i].pages.count, using: &rng)); d.notebooks[i].turn += 1 }
                 case 3: if let i, let path = paths.filter({ p in !d.notebooks.contains { $0.path == p } }).randomElement(using: &rng) { d.notebooks[i].path = path; d.notebooks[i].turn += 1 }
                 case 4: if let i, d.notebooks.count > 2 { d.notebooks.remove(at: i) }
@@ -261,7 +327,11 @@ struct Desk {
                     d.sync(); d.transcribe()
                     try d.bring(to: store)
                     try d.check(store, "\(log)")
-                case 15: try d.bring(to: store); try d.check(store, all: false, "\(log)")
+                case 15:
+                    d.hidden = Set(d.notebooks.flatMap(\.pages).map(\.id).filter { _ in Int.random(in: 0..<3, using: &rng) == 0 })
+                    try d.bring(to: store)
+                    d.hidden = []
+                    try d.check(store, all: false, "\(log)")
                 case 16: try mac.sync(with: store)
                 case 17:
                     let held = try mac.store.records(.note).filter { !$0.purged && !$0.deleted }.randomElement(using: &rng)

@@ -6,14 +6,19 @@ import GRDB
 public struct ScanBook: Sendable {
     /// What the notebook's own file says, when the folder has it.
     public struct Own: Sendable {
-        /// `pages` in the order of the pictures; `places` only of those still in the notebook, from 1.
-        public var document: UUID, pages: [UUID], places: [UUID: Int], count: Int
-        public init(document: UUID, pages: [UUID], places: [UUID: Int], count: Int) { (self.document, self.pages, self.places, self.count) = (document, pages, places, count) }
+        /// `pages` in the order of the pictures; `places` only of those still in the notebook, from 1; `missing` have no picture
+        /// that can be read now.
+        public var document: UUID, pages: [UUID], places: [UUID: Int], count: Int, missing: Set<UUID>
+        public init(document: UUID, pages: [UUID], places: [UUID: Int], count: Int, missing: Set<UUID> = []) {
+            (self.document, self.pages, self.places, self.count, self.missing) = (document, pages, places, count, missing)
+        }
     }
     public struct Page: Sendable {
         /// Of its picture.
         public var hash: String, ink: ScanInk?
-        public init(hash: String, ink: ScanInk?) { (self.hash, self.ink) = (hash, ink) }
+        /// All blank pages have the same picture, so it says nothing about which one it is.
+        public var isBlank: Bool
+        public init(hash: String, ink: ScanInk?, isBlank: Bool = false) { (self.hash, self.ink, self.isBlank) = (hash, ink, isBlank) }
     }
 
     /// What the job calls it, where it is on the tablet, and what names this version of the whole notebook.
@@ -39,7 +44,7 @@ public struct ScanPlace: Sendable, Equatable {
 /// pictures, never by their numbers, which say nothing once a page has been added.
 extension ServerStore {
     struct KnownBook: Codable {
-        struct Page: Codable { var id: UUID, isTrue: Bool, hash: String, ink: ScanInk?, place: Int }
+        struct Page: Codable { var id: UUID, isTrue: Bool, hash: String, ink: ScanInk?, isBlank: Bool, place: Int }
         var id: UUID, isTrue: Bool, job: String, path: String, digest: String, name: String, folder: [String], pages: [Page], count: Int
     }
 
@@ -52,35 +57,67 @@ extension ServerStore {
             let claims = Self.claims(books, known), taken = Set(claims.flatMap { $0 })
             var out: [[ScanPlace?]] = []
             for (book, claimed) in zip(books, claims) {
-                let k: KnownBook
+                let k: KnownBook, places: [ScanPlace?]
+                func placed(_ k: KnownBook) -> [ScanPlace?] {
+                    k.pages.map { $0.place == 0 ? nil : ScanPlace(document: k.id, page: $0.id, place: $0.place, places: k.count, name: k.name, folder: k.folder) }
+                }
                 if let own = book.own {
                     var olds: [(book: UUID, page: KnownBook.Page)] = []
-                    for id in claimed { olds += known[id]!.pages.filter { !$0.isTrue }.map { (id, $0) } }
+                    for id in claimed { olds += known[id]!.pages.filter { !$0.isTrue && !$0.isBlank }.map { (id, $0) } }
                     let was = Dictionary(uniqueKeysWithValues: known[own.document]?.pages.filter(\.isTrue).map { ($0.id, $0.hash) } ?? [])
                     let match = Self.match(book.pages, olds.map(\.page)) { was[own.pages[$0]] != book.pages[$0].hash }
                     for (i, old) in match { try hand(over: (olds[old].book, olds[old].page.id), to: (own.document, own.pages[i]), hash: book.pages[i].hash, now: now, db) }
+                    var kept: [KnownBook.Page] = []
+                    if !own.missing.isEmpty {
+                        // Remembered as they were. Any stand-in may be for a page whose picture isn't there: its turn comes with that.
+                        kept = known[own.document]?.pages.filter { $0.isTrue && own.missing.contains($0.id) } ?? []
+                        let handed = Set(match.values)
+                        for (i, old) in olds.enumerated() where !handed.contains(i) {
+                            try hand(over: (old.book, old.page.id), to: (own.document, old.page.id), hash: old.page.hash, now: now, db)
+                            kept.append(old.page)
+                        }
+                    }
                     for id in claimed { known[id] = nil }
-                    k = KnownBook(id: own.document, isTrue: true, job: book.job, path: book.path, digest: book.digest, name: book.name, folder: book.folder,
-                        pages: zip(own.pages, book.pages).map { .init(id: $0, isTrue: true, hash: $1.hash, ink: $1.ink, place: own.places[$0] ?? 0) }, count: own.count)
+                    var it = KnownBook(id: own.document, isTrue: true, job: book.job, path: book.path, digest: book.digest, name: book.name, folder: book.folder,
+                        pages: zip(own.pages, book.pages).map { .init(id: $0, isTrue: true, hash: $1.hash, ink: $1.ink, isBlank: $1.isBlank, place: own.places[$0] ?? 0) }, count: own.count)
+                    places = placed(it)
+                    if !own.missing.isEmpty {
+                        // Out of order, so no longer as this version of the notebook.
+                        it.pages += kept
+                        it.digest = ""
+                    }
+                    k = it
                 } else {
                     var it: KnownBook
-                    if let id = claimed.first { it = known[id]! } else {
+                    if let id = claimed.first(where: { known[$0]!.isTrue }) ?? claimed.first { it = known[id]! } else {
                         var n = 0
                         func id() -> UUID { .derived(from: Self.scanBooks, "\(book.path)/\(n)") }
                         while known[id()] != nil { n += 1 }
                         it = KnownBook(id: id(), isTrue: false, job: "", path: "", digest: "", name: "", folder: [], pages: [], count: 0)
                     }
                     let isSame = it.digest == book.digest && it.pages.count == book.pages.count
-                    let match = isSame ? Dictionary(uniqueKeysWithValues: book.pages.indices.map { ($0, $0) }) : Self.match(book.pages, it.pages) { _ in true }
-                    var used = Set(it.pages.map(\.id)), added = 0
+                    // After its own pages, those of other stand-ins for it.
+                    var olds = it.pages.map { (book: it.id, page: $0) }
+                    for id in claimed where id != it.id { olds += known[id]!.pages.filter { !$0.isTrue && !$0.isBlank }.map { (id, $0) } }
+                    let match = isSame ? Dictionary(uniqueKeysWithValues: book.pages.indices.map { ($0, $0) }) : Self.match(book.pages, olds.map(\.page)) { _ in true }
+                    for (i, old) in match where olds[old].book != it.id {
+                        let (from, page) = olds[old]
+                        try hand(over: (from, page.id), to: (it.id, page.id), hash: book.pages[i].hash, now: now, db)
+                        known[from]!.pages.removeAll { $0.id == page.id }
+                    }
+                    for id in claimed where id != it.id && known[id]!.pages.allSatisfy(\.isBlank) { known[id] = nil }
+                    var used = Set(olds.map(\.page.id)), added = 0
                     let pages = book.pages.enumerated().map { i, page in
-                        if let old = match[i] { return KnownBook.Page(id: it.pages[old].id, isTrue: it.pages[old].isTrue, hash: page.hash, ink: page.ink, place: it.pages[old].place) }
+                        if let old = match[i].map({ olds[$0] }) {
+                            if old.book != it.id { added += 1 }
+                            return KnownBook.Page(id: old.page.id, isTrue: old.page.isTrue, hash: page.hash, ink: page.ink, isBlank: page.isBlank, place: old.book == it.id ? old.page.place : it.count + added)
+                        }
                         var n = 0
                         func id() -> UUID { .derived(from: it.id, "\(page.hash)/\(n)") }
                         while used.contains(id()) { n += 1 }
                         used.insert(id())
                         added += 1
-                        return KnownBook.Page(id: id(), isTrue: false, hash: page.hash, ink: page.ink, place: it.count + added)
+                        return KnownBook.Page(id: id(), isTrue: false, hash: page.hash, ink: page.ink, isBlank: page.isBlank, place: it.count + added)
                     }
                     it.pages = pages
                     it.count += added
@@ -93,9 +130,10 @@ extension ServerStore {
                     if it.path != book.path || it.name.isEmpty { (it.name, it.folder) = (book.name, book.folder) }
                     (it.job, it.path, it.digest) = (book.job, book.path, book.digest)
                     k = it
+                    places = placed(it)
                 }
                 known[k.id] = k
-                out.append(k.pages.map { $0.place == 0 ? nil : ScanPlace(document: k.id, page: $0.id, place: $0.place, places: k.count, name: k.name, folder: k.folder) })
+                out.append(places)
             }
             // Of one that's gone from the tablet, and whose notes I've deleted for good, only what tells it apart is kept.
             for (id, k) in known where !taken.contains(id) && !k.name.isEmpty && !books.contains(where: { $0.own?.document == id || $0.path == k.path }) {
@@ -116,15 +154,16 @@ extension ServerStore {
 
     private static let scanBooks = UUID(uuidString: "6E1D0A52-6B0E-4C5B-9C57-0C2F6B1F0B9A")!
 
-    /// The remembered notebooks each one is. One whose file is there may be several: itself, and stand-ins from before.
+    /// The remembered notebooks each one is. It may be several: itself, and stand-ins from before. At most one is a true one.
     private static func claims(_ books: [ScanBook], _ known: [UUID: KnownBook]) -> [[UUID]] {
         var out = books.map { book in book.own.flatMap { known[$0.document] }.map { [$0.id] } ?? [] }, free = Set(known.keys).subtracting(out.flatMap { $0 })
         // Those whose file is there can't be another true one.
         free.subtract(books.compactMap { $0.own?.document })
-        func share(_ book: ScanBook, _ k: KnownBook) -> Int { match(book.pages, k.pages) { _ in true }.count }
+        func share(_ book: ScanBook, _ k: KnownBook) -> Int { match(book.pages.filter { !$0.isBlank }, k.pages.filter { !$0.isBlank }) { _ in true }.count }
         func claim(_ fits: (ScanBook, KnownBook) -> Bool) {
-            for (i, book) in books.enumerated() where book.own != nil || out[i].isEmpty {
-                let found = free.map { known[$0]! }.filter { (book.own == nil || !$0.isTrue) && fits(book, $0) }
+            for (i, book) in books.enumerated() {
+                let isKnown = book.own != nil || out[i].contains { known[$0]!.isTrue }
+                let found = free.map { known[$0]! }.filter { !(isKnown && $0.isTrue) && fits(book, $0) }
                 guard let best = found.max(by: { (share(book, $0), $1.id.uuidString) < (share(book, $1), $0.id.uuidString) }) else { continue }
                 out[i].append(best.id)
                 free.remove(best.id)
@@ -135,7 +174,7 @@ extension ServerStore {
         claim { $0.path == $1.path && share($0, $1) > 0 }
         claim { $0.job == $1.job && share($0, $1) > 0 }
         claim { book, k in
-            let written = min(book.pages.count { $0.ink?.isBlank == false }, k.pages.count { $0.ink?.isBlank == false })
+            let written = min(book.pages.count { !$0.isBlank }, k.pages.count { !$0.isBlank })
             return written > 0 && share(book, k) * 2 >= written
         }
         return out
@@ -181,15 +220,15 @@ extension ServerStore {
             """).compactMap { try UUID(uuidString: $0).flatMap { try load(RecordRef(.note, $0), db) } }
     }
 
-    private func strayImage(_ note: RecordState, _ db: Database) throws -> RecordState? {
+    func strayImage(_ note: RecordState, _ db: Database) throws -> RecordState? {
         try String.fetchAll(db, sql: """
-            SELECT id FROM record WHERE type = 'attachment' AND json_extract(fields, '$.owner') = ? AND substr(id, 15, 1) = '5' AND json_extract(clocks, '$._purged') IS NULL ORDER BY seq DESC LIMIT 1
-            """, arguments: [note.ref.description]).compactMap { try UUID(uuidString: $0).flatMap { try load(RecordRef(.attachment, $0), db) } }.first
+            SELECT id FROM record WHERE type = 'attachment' AND \(Self.reference("owner")) = ? AND substr(id, 15, 1) = '5' AND json_extract(clocks, '$._purged') IS NULL ORDER BY seq DESC LIMIT 1
+            """, arguments: [note.ref.description.lowercased()]).compactMap { try UUID(uuidString: $0).flatMap { try load(RecordRef(.attachment, $0), db) } }.first
     }
 
     /// Puts a stray note together with the note of the page it's of, if there's one with that picture or one like it. If
     /// there's none, the page is gone from the tablet, and the note only gets its picture back.
-    /// - Parameter ink: of its picture, or nil while that isn't here.
+    /// - Parameter ink: of its picture, or nil when that can't be told.
     public func gather(_ stray: UUID, ink: ScanInk?, now: Date = Date()) throws {
         try db.write { db in
             guard try !wasJustRestored(now, db), let note = try strays(db).first(where: { $0.ref.id == stray }), !note.deleted, let image = try strayImage(note, db) else { return }
@@ -208,7 +247,7 @@ extension ServerStore {
                     try fold(note, title: nil, base: base, into: kept, title: row.title, now: now, db)
                 } else { row.note = note.ref }
                 try save(row, best.1, best.2, db)
-            } else if ink != nil, note.fields[Schema.scan] ?? .null == .null {
+            } else if note.fields[Schema.scan] ?? .null == .null {
                 let title = note.fields["title"]?.string ?? "", name = title.replacing(/, page \d+$/, with: ""), place = title.firstMatch(of: /, page (\d{1,6})$/).flatMap { Int($0.1) } ?? 1
                 try perform(.set([Schema.scan: Scan(from: "reMarkable", document: name, page: place, pages: place, written: nil, image: image.ref.id).value]), on: note.ref, note,
                             job: Self.scanJob, clock: later(note, now), now: now, db)
@@ -226,15 +265,18 @@ extension ServerStore {
         guard old != new, let from = try scanRow(old.0.uuidString, old.1.uuidString, db) else { return }
         try db.execute(sql: "DELETE FROM scan_page WHERE document = ? AND page = ?", arguments: [old.0.uuidString, old.1.uuidString])
         var row = from
-        if let there = try scanRow(new.0.uuidString, new.1.uuidString, db), let a = try load(there.note, db), !a.deleted {
-            row = there
-            if let b = try load(from.note, db), !b.deleted {
-                // The one that has the page as it is now stays.
-                if from.hash == hash, there.hash != hash {
-                    row = from
-                    try fold(a, title: there.title, base: there.transcript, into: b, title: from.title, now: now, db)
-                } else { try fold(b, title: from.title, base: from.transcript, into: a, title: there.title, now: now, db) }
+        if let there = try scanRow(new.0.uuidString, new.1.uuidString, db) {
+            if let a = try load(there.note, db), !a.deleted {
+                row = there
+                if let b = try load(from.note, db), !b.deleted {
+                    // The one that has the page as it is now stays.
+                    if from.hash == hash, there.hash != hash {
+                        row = from
+                        try fold(a, title: there.title, base: there.transcript, into: b, title: from.title, now: now, db)
+                    } else { try fold(b, title: from.title, base: from.transcript, into: a, title: there.title, now: now, db) }
+                }
             }
+            // Whichever note is left, none is suggested again.
             row.todos = from.todos.union(there.todos)
             row.waiting = from.waiting || there.waiting
         }
@@ -265,9 +307,15 @@ extension ServerStore {
             if !more.isEmpty { fields["tags"] = .array(all + more) }
         }
         if !fields.isEmpty { kept = try perform(.set(fields), on: kept.ref, kept, job: Self.scanJob, clock: later(kept, now), now: now, db) }
-        for id in try String.fetchAll(db, sql: "SELECT id FROM record WHERE type = 'link' AND deleted = 0 AND json_extract(fields, '$.to') = ?", arguments: [note.ref.description]) {
+        for id in try String.fetchAll(db, sql: "SELECT id FROM record WHERE type = 'link' AND deleted = 0 AND \(Self.reference("to")) = ?", arguments: [note.ref.description.lowercased()]) {
             guard let link = try UUID(uuidString: id).flatMap({ try load(RecordRef(.link, $0), db) }), let from = link.fields["from"]?.string.flatMap(Schema.parseRef) else { continue }
             try linkScan(from, to: kept.ref, kind: link.fields["kind"]?.string, clock: later(kept, now), now: now, db)
+        }
+        // Images I put in it, which would be purged with it. The page's own pictures have derived ids, version 5.
+        for id in try String.fetchAll(db, sql: "SELECT id FROM record WHERE type = 'attachment' AND \(Self.reference("owner")) = ? AND substr(id, 15, 1) != '5' AND json_extract(clocks, '$._purged') IS NULL",
+                                      arguments: [note.ref.description.lowercased()]) {
+            guard let a = try UUID(uuidString: id).flatMap({ try load(RecordRef(.attachment, $0), db) }) else { continue }
+            try perform(.set(["owner": .string(kept.ref.description)]), on: a.ref, a, job: Self.scanJob, clock: later(a, now), now: now, db)
         }
         try perform(.delete, on: note.ref, note, job: Self.scanJob, clock: later(note, now), now: now, db)
     }

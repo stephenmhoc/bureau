@@ -389,6 +389,45 @@ final class Tablet {
         #expect(try notes(parts) == ["Plans, page 1": "Says a\n", "Plans, page 2": "Says b\n"])
     }
 
+    /// After a restore a device sends back a note of a page that was written on since, and can't come in yet: they're put together when it can.
+    @Test func aNoteSentBackWaitsForItsPage() async throws {
+        let parts = try parts(), importer = try #require(parts.remarkable), picture = Tablet.png("aa bb cc"), file = "pages/Plans/page-01.png"
+        defer { try? FileManager.default.removeItem(at: folder) }
+        tablet.notebooks = [.init(path: "Plans", pages: Self.pages(["aa bb cc dd"]))]
+        try tablet.save()
+        try tablet.write(file, Data())
+        let blob = try Blob.seal(picture), note = RecordRef(.note, .v7()), image = RecordRef(.attachment, .derived(from: note.id, "scan/image/\(Tablet.sha(picture))/0"))
+        try await #require(parts.blobs).add(blob)
+        let clock = HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: 0, node: "mac")
+        _ = try parts.store.push([
+            Op(actor: .user(device: "mac"), record: note, kind: .create(["kind": "handwritten", "title": "Plans", "body": "Mine.\n"]), clock: clock),
+            Op(actor: .user(device: "mac"), record: image, kind: .create(["owner": .string(note.description), "blob": .string(blob.id), "key": .string(blob.key), "mime": "image/png", "size": .int(Int64(picture.count))]), clock: clock),
+        ], as: .device(name: "mac", scope: .all))
+        for _ in 0..<3 { await importer.run(logger: logger) }
+        #expect(try notes(parts) == ["Plans": "Mine.\n"] && scan(parts, "Plans")?.image == image.id)
+        try tablet.write(file, Tablet.png("aa bb cc dd"))
+        for _ in 0..<2 { await importer.run(logger: logger) }
+        let left = try parts.store.allRecords().filter { $0.ref.type == .note && !$0.deleted }
+        let texts = try left.flatMap { try [$0.fields["body"]?.string ?? ""] + parts.store.conflictCopies(of: $0.ref.id) }
+        #expect(left.count == 1 && texts.contains { $0.contains("Mine.") } && texts.contains { $0.contains("Says aa bb cc dd") }, "\(texts)")
+    }
+
+    /// A notebook that says it has no end of pages doesn't keep the next one out.
+    @Test func anAbsurdNumberOfPagesIsLeft() async throws {
+        let parts = try parts(), importer = try #require(parts.remarkable)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        tablet.notebooks = ["A", "B", "C"].map { .init(path: $0, pages: Self.pages([$0])) }
+        try tablet.save()
+        for n in [Int.max, RemarkableFolder.maxPages] {
+            var list = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: tablet.root.appending(path: "manifest.json"))) as? [String: Any]), docs = try #require(list["documents"] as? [[String: Any]])
+            docs[1]["pages"] = n
+            list["documents"] = docs
+            try tablet.write(json: list, "manifest.json")
+            await importer.run(logger: logger)
+            #expect(try notes(parts) == ["A": "Says A\n", "C": "Says C\n"])
+        }
+    }
+
     @Test func brokenZipsAreRefused() throws {
         let folder = try #require(SafeFolder(FileManager.default.temporaryDirectory.path)), name = "bureau-zip-\(UUID().uuidString)"
         let url = FileManager.default.temporaryDirectory.appending(path: name)
@@ -409,6 +448,12 @@ final class Tablet {
                 _ = try open(bad)
             }
         }
+        // A list of pages that's there and can't be read: then it isn't known where they go.
+        let listed = Tablet.Notebook(path: "x", pages: Self.pages(["a", "b"]))
+        var spoilt = Tablet.zip(listed)
+        let at = try #require(spoilt.firstRange(of: Data("{\"cPages".utf8)))
+        spoilt[at.lowerBound] = UInt8(ascii: "x")
+        #expect(try open(spoilt) != nil && open(spoilt)?.notebook == nil)
         // The only written page torn out isn't one again.
         let torn = Self.pages(["a", nil]), book = try #require(try open(Tablet.zip(.init(path: "x", pages: torn, torn: [torn[0].id])))?.notebook)
         #expect(book.places.count == 1 && book.places[torn[0].id] == nil)

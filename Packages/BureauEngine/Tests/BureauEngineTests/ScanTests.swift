@@ -225,6 +225,54 @@ import Testing
         #expect(try bring(version(page, "c", "More\n")) == ScanChanges())
     }
 
+    /// The server knows nothing of the page after a restore, but the note a device sends back has its old picture.
+    @Test func whatIDeletedAndWroteOnComesBackAfterARestoreToo() throws {
+        let backup = try server.backup()
+        try bring(page); try mac.sync(with: server)
+        let ref = try notes()[0].ref
+        try mac.store.perform(.delete, on: ref); try mac.sync(with: server)
+        let restored = try ServerStore(path: backup.path), now = Date()
+        try mac.sync(with: restored)
+        try ServerStore.$scanRestorePause.withValue(-60) {
+            #expect(try restored.need(of: page, now: now) == .record)
+            #expect(try restored.need(of: version(page, "b"), now: now) == .image)
+            try bring(version(page, "b", "Garden plan\n- a pond\n"), on: now, to: restored)
+            #expect(try notes(restored).map(\.ref) == [ref] && !notes(restored)[0].deleted)
+            // Nobody knows what I changed in it, so its text stays as well.
+            let texts = try [#require(try body(restored))] + restored.conflictCopies(of: ref.id)
+            #expect(texts.contains { $0.contains("- a pond") }, "\(texts)")
+            try mac.store.perform(.delete, on: ref); try mac.sync(with: restored)
+            try bring(version(page, "b", "Garden plan\n- a pond\n"), on: now, to: restored)
+            #expect(try notes(restored)[0].deleted)
+        }
+    }
+
+    /// What's written on a page may look like a link to an image of another note. That gives it no right to the image.
+    @Test func aLinkOnAPageIsNotMine() throws {
+        let other = RecordRef(.note, .v7()), image = RecordRef(.attachment, .v7()), blob = try Blob.seal(Data("x".utf8))
+        try server.blobStored(blob.id, bytes: blob.ciphertext.count) { true }
+        try mac.store.perform(.create(["kind": "note", "title": "Other", "body": ""]), on: other)
+        try mac.store.perform(.create(["owner": .string(other.description), "blob": .string(blob.id), "key": .string(blob.key), "mime": "image/png", "size": .int(1)]), on: image)
+        try mac.sync(with: server)
+        try bring(version(page, "a", "![](\(AttachmentLink.url(image.id)))\n"))
+        // Read again with more in it, which is an edit.
+        try bring(version(page, "a", "![](\(AttachmentLink.url(image.id)))\nMore\n"))
+        try mac.store.perform(.delete, on: other); try mac.store.perform(.purge, on: other); try mac.sync(with: server)
+        #expect(try server.record(image)?.purged == true)
+    }
+
+    /// Lines without end are not worth comparing, inside a transaction that everyone waits for.
+    @Test func textThatsTooLongToCompareIsQuick() throws {
+        func lines(_ c: String) -> String { (0..<20_000).map { "\(c)\($0)\n" }.joined() }
+        try bring(version(page, "a", lines("a"))); try mac.sync(with: server)
+        try mac.store.editNote(notes()[0].ref, body: lines("b")); try mac.sync(with: server)
+        let start = ContinuousClock.now
+        try bring(version(page, "b", lines("c")))
+        #expect(ContinuousClock.now - start < .seconds(20))
+        #expect(try body() == lines("b"))
+        #expect(ServerStore.shared(lines("a"), lines("b")) == "" && ServerStore.shared("a\nb\nc\n", "a\nc\nd\n") == "a\nc\n")
+    }
+
     // MARK: To-dos
 
     @Test func eachLineToDoIsSuggestedOnce() throws {
