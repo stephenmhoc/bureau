@@ -62,13 +62,29 @@ extension SyncStatus {
         }
     }
 
-    /// What disconnecting and erasing would lose.
-    var erasingLoses: String {
-        switch unconfirmed + rejectedCount {
-        case 0: "Everything is on the server. You can connect again with a new setup link."
-        case 1: "1 change hasn't reached the server. Erasing loses it."
-        case let n: "\(n) changes haven't reached the server. Erasing loses them."
-        }
+    /// What disconnecting and erasing would lose: changes, and images and files, that are only here.
+    static func erasingLoses(changes: Int, files: Int) -> String {
+        let parts = [changes == 0 ? nil : changes == 1 ? "1 change" : "\(changes) changes",
+                     files == 0 ? nil : files == 1 ? "1 image or file" : "\(files) images and files"].compactMap(\.self)
+        guard !parts.isEmpty else { return "Everything is on the server. You can connect again with a new setup link." }
+        return changes + files == 1 ? "\(parts[0]) hasn't reached the server. Erasing loses it."
+            : "\(parts.joined(separator: " and ")) haven't reached the server. Erasing loses them."
+    }
+}
+
+/// Asks before an area or project goes to the Trash with what's in it, the same on every device.
+struct DeleteListAlert: ViewModifier {
+    let library: Library
+    @Binding var deleting: RecordRef?
+    let delete: (RecordRef) -> Void
+
+    func body(content: Content) -> some View {
+        let question = deleting.flatMap(library.questionBeforeDeleting)
+        // Emptied elsewhere while it was asked: there's less to say, and still a question.
+        content.alert(question?.title ?? "Delete it?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { ref in
+            Button("Delete", role: .destructive) { deleting = nil; delete(ref) }
+            Button("Cancel", role: .cancel) { deleting = nil }
+        } message: { _ in Text(question?.message ?? "There’s nothing in it any more.") }
     }
 }
 

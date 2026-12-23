@@ -3,6 +3,7 @@ import BureauEngine
 import BureauKit
 import Foundation
 import Testing
+import UIKit
 import UserNotifications
 @testable import Bureau
 
@@ -102,6 +103,71 @@ struct AppLinkTests {
         try Data("secret".utf8).write(to: place.appending(path: "a.txt"))
         AppModel(keychain: Kept()).disconnect(eraseLocalData: false)
         #expect(!FileManager.default.fileExists(atPath: place.path))
+    }
+
+    /// A library with a server that can't be reached.
+    @MainActor private func offline(_ name: String) throws -> AppModel {
+        final class Kept: ConnectionKeeping {
+            var saved: Connection?
+            func load() throws -> Connection? { saved }
+            func save(_ c: Connection) throws { saved = c }
+            func delete() throws { saved = nil }
+        }
+        let app = AppModel(keychain: Kept())
+        try app.connect(setupLink: Connection(serverURL: URL(string: "http://localhost:9")!, keyConfig: Data([1, 0, 0x20] + Array(repeating: 9, count: 32) + [0, 4, 0, 1, 0, 3]),
+                                              token: "bud_one", deviceName: "\(name)-\(ProcessInfo.processInfo.processIdentifier)").setupLink)
+        return app
+    }
+
+    /// Leaving and coming back quickly: a pause from before never stops the sync that's running since, whichever was first.
+    @Test @MainActor func comingBackQuicklyLeavesSyncRunning() async throws {
+        let app = try offline("visits")
+        defer { app.disconnect(eraseLocalData: true) }
+        #expect(await app.isSyncing)
+        await app.pauseSync()
+        #expect(await !app.isSyncing)
+        app.resumeSync()
+        #expect(await app.isSyncing)
+        for yields in 1..<12 {
+            let leaving = Task { await app.pauseSync() }
+            for _ in 0..<yields { await Task.yield() }
+            app.resumeSync()
+            await leaving.value
+            #expect(await app.isSyncing, "back after \(yields)")
+        }
+        // Out, in and out again: the last one counts.
+        let first = Task { await app.pauseSync() }
+        await Task.yield()
+        app.resumeSync()
+        let last = Task { await app.pauseSync() }
+        await first.value; await last.value
+        #expect(await !app.isSyncing)
+        // Time running out in the background is no reason to stop once it's back on screen.
+        let short = Task { await app.sync(within: .milliseconds(30)) }
+        await Task.yield()
+        app.resumeSync()
+        _ = await short.value
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(await app.isSyncing)
+    }
+
+    /// What erasing loses is counted then, pictures and what's still being typed too.
+    @Test @MainActor func erasingSaysWhatItLoses() async throws {
+        let app = try offline("erase")
+        defer { app.disconnect(eraseLocalData: true) }
+        let library = try #require(app.library)
+        #expect(app.disconnectWarning.hasPrefix("Everything is on the server.") && !app.canSendFirst)
+        let id = try #require(library.addNote("Trip"))
+        #expect(app.disconnectWarning.hasPrefix("1 change hasn't reached the server. Erasing loses it.") && app.canSendFirst)
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
+        _ = try await #require(app.attachments).addImage(picture, to: id)
+        #expect(app.disconnectWarning.hasPrefix("2 changes and 1 image or file haven't reached the server. Erasing loses them."))
+        #expect(SyncStatus.erasingLoses(changes: 0, files: 1) == "1 image or file hasn't reached the server. Erasing loses it.")
+        #expect(SyncStatus.erasingLoses(changes: 0, files: 2) == "2 images and files haven't reached the server. Erasing loses them.")
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "typed")
+        app.saveEdits()
+        #expect(app.disconnectWarning.hasPrefix("3 changes and"))
     }
 
     @Test @MainActor func aNewTokenKeepsThePinnedKey() throws {

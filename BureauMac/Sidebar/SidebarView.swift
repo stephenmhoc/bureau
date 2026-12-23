@@ -179,7 +179,7 @@ struct SidebarView: View {
                 }
                 Button("History…") { model.showHistory(of: p.ref) }
                 Divider()
-                Button("Delete Project", role: .destructive) { model.deleteList(p.ref) }
+                Button("Delete Project", role: .destructive) { model.askToDeleteList(p.ref) }
             }
         case .area(let aid):
             if let a = library.snapshot.area(aid) {
@@ -195,7 +195,7 @@ struct SidebarView: View {
                 }
                 Button("History…") { model.showHistory(of: a.ref) }
                 Divider()
-                Button("Delete Area", role: .destructive) { model.deleteList(a.ref) }
+                Button("Delete Area", role: .destructive) { model.askToDeleteList(a.ref) }
             }
         default:
             EmptyView()

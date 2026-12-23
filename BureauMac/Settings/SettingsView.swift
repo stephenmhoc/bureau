@@ -84,6 +84,7 @@ private struct SyncSettings: View {
     @State private var name = AppModel.suggestedDeviceName()
     @State private var error: String?
     @State private var confirmDisconnect = false
+    @State private var isSendingFirst = false
     @State private var problem: String?
 
     /// The pasted link has a setup code, so this Mac registers under a name and waits for approval.
@@ -119,7 +120,7 @@ private struct SyncSettings: View {
                             Button("Try Again", action: model.restartSync)
                         }
                         Spacer()
-                        Button("Disconnect…", role: .destructive) { confirmDisconnect = true }
+                        Button("Disconnect…", role: .destructive) { model.saveEdits(); confirmDisconnect = true }.disabled(isSendingFirst)
                     }
                 }
             } else if let failure = model.failure {
@@ -128,7 +129,7 @@ private struct SyncSettings: View {
                     HStack {
                         Button("Try Again", action: model.reopen)
                         Spacer()
-                        Button("Disconnect…", role: .destructive) { confirmDisconnect = true }
+                        Button("Disconnect…", role: .destructive) { model.saveEdits(); confirmDisconnect = true }.disabled(isSendingFirst)
                     }
                 } header: {
                     Text("Bureau can’t open")
@@ -151,6 +152,7 @@ private struct SyncSettings: View {
             Text(problem ?? "")
         }
         .confirmationDialog("Disconnect this Mac from the server?", isPresented: $confirmDisconnect) {
+            if model.canSendFirst { Button("Send Everything First", action: sendFirst) }
             Button("Disconnect and Erase This Mac's Copy", role: .destructive) { disconnect(erase: true) }
             if model.publishing.keepsBlogs {
                 Button("Disconnect, Erase, and Remove Blogs", role: .destructive) { if removeBlogs() { disconnect(erase: true) } }
@@ -159,6 +161,12 @@ private struct SyncSettings: View {
         } message: {
             Text(model.disconnectWarning)
         }
+    }
+
+    /// Then asks again, saying what's left.
+    private func sendFirst() {
+        isSendingFirst = true
+        Task { await model.sendFirst(); isSendingFirst = false; confirmDisconnect = true }
     }
 
     /// Pasting a setup link: to connect, or to replace a token the server no longer accepts with a new one for this Mac.

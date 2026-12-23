@@ -493,10 +493,10 @@ private struct ListMenu: View {
                 Button("Complete Project", systemImage: "checkmark") {
                     model.completeProject(id)
                 }
-                Button("Delete Project", systemImage: "trash", role: .destructive) { model.flushEdits(); model.session.deleteList(RecordRef(.project, id)) }
+                Button("Delete Project", systemImage: "trash", role: .destructive) { model.askToDeleteList(RecordRef(.project, id)) }
             }
             if case .area(let id) = model.session.list {
-                Button("Delete Area", systemImage: "trash", role: .destructive) { model.flushEdits(); model.session.deleteList(RecordRef(.area, id)) }
+                Button("Delete Area", systemImage: "trash", role: .destructive) { model.askToDeleteList(RecordRef(.area, id)) }
             }
         } label: { GlassCircle(symbol: "ellipsis") }
             .buttonStyle(.plain)

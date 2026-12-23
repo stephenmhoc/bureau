@@ -14,7 +14,6 @@ struct ListsView: View {
     @State private var bottomGap: CGFloat = 0
     @State private var drop = ListDrop()
     /// The project or area whose deletion is being confirmed.
-    @State private var deleting: RecordRef?
     @Namespace private var zoom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -65,10 +64,6 @@ struct ListsView: View {
         .onGeometryChange(for: CGFloat.self) { max(0, 34 - $0.safeAreaInsets.bottom) } action: { bottomGap = $0 }
         .toolbarVisibility(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsSettings) { SettingsView() }
-        .alert(deleteTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { ref in
-            Button("Delete", role: .destructive) { delete(ref) }
-            Button("Cancel", role: .cancel) {}
-        } message: { ref in Text(deleteMessage(ref)) }
     }
 
     /// Where the project or area being dragged will go.
@@ -185,7 +180,7 @@ struct ListsView: View {
                         .animation(.spring(duration: 0.6, bounce: 0.2), value: progress.done)
                 } trailing: { _ in EmptyView() }
                 .opacity(p.isSomeday ? 0.5 : 1)
-                .modifier(SwipeToDelete(list: .project(id), title: "Delete Project", drop: drop) { askToDelete(RecordRef(.project, id)) })
+                .modifier(SwipeToDelete(list: .project(id), title: "Delete Project", drop: drop) { model.askToDeleteList(RecordRef(.project, id)) })
             }
         case .area(let id):
             if let a = s.area(id) {
@@ -210,7 +205,7 @@ struct ListsView: View {
                         .padding(.trailing, -12)
                     }
                 }
-                .modifier(SwipeToDelete(list: .area(id), title: "Delete Area", drop: drop) { askToDelete(RecordRef(.area, id)) })
+                .modifier(SwipeToDelete(list: .area(id), title: "Delete Area", drop: drop) { model.askToDeleteList(RecordRef(.area, id)) })
             }
         case .gap:
             Color.clear.frame(height: 12).accessibilityHidden(true)
@@ -224,37 +219,6 @@ struct ListsView: View {
             collapsedAreas = collapsed.symmetricDifference([area]).intersection(library.snapshot.areas.map(\.id))
                 .map(\.uuidString).sorted().joined(separator: ",")
         }
-    }
-
-    private func openTodos(in ref: RecordRef) -> Int {
-        let s = library.snapshot
-        guard ref.type == .area else { return library.openTodos(inProject: ref.id).count }
-        return s.todos.count { t in t.isOpen && (s.projectID(of: t).map { s.project($0)?.area == ref.id } ?? (t.area == ref.id)) }
-    }
-
-    /// Something empty goes at once; it can be put back from the Trash.
-    private func askToDelete(_ ref: RecordRef) {
-        let hasProjects = ref.type == .area && library.snapshot.projects.contains { $0.area == ref.id }
-        if hasProjects || openTodos(in: ref) > 0 { deleting = ref } else { delete(ref) }
-    }
-
-    private func delete(_ ref: RecordRef) {
-        model.flushEdits()
-        withAnimation(Motion.rows(reduce: reduceMotion)) { model.session.deleteList(ref) }
-    }
-
-    private var deleteTitle: String {
-        guard let deleting else { return "" }
-        let list: ListID = deleting.type == .area ? .area(deleting.id) : .project(deleting.id), title = list.title(in: library.snapshot)
-        return title.isEmpty ? "Delete this \(deleting.type == .area ? "area" : "project")?" : "Delete “\(title)”?"
-    }
-
-    private func deleteMessage(_ ref: RecordRef) -> String {
-        let todos = openTodos(in: ref), projects = ref.type == .area ? library.snapshot.projects.count { $0.area == ref.id && $0.isOpen } : 0
-        let parts = [projects > 0 ? "\(projects) project\(projects == 1 ? "" : "s")" : nil, todos > 0 ? "\(todos) open to-do\(todos == 1 ? "" : "s")" : nil]
-            .compactMap(\.self)
-        return parts.isEmpty ? "What’s in it goes to the Trash too. You can put it all back from there."
-            : "Its \(parts.joined(separator: " and ")) go to the Trash too. You can put it all back from there."
     }
 
     private func newProject() {
