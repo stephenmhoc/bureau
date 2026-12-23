@@ -42,6 +42,7 @@ struct SearchResultsView: View {
             if kept != model.selection { model.selection = kept }
         }
         .onChange(of: [model.searchText, model.searchScope.rawValue]) { if model.selection.isEmpty { model.followFound() } }
+        .onChange(of: search.query) { model.findAgain() }
         .onChange(of: library.version) { model.leaveFoundIfGone() }
         .task(id: [model.searchText, library.version]) { await search.update(model.searchText, library: library) }
     }
@@ -65,8 +66,11 @@ struct SearchResultsView: View {
             .scrollEdgeEffectStyle(.soft, for: .top)
             .environment(\.defaultMinListRowHeight, 1)
             .focused($focused)
-            .onCopyCommand { model.copyTodos(); return [] }
-            .onDeleteCommand { model.delete() }
+            .onCopyCommand {
+                if model.noteTargets.isEmpty { model.copyTodos() } else { model.copyNotes() }
+                return []
+            }
+            .onDeleteCommand { if model.noteTargets.isEmpty { model.delete() } else { model.deleteNotes(model.noteTargets) } }
             .onExitCommand { model.searchText = "" }
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if ids.count == 1, let id = ids.first {
@@ -160,11 +164,16 @@ private struct SearchHitRow: View {
         .contentShape(Rectangle())
         .background(ViewProbe { [model, id = hit.id] in model.rowViews[id] = WeakView($0) })
         .accessibilityElement(children: .combine)
+        .accessibilityValue(todo?.state == .completed ? "Completed" : todo?.state == .canceled ? "Canceled" : "")
+        .accessibilityActions { if let todo { Button(todo.isDone ? "Mark as Open" : "Complete") { toggle(todo) } } }
     }
+
+    private var todo: Todo? { if case .todo(let t) = hit { t.todo } else { nil } }
+    private func toggle(_ t: Todo) { library.toggleDone(t.id, undo: model.undo) }
 
     @ViewBuilder private func symbol(_ lit: Bool) -> some View {
         switch hit {
-        case .todo(let t): TodoCheckbox(state: t.todo.state, size: 14) { library.toggleDone(t.id, undo: model.undo) }
+        case .todo(let t): TodoCheckbox(state: t.todo.state, size: 14) { toggle(t.todo) }.accessibilityHidden(true)   // the row says it and does it
         case .note(let n):
             Image(systemName: n.note.kind == .journal ? "moon" : n.note.kind == .handwritten ? "pencil" : "note.text").font(.system(size: 12.5))
                 .foregroundStyle(lit ? .white : n.note.kind == .journal ? Palette.evening : Palette.note)
@@ -193,8 +202,6 @@ private struct SearchHitRow: View {
         }
     }
 }
-
-private extension FoundTodo { var id: UUID { todo.id } }
 
 /// A to-do that was found, to read. It's written in where it lives.
 private struct FoundTodoView: View {

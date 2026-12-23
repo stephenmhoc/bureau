@@ -69,6 +69,15 @@ struct HandwrittenPageTests {
             model.noteEditor?.showFind()
             #expect(PageMode.saved == .both && !page.hidesText && page.isEditable)
 
+            // So does taking back what was typed in it, and nothing hidden is selected.
+            let editor = try #require(model.noteEditor), was = page.string
+            page.insertText("Mine ", replacementRange: NSRange(location: 0, length: 0))
+            page.setSelectedRange(NSRange(location: 0, length: 4))
+            NoteEditor.setPageMode(.page)
+            #expect(page.selectedRange().length == 0 && page.accessibilityValue() == "")
+            editor.undoLast()
+            #expect(page.string == was && !page.hidesText)
+
             NoteEditor.setPageMode(.text)
             #expect(paper.isHidden && page.isEditable && text(page).height > 60)
         }
@@ -124,6 +133,13 @@ struct HandwrittenPageTests {
             #expect(paper.accessibilityHelp() == AttachmentStore.Failure.offline.description)
             #expect(paper.menu(for: NSEvent())?.items.contains { $0.title == "Try Again" } == true)
             #expect(paper.accessibilityLabel() == "Handwritten page, Page 2 of Offsite")
+            // Copying what can't be had leaves what was copied before.
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.setString("kept", forType: .string)
+            paper.copyPage(to: board)
+            try await settle()
+            #expect(board.string(forType: .string) == "kept")
             try bring(id, 0, app)
             try await settle(500)
             #expect(paper.accessibilityHelp() == "Shows the page large")
@@ -170,6 +186,10 @@ struct HandwrittenPageTests {
         let day = try look(1, 1, 1, dark: false)
         #expect(isNear(day, [0xF9, 0xF8, 0xF4]))
         #expect(try look(0, 0, 0, dark: false) == [0, 0, 0])
+        // What isn't drawn on is paper.
+        let clear = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let blank = try #require(PageLook.make(clear.makeImage()!, dark: true)?.dataProvider?.data) as Data
+        #expect(isNear(blank.prefix(3).map(Int.init), night))
         // Red ink is still red.
         let red = try look(0.8, 0.1, 0.1, dark: true)
         #expect(red[0] > red[1] + 60 && red[0] > red[2] + 60)
@@ -196,6 +216,8 @@ struct HandwrittenPageTests {
             model.selection = [id2]
             try await settle()
             let mine = try #require(model.foundEditor)
+            // Commands are for the note chosen, and to-dos for those listed.
+            #expect(model.noteTargets == [id2] && model.targets.isEmpty && model.visibleTodos.map(\.id) == [todo])
             mine.page.title.insertText("Costs", replacementRange: NSRange(location: 0, length: 17))
             mine.flush()
             try await settle(500)

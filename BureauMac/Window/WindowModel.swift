@@ -103,7 +103,7 @@ final class WindowModel {
     /// There's room for it.
     @ObservationIgnored var showsFound = false
     /// The results, top to bottom.
-    @ObservationIgnored var foundOrder: [UUID] = []
+    var foundOrder: [UUID] = []
     var searchScope: SearchScope = .all
     @ObservationIgnored var recentEditors: [NoteEditor] = []
     /// The note last open in each notes list.
@@ -319,7 +319,8 @@ final class WindowModel {
 
     /// The to-dos on screen, top to bottom.
     var visibleTodos: [Todo] {
-        if isSearching { return library.search(searchText) }
+        // Those listed, once they are.
+        if isSearching { return foundOrder.isEmpty ? library.search(searchText) : foundOrder.compactMap(library.snapshot.todo) }
         return content.allTodos
     }
 

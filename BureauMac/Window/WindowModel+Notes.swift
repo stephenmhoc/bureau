@@ -34,7 +34,11 @@ extension WindowModel: NoteHost {
     var showsNotes: Bool { !isSearching && (list.isNotes || noteEditor != nil) }
 
     var noteTargets: [UUID] {
-        guard !isSearching else { return [] }
+        if isSearching {
+            let chosen = foundOrder.filter(selection.contains), notes = chosen.filter { library.snapshot.note($0) != nil }
+            // With to-dos among them, commands are for those.
+            return notes.count == chosen.count ? notes : []
+        }
         return list.isNotes ? orderedNoteSelection : noteEditor.map { [$0.id] } ?? []
     }
 
@@ -82,6 +86,13 @@ extension WindowModel: NoteHost {
         foundFor = [searchText, searchScope.rawValue]
         editor.find(SearchWords(searchText))
         library.markRead(id)
+    }
+
+    /// Looking for something else, and it's among that too: to its place in there, unless I'm writing in it.
+    func findAgain() {
+        guard let editor = foundEditor, foundOrder.contains(editor.id) else { return }
+        foundFor = [searchText, searchScope.rawValue]
+        if !editor.isFocused { editor.find(SearchWords(searchText)) }
     }
 
     func closeFound() {
@@ -216,6 +227,7 @@ extension WindowModel: NoteHost {
         let ids = ids.filter { library.snapshot.note($0) != nil }
         guard !ids.isEmpty else { return }
         if let id = noteEditor?.id, ids.contains(id) { noteEditor?.flush() }
+        if let id = foundEditor?.id, ids.contains(id) { foundEditor?.flush() }
         let all = orderedNotes.map(\.id), last = all.lastIndex(where: ids.contains)
         let next = last.flatMap { i in all[(i + 1)...].first { !ids.contains($0) } ?? all[..<i].last { !ids.contains($0) } }
         Self.animated { session.perform { library.deleteNotes(ids, undo: undo) } }
@@ -230,7 +242,7 @@ extension WindowModel: NoteHost {
     /// ⇧⌘M on notes: the picker, by the open note or over several.
     func moveNotes() {
         guard !pinnable.isEmpty else { return }
-        if noteTargets.count == 1, let noteEditor { noteEditor.isMoving = true } else { isMovingNotes = true }
+        if noteTargets.count == 1, let shownEditor { shownEditor.isMoving = true } else { isMovingNotes = true }
     }
 
     /// ⇧⌘T on notes, likewise.
@@ -238,12 +250,12 @@ extension WindowModel: NoteHost {
 
     func tagNotes(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
-        if let noteEditor, ids == [noteEditor.id] { noteEditor.isTagging = true } else { taggingNotes = ids }
+        if let shownEditor, ids == [shownEditor.id] { shownEditor.isTagging = true } else { taggingNotes = ids }
     }
 
     /// ⌘C in the column: the notes' text, for anywhere else.
     func copyNotes(to board: NSPasteboard = .general) {
-        noteEditor?.flush()
+        shownEditor?.flush()
         let notes = noteTargets.compactMap { library.snapshot.note($0) }
         guard !notes.isEmpty else { return }
         let blocks = notes.flatMap { ($0.title.isEmpty ? [] : [RichText.Block(.heading(1), [RichText.Run($0.title)])]) + RichText(markdown: $0.body).blocks }

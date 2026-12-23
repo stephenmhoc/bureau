@@ -7,7 +7,10 @@ import SwiftUI
 /// File › Export as and Share: a note as a file of its own, or on its way to someone.
 @MainActor
 enum NoteSharing {
-    enum Shared { case text, file(NoteFileKind), page }
+    enum Shared {
+        case text, file(NoteFileKind), page
+        var isPage: Bool { if case .page = self { true } else { false } }
+    }
 
     static func export(_ kind: NoteFileKind, _ host: any NoteHost) {
         guard let editor = host.shownEditor, let window = editor.page.window else { return }
@@ -62,9 +65,12 @@ enum NoteSharing {
                     let made = try await NoteFileMaker.text(of: note, files: files)
                     (item, missing, folder) = (made.text, made.missing, nil)
                 case .page:
-                    guard let page = note.page, let files else { throw AttachmentStore.Failure.missing }
+                    guard let page = note.page, let files else { throw AttachmentStore.Failure.offline }
                     let data = try await files.data(for: page), new = try NoteOpened.newFolder(), url = new.appending(path: NoteExport.fileName(NoteExport.pageWords(note), for: files.attachment(page)))
-                    try data.write(to: url)
+                    do { try await Task.detached { try data.write(to: url) }.value } catch {
+                        try? FileManager.default.removeItem(at: new)
+                        throw error
+                    }
                     (item, missing, folder) = (url, 0, new)
                 case .file(let kind):
                     let new = try NoteOpened.newFolder()
@@ -86,7 +92,7 @@ enum NoteSharing {
                 // Under the toolbar, where its button is.
                 let room = view.safeAreaRect
                 picker.show(relativeTo: NSRect(x: room.maxX - 60, y: view.isFlipped ? room.minY : room.maxY - 1, width: 1, height: 1), of: view, preferredEdge: view.isFlipped ? .maxY : .minY)
-            } catch { await say("The note couldn’t be shared.", error.localizedDescription, window) }
+            } catch { await say(kind.isPage ? "The page couldn’t be shared." : "The note couldn’t be shared.", (error as? AttachmentStore.Failure)?.description ?? error.localizedDescription, window) }
         }
     }
 

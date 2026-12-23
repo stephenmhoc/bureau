@@ -184,7 +184,6 @@ final class NoteTextView: NSTextView {
             belowHeight = height
             layOutPage()
         }
-        layOutPage()
     }
 
     private func host(_ view: some View, height: @escaping (CGFloat) -> Void) -> NSView {
@@ -266,7 +265,8 @@ final class NoteTextView: NSTextView {
         if hidesText != hides { hideText(hides) }
         textContainer?.size.width = width
         if widthChanged { editor.pageWidthChanged() }
-        textContainerInset = NSSize(width: left, height: (top + Self.bottomMargin) / 2)
+        textContainerInset = NSSize(width: side, height: (top + Self.bottomMargin) / 2)
+        invalidateTextContainerOrigin()
         // All of it, or marks like a spelling underline can stay where the text used to be.
         marks.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
         needsDisplay = true
@@ -274,7 +274,12 @@ final class NoteTextView: NSTextView {
 
     /// With no room in its container only a line of the text is laid out, and that isn't drawn, clicked or typed in.
     private func hideText(_ hides: Bool) {
-        if hides, window?.firstResponder === self || window?.firstResponder === cell { window?.makeFirstResponder(nil) }
+        if hides {
+            if window?.firstResponder === self || window?.firstResponder === cell { window?.makeFirstResponder(nil) }
+            // Nothing is done to a selection that can't be seen.
+            editor?.tables.settle()
+            setSelectedRange(NSRange(location: NSMaxRange(selectedRange()), length: 0))
+        }
         hidesText = hides
         textContainer?.size.height = hides ? 0.5 : .greatestFiniteMagnitude
         isEditable = !hides && editor?.isEditable == true

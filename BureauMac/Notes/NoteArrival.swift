@@ -43,8 +43,8 @@ extension NoteEditor {
         if let began = now.began, Date().timeIntervalSince(began) > 1 { arrival = nil; return }
         if now.began == nil { now.began = Date() }
         switch now.place {
-        case _ where page.hidesText: break
         case .top: page.scroll(NSPoint(x: 0, y: -scroll.contentInsets.top))
+        case _ where page.hidesText: break
         case .left(let place):
             if let top = place.top { scroll(to: top.location(in: text), offset: place.offset) }
         case .match(let range):

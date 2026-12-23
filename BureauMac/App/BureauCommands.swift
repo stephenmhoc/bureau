@@ -276,8 +276,13 @@ struct BureauCommands: Commands {
 private struct FindAgainItems: View {
     let editor: NoteEditor?
 
+    private func again(_ action: NSTextFinder.Action) {
+        editor?.showText()
+        editor?.page.find(action)
+    }
+
     var body: some View {
-        Button("Find Next") { editor?.page.find(.nextMatch) }.keyboardShortcut("g").disabled(editor == nil)
-        Button("Find Previous") { editor?.page.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(editor == nil)
+        Button("Find Next") { again(.nextMatch) }.keyboardShortcut("g").disabled(editor == nil)
+        Button("Find Previous") { again(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(editor == nil)
     }
 }

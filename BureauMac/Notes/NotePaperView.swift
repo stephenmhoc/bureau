@@ -28,7 +28,12 @@ final class NotePaperView: NSView, NSDraggingSource {
         guard id != self.id, let files = page?.editor?.files, let app = files.app else { return }
         self.id = id
         shape = PagePicture.size(id, in: files.store)
-        let view = AnyView(NotePaper(id: id, load: load).environment(app))
+        let view = AnyView(NotePaper(id: id, load: load) { [weak self] size in
+            // Its record didn't say, or came after the note.
+            guard let self, self.id == id, abs(size.height / size.width - shape.height / shape.width) > 0.01 else { return }
+            shape = size
+            self.page?.layOutPage()
+        }.environment(app))
         if let picture { picture.rootView = view; return }
         let picture = NSHostingView(rootView: view)
         picture.sizingOptions = []
@@ -59,7 +64,8 @@ final class NotePaperView: NSView, NSDraggingSource {
 
     /// Quick Look, or another go when it couldn't be loaded.
     @objc func open() {
-        if load.trouble != nil { return load.retry() }
+        // Hidden, it has no way to say how that went.
+        if load.trouble != nil, !isHidden { return load.retry() }
         if let spot { page?.quickLook(spot) }
     }
 
@@ -99,13 +105,13 @@ final class NotePaperView: NSView, NSDraggingSource {
     /// The picture alone. Its address would be of an image the note it's pasted in doesn't have.
     func copyPage(to board: NSPasteboard) {
         guard let spot, let editor = page?.editor, let store = editor.files.store else { return }
-        board.clearContents()
         let mine = board.changeCount
         Task {
             do {
                 let data = try await store.data(for: spot.id), type = store.attachment(spot.id).flatMap { UTType(mimeType: $0.mime) } ?? .png
                 // Unless something else has been copied while it loaded.
                 guard board.changeCount == mine else { return }
+                board.clearContents()
                 board.setData(data, forType: .init(type.identifier))
             } catch { editor.problem = NoteFiles.words(error) }
         }
@@ -121,12 +127,14 @@ final class NotePaperView: NSView, NSDraggingSource {
 private struct NotePaper: View {
     let id: UUID
     let load: PageLoad
+    let loaded: (CGSize) -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         PagePicture(id: id, load: load)
             .clipShape(shape)
             .overlay(shape.strokeBorder(Palette.rim, lineWidth: 0.5))
+            .onChange(of: load.image.map { CGSize(width: $0.width, height: $0.height) }) { _, size in if let size { loaded(size) } }
     }
 }
 
@@ -155,25 +163,26 @@ struct NotePageTodos: View {
 
     private func dismiss(_ page: PageTodo) { if let note = library.snapshot.note(editor.id) { library.dismiss(page, from: note, undo: editor.undoManager()) } }
 
+    private func words(_ page: PageTodo) -> some View {
+        let t = page.todo
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(t.title.isEmpty ? "New To-Do" : t.title).font(.system(size: 13.5)).foregroundStyle(t.isDone ? Palette.muted : Palette.ink).lineLimit(2)
+            if page.isSame {
+                Label(PageWords.same(t, today: library.today, calendar: library.calendar), systemImage: "link").labelStyle(.tightIcon).font(.system(size: 11.5)).foregroundStyle(Palette.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
     private func row(_ page: PageTodo) -> some View {
         let t = page.todo
         return HStack(spacing: 10) {
             TodoCheckbox(state: t.state, size: 16) {
                 if page.isSuggested { withAnimation { library.accept(t.id, undo: editor.undoManager()) } } else { library.toggleDone(t.id, undo: editor.undoManager()) }
             }
-            Button { if !page.isSuggested { editor.onOpenTodo(t.id) } } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title.isEmpty ? "New To-Do" : t.title).font(.system(size: 13.5)).foregroundStyle(t.isDone ? Palette.muted : Palette.ink).lineLimit(2)
-                    if page.isSame {
-                        Label(PageWords.same(t, today: library.today, calendar: library.calendar), systemImage: "link").labelStyle(.tightIcon).font(.system(size: 11.5)).foregroundStyle(Palette.muted)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .allowsHitTesting(!page.isSuggested)
-            .help(page.isSuggested ? "" : "Show in List")
+            // Until it's mine there's no list to show it in.
+            if page.isSuggested { words(page) } else { Button { editor.onOpenTodo(t.id) } label: { words(page) }.buttonStyle(.plain).help("Show in List") }
             if page.isSuggested {
                 Button("Not Now", systemImage: "xmark") { withAnimation { dismiss(page) } }
                     .labelStyle(.iconOnly).buttonStyle(.plain)

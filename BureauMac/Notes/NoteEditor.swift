@@ -468,7 +468,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     }
 
     /// For what's about to happen in the text, when only the page is showing.
-    private func showText() { if page.hidesText { Self.setPageMode(.both) } }
+    func showText() { if page.hidesText { Self.setPageMode(.both) } }
 
     /// Where some of the text is on the screen, in the page or in a cell.
     func screenRect(_ range: NSRange) -> NSRect {
@@ -693,7 +693,9 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     func undoLast() {
         switch nextUndo()?.place {
-        case .text: undo()
+        case .text:
+            showText()
+            undo()
         case .title: page.title.undo.undo()
         case .window: (undoManager() ?? page.window?.undoManager)?.undo()
         case nil: break
@@ -702,7 +704,9 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     func redoNext() {
         switch nextRedo()?.place {
-        case .text: redo()
+        case .text:
+            showText()
+            redo()
         case .title: page.title.undo.redo()
         case .window: (undoManager() ?? page.window?.undoManager)?.redo()
         case nil: break
@@ -972,6 +976,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// An earlier version, or one set aside, in place of the text: one step, which Undo takes back. Returns whether it is now.
     func use(_ version: String) -> Bool {
         guard isEditable else { return false }
+        showText()
         page.commitComposing()
         tables.settle()
         takeIn()
