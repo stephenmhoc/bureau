@@ -5,10 +5,16 @@ import SwiftUI
 /// Making to-dos and going to lists work without a main window in front, by bringing one forward or opening one.
 struct BureauCommands: Commands {
     let app: AppModel
-    @FocusedValue(\.windowModel) private var model
-    @FocusedValue(\.quickFind) private var quickFind
-    @FocusedValue(\.noteHost) private var noteHost
+    let quickNote: QuickNoteController
+    @FocusedValue(\.windowModel) private var focusedModel
+    @FocusedValue(\.quickFind) private var focusedQuickFind
+    @FocusedValue(\.noteHost) private var focusedNoteHost
     @Environment(\.openWindow) private var openWindow
+
+    // While Quick Note has the keyboard, nothing here is for the window behind it.
+    private var model: WindowModel? { quickNote.host == nil ? focusedModel : nil }
+    private var quickFind: QuickFind? { quickNote.host == nil ? focusedQuickFind : nil }
+    private var noteHost: NoteHostBox? { quickNote.host ?? focusedNoteHost }
 
     var body: some Commands {
         SidebarCommands()
@@ -19,7 +25,7 @@ struct BureauCommands: Commands {
                 .keyboardShortcut(showsNotes ? nil : KeyboardShortcut("n"))
                 .disabled(!(model?.canCreateTodo ?? canOpen))
             // ⌘N where notes are showing, as in Apple Notes.
-            Button("New Note") { run { $0.newNote() } }
+            Button("New Note") { if quickNote.host != nil { quickNote.newNote() } else { run { $0.newNote() } } }
                 .keyboardShortcut(showsNotes ? KeyboardShortcut("n") : KeyboardShortcut("n", modifiers: [.command, .option, .control]))
                 .disabled(!canOpen)
             Button("New Repeating To-Do") { model?.newRepeatingTodo() }

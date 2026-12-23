@@ -280,6 +280,21 @@ struct QuickEntryShortcutsTests {
         #expect(shortcuts.autofill == .autofillAlternative)
     }
 
+    @Test func quickNotesClashesWithNeither() throws {
+        let suite = "QuickEntryShortcutsTests.note"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let shortcuts = QuickEntryShortcuts(defaults: defaults)
+        #expect(shortcuts.quickNote.display == "⌃⌥N")
+        #expect(!shortcuts.set(.quickNote, .quickEntry) && shortcuts.holder(of: .quickEntry, besides: .quickNote) == .quickEntry)
+        // Quick Entry had it before Quick Note was there.
+        #expect(shortcuts.set(.quickEntry, .quickNote) && shortcuts.quickNote == .quickNoteAlternative)
+        #expect(shortcuts.set(.quickEntry, .quickEntry) && shortcuts.set(.quickNote, .autofill))
+        #expect(shortcuts.autofill == .autofillAlternative, "a suggestion gives way")
+        #expect(!shortcuts.set(.quickEntry, .autofill) && !shortcuts.set(.autofill, .autofill), "but not one chosen")
+    }
+
     @Test func theSuggestionAvoidsAnEarlierChoice() throws {
         let suite = "QuickEntryShortcutsTests.earlier"
         let defaults = try #require(UserDefaults(suiteName: suite))

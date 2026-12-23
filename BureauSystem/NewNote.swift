@@ -73,6 +73,6 @@ nonisolated struct SharedFile: Identifiable, Hashable, Sendable {
             // One that can't be drawn, as an SVG can't, is still a file.
             do { return try await store.addImage(data, to: note) } catch AttachmentStore.Failure.notAnImage where size <= Blob.maxPlainBytes {}
         }
-        return try await store.addFile(data, name: name, mime: type.preferredMIMEType ?? "application/octet-stream", to: note)
+        return try await store.addFile(data, name: name, mime: type.preferredMIMEType.flatMap { $0.hasPrefix("image/") ? nil : $0 } ?? "application/octet-stream", to: note)
     }
 }

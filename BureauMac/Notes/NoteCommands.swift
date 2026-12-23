@@ -5,11 +5,12 @@ import SwiftUI
 /// The menus for notes: Format, View › Zoom, and what the File, Edit and Items menus do to notes. Shortcuts follow Apple
 /// Notes. Those Things uses for to-dos, such as ⌘K and ⇧⌘T, are the note's only while its text has the keyboard.
 struct NoteCommands: Commands {
+    let quickNote: QuickNoteController
     @FocusedValue(\.noteHost) private var focused
     /// Read so the items follow the size.
     @AppStorage(NoteZoom.key) private var zoom = Double(NoteZoom.normal)
 
-    private var host: (any NoteHost)? { focused?.host }
+    private var host: (any NoteHost)? { (quickNote.host ?? focused)?.host }
     /// The note being written in, or nil.
     private var editor: NoteEditor? { host?.noteEditor.flatMap { $0.isEditable && $0.isFocused ? $0 : nil } }
 

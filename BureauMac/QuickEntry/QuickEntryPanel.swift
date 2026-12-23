@@ -10,8 +10,9 @@ import SwiftUI
 @Observable
 final class QuickEntryController {
     @ObservationIgnored private var panel: QuickEntryPanel?
-    private var hotKey: HotKey?
-    private var autofillHotKey: HotKey?
+    private var hotKeys: [QuickEntryShortcuts.Kind: HotKey] = [:]
+    /// Quick Note's shortcut is kept and paused with these, and opens another window.
+    @ObservationIgnored private let onQuickNote: () -> Void
     @ObservationIgnored private let library: () -> Library?
     @ObservationIgnored private let reader: any FrontItemReading
     @ObservationIgnored private var capture: Task<Void, Never>?
@@ -26,7 +27,8 @@ final class QuickEntryController {
     /// Autofill's own, so it never replaces what I typed into an ordinary Quick Entry.
     @ObservationIgnored let autofillDraft = QuickEntryDraft()
 
-    init(reader: any FrontItemReading = SystemItemReader(), library: @escaping () -> Library?) {
+    init(reader: any FrontItemReading = SystemItemReader(), onQuickNote: @escaping () -> Void = {}, library: @escaping () -> Library?) {
+        self.onQuickNote = onQuickNote
         self.reader = reader
         self.library = library
         // Earlier builds kept the draft in UserDefaults.
@@ -34,16 +36,11 @@ final class QuickEntryController {
         register()
     }
 
-    /// False, changing nothing, when Quick Entry with Autofill has that shortcut.
-    func setCombo(_ combo: HotKey.Combo) -> Bool {
-        defer { register() }
-        return shortcuts.setQuickEntry(combo)
-    }
-
-    /// False, changing nothing, when Quick Entry has that shortcut.
-    func setAutofillCombo(_ combo: HotKey.Combo) -> Bool {
-        defer { register() }
-        return shortcuts.setAutofill(combo)
+    /// Another shortcut for one of them. When one of the others has it, nothing changes and that one is returned.
+    func set(_ kind: QuickEntryShortcuts.Kind, _ combo: HotKey.Combo) -> QuickEntryShortcuts.Kind? {
+        let holder = shortcuts.holder(of: combo, besides: kind)
+        if shortcuts.set(kind, combo) { register() }
+        return holder
     }
 
     func setAutofillEnabled(_ on: Bool) {
@@ -57,7 +54,7 @@ final class QuickEntryController {
     }
 
     /// The shortcut the menu shows: the one in Settings, and none while Settings records one.
-    var menuShortcut: KeyboardShortcut? { hotKey == nil ? nil : shortcuts.quickEntry.menuShortcut }
+    func menuShortcut(_ kind: QuickEntryShortcuts.Kind) -> KeyboardShortcut? { hotKeys[kind] == nil ? nil : shortcuts.combo(kind).menuShortcut }
 
     /// Quitting: what was typed and not saved becomes a to-do rather than being lost. What Autofill filled in and I
     /// never touched wasn't typed.
@@ -68,17 +65,17 @@ final class QuickEntryController {
     }
 
     /// False when another app holds the shortcut.
-    var isRegistered: Bool { shortcutsPaused || hotKey?.isRegistered ?? false }
-    var isAutofillRegistered: Bool { shortcutsPaused || autofillHotKey?.isRegistered ?? false }
+    func isRegistered(_ kind: QuickEntryShortcuts.Kind) -> Bool { shortcutsPaused || hotKeys[kind]?.isRegistered ?? false }
 
     private func register() {
-        hotKey = nil
-        autofillHotKey = nil
+        // The old ones go first, so one can take another's.
+        hotKeys = [:]
         guard !shortcutsPaused else { return }
-        hotKey = HotKey(shortcuts.quickEntry) { [weak self] in self?.toggle() }
+        hotKeys[.quickEntry] = HotKey(shortcuts.quickEntry) { [weak self] in self?.toggle() }
         if shortcuts.autofillEnabled {
-            autofillHotKey = HotKey(shortcuts.autofill) { [weak self] in self?.toggleAutofill() }
+            hotKeys[.autofill] = HotKey(shortcuts.autofill) { [weak self] in self?.toggleAutofill() }
         }
+        hotKeys[.quickNote] = HotKey(shortcuts.quickNote) { [weak self] in self?.onQuickNote() }
     }
 
     func toggle() {

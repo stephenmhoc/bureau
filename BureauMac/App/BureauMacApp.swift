@@ -3,19 +3,26 @@ import SwiftUI
 
 @main
 struct BureauMacApp: App {
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow
     @State private var model: AppModel
     @State private var quickEntry: QuickEntryController
+    @State private var quickNote: QuickNoteController
 
     init() {
         let model = AppModel(library: Self.sampleLibrary())
         _model = State(initialValue: model)
-        let quickEntry = QuickEntryController { model.library }
+        let quickNote = QuickNoteController(app: model)
+        _quickNote = State(initialValue: quickNote)
+        let quickEntry = QuickEntryController(onQuickNote: { quickNote.toggle() }) { model.library }
         _quickEntry = State(initialValue: quickEntry)
+        MacAppDelegate.quickNote = quickNote
+        MacAppDelegate.quickEntry = quickEntry
         // Quitting, logging out or relaunching for an update: SwiftUI doesn't promise views a chance to save.
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
             MainActor.assumeIsolated {
                 for window in model.windows.allObjects { window.saveEdits() }
+                quickNote.close()
                 NoteEditor.saveAll()
                 NoteOpened.clear()
                 quickEntry.saveDrafts()
@@ -56,6 +63,10 @@ struct BureauMacApp: App {
             .environment(model)
             .environment(quickEntry)
         }
+        .onChange(of: ObjectIdentifier(quickNote), initial: true) {
+            quickNote.openWindow = { openWindow(id: NoteWindow.sceneID, value: $0) }
+            quickNote.openMainWindow = { openWindow(id: MainWindow.sceneID) }
+        }
         .onChange(of: model.reminders.revealing) { _, id in
             guard id != nil else { return }
             // A reminder was clicked with no window open. A click that launched Bureau may still get the one SwiftUI opens.
@@ -67,15 +78,18 @@ struct BureauMacApp: App {
         .defaultSize(width: 1100, height: 740)
         .windowToolbarStyle(.unified)
         .commands {
-            BureauCommands(app: model)
-            NoteCommands()
+            BureauCommands(app: model, quickNote: quickNote)
+            NoteCommands(quickNote: quickNote)
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…", action: Updates.check)
                     .disabled(!Updates.canCheck)
             }
             CommandGroup(after: .newItem) {
                 Button("Quick Entry") { quickEntry.show() }
-                    .keyboardShortcut(quickEntry.menuShortcut)
+                    .keyboardShortcut(quickEntry.menuShortcut(.quickEntry))
+                    .disabled(model.library == nil)
+                Button("Quick Note") { quickNote.show() }
+                    .keyboardShortcut(quickEntry.menuShortcut(.quickNote))
                     .disabled(model.library == nil)
             }
             CommandGroup(after: .toolbar) {

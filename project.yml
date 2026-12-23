@@ -295,6 +295,17 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         NSAppleEventsUsageDescription: Quick Entry with Autofill reads the title and link of the page, message or file in front, only when you press its shortcut.
+        # In other apps' Services menu: the words or files selected there become a note (MacAppDelegate).
+        NSServices:
+          - NSMenuItem:
+              default: New Bureau Note with Selection
+            NSMessage: newNoteWithSelection
+            NSPortName: Bureau
+            NSSendTypes:
+              - public.utf8-plain-text
+            NSSendFileTypes:
+              - public.data
+            NSRequiredContext: {}
         SUFeedURL: $(BUREAU_SPARKLE_FEED_URL)
         SUPublicEDKey: $(BUREAU_SPARKLE_PUBLIC_KEY)
         SUEnableInstallerLauncherService: true
