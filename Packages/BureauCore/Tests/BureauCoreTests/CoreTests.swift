@@ -331,3 +331,21 @@ import Testing
         #expect(AttachmentLink.ids(in: AttachmentLink.url(b)) == [b])
     }
 }
+
+@Suite struct ScanTests {
+    @Test func whatANewerServerPutThereIsKept() throws {
+        var s = Scan(from: "reMarkable", document: "Plans", page: 2, pages: 3, written: "2026-12-02", image: UUID())
+        s.folder = ["Work"]
+        s.reader = "Reader"
+        guard case .object(var f) = s.value else { return }
+        f["later"] = .bool(true)
+        let back = try #require(Scan(.object(f)))
+        #expect(back.value == .object(f) && back.folder == ["Work"] && back.reader == "Reader" && back.page == 2 && back.image == s.image)
+        #expect(Scan(nil) == nil && Scan(.string("x")) == nil && Scan(.object(["image": .string("not one")])) == nil)
+    }
+
+    @Test func onlyTheServerSaysWhatPageANoteIs() {
+        let op = Op(actor: .user(device: "mac"), record: RecordRef(.note, UUID()), kind: .set([Schema.scan: .object([:])]), clock: HLC(millis: 1, counter: 0, node: "a"))
+        #expect(throws: OpError.self) { try OpValidator.validate(op) }
+    }
+}

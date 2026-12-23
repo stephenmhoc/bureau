@@ -18,6 +18,8 @@ public struct Note: Hashable, Sendable, Identifiable {
     public var sortKey: String
     /// Where it's published, one entry a site.
     public var published: [Publication]
+    /// The page it was written on, for a handwritten note.
+    public let scan: Scan?
     public var createdBy: Actor
     public var updatedBy: Actor
     public var createdAt: Date
@@ -48,6 +50,7 @@ public struct Note: Hashable, Sendable, Identifiable {
         source = f["source"]?.string
         sortKey = f["sortKey"]?.string ?? ""
         published = Publication.list(f[Schema.published])
+        scan = Scan(f[Schema.scan])
         unreviewed = Int(f[Schema.unreviewed]?.int ?? 0)
         conflicts = Int(f[Schema.conflicts]?.int ?? 0)
         createdBy = s.createdBy

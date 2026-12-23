@@ -57,6 +57,8 @@ public enum Schema {
     /// for me. Missing for none.
     public static let unreviewed = "unreviewed"
     public static let conflicts = "conflicts"
+    /// The page behind a handwritten note: see `Scan`.
+    public static let scan = "scan"
     /// Set just before deleting a record whose creation was undone, or a repeating to-do's next copy that went
     /// unused. A deleted record keeps a tombstone, so this is what keeps it out of the Trash.
     public static let discarded = "discarded"
@@ -129,6 +131,7 @@ public enum Schema {
             FieldSpec("source", .string),
             FieldSpec("sortKey", .sortKey),
             FieldSpec(published, .publications),
+            FieldSpec(scan, .json, serverOnly: true),
             FieldSpec(discarded, .bool),
         ],
         .attachment: [
