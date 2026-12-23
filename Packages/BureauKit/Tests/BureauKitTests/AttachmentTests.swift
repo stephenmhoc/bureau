@@ -92,6 +92,33 @@ func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false
         #expect(throws: ImagePreparation.Failure.notAnImage) { try ImagePreparation.prepare(Data("hello".utf8)) }
     }
 
+    /// A few megabytes can hold one that takes more memory than there is.
+    @Test func aPictureTooLargeToDrawIsNotDrawn() throws {
+        for (w, h) in [(8064, 6048), (16_320, 12_240), (16_382, 3628)] { #expect(ImagePreparation.canDraw(w, h, inParts: true, sparingly: true), "a phone's photo or panorama, \(w) by \(h)") }
+        #expect(!ImagePreparation.canDraw(30_000, 30_000, inParts: true, sparingly: false) && !ImagePreparation.canDraw(.max, 2, inParts: true, sparingly: false))
+        #expect(ImagePreparation.canDraw(8000, 6000, inParts: false, sparingly: false) && !ImagePreparation.canDraw(16_000, 12_000, inParts: false, sparingly: false))
+        // A GIF is whole in memory before it's small.
+        let gif = try busyGIF(5000, 2500), url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).gif")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try gif.write(to: url)
+        #expect(ImagePreparation.dimensions(try #require(CGImageSourceCreateWithData(gif as CFData, nil)))?.width == 5000 && AttachmentStore.small(url, maxPixels: 200) == nil)
+        #expect(throws: ImagePreparation.Failure.notAnImage, "kept as a file instead") { try ImagePreparation.prepare(gif, sparingly: true) }
+        #expect(try ImagePreparation.prepare(gif).width == 4096)
+        let photo = picture(12_000, 2000, .jpeg)
+        try photo.write(to: url)
+        #expect(AttachmentStore.small(url, maxPixels: 200)?.width == 200)
+        #expect(try ImagePreparation.prepare(photo, sparingly: true).width == 3000)
+    }
+
+    /// Not all one colour: ImageIO won't open a GIF that's far smaller than its picture.
+    private func busyGIF(_ width: Int, _ height: Int) throws -> Data {
+        var bytes = [UInt8](repeating: 0, count: width * height)
+        bytes.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+        let image = try #require(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
+                                         provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        return try #require(ImagePreparation.encode(image, as: .gif))
+    }
+
     /// Leaving the app: what waits goes in the time there is, and if it can't, that's known at once.
     @Test func flushingSendsWhatWaitsAndReturns() async throws {
         server.fail(URLError(.notConnectedToInternet))
@@ -275,6 +302,17 @@ func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false
         try await syncEventually("the refusal") { if case .failed = store.state(of: id) { true } else { false } }
         server.fail(nil)
         try await syncEventually("the upload") { store.state(of: id) == .stored }
+    }
+
+    @Test func oneTakenBackLeavesNothingAndIsNotSent() async throws {
+        server.fail(URLError(.notConnectedToInternet))
+        let store = try open(), id = try await store.addImage(picture(30, 20, .png), to: note).attachment.id
+        library.takeBack(RecordRef(.attachment, id))
+        #expect(try library.lastError == nil && library.store.records(.attachment, includeDeleted: false).isEmpty)
+        server.fail(nil)
+        store.kick()
+        try await syncEventually("giving it up") { !store.isSending }
+        #expect(server.state.withLock { $0.uploads } == 0)
     }
 
     @Test func aPictureOfANoteDeletedForGoodIsNotSent() async throws {

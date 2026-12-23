@@ -72,6 +72,7 @@ struct NoteExportTests {
     /// The words of a link are anyone's, and mustn't make a file one that runs.
     @Test(arguments: [("notes.command", "text/plain", "notes.command.txt"), ("a.sh", "text/plain", "a.sh.txt"), ("a.txt", "text/plain", "a.txt"), ("a.JPEG", "image/jpeg", "a.JPEG"),
                       ("a.command", "application/octet-stream", "a.command.data"), ("a.html", "application/octet-stream", "a.html.data"), ("a.webloc", "no/such", "a.webloc.data"),
+                      ("a\u{202E}fdp.command", "text/plain", "afdp.command.txt"), ("../a/b", "application/pdf", "a b.pdf"), ("Trip.PDF", "application/pdf", "Trip.PDF"),
                       ("plan.sketchy", "application/octet-stream", "plan.sketchy")])
     func aFilesEndingIsWhatItIs(words: String, mime: String, name: String) async throws {
         let store = try AttachmentStore(library: library, folder: folder, transport: nil), id = try #require(library.addNote("Boat"))

@@ -211,12 +211,13 @@ public final class Publishing {
     // MARK: Publishing
 
     public enum Refusal: LocalizedError, Equatable {
-        case missingImage, file, leadsToBureau, activeHTML, noteDeleted, empty, cannotSave
+        case missingImage, file, leadsToBureau, setupLink, activeHTML, noteDeleted, empty, cannotSave
         public var errorDescription: String? {
             switch self {
             case .missingImage: "One of the note’s images isn’t on this device, so nothing was sent."
             case .file: "Files in a note can’t be published. Take them out to publish the rest."
             case .leadsToBureau: "Something in the note opens your Bureau, where nobody else can go. Take it out to publish the rest."
+            case .setupLink: "There’s a setup link in the note, which holds a key to your Bureau. Take it out to publish the rest."
             case .activeHTML: "There’s a script or something like it in the note. Allow it first, or take it out."
             case .noteDeleted: "The note was deleted."
             case .empty: "There’s nothing to publish yet."
@@ -235,6 +236,7 @@ public final class Publishing {
         for var job in new where self.job(for: job.note, on: job.site) == nil && !added.contains(where: { $0.site == job.site && $0.note == job.note }) {
             if job.action == .post {
                 guard !job.title.allSatisfy(\.isWhitespace) || !job.body.allSatisfy(\.isWhitespace) else { throw Refusal.empty }
+                try checkAddresses(job)
                 let own = PublishText.attachments(in: job.body)
                 if own.contains(where: { self.images?.kind(of: $0) == .file }) { throw Refusal.file }
                 let raw = job.isSentAsMarkdown ? PublishText.Raw(job.rawText) : nil
@@ -446,6 +448,8 @@ public final class Publishing {
                 return settle(job, found, store)
             }
             try checkNoteIsThere(job)
+            // It may have been waiting since a version of Bureau that let them through.
+            try checkAddresses(job)
             // One of this job's own that got there may be known through another device by now: that's found below.
             if job.post == nil, !job.mayHaveLanded { try checkNotPosted(job) }
             try await sendImages(of: &job, backend, store)
@@ -475,6 +479,14 @@ public final class Publishing {
     /// A note I've deleted since, here or on another device, isn't posted without asking. Taking a post down still is.
     private func checkNoteIsThere(_ job: PublishJob) throws {
         if job.action == .post, !job.goesWithoutNote, let library, library.snapshot.note(job.note) == nil { throw Refusal.noteDeleted }
+    }
+
+    /// Whatever made the job, no address of Bureau's own goes out, not even as words.
+    private func checkAddresses(_ job: PublishJob) throws {
+        guard job.action == .post else { return }
+        let texts = [job.title, PublishText.withoutOwnImages(job.body)] + job.fields
+        if texts.contains(where: RecordLink.hasSetupLink) { throw Refusal.setupLink }
+        if texts.contains(where: PublishText.hasAddress) { throw Refusal.leadsToBureau }
     }
 
     /// What became of a cancelled job, now that the site has been looked at.

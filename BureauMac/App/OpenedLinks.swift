@@ -25,7 +25,7 @@ enum OpenedLinks {
         return parts.url.flatMap(AppLink.init)
     }
 
-    /// A link from outside only shows something, or opens a blank note. One that would connect Bureau to a server is put in
+    /// A link from outside only shows something. One that would connect Bureau to a server is put in
     /// Settings, where nothing happens until I say so there.
     static func open(_ url: URL, _ app: AppModel) {
         switch read(url) {

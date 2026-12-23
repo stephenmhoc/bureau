@@ -94,7 +94,7 @@ final class QuickNoteController {
         self.panel = panel
         // Another note's changes aren't this one's to undo.
         panel.undoManager?.removeAllActions()
-        let editor = NoteEditor(session, in: library, app: app), m = NoteWindowModel(editor, in: library)
+        let editor = NoteEditor(session, in: library, app: app), m = NoteWindowModel(editor, in: library, app: app)
         m.undo = panel.undoManager
         editor.onEscape = { [weak self] in self?.close() }
         editor.onOpenTodo = { [weak self] todo in self?.inMainWindow { $0.reveal(todo) } }

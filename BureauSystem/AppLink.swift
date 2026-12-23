@@ -9,7 +9,7 @@ nonisolated enum AppRoute: Hashable, Sendable {
     case record(UUID)
     /// A new to-do, opened filled in and not saved, so that nothing outside Bureau can add one unseen.
     case add(title: String, notes: String, list: ListID?)
-    /// A new note, with nothing in it.
+    /// A new note, with nothing in it. No link asks for this one: it would write a note nobody wanted.
     case newNote
 }
 
@@ -18,7 +18,6 @@ nonisolated enum AppRoute: Hashable, Sendable {
 ///
 /// - `bureau://show?id=today`, or the id of a to-do, note, project or area.
 /// - `bureau://add?title=Buy%20milk&notes=…&list=…`
-/// - `bureau://new-note`, an empty one.
 /// - `bureau://connect?…`, a setup link.
 nonisolated enum AppLink: Hashable, Sendable {
     case route(AppRoute)
@@ -41,7 +40,6 @@ nonisolated enum AppLink: Hashable, Sendable {
             let title = Self.clean(value("title") ?? "", limit: Self.longestTitle, lines: false)
             let notes = Self.clean(value("notes") ?? "", limit: Self.longestNotes, lines: true)
             self = .route(.add(title: title, notes: notes, list: value("list").flatMap(ListID.init(token:))))
-        case "new-note": self = .route(.newNote)
         case "connect":
             guard url.absoluteString.utf8.count <= 4_000 else { return nil }
             self = .setup(url.absoluteString)

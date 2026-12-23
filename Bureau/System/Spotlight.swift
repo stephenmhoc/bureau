@@ -22,6 +22,7 @@ final class SpotlightIndex {
     private nonisolated(unsafe) let index = CSSearchableIndex(name: "bureau", protectionClass: .completeUntilFirstUserAuthentication)
     private var todos: [UUID: Todo] = [:]
     private var lists: [String: ListEntity] = [:]
+    private var phrasesWait = false
     private var notes: [UUID: Note] = [:]
     /// The project names to-dos show, whose change means writing them again.
     private var names: [UUID: String] = [:]
@@ -118,7 +119,7 @@ final class SpotlightIndex {
             lists = Dictionary(uniqueKeysWithValues: wantedLists.map { ($0.id, $0) })
             notes = wantedNotes
             names = newNames
-            if !changedLists.isEmpty || !goneLists.isEmpty { BureauShortcuts.updateAppShortcutParameters() }
+            if !changedLists.isEmpty || !goneLists.isEmpty { updatePhrases() }
         } catch {
             Self.log.error("Couldn't update Spotlight: \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)")
         }
@@ -132,8 +133,16 @@ final class SpotlightIndex {
         (todos, lists, notes, names) = ([:], [:], [:], [:])
         indexed = nil
         UserDefaults.standard.removeObject(forKey: Self.key)
-        BureauShortcuts.updateAppShortcutParameters()
+        updatePhrases()
     }
+
+    /// The lists Siri knows by name, which aren't given out while the phone is locked, so then it's done when I'm back.
+    private func updatePhrases() {
+        phrasesWait = Replica.isLocked()
+        if !phrasesWait { BureauShortcuts.updateAppShortcutParameters() }
+    }
+
+    func updateWaitingPhrases() { if phrasesWait { updatePhrases() } }
 
     private func save(_ indexed: Indexed) {
         guard indexed != self.indexed else { return }

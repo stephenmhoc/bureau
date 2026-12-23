@@ -76,6 +76,7 @@ struct ShareNoteTests {
             try await NewNote(capture: NoteCapture(text: "Film"), files: [picture(), gone]).add(to: library, attaching: files(library))
         }
         #expect(library.snapshot.notes.map(\.id) == [kept] && library.trashCount == 0, "nor in the Trash")
+        #expect(try store.records(.attachment, includeDeleted: false).isEmpty && library.lastError == nil, "nor the picture's record")
     }
 
     @Test func aNoteOrPlaceThatIsGoneIsSaid() throws {
@@ -111,7 +112,7 @@ struct ShareNoteTests {
         #expect(words.files.isEmpty && words.text == "Milk\neggs")
     }
 
-    @Test func aLinkOnlyOpensABlankNote() {
-        #expect(AppLink(URL(string: "bureau://new-note?title=x&text=y")!) == .route(.newNote))
+    @Test func noLinkMakesANote() {
+        #expect(AppLink(URL(string: "bureau://new-note")!) == nil && AppLink(URL(string: "bureau://new-note?title=x&text=y")!) == nil)
     }
 }
