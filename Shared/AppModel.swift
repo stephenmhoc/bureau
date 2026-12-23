@@ -397,17 +397,23 @@ final class AppModel {
     var disconnectWarning: String {
         // Asked of the replica: the engine's count may be from before what was typed last.
         _ = syncStatus
-        guard failure == nil, let store, let changes = try? store.unconfirmedCount() + store.rejectedChanges().count else {
+        guard failure == nil, let store, !isPuttingBack, let changes = try? store.unconfirmedCount() + store.rejectedChanges().count else {
             return "Bureau can’t tell whether everything here has reached the server. Erasing loses what hasn’t." + publishing.erasingKeeps
         }
         return SyncStatus.erasingLoses(changes: changes, files: attachments?.unsent ?? 0) + publishing.erasingKeeps
+    }
+
+    /// The server was restored from a backup, and what it lost of what's here isn't known yet, or its images and files aren't.
+    private var isPuttingBack: Bool {
+        guard let store else { return false }
+        return (try? store.isRejoining() || store.needsFileCheck()) ?? true
     }
 
     /// Whether something here could still reach the server, so disconnecting offers to send it first.
     var canSendFirst: Bool {
         _ = syncStatus
         guard failure == nil, let store, syncStatus.phase != .unauthorized, syncStatus.phase != .updateRequired else { return false }
-        return attachments?.isSending ?? false || (try? store.unconfirmedCount()) ?? 0 > 0
+        return isPuttingBack || attachments?.isSending ?? false || (try? store.unconfirmedCount()) ?? 0 > 0
     }
 
     /// Sends what's waiting, images and files too, giving up after a minute.
