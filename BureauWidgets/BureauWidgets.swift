@@ -8,6 +8,7 @@ struct BureauWidgets: WidgetBundle {
     var body: some Widget {
         ListWidget()
         NewTodoControl()
+        NewNoteControl()
     }
 }
 
@@ -99,5 +100,16 @@ struct NewTodoControl: ControlWidget {
         }
         .displayName("New To-Do")
         .description("Opens Bureau ready to type a to-do.")
+    }
+}
+
+/// A new note, from the same places.
+struct NewNoteControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "NewNote") {
+            ControlWidgetButton(action: NewNoteIntent()) { Label("New Note", systemImage: "note.text.badge.plus") }
+        }
+        .displayName("New Note")
+        .description("Opens Bureau ready to write a note.")
     }
 }

@@ -61,16 +61,47 @@ struct WidgetGallery: View {
     }
 }
 
-/// The share sheet's form on its own: `-BureauShareForm YES`.
+/// The share sheet's form on its own: `-BureauShareForm YES`, or `note`, `text` or `photos` for a note of a page, of text or of
+/// pictures. `-BureauShareForm pick` has the notes to add to.
 struct ShareFormPreview: View {
     let library: Library
-    static var isWanted: Bool { UserDefaults.standard.bool(forKey: "BureauShareForm") }
+    static var isWanted: Bool { UserDefaults.standard.string(forKey: "BureauShareForm") != nil }
+    private let mode = UserDefaults.standard.string(forKey: "BureauShareForm") ?? ""
+    private let defaults = UserDefaults(suiteName: "ShareFormPreview")!
 
     var body: some View {
-        Color.gray.sheet(isPresented: .constant(true)) {
-            ShareForm(item: SharedItem(title: "Offsite venues near the coast", url: URL(string: "https://example.com/venues"), text: nil),
-                      choices: .init(snapshot: library.snapshot, tags: library.allTags), save: { _ = try $0.add(to: library) }, close: {})
+        let page = ["YES", "note", "pick"].contains(mode)
+        let title = page ? "Offsite venues near the coast" : nil, url = page ? URL(string: "https://example.com/venues") : nil
+        let text = mode == "note" ? "The Old Lifeboat House sleeps fourteen, with one long table and a wood stove. Ask for the week after Easter." :
+            mode == "text" ? "Packing list\nWalking boots, a torch and the good coffee.\n\nAsk Priya about the tent." : nil
+        defaults.set(mode != "YES", forKey: "ShareMakesNote")
+        return Color.gray.sheet(isPresented: .constant(true)) {
+            ShareForm(item: SharedItem(title: title, url: url, text: text), capture: NoteCapture(title: title, url: url, text: text),
+                      files: mode == "photos" ? Self.files : [],
+                      choices: .init(snapshot: library.snapshot, tags: library.allTags), defaults: defaults,
+                      notes: { (try? NoteSummary.notes(in: library.store, matching: $0)) ?? [] }, save: { new in
+                switch new {
+                case .todo(let todo): _ = try todo.add(to: library)
+                case .note(let note): try note.add(to: library)
+                }
+            }, close: {}, picksNote: mode == "pick")
         }
     }
+
+    private static let files: [SharedFile] = {
+        let folder = FileManager.default.temporaryDirectory, sizes = [CGSize(width: 1200, height: 900), CGSize(width: 900, height: 1200)]
+        let pictures = sizes.enumerated().map { i, size in
+            let url = folder.appending(path: "Sample \(i).jpg")
+            let image = UIGraphicsImageRenderer(size: size).image { c in
+                let colors = [UIColor(Color(hex: i == 0 ? 0x7FB2D9 : 0xE8B27A)).cgColor, UIColor(Color(hex: i == 0 ? 0xF4D9A8 : 0x8C5A7A)).cgColor]
+                c.cgContext.drawLinearGradient(CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil)!, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+            }
+            try? image.jpegData(compressionQuality: 0.8)?.write(to: url)
+            return SharedFile(url: url, type: .jpeg)
+        }
+        let pdf = folder.appending(path: "Floor plan.pdf")
+        try? Data("%PDF".utf8).write(to: pdf)
+        return pictures + [SharedFile(url: pdf, type: .pdf)]
+    }()
 }
 #endif

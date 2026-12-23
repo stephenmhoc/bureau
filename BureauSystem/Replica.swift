@@ -47,7 +47,7 @@ nonisolated enum Replica {
     /// Changes the to-dos. Throws when the change couldn't be made.
     @MainActor static func change<T: Sendable>(_ body: @escaping @MainActor (Library) throws -> T) async throws -> T {
         if let host { return try await host.change { try checked($0, body) } }
-        let (store, connection) = try open()
+        let (store, connection, _) = try open()
         // Things done lately are in reach, to be undone.
         let library = Library(store: store, doneSince: .now.addingTimeInterval(-86_400))
         defer { try? store.close() }
@@ -58,6 +58,28 @@ nonisolated enum Replica {
         return result
     }
 
+    /// Notes to add something to: the ones edited last, or those with the words of `query`.
+    @MainActor static func notes(matching query: String) throws -> [NoteSummary] {
+        let store = try open().store
+        defer { try? store.close() }
+        return try NoteSummary.notes(in: store, matching: query)
+    }
+
+    /// Makes a note, or adds to one, with its images and files. For the share extension: the app sends their bytes, the next
+    /// time it syncs, since that can take longer than an extension has.
+    @MainActor static func add(_ note: NewNote) async throws {
+        let (store, connection, url) = try open()
+        defer { try? store.close() }
+        let library = Library(store: store, doneSince: .now)
+        var configuration = AttachmentStore.Configuration()
+        configuration.sparesMemory = true
+        let files = try AttachmentStore(library: library, folder: AttachmentStore.folder(beside: url), transport: nil, configuration: configuration)
+        // Whatever happened, the app should look: what was added may have been taken back.
+        defer { CrossProcess.post() }
+        try await note.add(to: library, attaching: files)
+        if let connection { send(connection) }
+    }
+
     /// Runs `body`, and throws if the library reported that something in it couldn't be saved.
     @MainActor static func checked<T>(_ library: Library, _ body: (Library) throws -> T) throws -> T {
         var failed = false
@@ -66,18 +88,18 @@ nonisolated enum Replica {
         return result
     }
 
-    private static func open() throws -> (store: ReplicaStore, connection: Connection?) {
+    private static func open() throws -> (store: ReplicaStore, connection: Connection?, url: URL) {
         // Without the app group there's nothing to share, as in an unsigned build.
         guard group != nil else { throw ReplicaFailure.notConnected }
         #if DEBUG
-        if let sample = SharedSample.store() { return (sample, nil) }
+        if let sample = SharedSample.store() { return (sample, nil, URL(filePath: SharedSample.path)) }
         #endif
         // Unreadable before the first unlock after a restart.
         guard let connection = try? keychain.load() else { throw ReplicaFailure.notConnected }
-        let path = url(connection).path
+        let url = url(connection), path = url.path
         // Only the app makes the file.
         guard FileManager.default.fileExists(atPath: path) else { throw ReplicaFailure.notConnected }
-        return (try ReplicaStore(path: path, actor: connection.actor, node: connection.nodeID, shared: true), connection)
+        return (try ReplicaStore(path: path, actor: connection.actor, node: connection.nodeID, shared: true), connection, url)
     }
 
     /// Sends what an extension changed, if there's time before iOS suspends it. Otherwise the app sends it later.

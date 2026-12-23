@@ -125,10 +125,10 @@ public struct NoteSummary: Identifiable, Hashable, Sendable {
         }
         let notes: [NoteSummary] = rows.compactMap { row in
             guard let id = UUID(uuidString: row["id"]) else { return nil }
-            let title = (row["title"] as String? ?? "").trimmingCharacters(in: .whitespacesAndNewlines), edited = HLC(row["edited"] as String? ?? "")
+            let title = (row["title"] as String? ?? "").trimmingCharacters(in: .whitespacesAndNewlines), edited = HLC(row["edited"] as String? ?? "").flatMap { $0.millis > 0 ? $0 : nil }
             return NoteSummary(id: id, title: title.isEmpty ? Note.plainText(row["body"] as String? ?? "") ?? "New Note" : title,
                                area: (row["area"] as String?).flatMap(UUID.init(uuidString:)), project: (row["project"] as String?).flatMap(UUID.init(uuidString:)),
-                               editedAt: edited.map { Date(timeIntervalSince1970: Double($0.millis) / 1000) } ?? .distantPast)
+                               editedAt: edited.map { Date(timeIntervalSince1970: Double($0.millis) / 1000) } ?? id.madeAt ?? .distantPast)
         }
         guard let found else { return notes }
         let places = Dictionary(uniqueKeysWithValues: zip(found, found.indices))

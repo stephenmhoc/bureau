@@ -319,12 +319,12 @@ struct ShowTodoIntent: OpenIntent {
 
 /// What opens a note found in Spotlight.
 struct ShowNoteIntent: OpenIntent {
-    static let title: LocalizedStringResource = "Show Note"
+    static let title: LocalizedStringResource = "Open Note"
     static let description = IntentDescription("Opens Bureau at a note.", categoryName: "Notes")
 
     @Parameter(title: "Note", requestValueDialog: "Which note?") var target: NoteEntity
 
-    static var parameterSummary: some ParameterSummary { Summary("Show \(\.$target)") }
+    static var parameterSummary: some ParameterSummary { Summary("Open \(\.$target)") }
 
     func perform() async throws -> some IntentResult {
         let id = target.id
@@ -333,15 +333,61 @@ struct ShowNoteIntent: OpenIntent {
     }
 }
 
-/// Opens Bureau on a new note.
-struct NewNoteIntent: AppIntent {
-    static let title: LocalizedStringResource = "New Note"
-    static let description = IntentDescription("Opens Bureau ready to write a new note.", categoryName: "Notes")
-    static let supportedModes: IntentModes = .foreground(.immediate)
+/// Makes a note without opening Bureau.
+struct CreateNoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "Create Note"
+    static let description = IntentDescription("Makes a note with a title and text. Without a title, the first line of the text is its title.", categoryName: "Notes")
 
-    func perform() async throws -> some IntentResult {
-        await MainActor.run { AppRouter.shared.open(.newNote) }
-        return .result()
+    @Parameter(title: "Title", inputOptions: .init(capitalizationType: .sentences)) var name: String?
+    @Parameter(title: "Text", inputOptions: .init(capitalizationType: .sentences, multiline: true), requestValueDialog: "What should the note say?") var text: String
+    @Parameter(title: "List", description: "The project or area it goes in.", optionsProvider: PlaceOptions()) var list: ListEntity?
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Create a note with \(\.$text)") {
+            \.$name
+            \.$list
+        }
+    }
+
+    /// The lists a note can be in.
+    struct PlaceOptions: DynamicOptionsProvider {
+        func results() async throws -> [ListEntity] {
+            try await MainActor.run { try Replica.read { s in ListEntity.all(in: s).filter { NotePlace($0.list) != NotePlace() } } }
+        }
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<NoteEntity> & ProvidesDialog {
+        let new = NewNote(capture: NoteCapture(title: name, text: text), place: NotePlace(list?.list ?? .notes))
+        guard !new.isEmpty else { throw $text.needsValueError("What should the note say?") }
+        let note = try await Replica.change { library in
+            let id = try new.add(to: library)
+            guard let n = library.snapshot.note(id) else { throw ReplicaFailure.notSaved }
+            return NoteEntity(n, in: library.snapshot)
+        }
+        return .result(value: note, dialog: "Created “\(note.title)”.")
+    }
+}
+
+struct AddToNoteIntent: AppIntent {
+    static let title: LocalizedStringResource = "Add to Note"
+    static let description = IntentDescription("Adds text at the end of a note.", categoryName: "Notes")
+    /// It says the note's title, and changes what's there.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    @Parameter(title: "Text", inputOptions: .init(capitalizationType: .sentences, multiline: true), requestValueDialog: "What should I add?") var text: String
+    @Parameter(title: "Note", requestValueDialog: "Which note?") var note: NoteEntity
+
+    static var parameterSummary: some ParameterSummary { Summary("Add \(\.$text) to \(\.$note)") }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<NoteEntity> & ProvidesDialog {
+        let new = NewNote(capture: NoteCapture(text: text), target: note.id)
+        guard !new.isEmpty else { throw $text.needsValueError("What should I add?") }
+        let changed = try await Replica.change { library in
+            let id = try new.add(to: library)
+            guard let n = library.snapshot.note(id) else { throw ReplicaFailure.notFound }
+            return NoteEntity(n, in: library.snapshot)
+        }
+        return .result(value: changed, dialog: "Added to “\(changed.title)”.")
     }
 }
 
@@ -372,7 +418,16 @@ struct BureauShortcuts: AppShortcutsProvider {
         ], shortTitle: "Complete To-Do", systemImageName: "checkmark.square")
         AppShortcut(intent: NewTodoIntent(), phrases: ["Write a to-do in \(.applicationName)"], shortTitle: "New To-Do", systemImageName: "square.and.pencil")
         AppShortcut(intent: NewNoteIntent(), phrases: [
-            "New note in \(.applicationName)", "Write a note in \(.applicationName)", "Make a note in \(.applicationName)",
+            "New note in \(.applicationName)", "Write a note in \(.applicationName)",
         ], shortTitle: "New Note", systemImageName: "note.text")
+        AppShortcut(intent: CreateNoteIntent(), phrases: [
+            "Create a note in \(.applicationName)", "Make a note in \(.applicationName)", "Take a note in \(.applicationName)",
+        ], shortTitle: "Create Note", systemImageName: "note.text.badge.plus")
+        AppShortcut(intent: AddToNoteIntent(), phrases: [
+            "Add to a note in \(.applicationName)", "Add to my note in \(.applicationName)",
+        ], shortTitle: "Add to Note", systemImageName: "text.append")
+        AppShortcut(intent: ShowNoteIntent(), phrases: [
+            "Open a note in \(.applicationName)", "Open my note in \(.applicationName)", "Show a note in \(.applicationName)",
+        ], shortTitle: "Open Note", systemImageName: "doc.text")
     }
 }

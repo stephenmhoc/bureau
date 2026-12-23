@@ -97,6 +97,9 @@ public final class AttachmentStore {
     @ObservationIgnored private var fetching: [UUID: Task<Data, any Error>] = [:]
     @ObservationIgnored private let thumbnails = NSCache<NSString, CGImage>()
 
+    /// Where the images and files of a replica are kept, encrypted, beside it.
+    public nonisolated static func folder(beside replica: URL) -> URL { replica.deletingPathExtension().appendingPathExtension("files") }
+
     /// - Parameters:
     ///   - folder: this connection's own, somewhere the system doesn't empty: what's waiting to be sent is only here.
     ///   - transport: nil when there's no server, as with sample data.

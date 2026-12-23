@@ -5,7 +5,7 @@ SharedPage.prototype = {
         args.completionFunction({
             title: document.title,
             url: document.URL,
-            selection: String(window.getSelection ? window.getSelection() : "").slice(0, 10000)
+            selection: String(window.getSelection ? window.getSelection() : "").slice(0, 200000)
         });
     }
 };
