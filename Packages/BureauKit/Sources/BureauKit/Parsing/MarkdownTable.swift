@@ -66,6 +66,8 @@ public struct MarkdownTable: Hashable, Sendable {
     /// Without the last line's ending.
     public var contents: NSRange { NSRange(location: start, length: length - lastEnding.utf16.count) }
     public var rowCount: Int { rows.count }
+    /// Whether a row has the same cells as in another table.
+    public func isSameRow(_ row: Int, as other: MarkdownTable, _ its: Int) -> Bool { rows[row].spans == other.rows[its].spans }
     private var lastEnding: String { rows.count > 1 ? rows[rows.count - 1].ending : divider.ending }
 
     // MARK: Finding

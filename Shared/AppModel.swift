@@ -363,6 +363,7 @@ final class AppModel {
         // Closed before its files go, or closing later could take the files of a replica made since at the same path.
         if eraseLocalData { try? store?.close() }
         store = nil
+        NoteGrid.forget()
         statusTask?.cancel()
         syncStatus = SyncStatus(phase: .idle, lastSynced: nil, unconfirmed: 0, rejectedCount: 0, lastError: nil)
         if let replica { Self.erase(replica) }
