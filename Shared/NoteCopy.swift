@@ -86,6 +86,25 @@ extension NSPasteboard {
 #else
 import UIKit
 
+extension UITextView {
+    /// Dragging and the system's Share and the like take the words as they are, so not where one is a setup link, which holds a
+    /// key. It can still be copied for Bureau.
+    func holdsSetupLink(_ range: NSRange) -> Bool {
+        guard let text, range.length > 0, NSMaxRange(range) <= text.utf16.count else { return false }
+        return RecordLink.hasSetupLink((text as NSString).substring(with: range))
+    }
+
+    /// The system's own edit menu, without what would send a setup link to another app.
+    func safe(_ actions: [UIMenuElement], for range: NSRange) -> [UIMenuElement] {
+        holdsSetupLink(range) ? actions.filter { ($0 as? UIMenu)?.identifier == .standardEdit } : actions
+    }
+
+    func safe(_ drag: UITextDragRequest) -> [UIDragItem] {
+        let from = offset(from: beginningOfDocument, to: drag.dragRange.start), to = offset(from: beginningOfDocument, to: drag.dragRange.end)
+        return holdsSetupLink(NSRange(location: from, length: to - from)) ? [] : drag.suggestedItems
+    }
+}
+
 extension UIPasteboard {
     var copied: NoteCopy.Copied? { NoteCopy.Copied { data(forPasteboardType: $0).map { String(decoding: $0, as: UTF8.self) } } }
     /// Words as they came, with the addresses that only Bureau is given.

@@ -198,7 +198,7 @@ private final class NoteTableRowView: UIView {
 
 /// The text view over the cell being written in. What's typed goes into the note at once; `NoteTableEditor` decides where the
 /// keys lead.
-final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
+final class NoteCellView: UITextView, UITextViewDelegate, UITextDragDelegate, NoteCellField {
     weak var editor: NoteEditor?
     private var isShowing = false
     private var base: [NSAttributedString.Key: Any] = [:]
@@ -207,6 +207,7 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
     init() {
         super.init(frame: .zero, textContainer: nil)
         delegate = self
+        textDragDelegate = self
         isScrollEnabled = false
         backgroundColor = .clear
         clipsToBounds = false
@@ -419,11 +420,13 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
         return NoteCopy.items(text, selectedRange, isCell: true)
     }
 
+    func textDraggableView(_ textDraggableView: UIView & UITextDraggable, itemsForDrag dragRequest: UITextDragRequest) -> [UIDragItem] { safe(dragRequest) }
+
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let tables else { return nil }
         let link = tables.textRange(range).flatMap { editor?.linker?.menu(for: $0) }
         let add = UIAction(title: "Link…", image: UIImage(systemName: "link")) { [weak self] _ in self?.editor?.format(.link) }
-        return UIMenu(children: (link.map { [$0] } ?? []) + suggestedActions + (link == nil && range.length > 0 ? [add] : []) + NoteTableMenu.submenus(tables))
+        return UIMenu(children: (link.map { [$0] } ?? []) + safe(suggestedActions, for: range) + (link == nil && range.length > 0 ? [add] : []) + NoteTableMenu.submenus(tables))
     }
 }
 

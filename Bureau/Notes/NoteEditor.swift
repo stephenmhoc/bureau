@@ -128,6 +128,8 @@ final class NoteEditor: NSObject {
         view.onOpenPicture = { [weak self] in self?.open($0, onStatus: $1) }
         view.onPasteFiles = { [weak self] in self?.pasteFiles() ?? false }
         view.textDropDelegate = self
+        view.textDragDelegate = self
+        view.title.textDragDelegate = self
         view.pasteConfiguration = isJournal ? nil : UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.text, .url, .image, .item].map(\.identifier))
         view.onDeleteAtStart = { [weak self] in self?.view.title.becomeFirstResponder() }
         bar.perform = { [weak self] in self?.format($0) }
@@ -1062,8 +1064,8 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        guard textView === view else { return nil }
-        let link = linker?.menu(for: range), suggestedActions = (link.map { [$0] } ?? []) + suggestedActions
+        guard textView === view else { return textView.holdsSetupLink(range) ? UIMenu(children: textView.safe(suggestedActions, for: range)) : nil }
+        let link = linker?.menu(for: range), suggestedActions = (link.map { [$0] } ?? []) + view.safe(suggestedActions, for: range)
         guard range.length > 0, !isReadOnly else { return link.map { _ in UIMenu(children: suggestedActions) } }
         func action(_ title: String, _ symbol: String, _ format: NoteFormat) -> UIAction {
             UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in self?.format(format) }
@@ -1072,6 +1074,10 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
             action("Bold", "bold", .wrap("**")), action("Italic", "italic", .wrap("*")), action("Link…", "link", .link),
         ])])
     }
+}
+
+extension NoteEditor: UITextDragDelegate {
+    func textDraggableView(_ textDraggableView: UIView & UITextDraggable, itemsForDrag dragRequest: UITextDragRequest) -> [UIDragItem] { (textDraggableView as? UITextView)?.safe(dragRequest) ?? [] }
 }
 
 // MARK: Taps on checkboxes and links

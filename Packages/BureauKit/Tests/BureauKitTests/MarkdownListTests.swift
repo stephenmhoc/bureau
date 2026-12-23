@@ -36,6 +36,23 @@ struct MarkdownListTests {
     private func move(_ s: String, up: Bool) -> String? { run(s) { MarkdownEditing.move($0, $1, up: up) } }
     private func wrap(_ mark: String, _ s: String) -> String? { run(s) { MarkdownEditing.wrap(mark, $0, $1) } }
 
+    /// Moving puts lines in another order and never writes one twice, even past a code block that isn't closed.
+    @Test func movingKeepsEveryLineOnce() {
+        let parts = ["- item", "  ```", "  code", "last", "  ````", "```", "", "    - deeper", "1. one", "| a |", "|---|", "~~~"]
+        var random = SystemRandomNumberGenerator(), texts = ["- item\n  ```\n  code\nlast", "- item\n  ````\n  code\n  ```\nmore\n"]
+        for _ in 0..<5000 { texts.append((0..<Int.random(in: 2...8, using: &random)).map { _ in parts.randomElement()! }.joined(separator: "\n")) }
+        // Lists number themselves again.
+        func lines(_ s: String) -> [String] { s.components(separatedBy: "\n").map { $0.replacing(/^( *)\d+\./, with: { "\($0.output.1)1." }) }.sorted() }
+        for text in texts {
+            let at = Int.random(in: 0...text.utf16.count, using: &random)
+            for (at, up) in [(at, true), (at, false), (2, false)] where at <= text.utf16.count {
+                guard let e = MarkdownEditing.move(text, NSRange(location: at, length: 0), up: up) else { continue }
+                let out = (text as NSString).replacingCharacters(in: e.range, with: e.text)
+                #expect(lines(out) == lines(text), "\(text.debugDescription) at \(at), \(up ? "up" : "down"): \(out.debugDescription)")
+            }
+        }
+    }
+
     @Test func numbersFollowWhatIsAddedAndRemoved() {
         #expect(enter("1. a|\n2. b\n3. c") == "1. a\n2. |\n3. b\n4. c")
         #expect(enter("5. |a\n6. b") == "5. \n6. |a\n7. b")

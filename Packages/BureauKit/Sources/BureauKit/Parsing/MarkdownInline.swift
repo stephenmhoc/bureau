@@ -212,7 +212,11 @@ public enum MarkdownInline {
         for i in at.sorted(by: >) { out.insert("\\", at: i) }
         // Marks that were among those, or in what was code, may be some now.
         while !isMany, case let left = keeping(spans(out as String)), !left.isEmpty {
-            for i in left.sorted(by: >) { out.insert("\\", at: i) }
+            // One with a backslash already has only to lose the mark that made a pair of it.
+            func isKept(_ i: Int) -> Bool { var n = 0; while i > n, out.character(at: i - n - 1) == 92 { n += 1 }; return n % 2 == 1 }
+            let new = left.filter { !isKept($0) }
+            guard !new.isEmpty else { break }
+            for i in new.sorted(by: >) { out.insert("\\", at: i) }
         }
         return out as String
     }

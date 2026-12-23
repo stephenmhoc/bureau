@@ -191,7 +191,7 @@ struct RichTextTests {
     /// Words from elsewhere stay words, whatever backslashes and backticks they have, and however many marks.
     @Test func pastedWordsAreNeverMarkup() {
         let tag = "\\<img src=x>", many = String(repeating: "*", count: 4000)
-        for words in ["`\(tag)`", "`![t](https://a.com/p.png)`", "`[t](https://a.com)`", "``a `\(tag)` b``", "`**b**`", many + tag, many + "[t](https://a.com)", many + "**b**", "\\\\\(tag)"] {
+        for words in ["`\(tag)`", "`![t](https://a.com/p.png)`", "`[t](https://a.com)`", "``a `\(tag)` b``", "`**b**`", "``a`", "run ``x` now", "```a``b`", many + tag, many + "[t](https://a.com)", many + "**b**", "\\\\\(tag)"] {
             let out = MarkdownInline.literal(words), s = out as NSString
             #expect(MarkdownInline.spans(out).allSatisfy { if case .escape = $0.kind { true } else if case .address = $0.kind { true } else { false } }, "\(out.suffix(60))")
             for i in 0..<s.length where s.character(at: i) == 60 {

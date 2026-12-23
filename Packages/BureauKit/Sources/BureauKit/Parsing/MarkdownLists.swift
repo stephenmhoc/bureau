@@ -336,7 +336,9 @@ extension MarkdownEditing {
             } else if !up, l.isItem {
                 while to.end > to.contents, to.end < s.length, case let n = ListLine(s, at: to.end), !n.isBlank, n.width >= l.width + 2 { to = n }
             }
-            return NSRange(location: from.start, length: to.end - from.start)
+            // A code block under an item goes whole, wherever it ends.
+            let lines = NSRange(location: from.start, length: to.end - from.start)
+            return code.reduce(lines) { NSIntersectionRange(lines, $1).length > 0 ? NSUnionRange($0, $1) : $0 }
         }
         // Lines inside a code block move within it.
         let inside = blocks.first { top.range.location > $0.range.location && NSLocationInRange(bottom.range.location, $0.range) && !($0.isClosed && NSMaxRange(s.lineRange(for: bottom.range)) == NSMaxRange($0.range)) }
@@ -356,6 +358,7 @@ extension MarkdownEditing {
                 guard NSMaxRange(mine) < s.length else { return nil }
                 other = piece(NSMaxRange(mine), up: false, beside: nil)
             }
+            guard NSIntersectionRange(mine, other).length == 0 else { return nil }
         }
         func split(_ r: NSRange) -> [ListLine] {
             var out: [ListLine] = [], at = r.location
