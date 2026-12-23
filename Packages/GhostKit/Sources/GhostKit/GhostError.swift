@@ -42,6 +42,18 @@ public enum GhostError: Error, Equatable, Sendable {
 }
 
 extension GhostError {
+    /// What an answer that isn't a success says about whether the site did what was asked, when it isn't clear that it didn't: it
+    /// or something in front of it gave up waiting, or went on to another page. Nil for an answer that is clear.
+    static func unclear(status: Int, method: String) -> GhostError? {
+        switch status {
+        // 408, and what servers and proxies have made up for the same: 444, 460, 499.
+        case 408, 425, 430, 432..<451, 452..<500: .outcomeUnknown("\(status)")
+        // "See the page I made". Asking again at once would do no good, so this one stops.
+        case 300..<400 where method != "GET" && ![301, 307, 308].contains(status): .unexpectedResponse("\(status)")
+        default: nil
+        }
+    }
+
     static let longest = 200
 
     /// A site's own words, short enough to show and to keep.

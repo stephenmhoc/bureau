@@ -1,7 +1,8 @@
 import BureauKit
+import ImageIO
 import SwiftUI
 
-/// Add to Bureau, in the share sheet: the to-do as it will be, with its list, When and tags along the bottom.
+/// Add to Bureau, in the share sheet: the to-do or the note as it will be, with where it goes along the bottom.
 struct ShareForm: View {
     /// What the form offers, read once when it opens.
     struct Choices: Equatable {
@@ -9,14 +10,30 @@ struct ShareForm: View {
         var tags: [String] = []
     }
 
+    enum New { case todo(NewTodo), note(NewNote) }
+
     let item: SharedItem
+    let capture: NoteCapture
+    var files: [SharedFile] = []
+    /// How many files couldn't be read, such as a folder.
+    var missed = 0
     /// nil when Bureau isn't connected.
     let choices: Choices?
-    let save: (NewTodo) async throws -> Void
+    /// Remembers what was made last.
+    var defaults = UserDefaults.standard
+    /// Notes to add it to: the latest, or those with these words.
+    let notes: (String) async -> [NoteSummary]
+    let save: (New) async throws -> Void
     let close: () -> Void
+    @State var picksNote = false
+
+    @State private var isNote = false
+    @State private var note = NewNote(capture: NoteCapture())
+    /// The note it's added to.
+    @State private var target: NoteSummary?
 
     @State private var title = ""
-    @State private var notes = ""
+    @State private var details = ""
     @State private var list = ListID.inbox
     @State private var when: WhenChoice?
     @State private var tags: [String] = []
@@ -26,19 +43,31 @@ struct ShareForm: View {
     @FocusState private var focus: Field?
 
     private enum Field { case title, notes }
+    private static let lastWasNote = "ShareMakesNote"
+    /// A to-do holds words and links.
+    private var isOnlyFiles: Bool { !(files.isEmpty && missed == 0) && capture.isEmpty }
 
     var body: some View {
         NavigationStack {
             Group {
                 if let choices { form(choices) } else {
                     ContentUnavailableView("Bureau isn’t connected", systemImage: "star",
-                                           description: Text("Open Bureau and connect it to your server. Then you can add to-dos from here."))
+                                           description: Text("Open Bureau and connect it to your server. Then you can add to-dos and notes from here."))
                 }
             }
             .navigationTitle("Add to Bureau")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark", role: .cancel, action: close) }
+                if choices != nil, !isOnlyFiles {
+                    ToolbarItem(placement: .principal) {
+                        Picker("Add as", selection: $isNote) {
+                            Text("To-Do").tag(false)
+                            Text("Note").tag(true)
+                        }
+                        .pickerStyle(.segmented).fixedSize()
+                    }
+                }
                 if choices != nil {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Add", systemImage: "checkmark", action: add).disabled(isEmpty || saving).keyboardShortcut(.return)
@@ -46,43 +75,106 @@ struct ShareForm: View {
                 }
             }
         }
-        .onAppear { (title, notes) = (item.title, item.notes) }
-        .alert("Couldn’t add the to-do", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .onAppear {
+            (title, details) = (item.title, item.notes)
+            note = NewNote(capture: capture, files: files)
+            isNote = !files.isEmpty || isOnlyFiles || defaults.bool(forKey: Self.lastWasNote)
+        }
+        .alert(isNote ? "Couldn’t save the note" : "Couldn’t add the to-do", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
         } message: { Text(failure ?? "") }
         .sheet(isPresented: $picksDate) { DatePick(when: $when) }
+        .sheet(isPresented: $picksNote) { NotePick(target: target, snapshot: choices?.snapshot ?? LibrarySnapshot(), notes: notes, pick: choose) }
     }
 
-    private var isEmpty: Bool { title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var isEmpty: Bool { isNote ? note.isEmpty : title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private func form(_ choices: Choices) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    RoundedRectangle(cornerRadius: 6.5, style: .continuous).fill(Palette.checkFill)
-                        .strokeBorder(Palette.checkBorder, lineWidth: 1.5)
-                        .frame(width: 23, height: 23)
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 5 }
-                        .accessibilityHidden(true)
-                    TextField("New To-Do", text: $title, axis: .vertical).fontWeight(.semibold).focused($focus, equals: .title)
-                        .lineLimit(1...5)
-                        .onChange(of: title) { _, new in
-                            // Return moves on rather than starting a second line.
-                            guard new.contains("\n") else { return }
-                            title = new.replacing("\n", with: "")
-                            focus = .notes
-                        }
-                }
-                TextField("Notes", text: $notes, axis: .vertical).lineLimit(2...10).foregroundStyle(Palette.muted)
-                    .focused($focus, equals: .notes)
-                    .padding(.leading, 37)
-                chips(choices)
-            }
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.card).shadow(color: .black.opacity(0.12), radius: 12, y: 4))
-            .padding(16)
+            Group { if isNote { noteCard(choices) } else { todoCard(choices) } }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.card).shadow(color: .black.opacity(0.12), radius: 12, y: 4))
+                .padding(16)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Palette.pane)
+        .disabled(saving)
+    }
+
+    private func todoCard(_ choices: Choices) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous).fill(Palette.checkFill)
+                    .strokeBorder(Palette.checkBorder, lineWidth: 1.5)
+                    .frame(width: 23, height: 23)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 5 }
+                    .accessibilityHidden(true)
+                TextField("New To-Do", text: $title, axis: .vertical).fontWeight(.semibold).focused($focus, equals: .title)
+                    .lineLimit(1...5)
+                    .onChange(of: title) { _, new in
+                        // Return moves on rather than starting a second line.
+                        guard new.contains("\n") else { return }
+                        title = new.replacing("\n", with: "")
+                        focus = .notes
+                    }
+            }
+            TextField("Notes", text: $details, axis: .vertical).lineLimit(2...10).foregroundStyle(Palette.muted)
+                .focused($focus, equals: .notes)
+                .padding(.leading, 37)
+            chips(choices)
+        }
+    }
+
+    // MARK: A note
+
+    private func noteCard(_ choices: Choices) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if target == nil {
+                TextField("Title", text: $note.capture.title, axis: .vertical).font(.title3.weight(.semibold)).focused($focus, equals: .title)
+                    .lineLimit(1...4)
+                    .onChange(of: note.capture.title) { _, new in
+                        guard new.contains("\n") else { return }
+                        note.capture.title = new.replacing("\n", with: "")
+                        focus = .notes
+                    }
+            }
+            TextField(target == nil ? "Text" : "Add to the note", text: $note.capture.text, axis: .vertical).lineLimit(2...12).focused($focus, equals: .notes)
+            if let link = capture.link { LinkCard(title: capture.linkTitle, address: NoteCapture.short(link), quote: capture.quote) }
+            if !files.isEmpty { FileStrip(files: files) }
+            if missed > 0 {
+                Label(missed == 1 ? "One file couldn’t be read, so it isn’t included." : "\(missed) files couldn’t be read, so they aren’t included.", systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(Palette.muted)
+            }
+            ChipFlow(spacing: 8) {
+                Button { picksNote = true } label: {
+                    chip(target?.title ?? "New Note", target == nil ? "square.and.pencil" : "note.text", tint: Palette.note, opens: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add to, \(target?.title ?? "New Note")")
+                if target == nil {
+                    Menu { placeMenu(choices.snapshot) } label: {
+                        chip(list == .inbox ? "Notes" : list.title(in: choices.snapshot), list == .inbox ? "tray.full" : list.symbol, tint: list == .inbox ? Palette.metaIcon : list.tint)
+                    }
+                    .accessibilityLabel("List, \(list == .inbox ? "Notes" : list.title(in: choices.snapshot))")
+                }
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func choose(_ new: NoteSummary?) {
+        guard new?.id != target?.id else { return }
+        // Text has a title only in a note of its own. In another, all of it is text.
+        if capture.link == nil, (new == nil) != (target == nil) {
+            let c = note.capture
+            if new == nil {
+                note.capture = NoteCapture(text: c.text)
+            } else {
+                note.capture.text = c == capture ? c.whole : [c.title, c.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                note.capture.title = ""
+            }
+        }
+        target = new
     }
 
     // MARK: List, When, tags
@@ -109,10 +201,12 @@ struct ShareForm: View {
         .padding(.leading, 37)
     }
 
-    private func chip(_ title: String, _ symbol: String, tint: Color) -> some View {
+    /// - Parameter opens: a sheet rather than a menu.
+    private func chip(_ title: String, _ symbol: String, tint: Color, opens: Bool = false) -> some View {
         HStack(spacing: 6) {
             Image(systemName: symbol).foregroundStyle(tint).imageScale(.small)
             Text(title).foregroundStyle(Palette.ink).lineLimit(1)
+            if opens { Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Palette.metaIcon) }
         }
         .font(.subheadline)
         .padding(.horizontal, 12)
@@ -121,10 +215,15 @@ struct ShareForm: View {
         .contentShape(Capsule())
     }
 
-    @ViewBuilder private func listMenu(_ s: LibrarySnapshot) -> some View {
+    @ViewBuilder private func listMenu(_ s: LibrarySnapshot) -> some View { places(s, Label("Inbox", systemImage: "tray")) }
+
+    /// The same lists: the to-do and the note go to the one chosen, whichever is made.
+    @ViewBuilder private func placeMenu(_ s: LibrarySnapshot) -> some View { places(s, Label("Notes", systemImage: "note.text")) }
+
+    @ViewBuilder private func places(_ s: LibrarySnapshot, _ none: some View) -> some View {
         let open = s.projects.filter(\.isOpen)
         Picker("List", selection: $list) {
-            Label("Inbox", systemImage: "tray").tag(ListID.inbox)
+            none.tag(ListID.inbox)
             // Laid out as the lists are: projects in no area, then each area with its own.
             ForEach(open.filter { s.area($0.area) == nil }) { Label($0.title, systemImage: "circle").tag(ListID.project($0.id)) }
         }
@@ -184,14 +283,174 @@ struct ShareForm: View {
 
     private func add() {
         saving = true
-        let todo = NewTodo(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                           notes: notes.trimmingCharacters(in: .whitespacesAndNewlines), list: list, when: when, tags: tags)
+        var new = note
+        new.target = target?.id
+        new.place = NotePlace(list)
+        let made: New = isNote ? .note(new) : .todo(NewTodo(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                            notes: details.trimmingCharacters(in: .whitespacesAndNewlines), list: list, when: when, tags: tags))
         Task {
-            do { try await save(todo) } catch {
-                failure = (error as? ReplicaFailure).map { String(localized: $0.localizedStringResource) } ?? "Bureau couldn’t save it."
+            do {
+                try await save(made)
+                // Pictures can only be a note, so they say nothing about what's wanted next time.
+                if files.isEmpty { defaults.set(isNote, forKey: Self.lastWasNote) }
+            } catch {
+                failure = (error as? ReplicaFailure).map { String(localized: $0.localizedStringResource) }
+                    ?? (error as? AttachmentStore.Failure == .tooLarge ? "One of the files is too large. The most is 25 MB." : "Bureau couldn’t save it.")
             }
             saving = false
         }
+    }
+}
+
+/// A page as it goes in the note: its name, where it is, and what was selected on it.
+private struct LinkCard: View {
+    let title: String, address: String, quote: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "link").font(.subheadline.weight(.medium)).foregroundStyle(Palette.textButton)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(2)
+                    if title != address { Text(address).font(.caption).foregroundStyle(Palette.muted).lineLimit(1) }
+                }
+            }
+            if !quote.isEmpty {
+                Text(quote).font(.subheadline).foregroundStyle(Palette.muted).lineLimit(6)
+                    .padding(.leading, 11)
+                    .overlay(alignment: .leading) { Capsule().fill(Palette.metaIcon.opacity(0.4)).frame(width: 3) }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.pill))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The images and files that go in the note, small.
+private struct FileStrip: View {
+    let files: [SharedFile]
+    private let side: CGFloat = 84
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 8) {
+                ForEach(files) { file in
+                    Group { if file.isImage { SmallPicture(url: file.url, side: side) } else { label(file) } }
+                        .frame(height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityLabel(file.isImage ? "Image" : file.name)
+                }
+            }
+        }
+        .frame(height: side)
+        .scrollIndicators(.hidden).scrollClipDisabled()
+    }
+
+    private func label(_ file: SharedFile) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc").font(.title2).foregroundStyle(Palette.metaIcon)
+            Text(file.name).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(2).multilineTextAlignment(.leading)
+        }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: 220, maxHeight: .infinity)
+        .background(Palette.pill)
+    }
+}
+
+/// Read at the size it's shown, never whole.
+private struct SmallPicture: View {
+    let url: URL
+    let side: CGFloat
+    @Environment(\.displayScale) private var scale
+    @State private var image: CGImage?
+
+    var body: some View {
+        ZStack {
+            Palette.pill
+            if let image { Image(decorative: image, scale: scale).resizable().scaledToFill() }
+        }
+        .frame(width: side, height: side)
+        .task { image = await Reader.shared.read(url, pixels: Int(side * scale * 1.5)) }
+    }
+
+    /// One picture at a time, for the sake of an extension's memory.
+    private actor Reader {
+        static let shared = Reader()
+
+        func read(_ url: URL, pixels: Int) -> CGImage? {
+            guard !Task.isCancelled else { return nil }
+            return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
+                CGImageSourceCreateThumbnailAtIndex($0, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                            kCGImageSourceThumbnailMaxPixelSize: pixels] as CFDictionary)
+            }
+        }
+    }
+}
+
+/// The note to add it to: a new one, or one of the latest, or any other by its words.
+private struct NotePick: View {
+    let target: NoteSummary?
+    let snapshot: LibrarySnapshot
+    let notes: (String) async -> [NoteSummary]
+    let pick: (NoteSummary?) -> Void
+    @State private var query = ""
+    @State private var found: [NoteSummary]?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Group {
+                    if query.isEmpty {
+                        row("New Note", nil, "square.and.pencil", isOn: target == nil) { pick(nil) }
+                    }
+                    if let found, !found.isEmpty {
+                        Section(query.isEmpty ? "Recent" : "") {
+                            ForEach(found) { n in row(n.title, detail(n), "note.text", isOn: n.id == target?.id) { pick(n) } }
+                        }
+                    }
+                }
+                .listRowBackground(Palette.card)
+            }
+            .scrollContentBackground(.hidden).background(Palette.pane)
+            .overlay { if found?.isEmpty == true, !query.isEmpty { ContentUnavailableView.search(text: query) } }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search notes")
+            .task(id: query) {
+                // Not at every letter of a fast typist.
+                if !query.isEmpty, (try? await Task.sleep(for: .milliseconds(120))) == nil { return }
+                let latest = await notes(query)
+                if !Task.isCancelled { found = latest }
+            }
+            .navigationTitle("Add To").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() } } }
+        }
+    }
+
+    private func row(_ title: String, _ detail: String?, _ symbol: String, isOn: Bool, _ action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).foregroundStyle(Palette.note).frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(Palette.ink).lineLimit(1)
+                    if let detail { Text(detail).font(.footnote).foregroundStyle(Palette.muted).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+                if isOn { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Palette.textButton) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func detail(_ n: NoteSummary) -> String {
+        let when = DayText.edited(n.editedAt, today: .today(), calendar: .current), place = snapshot.project(n.project)?.title ?? snapshot.area(n.area)?.title
+        return [place, when].compactMap(\.self).joined(separator: " · ")
     }
 }
 

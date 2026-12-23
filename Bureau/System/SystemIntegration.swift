@@ -135,6 +135,8 @@ final class SystemIntegration: ReplicaHost {
     /// An extension changed the replica.
     private func changedElsewhere() {
         app.library?.reload()
+        // Pictures from the share sheet.
+        app.attachments?.kick()
         if onScreen { app.syncNow() }
     }
 

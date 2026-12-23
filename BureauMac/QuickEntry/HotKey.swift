@@ -14,6 +14,13 @@ final class HotKey {
         /// ⌃⌥⇧Space, for Quick Entry with Autofill. Things uses ⌃⌥Space, which is Bureau's plain Quick Entry.
         static let autofill = Combo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey | shiftKey))
         static let autofillAlternative = Combo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey | cmdKey))
+        /// ⌃⌥N, for Quick Note. Apple's own, 🌐Q, can't be registered.
+        static let quickNote = Combo(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey))
+        static let quickNoteAlternative = Combo(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey | shiftKey))
+
+        /// Suggestions, best first.
+        static let autofills = [autofill, autofillAlternative, Combo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey))]
+        static let quickNotes = [quickNote, quickNoteAlternative, Combo(keyCode: UInt32(kVK_ANSI_N), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey))]
 
         init(keyCode: UInt32, modifiers: UInt32) {
             self.keyCode = keyCode

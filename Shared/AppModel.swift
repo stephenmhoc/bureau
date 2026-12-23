@@ -395,7 +395,7 @@ final class AppModel {
     }
 
     private static func erase(_ replica: URL) {
-        try? FileManager.default.removeItem(at: filesURL(replica))
+        try? FileManager.default.removeItem(at: AttachmentStore.folder(beside: replica))
         for suffix in ["", "-journal", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: replica.path + suffix) }
     }
 
@@ -458,9 +458,6 @@ final class AppModel {
 
     // MARK: Internals
 
-    /// Where the images and files of a replica are kept, encrypted, beside it.
-    private static func filesURL(_ replica: URL) -> URL { replica.deletingPathExtension().appendingPathExtension("files") }
-
     private func open(_ connection: Connection) {
         do {
             let url = Self.replicaURL(connection)
@@ -493,7 +490,7 @@ final class AppModel {
         self.engine = engine
         if let connection {
             do {
-                attachments = try AttachmentStore(library: library, folder: Self.filesURL(Self.replicaURL(connection)), transport: try connection.client())
+                attachments = try AttachmentStore(library: library, folder: AttachmentStore.folder(beside: Self.replicaURL(connection)), transport: try connection.client())
             } catch {
                 Self.log.error("Couldn't open the folder of images: \(String(describing: error), privacy: .private)")
                 attachments = nil

@@ -54,6 +54,7 @@ targets:
       - path: BureauWidgets/ListWidgetView.swift
       - path: BureauShare/ShareForm.swift
       - path: BureauShare/SharedItem.swift
+      - path: BureauShare/SharedInput.swift
     dependencies:
       - package: BureauCore
       - package: BureauEngine
@@ -162,7 +163,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SKIP_INSTALL: YES
 
-  # Add to Bureau in the share sheet: a page, a link or text from any app becomes a to-do.
+  # Add to Bureau in the share sheet: a page, a link or text from any app becomes a to-do or a note, and images and files a note.
   BureauShare:
     type: app-extension
     platform: iOS
@@ -199,6 +200,8 @@ targets:
               NSExtensionActivationSupportsWebPageWithMaxCount: 1
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 10
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.merimerimeri.bureau.share
@@ -292,6 +295,17 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         NSAppleEventsUsageDescription: Quick Entry with Autofill reads the title and link of the page, message or file in front, only when you press its shortcut.
+        # In other apps' Services menu: the words or files selected there become a note (MacAppDelegate).
+        NSServices:
+          - NSMenuItem:
+              default: New Bureau Note with Selection
+            NSMessage: newNoteWithSelection
+            NSPortName: Bureau
+            NSSendTypes:
+              - public.utf8-plain-text
+            NSSendFileTypes:
+              - public.data
+            NSRequiredContext: {}
         SUFeedURL: $(BUREAU_SPARKLE_FEED_URL)
         SUPublicEDKey: $(BUREAU_SPARKLE_PUBLIC_KEY)
         SUEnableInstallerLauncherService: true

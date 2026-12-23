@@ -231,7 +231,7 @@ public struct GhostClient: Sendable {
             throw GhostError.unexpectedResponse("Not an HTTP response.")
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw Self.error(status: http.statusCode, data: data)
+            throw Self.error(status: http.statusCode, data: data, method: method)
         }
         return data
     }
@@ -248,7 +248,8 @@ public struct GhostClient: Sendable {
         }
     }
 
-    static func error(status: Int, data: Data) -> GhostError {
+    static func error(status: Int, data: Data, method: String = "GET") -> GhostError {
+        if let unclear = GhostError.unclear(status: status, method: method) { return unclear }
         let said = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.errors.first.map {
             [$0.message, $0.context].compactMap { $0 }.joined(separator: " ")
         } ?? HTTPURLResponse.localizedString(forStatusCode: status)

@@ -237,9 +237,9 @@ public final class Publishing {
                 guard !job.title.allSatisfy(\.isWhitespace) || !job.body.allSatisfy(\.isWhitespace) else { throw Refusal.empty }
                 let own = PublishText.attachments(in: job.body)
                 if own.contains(where: { self.images?.kind(of: $0) == .file }) { throw Refusal.file }
-                let raw = job.isSentAsMarkdown ? PublishText.Raw(PublishText.withoutOwnImages(job.sentText)) : nil
-                guard !PublishText.leadsToBureau(PublishText.withoutOwnImages(job.body)), raw?.leadsToBureau != true else { throw Refusal.leadsToBureau }
-                guard job.allowsActiveHTML || (PublishText.activeHTML(in: job.body) == nil && raw?.active == nil) else { throw Refusal.activeHTML }
+                let raw = job.isSentAsMarkdown ? PublishText.Raw(job.rawText) : nil
+                guard !PublishText.titleLeadsToBureau(job.title), !PublishText.leadsToBureau(PublishText.withoutOwnImages(job.body)), raw?.leadsToBureau != true else { throw Refusal.leadsToBureau }
+                guard job.allowsActiveHTML || (PublishText.activeHTML(in: job.body) == nil && PublishText.activeHTML(inTitle: job.title) == nil && raw?.active == nil) else { throw Refusal.activeHTML }
                 let there = uploads(of: job.note, to: job.site)
                 for id in job.images {
                     job.uploaded[id] = there[id]
@@ -406,9 +406,12 @@ public final class Publishing {
         }
     }
 
+    /// When something can go next. What waits for another post goes when that has, not at a time of its own.
+    var nextDue: Date? { jobs.filter { $0.isWaiting && !$0.waitsForAnother }.compactMap(\.due).min() }
+
     private func waitForNext() {
         if jobs.contains(where: isDue) { return flush() }
-        guard let next = jobs.filter({ $0.isWaiting }).compactMap(\.due).min() else { return }
+        guard let next = nextDue else { return }
         timer?.cancel()
         timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(max(0.1, next.timeIntervalSince(self?.now() ?? .now))))

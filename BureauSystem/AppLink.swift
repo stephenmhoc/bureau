@@ -18,6 +18,7 @@ nonisolated enum AppRoute: Hashable, Sendable {
 ///
 /// - `bureau://show?id=today`, or the id of a to-do, note, project or area.
 /// - `bureau://add?title=Buy%20milk&notes=…&list=…`
+/// - `bureau://new-note`, an empty one.
 /// - `bureau://connect?…`, a setup link.
 nonisolated enum AppLink: Hashable, Sendable {
     case route(AppRoute)
@@ -40,6 +41,7 @@ nonisolated enum AppLink: Hashable, Sendable {
             let title = Self.clean(value("title") ?? "", limit: Self.longestTitle, lines: false)
             let notes = Self.clean(value("notes") ?? "", limit: Self.longestNotes, lines: true)
             self = .route(.add(title: title, notes: notes, list: value("list").flatMap(ListID.init(token:))))
+        case "new-note": self = .route(.newNote)
         case "connect":
             guard url.absoluteString.utf8.count <= 4_000 else { return nil }
             self = .setup(url.absoluteString)
@@ -48,17 +50,9 @@ nonisolated enum AppLink: Hashable, Sendable {
         }
     }
 
-    /// Text as typed: no control characters, nor the marks that make text read in another order than it's stored.
+    /// See `Outside.clean`.
     static func clean(_ text: String, limit: Int, lines: Bool) -> String {
-        var out = String.UnicodeScalarView()
-        for c in text.unicodeScalars {
-            switch c {
-            case "\n", "\t": out.append(lines ? c : " ")
-            case "\u{202A}"..."\u{202E}", "\u{2066}"..."\u{2069}": break
-            default: if c.properties.generalCategory != .control { out.append(c) }
-            }
-        }
-        return String(String(out).prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines)
+        Outside.clean(text, limit: limit, lines: lines)
     }
 
     static func show(_ list: ListID) -> URL { URL(string: "bureau://show?id=\(list.token)")! }

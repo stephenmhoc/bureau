@@ -17,6 +17,17 @@ nonisolated enum DayText {
         return self.when(day, evening: when.evening, reminder: reminder, today: today, calendar: calendar)
     }
 
+    /// When a note was last edited, on its row: a time today, a weekday this week, otherwise the date.
+    static func edited(_ date: Date, today: Day, calendar: Calendar) -> String {
+        let day = Day(date, calendar: calendar)
+        return switch day.days(until: today, calendar: calendar) {
+        case ...0: time(date)
+        case 1: "Yesterday"
+        case 2...6: date.formatted(.dateTime.weekday(.wide))
+        default: date.formatted(day.year == today.year ? .dateTime.month(.abbreviated).day() : .dateTime.month(.abbreviated).day().year())
+        }
+    }
+
     /// A deadline badge, as in the mockups: "Today", "Tomorrow", "Yesterday", a weekday within the week ("Fri"),
     /// otherwise the date ("Jan 9", with the year when it isn't this one).
     static func deadline(_ day: Day, today: Day, calendar: Calendar) -> String {

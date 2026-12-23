@@ -86,7 +86,33 @@ func picture(_ width: Int, _ height: Int, _ type: UTType, location: Bool = false
         #expect(try ImagePreparation.prepare(plain).data == plain)
         let huge = try ImagePreparation.prepare(picture(6000, 3000, .jpeg))
         #expect(huge.width == 4096 && huge.height == 2048 && huge.mime == "image/jpeg")
+        let spared = try ImagePreparation.prepare(picture(6000, 3000, .jpeg), sparingly: true)
+        #expect(spared.width == 3000 && spared.height == 1500, "at half its size, which takes little memory")
+        #expect(try ImagePreparation.prepare(plain, sparingly: true).data == plain)
         #expect(throws: ImagePreparation.Failure.notAnImage) { try ImagePreparation.prepare(Data("hello".utf8)) }
+    }
+
+    /// The share sheet, which has the same folder and can't send, while the app is open.
+    @Test func whatAnotherProcessAddsIsSentToo() async throws {
+        let app = try open()
+        app.start()
+        let theirs = try AttachmentStore(library: library, folder: folder, transport: nil)
+        let id = try await theirs.addImage(picture(300, 200, .png), to: note).attachment.id
+        #expect(app.state(of: id) == .stored, "not known yet")
+        app.kick()   // as after every sync
+        for _ in 0..<200 where app.isSending { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(server.state.withLock { $0.blobs[id] } != nil && app.state(of: id) == .stored)
+        // Marked, with its record still on the way.
+        let files = try AttachmentFiles(folder), coming = UUID.v7()
+        try files.setWaiting(coming, true)
+        app.kick()
+        let next = try open()
+        next.start()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(files.waiting() == [coming], "left for whoever is adding it")
+        try FileManager.default.setAttributes([.modificationDate: Date() - 7200], ofItemAtPath: files.waitingFolder.appending(path: coming.uuidString).path)
+        try open().start()
+        #expect(files.waiting().isEmpty)
     }
 
     @Test func addedOfflineItIsSentLaterEvenAfterARestart() async throws {
