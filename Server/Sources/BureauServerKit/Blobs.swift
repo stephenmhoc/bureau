@@ -142,6 +142,12 @@ public actor BlobService {
 
     func finishedReceiving(_ t: Ticket) { receiving -= t.bytes }
 
+    /// Takes back one that nothing came to use.
+    func drop(_ id: String) async throws {
+        let store = store, files = files
+        try await blocking { try store.dropBlob(id) { files.remove(id) } }
+    }
+
     /// Keeps a blob the server made itself, within the same limits.
     func add(_ blob: Blob.Sealed, now: Date = Date()) async throws {
         let store = store, files = files, bytes = blob.ciphertext.count

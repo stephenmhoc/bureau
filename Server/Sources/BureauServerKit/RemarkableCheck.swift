@@ -15,7 +15,7 @@ public enum RemarkableCheck {
         } catch RemarkableFolder.Trouble.unreadable { return "The folder's lists can't be read. The server would try again later.\n" }
 
         // Everything the server does, in a database of its own in memory.
-        let store = try ServerStore(), pages = try RemarkableImporter.pages(reading, source, store, now: now)
+        let store = try ServerStore(), (pages, late) = try RemarkableImporter.pages(reading, source, store, now: now)
         var done = ScanChanges(), failed = 0, withText = 0
         for c in pages {
             var page = c.page
@@ -29,7 +29,7 @@ public enum RemarkableCheck {
                 if page.transcript != nil { withText += 1 }
             } catch { failed += 1 }
         }
-        let torn = zip(reading.found, try store.settle(reading.found.map(\.book), now: now)).reduce(0) { n, it in n + zip(it.0.pages, it.1).count { !$0.isBlank && $1 == nil } }
+        let torn = zip(reading.found, try store.settle(reading.found.map(\.book), isCutOff: reading.moment.isCutOff, now: now)).reduce(0) { n, it in n + zip(it.0.pages, it.1).count { !$0.isBlank && $1 == nil } }
         let again = try pages.count { c in
             var page = c.page
             page.transcript = c.transcript.flatMap { folder.transcript($0, now: now) }
@@ -37,6 +37,7 @@ public enum RemarkableCheck {
         }
         var left = reading.left
         if torn > 0 { left[.torn] = torn }
+        if late > 0 { left[.late] = late }
 
         var lines = [("notebooks", reading.found.count), ("  with their own file in the folder", reading.found.count { $0.book.own != nil }),
                      ("  under a stand-in, their file being another's or unreadable", reading.found.count { $0.book.own == nil }),

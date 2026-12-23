@@ -255,6 +255,11 @@ public final class ServerStore: Sendable {
                 CREATE TABLE scan_book (id TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;
                 """)
         }
+        m.registerMigration("v10 scan notes sent back") { db in
+            // Handwritten notes that a device with the whole library made here after a restore, which is sending them back. What
+            // another says a page's note is called, or where it's filed, could be a way to that page.
+            try db.execute(sql: "CREATE TABLE scan_sent (note TEXT NOT NULL PRIMARY KEY) WITHOUT ROWID")
+        }
         return m
     }
 
@@ -623,6 +628,9 @@ public final class ServerStore: Sendable {
         }
 
         let committed = try commit(op, outcome, isNew: existing == nil, now: now, db)
+        if case .create(let f) = op.kind, op.record.type == .note, f["kind"]?.string == NoteKind.handwritten.rawValue, case .device = principal, scope.everything {
+            try db.execute(sql: "INSERT OR IGNORE INTO scan_sent (note) SELECT ? WHERE EXISTS (SELECT 1 FROM restored)", arguments: [op.record.id.uuidString])
+        }
         if let limited, limited != .needsYou || outcome.before["needsYou"] != nil, let agent = op.actor.agentName { try count(agent, limited, blocked: false, now: now, db) }
         if outcome.before[Schema.purged] != nil, let existing { try purgeAttachments(of: existing, clock: op.clock, now: now, db) }
         // Added on a device that hadn't heard its note was deleted for good.

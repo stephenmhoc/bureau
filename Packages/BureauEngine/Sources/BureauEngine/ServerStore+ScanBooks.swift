@@ -48,9 +48,12 @@ extension ServerStore {
         var id: UUID, isTrue: Bool, job: String, path: String, digest: String, name: String, folder: [String], pages: [Page], count: Int
     }
 
-    /// The place of each page of each notebook, or nil for one that's been torn out. Remembers them, and moves notes that were
+    /// The place of each page of each notebook, or nil for one that's been torn out. None at all for a notebook whose pictures
+    /// can't be the ones the job says they are. Remembers them, and moves notes that were
     /// made under a stand-in for a page to the page.
-    public func settle(_ books: [ScanBook], now: Date = Date()) throws -> [[ScanPlace?]] {
+    /// - Parameter isCutOff: whether the job's last run failed. Then its list may be from before it replaced some pictures, and a
+    ///   notebook without its own file is only believed if all of it is as remembered.
+    public func settle(_ books: [ScanBook], isCutOff: Bool = false, now: Date = Date()) throws -> [[ScanPlace?]] {
         try db.write { db in
             var known = try Dictionary(uniqueKeysWithValues: String.fetchAll(db, sql: "SELECT state FROM scan_book").map { try JSON.decode(KnownBook.self, $0) }.map { ($0.id, $0) })
             let before = try known.mapValues { try JSON.encode($0) }
@@ -95,7 +98,10 @@ extension ServerStore {
                         while known[id()] != nil { n += 1 }
                         it = KnownBook(id: id(), isTrue: false, job: "", path: "", digest: "", name: "", folder: [], pages: [], count: 0)
                     }
-                    let isSame = it.digest == book.digest && it.pages.count == book.pages.count
+                    let isSame = it.digest == book.digest
+                    // The job died after it replaced the pictures and before it said so: its list is of what was there before.
+                    // Whatever it says of them by number is wrong, so they wait for its next run.
+                    if isSame ? it.pages.map(\.hash) != book.pages.map(\.hash) : isCutOff { out.append([]); continue }
                     // After its own pages, those of other stand-ins for it.
                     var olds = it.pages.map { (book: it.id, page: $0) }
                     for id in claimed where id != it.id { olds += known[id]!.pages.filter { !$0.isTrue && !$0.isBlank }.map { (id, $0) } }
@@ -177,6 +183,11 @@ extension ServerStore {
             let written = min(book.pages.count { !$0.isBlank }, k.pages.count { !$0.isBlank })
             return written > 0 && share(book, k) * 2 >= written
         }
+        // One that's nowhere else by now, and has the very same picture of a page.
+        claim { book, k in
+            let hashes = Set(k.pages.filter { !$0.isBlank }.map(\.hash))
+            return book.pages.contains { !$0.isBlank && hashes.contains($0.hash) }
+        }
         return out
     }
 
@@ -203,21 +214,20 @@ extension ServerStore {
 
     /// Notes of pages that nothing here knows of: made by a server that was restored since from a backup of before, under
     /// another id than the page's note has now, and sent back by a device. That comes without `scan`, which is the server's.
-    public func strayScans() throws -> [(note: UUID, seq: Int64, blob: String, key: String)] {
-        try db.read { db in
-            try strays(db).filter { !$0.deleted }.compactMap { note in
-                guard let a = try strayImage(note, db), let blob = a.fields["blob"]?.string, let key = a.fields["key"]?.string else { return nil }
-                return (note.ref.id, note.seq, blob, key)
-            }
-        }
+    public func strayScans() throws -> [(note: UUID, seq: Int64)] {
+        try db.read { db in try strays(db).filter { try strayImage($0, db) != nil }.map { ($0.ref.id, $0.seq) } }
     }
 
-    /// Only this job makes notes of this kind.
-    func strays(_ db: Database) throws -> [RecordState] {
+    /// Only this job makes notes of this kind, and only a restore makes it forget one: any other is a device's own invention.
+    /// Nor does one count that was put into another.
+    /// - Parameter sent: only those from a device with the whole library.
+    func strays(sent: Bool = false, _ db: Database) throws -> [RecordState] {
         try String.fetchAll(db, sql: """
             SELECT id FROM record WHERE type = 'note' AND json_extract(fields, '$.kind') = '\(NoteKind.handwritten.rawValue)' AND json_extract(clocks, '$._purged') IS NULL
-                AND NOT EXISTS (SELECT 1 FROM scan_page WHERE note = record.id) ORDER BY deleted, id
-            """).compactMap { try UUID(uuidString: $0).flatMap { try load(RecordRef(.note, $0), db) } }
+                AND NOT EXISTS (SELECT 1 FROM scan_page WHERE note = record.id)
+                AND (SELECT MIN(seq) FROM oplog WHERE record_type = 'note' AND record_id = record.id) > (SELECT MIN(start) FROM restored)
+                \(sent ? "AND EXISTS (SELECT 1 FROM scan_sent WHERE note = record.id)" : "") ORDER BY deleted, id
+            """).compactMap { try UUID(uuidString: $0).flatMap { try load(RecordRef(.note, $0), db) } }.filter { !$0.deleted || $0.clocks[Schema.deleted]?.node != Self.scanNode }
     }
 
     func strayImage(_ note: RecordState, _ db: Database) throws -> RecordState? {
@@ -226,32 +236,47 @@ extension ServerStore {
             """, arguments: [note.ref.description.lowercased()]).compactMap { try UUID(uuidString: $0).flatMap { try load(RecordRef(.attachment, $0), db) } }.first
     }
 
-    /// Puts a stray note together with the note of the page it's of, if there's one with that picture or one like it. If
-    /// there's none, the page is gone from the tablet, and the note only gets its picture back.
-    /// - Parameter ink: of its picture, or nil when that can't be told.
-    public func gather(_ stray: UUID, ink: ScanInk?, now: Date = Date()) throws {
+    /// Puts a stray note together with the note of the page it's of, if there's one with exactly that picture. If there's none,
+    /// the page has changed since or is gone from the tablet, and the note only gets its picture back.
+    public func gather(_ stray: UUID, now: Date = Date()) throws {
         try db.write { db in
-            guard try !wasJustRestored(now, db), let note = try strays(db).first(where: { $0.ref.id == stray }), !note.deleted, let image = try strayImage(note, db) else { return }
-            var best: (Double, String, String)?
-            for row in try Row.fetchAll(db, sql: "SELECT document, page, hash FROM scan_page") where try best == nil && hasPicture(note.ref, row[2], db) { best = (2, row[0], row[1]) }
-            if best == nil, let ink {
-                for state in try String.fetchAll(db, sql: "SELECT state FROM scan_book") {
-                    let k = try JSON.decode(KnownBook.self, state)
-                    for p in k.pages { if let l = p.ink?.likeness(ink), l > best?.0 ?? 0 { best = (l, k.id.uuidString, p.id.uuidString) } }
+            guard try !wasJustRestored(now, db), let note = try strays(db).first(where: { $0.ref.id == stray }), let image = try strayImage(note, db) else { return }
+            let isSent = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scan_sent WHERE note = ?)", arguments: [stray.uuidString]) ?? false
+            let at = try Row.fetchAll(db, sql: "SELECT document, page, hash FROM scan_page").first { try hasPicture(note.ref, $0[2], db) }.map { ($0[0] as String, $0[1] as String) }
+            if let at, var row = try scanRow(at.0, at.1, db) {
+                let kept = try load(row.note, db).flatMap { $0.deleted ? nil : $0 }
+                if note.deleted {
+                    // I threw the page away, and this one was made before that was known. Unless I've done something with it since.
+                    guard isSent, let kept, kept.fields["title"]?.string == row.title, kept.fields[Schema.body]?.string ?? "" == row.transcript ?? "" else { return }
+                    try dropTodos(of: kept, for: note, row, now: now, db)
+                    try perform(.delete, on: kept.ref, kept, job: Self.scanJob, clock: later(kept, now), now: now, db)
+                    row.note = note.ref
+                    return try save(row, at.0, at.1, db)
                 }
-            }
-            if let best, var row = try scanRow(best.1, best.2, db) {
-                if let kept = try load(row.note, db), !kept.deleted {
+                if let kept {
                     // It may be of an earlier version: only what both say is sure not to be mine.
                     let base = Self.shared(row.transcript ?? "", note.fields[Schema.body]?.string ?? "")
-                    try fold(note, title: nil, base: base, into: kept, title: row.title, now: now, db)
-                } else { row.note = note.ref }
-                try save(row, best.1, best.2, db)
-            } else if note.fields[Schema.scan] ?? .null == .null {
+                    try dropTodos(of: kept, for: note, row, now: now, db)
+                    return try fold(note, title: nil, base: base, into: kept, title: row.title, isPlaced: isSent, now: now, db)
+                }
+                if isSent {
+                    row.note = note.ref
+                    return try save(row, at.0, at.1, db)
+                }
+            }
+            if !note.deleted, note.fields[Schema.scan] ?? .null == .null {
                 let title = note.fields["title"]?.string ?? "", name = title.replacing(/, page \d+$/, with: ""), place = title.firstMatch(of: /, page (\d{1,6})$/).flatMap { Int($0.1) } ?? 1
                 try perform(.set([Schema.scan: Scan(from: "reMarkable", document: name, page: place, pages: place, written: nil, image: image.ref.id).value]), on: note.ref, note,
                             job: Self.scanJob, clock: later(note, now), now: now, db)
             }
+        }
+    }
+
+    /// Takes away what was suggested from the lines of one note that the other had suggested already: what I did about those holds.
+    private func dropTodos(of kept: RecordState, for note: RecordState, _ row: ScanRow, now: Date, _ db: Database) throws {
+        for hash in row.todos.sorted() {
+            guard try load(scanTodo(hash, of: note.ref), db) != nil, let todo = try load(scanTodo(hash, of: kept.ref), db), !todo.deleted, todo.fields["state"]?.string == TodoState.suggested.rawValue else { continue }
+            try perform(.delete, on: todo.ref, todo, job: Self.scanJob, clock: later(todo, now), now: now, db)
         }
     }
 
@@ -286,10 +311,12 @@ extension ServerStore {
     /// Takes one of two notes of a page away, with everything of mine in it put into the other. It goes to the Trash.
     /// - Parameters:
     ///   - was: the title and the text the importer gave it, so whatever differs is mine.
-    private func fold(_ note: RecordState, title was: String?, base: String?, into kept: RecordState, title keptWas: String?, now: Date, _ db: Database) throws {
+    ///   - isPlaced: false when only its text counts, and not what it's called or where it is.
+    private func fold(_ note: RecordState, title was: String?, base: String?, into kept: RecordState, title keptWas: String?, isPlaced: Bool = true, now: Date, _ db: Database) throws {
         var kept = kept
         func isGiven(_ n: RecordState, _ was: String?) -> Bool {
-            let title = n.fields["title"]?.string ?? "", scan = Scan(n.fields[Schema.scan]) ?? Scan(kept.fields[Schema.scan])
+            // `gather` makes one without a version from the title, whoever gave that.
+            let title = n.fields["title"]?.string ?? "", scan = Scan(n.fields[Schema.scan]).flatMap { $0.version == nil ? nil : $0 } ?? Scan(kept.fields[Schema.scan])
             return title == was || title.replacing(/, page \d+$/, with: "") == scan?.document
         }
         let body = note.fields[Schema.body]?.string ?? ""
@@ -306,7 +333,7 @@ extension ServerStore {
             let more = tags.filter { !all.contains($0) }
             if !more.isEmpty { fields["tags"] = .array(all + more) }
         }
-        if !fields.isEmpty { kept = try perform(.set(fields), on: kept.ref, kept, job: Self.scanJob, clock: later(kept, now), now: now, db) }
+        if isPlaced, !fields.isEmpty { kept = try perform(.set(fields), on: kept.ref, kept, job: Self.scanJob, clock: later(kept, now), now: now, db) }
         for id in try String.fetchAll(db, sql: "SELECT id FROM record WHERE type = 'link' AND deleted = 0 AND \(Self.reference("to")) = ?", arguments: [note.ref.description.lowercased()]) {
             guard let link = try UUID(uuidString: id).flatMap({ try load(RecordRef(.link, $0), db) }), let from = link.fields["from"]?.string.flatMap(Schema.parseRef) else { continue }
             try linkScan(from, to: kept.ref, kind: link.fields["kind"]?.string, clock: later(kept, now), now: now, db)

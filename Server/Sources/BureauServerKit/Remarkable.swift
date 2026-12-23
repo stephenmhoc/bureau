@@ -13,12 +13,14 @@ public actor RemarkableImporter {
     let blobs: BlobService
     let store: ServerStore
     let notifier: SeqNotifier
-    private var memory = RemarkableFolder.Memory()
+    private(set) var memory = RemarkableFolder.Memory()
     /// Notes sent back after a restore that have been looked at, as they were then.
     private var gathered: [UUID: Int64] = [:]
     private var isRunning = false
-    /// Pages that couldn't be brought in, and until when not to try that version again: each try leaves a picture on the disk.
-    private var failed: [String: (hash: String, until: Date)] = [:]
+    /// Pages that couldn't be brought in, and when to try that version again: soon, and then less and less often.
+    private var failed: [String: (hash: String, until: Date, wait: TimeInterval)] = [:]
+    /// A job that has been at work for so long has been cut off.
+    static let stuck: TimeInterval = 2 * 3600
     /// What was last said to be in the way, so that it isn't said every few minutes.
     private var trouble = ""
 
@@ -46,12 +48,17 @@ public actor RemarkableImporter {
             // Devices first: they have what the server lost, and what I did to it.
             guard try await blocking({ try !store.wasJustRestored(now: now) }) else { return done }
             let known = memory
-            let (pages, moment, trouble, memory) = try await blocking {
+            // What was read is kept even if the other job began meanwhile, or a folder this size might never be read whole.
+            let (memory, read) = try await blocking {
                 var memory = known
-                let reading = try RemarkableFolder(source).read(&memory, now: now)
-                return (try Self.pages(reading, source, store, now: now), reading.moment, reading.left.filter { $0.key.isTrouble }.values.reduce(0, +), memory)
+                let read = Result {
+                    let reading = try RemarkableFolder(source).read(&memory, now: now), (pages, late) = try Self.pages(reading, source, store, now: now)
+                    return (pages, reading.moment, late + reading.left.filter { $0.key.isTrouble }.values.reduce(0, +))
+                }
+                return (memory, read)
             }
             self.memory = memory
+            let (pages, moment, trouble) = try read.get()
             unread = trouble
             loop: for candidate in pages where !Task.isCancelled {
                 let page = candidate.page, key = "\(page.document)/\(page.page)"
@@ -66,14 +73,23 @@ public actor RemarkableImporter {
                     case .record(let page): done += try await blocking { try store.bring(page, now: now) }
                     case .image(let page, let image):
                         try await blobs.add(image.blob, now: now)
-                        done += try await blocking { try store.bring(page, image: image, now: now) }
+                        do {
+                            let made = try await blocking { try store.bring(page, image: image, now: now) }
+                            done += made
+                            if made.images == 0 { try await blobs.drop(image.blob.id) }
+                        } catch {
+                            try? await blobs.drop(image.blob.id)
+                            throw error
+                        }
                     }
+                    failed[key] = nil
                 } catch BlobError.full {
                     // Transcripts can still come.
                     (isFull, problem) = (true, "storage full")
                 } catch let e where !(e is RemarkableFolder.Trouble) {
                     // One page that can't be brought in doesn't keep out the rest.
-                    failed[key] = (page.hash, now + 86_400)
+                    let wait = failed[key].flatMap { $0.hash == page.hash ? min($0.wait * 2, 86_400) : nil } ?? 240
+                    failed[key] = (page.hash, now + wait, wait)
                     problem = "\(type(of: e))"
                     unread += 1
                 }
@@ -81,14 +97,8 @@ public actor RemarkableImporter {
             // Any of them may be of a page that has only now come in.
             if done.made + done.images > 0 { gathered = [:] }
             if problem != "busy" { for stray in try await blocking({ try store.strayScans() }) where gathered[stray.note] != stray.seq {
-                let files = blobs.files
-                let isDone = try await blocking {
-                    // Its picture may still be on its way.
-                    guard let bytes = files.path(stray.blob).flatMap({ try? Data(contentsOf: $0) }), let picture = try? Blob.open(bytes, id: stray.blob, key: stray.key) else { return false }
-                    try store.gather(stray.note, ink: PagePicture.ink(picture), now: now)
-                    return true
-                }
-                if isDone { gathered[stray.note] = stray.seq }
+                try await blocking { try store.gather(stray.note, now: now) }
+                gathered[stray.note] = stray.seq
             } }
             try await blocking { try store.dropOldScans(now: now) }
         } catch RemarkableFolder.Trouble.busy { problem = "busy"
@@ -102,7 +112,10 @@ public actor RemarkableImporter {
             logger.info("handwritten pages brought in", metadata: ["new": "\(done.made)", "images": "\(done.images)", "transcripts": "\(done.texts)", "suggestions": "\(done.todos)"])
         }
         // The other job is at work for part of every hour. That's no trouble.
-        guard problem != "busy" else { return done }
+        if problem == "busy" {
+            guard let since = (try? await blocking({ try RemarkableFolder(source).busySince() })) ?? nil, now.timeIntervalSince(since) > Self.stuck else { return done }
+            problem = "the other job has been at work for hours"
+        }
         let trouble = problem.isEmpty && unread == 0 ? "" : "\(problem) \(unread)"
         if trouble != self.trouble, !trouble.isEmpty { logger.warning("handwritten pages left for later", metadata: ["reason": "\(problem.isEmpty ? "unreadable" : problem)", "count": "\(unread)"]) }
         self.trouble = trouble
@@ -114,15 +127,19 @@ public actor RemarkableImporter {
 
     /// Works out which page each picture is. The newest come first: they're what I'm waiting for, and what the day's
     /// suggestions should be about.
-    static func pages(_ reading: RemarkableFolder.Reading, _ source: RemarkableSource, _ store: ServerStore, now: Date) throws -> [Candidate] {
-        zip(reading.found, try store.settle(reading.found.map(\.book), now: now)).flatMap { found, places in
-            zip(found.pages, places).compactMap { page, place in
+    /// `late` is how many must wait for the other job's next run.
+    static func pages(_ reading: RemarkableFolder.Reading, _ source: RemarkableSource, _ store: ServerStore, now: Date) throws -> (pages: [Candidate], late: Int) {
+        let places = try store.settle(reading.found.map(\.book), isCutOff: reading.moment.isCutOff, now: now)
+        let pages: [Candidate] = zip(reading.found, places).flatMap { found, places -> [Candidate] in
+            zip(found.pages, places).compactMap { page, place -> Candidate? in
                 guard let place, !page.isBlank else { return nil }
                 return Candidate(page: ScanPage(document: place.document, page: place.page, hash: page.hash, from: "reMarkable", name: place.name, folder: place.folder, place: place.place,
                                                 places: place.places, firstSeen: found.firstSeen, written: page.written, reader: source.reader),
                                  picture: page.picture, transcript: page.transcript)
             }
         }.sorted { a, b in (b.page.written ?? "", a.page.name, a.page.place) < (a.page.written ?? "", b.page.name, b.page.place) }
+        let late = zip(reading.found, places).filter(\.1.isEmpty).map(\.0.pages.count).reduce(0, +)
+        return (pages, late)
     }
 
     private static func look(at candidate: Candidate, in source: RemarkableSource, _ moment: RemarkableFolder.Moment, _ store: ServerStore, takesImages: Bool, now: Date) throws -> Step {

@@ -56,6 +56,14 @@ extension ServerStore {
         }
     }
 
+    /// Takes back a blob that was stored for something that then didn't come about.
+    public func dropBlob(_ id: String, remove: () -> Void) throws {
+        try db.write { db in
+            try db.execute(sql: "DELETE FROM blob WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM record WHERE type = 'attachment' AND json_extract(fields, '$.blob') = ?1)", arguments: [id])
+            if db.changesCount > 0 { remove() }
+        }
+    }
+
     public func blobBytes() throws -> Int {
         try db.read { try Int.fetchOne($0, sql: "SELECT COALESCE(SUM(bytes), 0) FROM blob WHERE removed_at IS NULL") ?? 0 }
     }

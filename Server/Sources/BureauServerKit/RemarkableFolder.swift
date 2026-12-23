@@ -51,13 +51,14 @@ struct RemarkableFolder {
         case badEntry = "notebooks the list has no sense of", trash = "notebooks in the tablet's trash", skipped = "notebooks left out by the settings"
         case guide = "guides that came with the tablet", empty = "notebooks with nothing written in them", undrawn = "notebooks the job couldn't draw"
         case noPicture = "pages whose picture is missing or broken", waiting = "notebooks waiting for a missing or broken picture"
+        case late = "pages waiting for the job's next good run"
         case blank = "blank pages", torn = "pages torn out"
         /// Those come in, without their text for now.
         case unread = "pages not read yet", lostText = "pages whose text was read but isn't in the folder", fresh = "pages whose text is just being written"
         case oldText = "pages whose text is of an earlier version"
 
         /// Something's wrong, rather than being as it should.
-        var isTrouble: Bool { [.badEntry, .undrawn, .noPicture, .waiting].contains(self) }
+        var isTrouble: Bool { [.badEntry, .undrawn, .noPicture, .waiting, .late].contains(self) }
     }
 
     struct Page: Sendable {
@@ -76,7 +77,7 @@ struct RemarkableFolder {
     }
 
     /// The other job writes the first of these before and after everything else, and the second near the end.
-    struct Moment: Sendable, Equatable { let run: Data, list: FileMark }
+    struct Moment: Sendable, Equatable { let run: Data, list: FileMark, isCutOff: Bool }
 
     /// What a notebook's own file says.
     struct Notebook: Sendable {
@@ -88,8 +89,9 @@ struct RemarkableFolder {
 
     /// What was worked out before, and needn't be again while the files stay the same.
     struct Memory: Sendable {
-        var raw: [String: (mark: FileMark, digest: String, notebook: Notebook?)] = [:]
-        var pictures: [String: (mark: FileMark, hash: String, ink: ScanInk?)] = [:]
+        /// Without a digest, or a hash, when the file was no such thing.
+        var raw: [String: (mark: FileMark, digest: String?, notebook: Notebook?)] = [:]
+        var pictures: [String: (mark: FileMark, hash: String?, ink: ScanInk?)] = [:]
     }
 
     let source: RemarkableSource
@@ -105,7 +107,13 @@ struct RemarkableFolder {
         guard let run = root.file(["last-run.json"])?.whole(limit: 1 << 20), let status = try? JSONDecoder().decode(LastRun.self, from: run).status else { throw Trouble.unreadable }
         guard ["ok", "partial", "error"].contains(status) else { throw Trouble.busy }
         guard let list = root.file(["manifest.json"])?.mark else { throw Trouble.unreadable }
-        return Moment(run: run, list: list)
+        return Moment(run: run, list: list, isCutOff: status == "error")
+    }
+
+    /// Since when the other job has been at work, if it is.
+    func busySince() -> Date? {
+        guard case .some(let file) = root.file(["last-run.json"]), (try? moment()) == nil, file.whole(limit: 1 << 20).flatMap({ try? JSONDecoder().decode(LastRun.self, from: $0) })?.status == "running" else { return nil }
+        return Date(timeIntervalSince1970: Double(file.mark.modified) / 1e9)
     }
 
     func read(_ memory: inout Memory, now: Date = Date()) throws -> Reading {
@@ -200,11 +208,15 @@ struct RemarkableFolder {
     private func look(_ path: [String], _ memory: inout Memory, _ still: inout Memory) -> (mark: FileMark, hash: String, ink: ScanInk?)? {
         let key = path.joined(separator: "/")
         guard let file = root.file(path) else { return nil }
-        if let known = memory.pictures[key], known.mark == file.mark { still.pictures[key] = known; return known }
-        guard let data = file.whole(limit: Self.maxPicture), PagePicture.size(data) != nil else { return nil }
-        let found = (mark: file.mark, hash: Blob.hex(SHA256.hash(data: data)), ink: PagePicture.ink(data))
-        still.pictures[key] = found
-        return found
+        var known = memory.pictures[key]
+        if known?.mark != file.mark {
+            let data = file.whole(limit: Self.maxPicture)
+            // One that can't be read now may be the next time, unlike one that isn't a picture.
+            guard file.isUnchanged, !file.hasFailed else { return nil }
+            known = data.flatMap { d in PagePicture.size(d).map { _ in (file.mark, Blob.hex(SHA256.hash(data: d)), PagePicture.ink(d)) } } ?? (file.mark, nil, nil)
+        }
+        still.pictures[key] = known
+        return known.flatMap { k in k.hash.map { (k.mark, $0, k.ink) } }
     }
 
     /// Either way: the other job's clock may be a little ahead.
@@ -222,9 +234,8 @@ struct RemarkableFolder {
         guard let file = root.file(["raw", d.file]), file.mark.size <= Self.maxNotebook else { return nil }
         var known = still.raw[d.file] ?? memory.raw[d.file]
         if known?.mark != file.mark {
-            guard let zip = NotebookZip(file), let digest = zip.digest() else { return nil }
-            let notebook = Self.notebook(zip)
-            guard file.isUnchanged else { return nil }
+            let zip = NotebookZip(file), digest = zip?.digest(), notebook = digest == nil ? nil : zip.flatMap(Self.notebook)
+            guard file.isUnchanged, !file.hasFailed else { return nil }
             known = (file.mark, digest, notebook)
         }
         still.raw[d.file] = known
@@ -366,6 +377,8 @@ final class SafeFolder {
 final class SafeFile {
     private let fd: Int32
     let mark: FileMark
+    /// Whether the disk didn't give what the file has.
+    private(set) var hasFailed = false
 
     fileprivate init?(_ fd: Int32) {
         guard let mark = Self.mark(fd) else { close(fd); return nil }
@@ -393,7 +406,7 @@ final class SafeFile {
         var data = Data(count: count), done = 0
         while done < count {
             let n = data.withUnsafeMutableBytes { pread(fd, $0.baseAddress! + done, count - done, off_t(offset + done)) }
-            guard n > 0 else { return nil }
+            guard n > 0 else { hasFailed = true; return nil }
             done += n
         }
         return data
