@@ -13,7 +13,9 @@ public actor RemarkableImporter {
     let blobs: BlobService
     let store: ServerStore
     let notifier: SeqNotifier
-    private var notebooks: RemarkableFolder.Notebooks = [:]
+    private var memory = RemarkableFolder.Memory()
+    /// Notes sent back after a restore that have been looked at, as they were then.
+    private var gathered: [UUID: Int64] = [:]
     private var isRunning = false
     /// Pages that couldn't be brought in, and until when not to try that version again: each try leaves a picture on the disk.
     private var failed: [String: (hash: String, until: Date)] = [:]
@@ -41,23 +43,22 @@ public actor RemarkableImporter {
         let source = source, store = store
         var unread = 0, problem = "", isFull = false
         do {
-            let known = notebooks
-            let (reading, notebooks) = try await blocking {
-                var known = known
-                return (try RemarkableFolder(source).read(known: &known, now: now), known)
+            // Devices first: they have what the server lost, and what I did to it.
+            guard try await blocking({ try !store.wasJustRestored(now: now) }) else { return done }
+            let known = memory
+            let (pages, moment, trouble, memory) = try await blocking {
+                var memory = known
+                let reading = try RemarkableFolder(source).read(&memory, now: now)
+                return (try Self.pages(reading, source, store, now: now), reading.moment, reading.left.filter { $0.key.isTrouble }.values.reduce(0, +), memory)
             }
-            self.notebooks = notebooks
-            unread = reading.unread
-            // The newest first: they're what I'm waiting for, and what the day's suggestions should be about.
-            let pages = reading.pages.sorted { a, b in
-                (b.page.written ?? "", a.page.name, a.page.place) < (a.page.written ?? "", b.page.name, b.page.place)
-            }
+            self.memory = memory
+            unread = trouble
             loop: for candidate in pages where !Task.isCancelled {
                 let page = candidate.page, key = "\(page.document)/\(page.page)"
                 if let f = failed[key], f.hash == page.hash, now < f.until { unread += 1; continue }
                 // A page at a time in memory, and everyone else gets a turn at the database in between.
                 do {
-                    let step = try await blocking { [isFull] in try Self.look(at: candidate, in: source, reading.moment, store, takesImages: !isFull, now: now) }
+                    let step = try await blocking { [isFull] in try Self.look(at: candidate, in: source, moment, store, takesImages: !isFull, now: now) }
                     switch step {
                     case .nothing: continue
                     case .unread: unread += 1
@@ -76,6 +77,16 @@ public actor RemarkableImporter {
                     problem = "\(type(of: e))"
                     unread += 1
                 }
+            }
+            for stray in try await blocking({ try store.strayScans() }) where gathered[stray.note] != stray.seq {
+                let files = blobs.files
+                let isDone = try await blocking {
+                    // Its picture may still be on its way.
+                    guard let bytes = files.path(stray.blob).flatMap({ try? Data(contentsOf: $0) }), let picture = try? Blob.open(bytes, id: stray.blob, key: stray.key) else { return false }
+                    try store.gather(stray.note, ink: PagePicture.ink(picture), now: now)
+                    return true
+                }
+                if isDone { gathered[stray.note] = stray.seq }
             }
             try await blocking { try store.dropOldScans(now: now) }
         } catch RemarkableFolder.Trouble.busy { problem = "busy"
@@ -96,7 +107,23 @@ public actor RemarkableImporter {
         return done
     }
 
-    private static func look(at candidate: RemarkableFolder.Candidate, in source: RemarkableSource, _ moment: RemarkableFolder.Moment, _ store: ServerStore, takesImages: Bool, now: Date) throws -> Step {
+    /// A page of the folder, with what it is.
+    struct Candidate: Sendable { var page: ScanPage, picture: [String], transcript: [String]? }
+
+    /// Works out which page each picture is. The newest come first: they're what I'm waiting for, and what the day's
+    /// suggestions should be about.
+    static func pages(_ reading: RemarkableFolder.Reading, _ source: RemarkableSource, _ store: ServerStore, now: Date) throws -> [Candidate] {
+        zip(reading.found, try store.settle(reading.found.map(\.book), now: now)).flatMap { found, places in
+            zip(found.pages, places).compactMap { page, place in
+                guard let place, !page.isBlank else { return nil }
+                return Candidate(page: ScanPage(document: place.document, page: place.page, hash: page.hash, from: "reMarkable", name: place.name, folder: place.folder, place: place.place,
+                                                places: place.places, firstSeen: found.firstSeen, written: page.written, reader: source.reader),
+                                 picture: page.picture, transcript: page.transcript)
+            }
+        }.sorted { a, b in (b.page.written ?? "", a.page.name, a.page.place) < (a.page.written ?? "", b.page.name, b.page.place) }
+    }
+
+    private static func look(at candidate: Candidate, in source: RemarkableSource, _ moment: RemarkableFolder.Moment, _ store: ServerStore, takesImages: Bool, now: Date) throws -> Step {
         let folder = try RemarkableFolder(source)
         var page = candidate.page
         page.transcript = candidate.transcript.flatMap { folder.transcript($0, now: now) }
@@ -106,10 +133,10 @@ public actor RemarkableImporter {
         case .record: break
         case .image:
             guard takesImages else { return .nothing }
-            guard let picture = folder.picture(candidate.picture) else { return .unread }
+            guard let picture = folder.picture(candidate.picture, hash: page.hash) else { return .unread }
             image = ScanImage(blob: try Blob.seal(picture.data), size: picture.data.count, width: picture.width, height: picture.height)
         }
-        // Read while the other job hadn't begun again, or it could be another page's.
+        // The transcript was read before the other job began again, or it could be another page's.
         guard (try? folder.moment()) == moment else { return .moved }
         return image.map { .image(page, $0) } ?? .record(page)
     }

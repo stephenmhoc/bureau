@@ -1,0 +1,291 @@
+import BureauCore
+import Foundation
+import Testing
+@testable import BureauEngine
+
+/// A made-up tablet and the job that copies it, with that job's habits: a notebook's own file goes by its bare name, so
+/// namesakes overwrite each other's; what it calls a notebook changes when it gets a namesake; and a changed notebook's
+/// pictures are all made again, which throws away every page's text.
+struct Desk {
+    struct Page { var id = UUID(); var ink: Set<Int>; var words: String }
+    struct Notebook { var id = UUID(); var path: String; var pages: [Page]; var turn = 0 }
+    struct Copy { var notebook: Notebook; var job: String; var texts: [UUID: String] = [:] }
+
+    var notebooks: [Notebook] = []
+    var raw: [String: (id: UUID, digest: String)] = [:]
+    var copies: [String: Copy] = [:]
+    /// Which page each picture ever made was of, and its ink.
+    var pictures: [String: (page: UUID, ink: ScanInk)] = [:]
+
+    static func ink(_ marks: Set<Int>) -> ScanInk {
+        var i = ScanInk(width: 40, height: 60)
+        for m in marks { i.mark(m % 40, m / 40) }
+        return i
+    }
+    static func hash(_ p: Page) -> String { UUID.derived(from: Schema.settings.id, "\(p.ink.sorted())").uuidString }
+    static func base(_ path: String) -> String { String(path.split(separator: "/").last!) }
+    static func digest(_ n: Notebook) -> String { "\(n.id) \(n.turn)" }
+
+    mutating func sync() {
+        let names = Dictionary(grouping: notebooks) { Self.base($0.path) }
+        var now: [String: Copy] = [:]
+        for n in notebooks.sorted(by: { $0.path < $1.path }) {
+            let base = Self.base(n.path), job = names[base]!.count == 1 ? base : n.path.replacingOccurrences(of: "/", with: "__")
+            if let old = copies[job], Self.digest(old.notebook) == Self.digest(n) { now[job] = old; continue }
+            raw[base] = (n.id, Self.digest(n))
+            now[job] = Copy(notebook: n, job: job)
+            for p in n.pages { pictures[Self.hash(p)] = (p.id, Self.ink(p.ink)) }
+        }
+        copies = now
+    }
+
+    mutating func transcribe(_ chosen: (UUID) -> Bool = { _ in true }) {
+        for job in copies.keys { for p in copies[job]!.notebook.pages where chosen(p.id) { copies[job]!.texts[p.id] = p.words } }
+    }
+
+    /// In the order of the pictures, which is that of the ids.
+    static func drawn(_ n: Notebook) -> [Page] { n.pages.sorted { $0.id.uuidString < $1.id.uuidString } }
+
+    func books() -> [(book: ScanBook, texts: [String?])] {
+        copies.values.sorted { $0.job < $1.job }.map { c in
+            let n = c.notebook, parts = n.path.split(separator: "/").map(String.init), pages = Self.drawn(n), isOwn = raw[Self.base(n.path)]! == (n.id, Self.digest(n))
+            let own = ScanBook.Own(document: n.id, pages: pages.map(\.id), places: Dictionary(uniqueKeysWithValues: n.pages.enumerated().map { ($1.id, $0 + 1) }), count: n.pages.count)
+            return (ScanBook(job: c.job, path: n.path, digest: Self.digest(n), name: parts.last!, folder: Array(parts.dropLast()), pages: pages.map { .init(hash: Self.hash($0), ink: Self.ink($0.ink)) }, own: isOwn ? own : nil),
+                    pages.map { c.texts[$0.id] })
+        }
+    }
+
+    /// As the importer does it.
+    func bring(to store: ServerStore, now: Date = Date()) throws {
+        let books = books()
+        if try store.db.read({ try store.wasJustRestored(now, $0) }) { return }
+        for (places, (book, texts)) in zip(try store.settle(books.map(\.book), now: now), books) {
+            for (i, place) in places.enumerated() {
+                guard let place else { continue }
+                let page = ScanPage(document: place.document, page: place.page, hash: book.pages[i].hash, from: "reMarkable", name: place.name, folder: place.folder, place: place.place, places: place.places,
+                                    firstSeen: "2026-12-01", written: "2026-12-02", transcript: texts[i], reader: "scribe")
+                switch try store.need(of: page, now: now) {
+                case .nothing: break
+                case .record: _ = try store.bring(page, now: now)
+                case .image:
+                    let blob = try Blob.seal(Data(UUID().uuidString.utf8))
+                    try store.blobStored(blob.id, bytes: blob.ciphertext.count, now: now) { true }
+                    _ = try store.bring(page, image: ScanImage(blob: blob, size: 36, width: 10, height: 10), now: now)
+                }
+            }
+        }
+        for s in try store.strayScans() {
+            let hash = pictures.keys.first { h in (try? store.db.read { try store.hasPicture(RecordRef(.note, s.note), h, $0) }) == true }
+            try store.gather(s.note, ink: hash.flatMap { pictures[$0]?.ink }, now: now)
+        }
+        try store.dropOldScans(now: now)
+    }
+
+    /// Each page once, with its own words.
+    func check(_ store: ServerStore, all: Bool = true, _ why: Comment = "") throws {
+        let notes = try store.allRecords().filter { $0.ref.type == .note && !$0.deleted }
+        var of: [UUID: [RecordState]] = [:]
+        for n in notes {
+            let scan = Scan(n.fields[Schema.scan]), marker = (n.fields["body"]?.string ?? "").split(separator: "\n").first { $0.hasPrefix("page ") }.flatMap { UUID(uuidString: String($0.dropFirst(5))) }
+            guard let page = pictures[scan?.version ?? ""]?.page ?? marker else { continue }
+            of[page, default: []].append(n)
+            for line in n.fields["body"]?.string?.split(separator: "\n") ?? [] where line.hasPrefix("page ") { #expect(line == "page \(page)", why) }
+        }
+        for n in notebooks {
+            for p in n.pages {
+                let found = of[p.id] ?? []
+                #expect(all ? found.count == 1 : found.count <= 1, why)
+                if all, let f = found.first {
+                    #expect(Scan(f.fields[Schema.scan])?.version == Self.hash(p), why)
+                }
+            }
+        }
+    }
+}
+
+@Suite struct ScanBooks {
+    let server: ServerStore, mac = try! Device("mac")
+    init() throws { server = try ServerStore(); mac.wall.ms = UInt64(Date().timeIntervalSince1970 * 1000) }
+
+    static func page(_ rng: inout Rng) -> Desk.Page {
+        let id = UUID()
+        return Desk.Page(id: id, ink: Set((0..<60).map { _ in Int.random(in: 0..<2400, using: &rng) }), words: "page \(id)\n")
+    }
+    static func write(_ p: inout Desk.Page, _ rng: inout Rng) {
+        for _ in 0..<20 { p.ink.insert(Int.random(in: 0..<2400, using: &rng)) }
+        p.words += "- line \(Int.random(in: 0..<1_000_000, using: &rng))\n"
+    }
+    func notes(_ store: ServerStore? = nil) throws -> [RecordState] { try (store ?? server).allRecords().filter { $0.ref.type == .note && !$0.deleted } }
+    func note(_ page: UUID, _ store: ServerStore? = nil) throws -> RecordState? { try notes(store).first { $0.fields["body"]?.string?.contains("page \(page)") == true } }
+
+    /// Two notebooks called the same, neither seen before: one has its file there, and the other comes in all the same.
+    func namesakes(_ rng: inout Rng, _ n: Int = 2) -> Desk {
+        var d = Desk()
+        d.notebooks = ["Home/Plans", "Work/Plans"].map { path in Desk.Notebook(path: path, pages: (0..<n).map { _ in Self.page(&rng) }) }
+        d.sync()
+        d.transcribe()
+        return d
+    }
+
+    @Test func aNamesakeComesInUnderAStandIn() throws {
+        var rng = Rng(state: 1), d = namesakes(&rng)
+        #expect(d.books().map { $0.book.own == nil } == [true, false])
+        try d.bring(to: server); try d.check(server)
+        let seq = try server.currentSeq()
+        try d.bring(to: server)
+        #expect(try server.currentSeq() == seq && notes().count == 4)
+
+        // Its own file turns up: the same notes, mine as I left them.
+        try mac.sync(with: server)
+        let page = d.notebooks[0].pages[0].id, ref = try #require(try note(page)).ref
+        try mac.store.perform(.set(["title": "Beans"]), on: ref)
+        try mac.store.editNote(ref, body: "page \(page)\nMine.\n")
+        try mac.sync(with: server)
+        Self.write(&d.notebooks[0].pages[0], &rng)
+        d.notebooks[0].pages.insert(Self.page(&rng), at: 0)
+        d.notebooks[0].turn += 1
+        d.sync(); d.transcribe()
+        #expect(d.books().map { $0.book.own == nil } == [false, true])
+        try d.bring(to: server); try d.check(server)
+        let after = try #require(try server.record(ref))
+        #expect(try notes().count == 5 && after.fields["title"] == "Beans" && after.fields["body"]?.string?.contains("Mine.\n- line") == true && Scan(after.fields["scan"])?.page == 2)
+        #expect(try notes().allSatisfy { try server.conflictCopies(of: $0.ref.id).isEmpty })
+    }
+
+    @Test func aDeletedStandInStaysGone() throws {
+        var rng = Rng(state: 2), d = namesakes(&rng, 1)
+        try d.bring(to: server); try mac.sync(with: server)
+        let ref = try #require(try note(d.notebooks[0].pages[0].id)).ref
+        try mac.store.perform(.delete, on: ref); try mac.sync(with: server)
+        // The job is put right, and nothing was written.
+        d.raw["Plans"] = (d.notebooks[0].id, Desk.digest(d.notebooks[0]))
+        try d.bring(to: server)
+        #expect(try notes().count == 1)
+        Self.write(&d.notebooks[0].pages[0], &rng); d.notebooks[0].turn += 1
+        d.sync(); d.transcribe()
+        try d.bring(to: server); try d.check(server)
+        #expect(try server.record(ref)?.deleted == false)
+    }
+
+    @Test func aNotebookThatGetsANamesakeIsTheSame() throws {
+        var rng = Rng(state: 3), d = Desk()
+        d.notebooks = [.init(path: "Home/Plans", pages: [Self.page(&rng), Self.page(&rng)])]
+        d.sync(); d.transcribe()
+        try d.bring(to: server)
+        let refs = try Set(notes().map(\.ref))
+        d.notebooks.append(.init(path: "Work/Plans", pages: [Self.page(&rng)]))
+        d.sync()
+        #expect(d.copies.keys.sorted() == ["Home__Plans", "Work__Plans"] && d.books()[0].book.own == nil && d.books()[0].texts == [nil, nil])
+        try d.bring(to: server); try d.check(server)
+        #expect(try refs.isSubset(of: Set(notes().map(\.ref))) && notes().count == 3)
+        #expect(try d.notebooks[0].pages.allSatisfy { try note($0.id).flatMap { Scan($0.fields["scan"])?.reader } == "scribe" }, "text that's gone from the folder stays in the note")
+    }
+
+    /// Both change at once, so the first one's file never shows, and it has a new page before its others.
+    @Test func aPageAddedWithoutItsFileMovesNoOther() throws {
+        var rng = Rng(state: 5), d = namesakes(&rng)
+        try d.bring(to: server)
+        for _ in 0..<4 {
+            for i in 0..<2 { d.notebooks[i].pages.insert(Self.page(&rng), at: 0); Self.write(&d.notebooks[i].pages[1], &rng); d.notebooks[i].turn += 1 }
+            d.sync(); d.transcribe()
+            #expect(d.books()[0].book.own == nil)
+            try d.bring(to: server); try d.check(server)
+        }
+        #expect(try notes().count == 12)
+    }
+
+    /// With pictures that can't be compared, what names the whole notebook or its place has to do.
+    @Test func anUnchangedNotebookNeedsNoInk() throws {
+        let id = UUID(), page = UUID(), other = UUID()
+        func book(_ job: String, _ path: String, _ digest: String, _ hashes: [String], own: Bool) -> ScanBook {
+            ScanBook(job: job, path: path, digest: digest, name: "Plans", folder: [], pages: hashes.map { .init(hash: $0, ink: nil) }, own: own ? .init(document: id, pages: [page, other], places: [page: 1, other: 2], count: 2) : nil)
+        }
+        let first = try server.settle([book("Plans", "Home/Plans", "d", ["a", "b"], own: true)])
+        #expect(first[0].map { $0?.page } == [page, other])
+        // Its pictures drawn anew by another version of the job, under another name.
+        #expect(try server.settle([book("Home__Plans", "Home/Plans", "d", ["x", "y"], own: false)])[0].map { $0?.page } == [page, other])
+        // Changed, but where it was, and one page as it was.
+        let changed = try server.settle([book("Home__Plans", "Home/Plans", "e", ["n", "y"], own: false)])[0]
+        #expect(changed[1]?.page == other && changed[0]?.document == id && changed[0]?.page != page)
+    }
+
+    /// The server is restored from before the pages came in; meanwhile the notebook's own file turned up.
+    @Test(arguments: [true, false]) func aStandInsNoteIsKnownAfterARestore(deviceFirst: Bool) throws {
+        var rng = Rng(state: 4), d = namesakes(&rng, 1)
+        let backup = try server.backup()
+        try d.bring(to: server); try mac.sync(with: server)
+        let page = d.notebooks[0].pages[0].id, ref = try #require(try note(page)).ref
+        try mac.store.editNote(ref, body: "page \(page)\nMine.\n"); try mac.sync(with: server)
+        Self.write(&d.notebooks[0].pages[0], &rng); d.notebooks[0].turn += 1
+        d.sync(); d.transcribe()
+        let restored = try ServerStore(path: backup.path)
+        try d.bring(to: restored)
+        #expect(try notes(restored).isEmpty, "devices come first")
+        if deviceFirst { try mac.sync(with: restored) }
+        try ServerStore.$scanRestorePause.withValue(-60) {
+            try d.bring(to: restored); try mac.sync(with: restored)
+            try d.bring(to: restored); try mac.sync(with: restored); try d.bring(to: restored)
+        }
+        try d.check(restored)
+        let body = try #require(try note(page, restored)?.fields["body"]?.string), copies = try restored.conflictCopies(of: #require(try note(page, restored)).ref.id)
+        #expect((copies + [body]).contains { $0.contains("Mine.") } && (copies + [body]).contains { $0.contains("- line") }, "\(copies + [body])")
+        try mac.sync(with: restored)
+        #expect(try mac.agrees(with: restored))
+    }
+
+    /// Whatever happens on the tablet, in the job, on my devices and to the server, in any order.
+    @Test(arguments: 1...60) func eachPageIsOneNoteInAnyOrder(seed: Int) throws {
+        var rng = Rng(state: UInt64(seed) &* 0x9E37_79B9), d = Desk(), store = server, backup: URL?, mine: [String] = [], log = "seed \(seed):"
+        let paths = ["Home/Plans", "Work/Plans", "Plans", "Home/10/26", "Work/10/26", "Work/Lists"]
+        func add() {
+            guard let path = paths.filter({ p in !d.notebooks.contains { $0.path == p } }).randomElement(using: &rng) else { return }
+            d.notebooks.append(.init(path: path, pages: (0..<Int.random(in: 1...3, using: &rng)).map { _ in Self.page(&rng) }))
+        }
+        add(); add(); add()
+        try ServerStore.$scanRestorePause.withValue(-60) {
+            for step in 0..<50 {
+                mac.wall.ms = UInt64(Date().timeIntervalSince1970 * 1000)
+                let i = d.notebooks.indices.randomElement(using: &rng)
+                let what = Int.random(in: 0..<20, using: &rng)
+                log += " \(what)"
+                switch what {
+                case 0: add()
+                case 1: if let i { d.notebooks[i].pages.insert(Self.page(&rng), at: Int.random(in: 0...d.notebooks[i].pages.count, using: &rng)); d.notebooks[i].turn += 1 }
+                case 2: if let i, d.notebooks[i].pages.count > 1 { d.notebooks[i].pages.remove(at: Int.random(in: 0..<d.notebooks[i].pages.count, using: &rng)); d.notebooks[i].turn += 1 }
+                case 3: if let i, let path = paths.filter({ p in !d.notebooks.contains { $0.path == p } }).randomElement(using: &rng) { d.notebooks[i].path = path; d.notebooks[i].turn += 1 }
+                case 4: if let i, d.notebooks.count > 2 { d.notebooks.remove(at: i) }
+                case 5...8: if let i { Self.write(&d.notebooks[i].pages[Int.random(in: 0..<d.notebooks[i].pages.count, using: &rng)], &rng); d.notebooks[i].turn += 1 }
+                case 9...11: d.sync()
+                case 12: d.transcribe { _ in Bool.random(using: &rng) }
+                case 13, 14:
+                    d.sync(); d.transcribe()
+                    try d.bring(to: store)
+                    try d.check(store, "\(log)")
+                case 15: try d.bring(to: store); try d.check(store, all: false, "\(log)")
+                case 16: try mac.sync(with: store)
+                case 17:
+                    let held = try mac.store.records(.note).filter { !$0.purged && !$0.deleted }.randomElement(using: &rng)
+                    if let held {
+                        mine.append("mine \(step)")
+                        try mac.store.editNote(held.ref, body: (held.fields["body"]?.string ?? "") + "mine \(step)\n")
+                        // On the server, or a restore could lose the page and what I wrote on it with it.
+                        try mac.sync(with: store)
+                    }
+                case 18: backup = try store.backup()
+                default: if let b = backup { store = try ServerStore(path: b.path); backup = nil }
+                }
+            }
+            // In the end each notebook is written in by itself, so its own file has been there.
+            for i in d.notebooks.indices {
+                Self.write(&d.notebooks[i].pages[0], &rng); d.notebooks[i].turn += 1
+                d.sync(); d.transcribe(); try d.bring(to: store)
+            }
+            for _ in 0..<3 { try mac.sync(with: store); try d.bring(to: store) }
+            try mac.sync(with: store)
+        }
+        try d.check(store, "\(log)")
+        #expect(try mac.agrees(with: store))
+        let kept = try store.allRecords().filter { $0.ref.type == .note }.flatMap { try [$0.fields["body"]?.string ?? ""] + store.conflictCopies(of: $0.ref.id) }
+        for line in mine { #expect(kept.contains { $0.contains(line + "\n") }, "\(line) \(log)") }
+    }
+}

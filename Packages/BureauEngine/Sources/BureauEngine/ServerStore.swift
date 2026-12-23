@@ -252,6 +252,7 @@ public final class ServerStore: Sendable {
                     PRIMARY KEY (document, page)
                 ) WITHOUT ROWID;
                 CREATE INDEX scan_page_note ON scan_page(note);
+                CREATE TABLE scan_book (id TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL) WITHOUT ROWID;
                 """)
         }
         return m
@@ -405,10 +406,7 @@ public final class ServerStore: Sendable {
         // One that the tablet's folder made again after the restore may say what the device never saw. Only what's in both is
         // sure to be from before.
         if let k = known, k["seq"] as Int64 > after, k["actor"] as String? == Actor.system(job: Self.scanJob).description, let made = body, case .noteEdit(_, let text, _) = op.kind {
-            let lines = TextMerge.lines(made).map(String.init)
-            var gone = Set<Int>()
-            for case .remove(let i, _, _) in TextMerge.lines(text).map(String.init).difference(from: lines) { gone.insert(i) }
-            body = lines.indices.filter { !gone.contains($0) }.map { lines[$0] }.joined()
+            body = Self.shared(made, text)
         }
         var base: String? = isOlder ? nil : body, from = after, isMixed = false, again: [(seq: Int64, op: Op)] = []
         for text in try String.fetchAll(db, sql: "SELECT op FROM oplog WHERE record_type = 'note' AND record_id = ? AND seq > ? ORDER BY seq", arguments: [id, start]) {
@@ -429,6 +427,14 @@ public final class ServerStore: Sendable {
             base = TextMerge.merge(base: was, current: base!, incoming: body).text
         }
         return try recover(op, note, from: base, db)
+    }
+
+    /// The lines of one text that are in another too, in the same order.
+    static func shared(_ a: String, _ b: String) -> String {
+        let lines = TextMerge.lines(a).map(String.init)
+        var gone = Set<Int>()
+        for case .remove(let i, _, _) in TextMerge.lines(b).map(String.init).difference(from: lines) { gone.insert(i) }
+        return lines.indices.filter { !gone.contains($0) }.map { lines[$0] }.joined()
     }
 
     /// From an unknown text nothing can be merged, and this one becomes a conflict copy, unless there's nothing in it that

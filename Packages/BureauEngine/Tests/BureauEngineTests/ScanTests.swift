@@ -137,7 +137,7 @@ import Testing
         try mac.store.editNote(ref, body: "Garden plan\n- beds by the wall\nMine.\n")
         try mac.sync(with: server)
         let restored = try ServerStore(path: backup.path)
-        try bring(version(page, "b", "Garden plan\n- beds by the wall\n- a bench\n"), on: Date(), to: restored)
+        try ServerStore.$scanRestorePause.withValue(-60) { _ = try bring(version(page, "b", "Garden plan\n- beds by the wall\n- a bench\n"), on: Date(), to: restored) }
         try mac.sync(with: restored)
         let words = try #require(try body(restored)), all = try [words] + restored.conflictCopies(of: ref.id)
         #expect(all.contains { $0.contains("Mine.") } && all.contains { $0.contains("- a bench") }, "\(all)")

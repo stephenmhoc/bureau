@@ -36,6 +36,11 @@ public struct Scan: Hashable, Sendable {
     public var pages: Int { Int(fields["pages"]?.int ?? 1) }
     public var written: String? { fields["written"]?.string.flatMap { Schema.isDay($0) ? $0 : nil } }
     public var image: UUID { fields["image"]?.string.flatMap(UUID.init(uuidString:)) ?? UUID() }
+    /// Names the picture, so that a server restored from a backup knows its page again. nil from an older server.
+    public var version: String? {
+        get { fields["version"]?.string }
+        set { fields["version"] = newValue.map { .string($0) } }
+    }
     /// Who read the handwriting, such as an agent's name. nil while nobody has: then the note's text is only what I wrote there.
     public var reader: String? {
         get { fields["reader"]?.string }

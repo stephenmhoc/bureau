@@ -29,34 +29,68 @@ public struct RemarkableSource: Sendable {
 /// Another job writes the folder, in place and at any time, from things that came off a tablet. So nothing in it is taken at
 /// its word: names are checked before they're part of a path, links aren't followed, sizes are limited, and what's half
 /// written or makes no sense is left for the next time.
+///
+/// What that job does, which decides what can be relied on here:
+/// - `raw/` has each notebook's own file under its bare name, so namesakes in different folders overwrite each other's. The
+///   list's `sha256` of a notebook is of what's in its file, member by member, and tells whose file it is. `page_records` are
+///   made from whichever file is there, so for the other notebook they're wrong.
+/// - `pages/<id>/` is always the notebook's own. All of it is replaced when the notebook changes, transcripts included, while
+///   `transcripts.json` still lists those. So a transcript that's there is of the picture beside it, and one that isn't says nothing.
+/// - The pictures are numbered by the notebook's `pages`, where it has that, and else by the names of the pages' files, which is
+///   how `page_records` always are.
 struct RemarkableFolder {
-    static let maxJSON = 4 << 20, maxNotebook = 500 << 20, maxPicture = 10 << 20, maxTranscript = 256 << 10
+    static let maxJSON = 4 << 20, maxNotebook = 500 << 20, maxPicture = 24 << 20, maxTranscript = 256 << 10
     static let maxPages = 20_000
+    /// The guides every tablet comes with.
+    static let guides: Set<String> = ["Go further", "Learn the basics"]
 
     enum Trouble: Error { case missing, busy, unreadable }
 
-    /// A page worth looking at, and where its files are.
-    struct Candidate: Sendable {
-        var page: ScanPage
-        var picture: [String]
-        /// nil: this version of it hasn't been read.
-        var transcript: [String]?
+    /// Why something isn't brought in, or not all of it, for the log and `remarkable-check`.
+    enum Reason: String, Sendable, CaseIterable {
+        case badEntry = "notebooks the list has no sense of", trash = "notebooks in the tablet's trash", skipped = "notebooks left out by the settings"
+        case guide = "guides that came with the tablet", empty = "notebooks with nothing written in them", undrawn = "notebooks the job couldn't draw"
+        case noPicture = "pages whose picture is missing or broken", waiting = "notebooks waiting for a missing or broken picture"
+        case blank = "blank pages", torn = "pages torn out"
+        /// Those come in, without their text for now.
+        case unread = "pages not read yet", lostText = "pages whose text was read but isn't in the folder", fresh = "pages whose text is just being written"
+        case oldText = "pages whose text is of an earlier version"
+
+        /// Something's wrong, rather than being as it should.
+        var isTrouble: Bool { [.badEntry, .undrawn, .noPicture, .waiting].contains(self) }
     }
+
+    struct Page: Sendable {
+        var hash: String, written: String?, picture: [String]
+        /// nil when there's none of the picture as it is.
+        var transcript: [String]?
+        var isBlank: Bool
+    }
+
+    struct Found: Sendable { var book: ScanBook, pages: [Page], firstSeen: String }
 
     /// What was found, all of it from one moment between two runs of the other job.
     struct Reading: Sendable {
-        var pages: [Candidate] = []
-        /// Notebooks that couldn't be read or didn't match the list.
-        var unread = 0
+        var found: [Found] = [], left: [Reason: Int] = [:]
         let moment: Moment
     }
 
-    /// The other job writes these three first, last or both, so while they stay as they were, so does the rest.
-    struct Moment: Sendable, Equatable { let run: Data, files: [FileMark] }
+    /// The other job writes the first of these before and after everything else, and the second near the end.
+    struct Moment: Sendable, Equatable { let run: Data, list: FileMark }
 
-    /// A notebook's own pages: their ids in the order of their numbers in the list, and their places in the notebook.
-    struct Notebook: Sendable { var id: UUID, pages: [UUID], places: [UUID: Int], count: Int }
-    typealias Notebooks = [String: (mark: FileMark, sha: String, notebook: Notebook?)]
+    /// What a notebook's own file says.
+    struct Notebook: Sendable {
+        var id: UUID, name: String?
+        /// In the order of the pictures, and as `page_records` has them.
+        var pages: [UUID], sorted: [UUID]
+        var places: [UUID: Int], count: Int
+    }
+
+    /// What was worked out before, and needn't be again while the files stay the same.
+    struct Memory: Sendable {
+        var raw: [String: (mark: FileMark, digest: String, notebook: Notebook?)] = [:]
+        var pictures: [String: (mark: FileMark, hash: String, ink: ScanInk?)] = [:]
+    }
 
     let source: RemarkableSource
     private let root: SafeFolder
@@ -68,60 +102,109 @@ struct RemarkableFolder {
     }
 
     func moment() throws -> Moment {
-        guard let run = root.file(["last-run.json"])?.whole(limit: 64 << 10), let status = try? JSONDecoder().decode(LastRun.self, from: run).status else { throw Trouble.unreadable }
+        guard let run = root.file(["last-run.json"])?.whole(limit: 1 << 20), let status = try? JSONDecoder().decode(LastRun.self, from: run).status else { throw Trouble.unreadable }
         guard ["ok", "partial", "error"].contains(status) else { throw Trouble.busy }
-        let files = try ["manifest.json", "transcripts.json"].map { name in
-            guard let mark = root.file([name])?.mark else { throw Trouble.unreadable }
-            return mark
-        }
-        return Moment(run: run, files: files)
+        guard let list = root.file(["manifest.json"])?.mark else { throw Trouble.unreadable }
+        return Moment(run: run, list: list)
     }
 
-    /// - Parameter known: notebooks read before, which needn't be again while their files stay the same.
-    func read(known: inout Notebooks, now: Date = Date()) throws -> Reading {
+    func read(_ memory: inout Memory, now: Date = Date()) throws -> Reading {
         let moment = try moment()
-        guard !isFresh(moment.files[1], now) else { throw Trouble.busy }
-        guard let list = root.file(["manifest.json"])?.whole(limit: Self.maxJSON), let documents = try? JSONDecoder().decode(Manifest.self, from: list).documents,
-              let read = root.file(["transcripts.json"])?.whole(limit: Self.maxJSON), let transcripts = try? JSONDecoder().decode([String: Lossy<Transcript>].self, from: read)
-        else { throw Trouble.unreadable }
-
-        var out = Reading(moment: moment), seen: Set<[UUID]> = [], still: Set<String> = []
-        for case let d? in documents.map(\.value) {
-            let path = RemarkableSource.parts(d.path)
-            // Failing to draw it may have left pictures of how it was.
-            guard let name = path.last, path.count <= 50, path[0] != "trash", !source.skips(path), d.strokes != false, !d.failed, SafeFolder.isName(d.id) else { continue }
-            let records = d.page_records.compactMap(\.value)
-                .filter { r in r.page > 0 && Blob.isValidID(r.sha256) && r.strokes != false && !(transcripts["\(d.id)#\(r.page)"]?.value?.skips(r.sha256) ?? false) }
-            if records.isEmpty { continue }
-            still.insert(d.file)
-            guard let notebook = notebook(d, &known) else { out.unread += 1; continue }
-            for r in records where r.page <= notebook.pages.count && out.pages.count < Self.maxPages {
-                let id = notebook.pages[r.page - 1]
-                // Not in the notebook any more: torn out.
-                guard let place = notebook.places[id], seen.insert([notebook.id, id]).inserted else { continue }
-                let file = "page-\(r.page < 10 ? "0" : "")\(r.page)", t = transcripts["\(d.id)#\(r.page)"]?.value
-                let isRead = t.map { $0.status == "transcribed" && $0.doc == d.id && $0.page == r.page && $0.transcribed_sha == r.sha256 } ?? false
-                out.pages.append(Candidate(
-                    page: ScanPage(document: notebook.id, page: id, hash: r.sha256, from: "reMarkable", name: Self.tidy(name), folder: path.dropLast().map(Self.tidy),
-                                   place: place, places: notebook.count, firstSeen: String(d.first_seen?.prefix(10) ?? ""), written: r.content_date.flatMap { Schema.isDay($0) ? $0 : nil },
-                                   reader: source.reader),
-                    picture: ["pages", d.id, file + ".png"], transcript: isRead ? ["pages", d.id, file + ".md"] : nil))
-            }
+        guard let list = root.file(["manifest.json"])?.whole(limit: Self.maxJSON), let documents = try? JSONDecoder().decode(Manifest.self, from: list).documents else { throw Trouble.unreadable }
+        var transcripts: [String: Lossy<Transcript>] = [:]
+        // There's none until something has been read.
+        if let file = root.file(["transcripts.json"]) {
+            guard let data = file.whole(limit: Self.maxJSON), let read = try? JSONDecoder().decode([String: Lossy<Transcript>].self, from: data) else { throw Trouble.unreadable }
+            transcripts = read
         }
-        known = known.filter { still.contains($0.key) }
+
+        var out = Reading(moment: moment), seen: Set<UUID> = [], still = Memory(), total = 0
+        func leave(_ why: Reason, _ n: Int = 1) { if n > 0 { out.left[why, default: 0] += n } }
+        for d in documents.map(\.value) {
+            guard let d, case let path = RemarkableSource.parts(d.path), let last = path.last, path.count <= 50, SafeFolder.isName(d.id), SafeFolder.isName(d.file), Blob.isValidID(d.sha256) else { leave(.badEntry); continue }
+            if path[0] == "trash" { leave(.trash); continue }
+            if Self.guides.contains(d.id) || transcripts["\(d.id)#1"]?.value?.status == "skipped-stock" { leave(.guide); continue }
+            if source.skips(path) { leave(.skipped); continue }
+            if d.failed { leave(.undrawn); continue }
+            let count = d.pages ?? 0
+            guard d.strokes != 0, count > 0 else { leave(.empty); continue }
+            total += count
+            guard total <= Self.maxPages else { leave(.waiting); continue }
+
+            var own = notebook(d, &memory, &still)
+            // Then it isn't what was drawn.
+            if own?.pages.count != count { own = nil }
+            if let id = own?.id, !seen.insert(id).inserted { leave(.badEntry); continue }
+            let records = Dictionary(d.page_records.compactMap(\.value).map { ($0.page, $0) }, uniquingKeysWith: { a, _ in a }), changed = d.updated_at.map { String($0.prefix(10)) }.flatMap { Schema.isDay($0) ? $0 : nil }
+            var pages: [Page] = [], inks: [ScanInk?] = [], ids: [UUID] = [], missing = 0
+            for n in 1...count {
+                let file = "page-\(n < 10 ? "0" : "")\(n)", picture = ["pages", d.id, file + ".png"]
+                guard let (mark, hash, ink) = look(picture, &memory, &still) else { missing += 1; continue }
+                var page = Page(hash: hash, written: changed, picture: picture, isBlank: ink?.isBlank ?? false || records[n]?.strokes == 0)
+                if let own {
+                    ids.append(own.pages[n - 1])
+                    // The day this page changed, though never after its notebook did: the job starts anew when a file has been another's.
+                    let day = own.sorted.firstIndex(of: own.pages[n - 1]).flatMap { records[$0 + 1]?.content_date }.flatMap { Schema.isDay($0) ? $0 : nil }
+                    page.written = [day, changed].compactMap { $0 }.min()
+                }
+                if !page.isBlank, own.map({ $0.places[$0.pages[n - 1]] != nil }) ?? true {
+                    let text = ["pages", d.id, file + ".md"], t = transcripts["\(d.id)#\(n)"]?.value
+                    if let t, t.status == "transcribed", t.doc == d.id, t.page == n {
+                        if let it = root.file(text)?.mark {
+                            if isFresh(it, now) { leave(.fresh) }
+                            else if it.modified < mark.modified || (own != nil && t.transcribed_sha != records[n]?.sha256) { leave(.oldText) }
+                            else { page.transcript = text }
+                        } else { leave(.lostText) }
+                    } else { leave(.unread) }
+                }
+                pages.append(page)
+                inks.append(ink)
+            }
+            if own == nil, missing > 0 {
+                // Without ids, it takes all of them to tell which is which.
+                leave(.waiting)
+                continue
+            }
+            leave(.noPicture, missing)
+            leave(.blank, pages.count { $0.isBlank })
+            let (name, folder) = Self.name(own?.name, path, last)
+            out.found.append(Found(book: ScanBook(job: d.id, path: d.path, digest: d.sha256, name: name, folder: folder, pages: zip(pages, inks).map { .init(hash: $0.hash, ink: $1) },
+                                                  own: own.map { .init(document: $0.id, pages: ids, places: $0.places, count: $0.count) }),
+                                   pages: pages, firstSeen: String(d.first_seen?.prefix(10) ?? "")))
+        }
+        memory = still
         guard try self.moment() == moment else { throw Trouble.busy }
         return out
+    }
+
+    /// The notebook's true name, which may have slashes in it that made folders of its path, and the folders it's really in.
+    static func name(_ own: String?, _ path: [String], _ last: String) -> (String, [String]) {
+        let own = own.map(tidy).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        let parts = own.map(RemarkableSource.parts) ?? []
+        return (own ?? tidy(last), path.dropLast(!parts.isEmpty && path.suffix(parts.count) == parts[...] ? parts.count : 1).map(tidy))
     }
 
     /// What a page says, unless it's being written.
     func transcript(_ path: [String], now: Date = Date()) -> String? {
         guard let file = root.file(path), !isFresh(file.mark, now), let data = file.whole(limit: Self.maxTranscript), let text = String(data: data, encoding: .utf8) else { return nil }
-        return text.replacingOccurrences(of: "\r\n", with: "\n").filter { $0 != "\0" && $0 != "\u{FEFF}" }
+        let clean = text.replacingOccurrences(of: "\r\n", with: "\n").filter { $0 != "\0" && $0 != "\u{FEFF}" }
+        // The job never writes an empty one.
+        return clean.allSatisfy(\.isWhitespace) ? nil : clean
     }
 
-    func picture(_ path: [String]) -> (data: Data, width: Int, height: Int)? {
-        guard let data = root.file(path)?.whole(limit: Self.maxPicture), let size = Self.pngSize(data) else { return nil }
+    func picture(_ path: [String], hash: String) -> (data: Data, width: Int, height: Int)? {
+        guard let data = root.file(path)?.whole(limit: Self.maxPicture), Blob.hex(SHA256.hash(data: data)) == hash, let size = PagePicture.size(data) else { return nil }
         return (data, size.width, size.height)
+    }
+
+    private func look(_ path: [String], _ memory: inout Memory, _ still: inout Memory) -> (mark: FileMark, hash: String, ink: ScanInk?)? {
+        let key = path.joined(separator: "/")
+        guard let file = root.file(path) else { return nil }
+        if let known = memory.pictures[key], known.mark == file.mark { still.pictures[key] = known; return known }
+        guard let data = file.whole(limit: Self.maxPicture), PagePicture.size(data) != nil else { return nil }
+        let found = (mark: file.mark, hash: Blob.hex(SHA256.hash(data: data)), ink: PagePicture.ink(data))
+        still.pictures[key] = found
+        return found
     }
 
     /// Either way: the other job's clock may be a little ahead.
@@ -132,38 +215,23 @@ struct RemarkableFolder {
         String(String.UnicodeScalarView(name.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) ? " " : $0 }).prefix(255))
     }
 
-    /// The size of a whole PNG, or nil for anything else.
-    static func pngSize(_ data: Data) -> (width: Int, height: Int)? {
-        let b = [UInt8](data.prefix(24)), end: [UInt8] = [0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]
-        guard data.count > 57, b.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]), data.suffix(12).elementsEqual(end) else { return nil }
-        func number(_ i: Int) -> Int { b[i..<i + 4].reduce(0) { $0 << 8 | Int($1) } }
-        let size = (width: number(16), height: number(20))
-        // A device has to unpack it.
-        guard (1...8192).contains(size.width), (1...8192).contains(size.height), size.width * size.height <= 25_000_000 else { return nil }
-        return size
-    }
-
     // MARK: Notebooks
 
-    private func notebook(_ d: Manifest.Document, _ known: inout Notebooks) -> Notebook? {
-        guard SafeFolder.isName(d.file), Blob.isValidID(d.sha256), let file = root.file(["raw", d.file]), file.mark.size <= Self.maxNotebook else { return nil }
-        if let k = known[d.file], k.mark == file.mark, k.sha == d.sha256 { return k.notebook }
-        // The list goes with this very file, or its numbers would be other pages'.
-        var hash = SHA256(), at = 0
-        while at < file.mark.size {
-            guard let piece = file.read(at, min(1 << 20, file.mark.size - at)) else { return nil }
-            hash.update(data: piece)
-            at += piece.count
+    /// What the notebook's own file says, or nil when the one there is another's or can't be read.
+    private func notebook(_ d: Manifest.Document, _ memory: inout Memory, _ still: inout Memory) -> Notebook? {
+        guard let file = root.file(["raw", d.file]), file.mark.size <= Self.maxNotebook else { return nil }
+        var known = still.raw[d.file] ?? memory.raw[d.file]
+        if known?.mark != file.mark {
+            guard let zip = NotebookZip(file), let digest = zip.digest() else { return nil }
+            let notebook = Self.notebook(zip)
+            guard file.isUnchanged else { return nil }
+            known = (file.mark, digest, notebook)
         }
-        guard file.isUnchanged else { return nil }
-        guard Blob.hex(hash.finalize()) == d.sha256 else { known[d.file] = (file.mark, d.sha256, nil); return nil }
-        let notebook = StoredZip(file).flatMap(Self.notebook)
-        guard file.isUnchanged else { return nil }
-        known[d.file] = (file.mark, d.sha256, notebook)
-        return notebook
+        still.raw[d.file] = known
+        return known?.digest == d.sha256 ? known?.notebook : nil
     }
 
-    static func notebook(_ zip: StoredZip) -> Notebook? {
+    static func notebook(_ zip: NotebookZip) -> Notebook? {
         let names = zip.entries.map(\.name).filter { $0.hasSuffix(".rm") }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
         let ids = names.compactMap { name -> (UUID, UUID)? in
             let parts = name.dropLast(3).split(separator: "/", omittingEmptySubsequences: false)
@@ -172,14 +240,17 @@ struct RemarkableFolder {
         }
         // Any that isn't a page would shift the numbers of the rest.
         guard let id = ids.first?.0, ids.count == names.count, ids.allSatisfy({ $0.0 == id }), Set(ids.map(\.1)).count == ids.count else { return nil }
-        let pages = ids.map(\.1)
-        let content = zip.entries.first { $0.name.hasSuffix(".content") && UUID(uuidString: String($0.name.dropLast(8))) == id }
+        func member(_ end: String) -> NotebookZip.Entry? { zip.entries.first { $0.name.hasSuffix(end) && UUID(uuidString: String($0.name.dropLast(end.count))) == id } }
+        let sorted = ids.map(\.1), name = member(".metadata").flatMap { zip.data($0, limit: maxJSON) }.flatMap { try? JSONDecoder().decode(Metadata.self, from: $0) }?.visibleName
+        guard zip.entries.count(where: { $0.name.hasSuffix(".content") && !$0.name.contains("/") }) <= 1 else { return nil }
+        var out = Notebook(id: id, name: name, pages: sorted, sorted: sorted, places: Dictionary(uniqueKeysWithValues: sorted.enumerated().map { ($1, $0 + 1) }), count: sorted.count)
+        guard let content = member(".content").flatMap({ zip.data($0, limit: maxJSON) }).flatMap({ try? JSONDecoder().decode(Content.self, from: $0) }) else { return out }
+        let drawn = content.listed.filter(Set(sorted).contains)
+        if !drawn.isEmpty { out.pages = drawn }
+        guard Set(out.pages).count == out.pages.count else { return nil }
         // Its own list, unless that's of other pages altogether. One that has them only as deleted is right: they're torn out.
-        if let list = content.flatMap({ zip.data($0, limit: maxJSON) }).flatMap({ try? JSONDecoder().decode(Content.self, from: $0) }), !list.all.isDisjoint(with: pages) {
-            let order = list.order
-            return Notebook(id: id, pages: pages, places: Dictionary(order.enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { a, _ in a }), count: order.count)
-        }
-        return Notebook(id: id, pages: pages, places: Dictionary(uniqueKeysWithValues: pages.enumerated().map { ($1, $0 + 1) }), count: pages.count)
+        if !content.all.isDisjoint(with: sorted) { (out.places, out.count) = (Dictionary(content.order.enumerated().map { ($1, $0 + 1) }, uniquingKeysWith: { a, _ in a }), content.order.count) }
+        return out
     }
 
     // MARK: What the files hold
@@ -195,42 +266,42 @@ struct RemarkableFolder {
     struct Manifest: Decodable {
         let documents: [Lossy<Document>]
 
-        struct Page: Decodable, Sendable { let page: Int, sha256: String, content_date: String?, strokes: Bool?
+        struct Page: Decodable, Sendable { let page: Int, sha256: String, content_date: String?, strokes: Double?
             enum CodingKeys: CodingKey { case page, sha256, content_date, strokes }
             init(from decoder: any Decoder) throws {
                 let c = try decoder.container(keyedBy: CodingKeys.self)
                 (page, sha256) = (try c.decode(Int.self, forKey: .page), try c.decode(String.self, forKey: .sha256))
-                (content_date, strokes) = (try? c.decode(String.self, forKey: .content_date), Manifest.any(c, .strokes))
+                (content_date, strokes) = (try? c.decode(String.self, forKey: .content_date), try? c.decode(Double.self, forKey: .strokes))
             }
         }
 
         struct Document: Decodable, Sendable {
-            let id: String, file: String, sha256: String, path: String, first_seen: String?, strokes: Bool?, failed: Bool, page_records: [Lossy<Page>]
-            enum CodingKeys: CodingKey { case id, file, sha256, path, first_seen, strokes, render_error, page_records }
+            let id: String, file: String, sha256: String, path: String, first_seen: String?, updated_at: String?, pages: Int?, strokes: Double?, failed: Bool, page_records: [Lossy<Page>]
+            enum CodingKeys: CodingKey { case id, file, sha256, path, first_seen, updated_at, pages, strokes, render_error, page_records }
             init(from decoder: any Decoder) throws {
                 let c = try decoder.container(keyedBy: CodingKeys.self)
                 (id, file) = (try c.decode(String.self, forKey: .id), try c.decode(String.self, forKey: .file))
                 (sha256, path) = (try c.decode(String.self, forKey: .sha256), try c.decode(String.self, forKey: .path))
-                (first_seen, strokes) = (try? c.decode(String.self, forKey: .first_seen), Manifest.any(c, .strokes))
+                (first_seen, updated_at) = (try? c.decode(String.self, forKey: .first_seen), try? c.decode(String.self, forKey: .updated_at))
+                (pages, strokes) = (try? c.decode(Int.self, forKey: .pages), try? c.decode(Double.self, forKey: .strokes))
                 failed = c.contains(.render_error) && (try? c.decodeNil(forKey: .render_error)) != true && (try? c.decode(Bool.self, forKey: .render_error)) != false
-                page_records = try c.decode([Lossy<Page>].self, forKey: .page_records)
+                page_records = (try? c.decode([Lossy<Page>].self, forKey: .page_records)) ?? []
             }
         }
-
-        /// Whether there are any, from a count or a yes or no. nil when it doesn't say.
-        static func any<K>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Bool? { (try? c.decode(Bool.self, forKey: key)) ?? (try? c.decode(Double.self, forKey: key)).map { $0 > 0 } }
     }
 
     struct Transcript: Decodable, Sendable {
-        let doc: String, page: Int, status: String, page_sha: String?, transcribed_sha: String?
-        /// A guide that came with the tablet, or a page with nothing on it, unless there is by now.
-        func skips(_ sha: String) -> Bool { status == "skipped-stock" || (status.hasPrefix("skipped") && (page_sha ?? sha) == sha) }
+        let doc: String, page: Int, status: String, transcribed_sha: String?
     }
+
+    private struct Metadata: Decodable { let visibleName: String }
 
     /// The notebook's own list of its pages.
     private struct Content: Decodable {
         let order: [UUID], all: Set<UUID>
-        private enum CodingKeys: CodingKey { case cPages, pages }
+        /// What the pictures go by, where there's any.
+        let listed: [UUID]
+        private enum CodingKeys: CodingKey { case cPages, pages, pageList }
         private struct Pages: Decodable { let pages: [Lossy<Page>] }
         private struct Page: Decodable, Sendable {
             let id: String, isDeleted: Bool
@@ -244,12 +315,14 @@ struct RemarkableFolder {
         }
         init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            func list(_ key: CodingKeys) -> [UUID] { ((try? c.decode([Lossy<String>].self, forKey: key)) ?? []).compactMap(\.value).compactMap(UUID.init(uuidString:)) }
+            listed = list(.pages).isEmpty ? list(.pageList) : list(.pages)
             if let new = try? c.decode(Pages.self, forKey: .cPages) {
                 let pages = new.pages.compactMap(\.value)
                 order = pages.filter { !$0.isDeleted }.compactMap { UUID(uuidString: $0.id) }
                 all = Set(pages.compactMap { UUID(uuidString: $0.id) })
             } else {
-                order = try c.decode([String].self, forKey: .pages).compactMap(UUID.init(uuidString:))
+                order = listed
                 all = Set(order)
             }
         }
@@ -331,9 +404,9 @@ final class SafeFile {
     }
 }
 
-/// The names in a zip, and the members that are stored as they are, which is how the tablet's notebooks are made.
-struct StoredZip {
-    struct Entry { let name: String, method: Int, flags: Int, size: Int, offset: Int }
+/// The members of a zip, which is what the tablet's notebooks are.
+struct NotebookZip {
+    struct Entry { let name: String, method: Int, flags: Int, packed: Int, size: Int, offset: Int }
     private let file: SafeFile
     let entries: [Entry]
 
@@ -348,16 +421,50 @@ struct StoredZip {
             guard i + 46 <= list.count, Self.number(list, i, 4) == 0x0201_4B50 else { return nil }
             let name = Self.number(list, i + 28, 2), next = i + 46 + name + Self.number(list, i + 30, 2) + Self.number(list, i + 32, 2)
             guard next <= list.count, let text = String(bytes: list[i + 46..<i + 46 + name], encoding: .utf8) else { return nil }
-            out.append(Entry(name: text, method: Self.number(list, i + 10, 2), flags: Self.number(list, i + 8, 2), size: Self.number(list, i + 24, 4), offset: Self.number(list, i + 42, 4)))
+            out.append(Entry(name: text, method: Self.number(list, i + 10, 2), flags: Self.number(list, i + 8, 2), packed: Self.number(list, i + 20, 4), size: Self.number(list, i + 24, 4), offset: Self.number(list, i + 42, 4)))
             i = next
         }
         (self.file, entries) = (file, out)
     }
 
-    /// nil for one that's compressed, encrypted or too large.
+    /// The bytes of one, a piece at a time. False if it's encrypted or broken.
+    private func read(_ e: Entry, _ sink: (ArraySlice<UInt8>) -> Bool) -> Bool {
+        guard e.flags & 1 == 0, let head = file.read(e.offset, 30).map([UInt8].init), Self.number(head, 0, 4) == 0x0403_4B50 else { return false }
+        var at = e.offset + 30 + Self.number(head, 26, 2) + Self.number(head, 28, 2), size = 0
+        switch e.method {
+        case 0:
+            let end = at + e.size
+            guard e.packed == e.size else { return false }
+            while at < end {
+                guard let piece = file.read(at, min(1 << 20, end - at)).map([UInt8].init), sink(piece[...]) else { return false }
+                at += piece.count
+            }
+            return true
+        case 8:
+            guard e.packed <= 32 << 20, let packed = file.read(at, e.packed) else { return false }
+            return Inflate.run([UInt8](packed), limit: e.size) { size += $0.count; return sink($0) } && size == e.size
+        default: return false
+        }
+    }
+
+    /// nil for one that's too large, or that can't be read.
     func data(_ e: Entry, limit: Int) -> Data? {
-        guard e.method == 0, e.flags & 1 == 0, e.size <= limit, let head = file.read(e.offset, 30).map([UInt8].init), Self.number(head, 0, 4) == 0x0403_4B50 else { return nil }
-        return file.read(e.offset + 30 + Self.number(head, 26, 2) + Self.number(head, 28, 2), e.size)
+        guard e.size <= limit else { return nil }
+        var out = Data()
+        return read(e) { out.append(contentsOf: $0); return true } ? out : nil
+    }
+
+    /// What the job calls a notebook's `sha256`: of the names of its members, in order, each with the hash of what's in it.
+    func digest() -> String? {
+        var hash = SHA256(), total = 0
+        for e in entries.sorted(by: { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }) where !e.name.hasSuffix("/") {
+            total += e.size
+            var member = SHA256()
+            guard total <= RemarkableFolder.maxNotebook * 2, read(e, { member.update(data: $0); return true }) else { return nil }
+            hash.update(data: Data(e.name.utf8))
+            hash.update(data: Data(member.finalize()))
+        }
+        return Blob.hex(hash.finalize())
     }
 
     private static func number(_ b: [UInt8], _ at: Int, _ bytes: Int) -> Int { (0..<bytes).reduce(0) { $0 | Int(b[at + $1]) << (8 * $1) } }

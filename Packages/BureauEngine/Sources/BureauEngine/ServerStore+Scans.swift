@@ -6,7 +6,7 @@ import GRDB
 public struct ScanPage: Sendable {
     /// The notebook's and the page's own ids on the tablet. They stay when either is moved, renamed or written on.
     public var document: UUID, page: UUID
-    /// Names this version of the page's strokes.
+    /// Names this version of the page: its picture's hash.
     public var hash: String
     /// What it's shown as; `image` in it means nothing.
     public var from: String, name: String, folder: [String], place: Int, places: Int
@@ -21,11 +21,14 @@ public struct ScanPage: Sendable {
         (self.place, self.places, self.firstSeen, self.written, self.transcript, self.reader) = (place, places, firstSeen, written, transcript, reader)
     }
 
-    var title: String { places > 1 ? "\(name), page \(place)" : name }
+    var title: String { Self.title(name, place, of: places) }
+    static func title(_ name: String, _ place: Int, of places: Int) -> String { places > 1 ? "\(name), page \(place)" : name }
     var key: String { "\(document)/\(page)".lowercased() }
 
-    func scan(image: UUID, isRead: Bool) -> Scan {
-        var s = Scan(from: from, document: name, page: place, pages: places, written: written, image: image)
+    /// - Parameter dated: when this version was first here with another date, as when the folder's own date for it was reset.
+    func scan(image: UUID, isRead: Bool, dated: String?) -> Scan {
+        var s = Scan(from: from, document: name, page: place, pages: places, written: dated ?? written, image: image)
+        s.version = hash
         s.folder = folder
         s.reader = isRead ? reader : nil
         return s
@@ -59,8 +62,9 @@ extension ServerStore {
     static let scanSuggestionsADay = AgentLimits.standard.suggestions
     /// What its suggestions are counted under. No agent can be called that.
     private static let scanUsage = "system/\(scanJob)"
-    /// How long after a restore notes that are there aren't changed, so that what devices send back, my corrections in it, comes first.
-    static let scanRestorePause: TimeInterval = 3600
+    /// How long after a restore nothing is brought in, so that what devices send back, my corrections in it, comes first.
+    /// Nor are any made: one a device still has may be under another id.
+    @TaskLocal static var scanRestorePause: TimeInterval = 3600
 
     public enum ScanNeed: Sendable, Equatable { case nothing, record, image }
 
@@ -69,7 +73,8 @@ extension ServerStore {
         try db.read { db in
             let row = try scanRow(page, db)
             guard let row else {
-                guard let note = try scanNotes(page, db).last.flatMap({ try load($0, db) }) else { return .image }
+                if try wasJustRestored(now, db) { return .nothing }
+                guard let note = try scanFound(page, db).flatMap({ try load($0, db) }) else { return .image }
                 if note.deleted { return .record }
                 return try scanImage(page, of: note.ref, db).stored != nil ? .record : .image
             }
@@ -78,7 +83,7 @@ extension ServerStore {
             if note.deleted { return row.hash == page.hash ? .nothing : .image }
             guard row.hash == page.hash, let scan = Scan(note.fields[Schema.scan]), try !isBlobGone(scan.image, db) else { return .image }
             if let t = page.transcript, t != row.transcript { return .record }
-            if page.scan(image: scan.image, isRead: row.transcript != nil) != scan { return .record }
+            if page.scan(image: scan.image, isRead: row.transcript != nil, dated: scan.written) != scan { return .record }
             if row.title != page.title, row.title == note.fields["title"]?.string { return .record }
             guard row.waiting else { return .nothing }
             return try usage(of: Self.scanUsage, now: now, db).suggestions < Self.scanSuggestionsADay ? .record : .nothing
@@ -91,9 +96,9 @@ extension ServerStore {
         try db.write { db in
             var done = ScanChanges()
             let known = try scanRow(page, db)
-            var row = try known ?? ScanRow(note: scanNotes(page, db).last ?? scanRef(page, 0), hash: page.hash)
+            var row = try known ?? ScanRow(note: scanFound(page, db) ?? scanRef(page, scanNotes(page, db).count), hash: page.hash)
             var note = try load(row.note, db)
-            if known != nil, note != nil, try wasJustRestored(now, db) { return done }
+            if try wasJustRestored(now, db) { return done }
             if let n = note, n.deleted {
                 // I threw it away. It stays away, until I write on the page again: that's new, so it comes back with it.
                 guard let known else { return try save(row, page, db, done) }
@@ -130,7 +135,7 @@ extension ServerStore {
             let before = row.transcript
             if note == nil {
                 note = try perform(.create(["kind": .string(NoteKind.handwritten.rawValue), "title": .string(page.title), Schema.body: .string(said ?? ""),
-                                            Schema.scan: page.scan(image: shown!, isRead: said != nil).value]),
+                                            Schema.scan: page.scan(image: shown!, isRead: said != nil, dated: nil).value]),
                                    on: row.note, nil, job: Self.scanJob, clock: begun, now: now, db)
                 row.title = page.title
                 done.made += 1
@@ -138,7 +143,8 @@ extension ServerStore {
                 note = try touch(note!, to: written, now: now, db)
             } else {
                 var fields: Fields = [:]
-                let scan = page.scan(image: shown!, isRead: said != nil).value
+                let old = Scan(note!.fields[Schema.scan]), isSame = known != nil ? !isRewritten : old?.version == page.hash
+                let scan = page.scan(image: shown!, isRead: said != nil, dated: isSame ? old?.written : nil).value
                 if note!.fields[Schema.scan] != scan { fields[Schema.scan] = scan }
                 if !fields.isEmpty { note = try perform(.set(fields), on: row.note, note, job: Self.scanJob, clock: later(note!, now), now: now, db) }
                 // Until I call it something else. With a clock just after the last name's, so a name of mine from any time since is newer.
@@ -271,20 +277,14 @@ extension ServerStore {
         var left = Self.scanSuggestionsADay - (try usage(of: Self.scanUsage, now: now, db).suggestions), made = 0
         let clock = scanBegun(page, now), at = Self.day(in: note.ref.id)
         var mine: [String: RecordRef]?
-        func link(_ todo: RecordRef, kind: String?) throws {
-            let ref = RecordRef(.link, .derived(from: note.ref.id, "scan/link/\(todo.id)"))
-            guard try load(ref, db) == nil else { return }   // or I took it off
-            var f: Fields = ["from": .string(todo.description), "to": .string(note.ref.description)]
-            if let kind { f["kind"] = .string(kind) }
-            try perform(.create(f), on: ref, nil, job: Self.scanJob, clock: clock, now: now, db)
-        }
+        func link(_ todo: RecordRef, kind: String?) throws { try linkScan(todo, to: note.ref, kind: kind, clock: clock, now: now, db) }
         for item in news {
             if let i = gone.firstIndex(where: item.isLike) {
                 gone.remove(at: i)
                 row.todos.insert(item.hash)
                 continue
             }
-            let ref = RecordRef(.todo, .derived(from: page.page, "scan/todo/\(page.key)/\(item.hash)", at: at))
+            let ref = RecordRef(.todo, .derived(from: note.ref.id, "scan/todo/\(item.hash)", at: at))
             if let made = try load(ref, db) {
                 if !made.deleted { try link(ref, kind: nil) }
             } else {
@@ -327,29 +327,41 @@ extension ServerStore {
 
     // MARK: Rows and ids
 
-    private struct ScanRow {
+    struct ScanRow {
         var note: RecordRef, hash: String
         var image: UUID?, title: String?, transcript: String?
         var todos: Set<String> = [], waiting = false
     }
 
-    private func scanRow(_ page: ScanPage, _ db: Database) throws -> ScanRow? {
-        guard let r = try Row.fetchOne(db, sql: "SELECT * FROM scan_page WHERE document = ? AND page = ?", arguments: [page.document.uuidString, page.page.uuidString]),
+    private func scanRow(_ page: ScanPage, _ db: Database) throws -> ScanRow? { try scanRow(page.document.uuidString, page.page.uuidString, db) }
+
+    func scanRow(_ document: String, _ page: String, _ db: Database) throws -> ScanRow? {
+        guard let r = try Row.fetchOne(db, sql: "SELECT * FROM scan_page WHERE document = ? AND page = ?", arguments: [document, page]),
               let note = UUID(uuidString: r["note"]) else { return nil }
         return ScanRow(note: RecordRef(.note, note), hash: r["hash"], image: (r["image"] as String?).flatMap(UUID.init(uuidString:)), title: r["title"],
                        transcript: r["transcript"], todos: try JSON.decode(Set<String>.self, r["todos"]), waiting: r["waiting"])
     }
 
     private func save(_ row: ScanRow, _ page: ScanPage, _ db: Database, _ done: ScanChanges) throws -> ScanChanges {
-        try db.execute(sql: "INSERT OR REPLACE INTO scan_page (document, page, note, hash, image, title, transcript, todos, waiting) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       arguments: [page.document.uuidString, page.page.uuidString, row.note.id.uuidString, row.hash, row.image?.uuidString, row.title, row.transcript,
-                                   JSON.encode(row.todos.sorted()), row.waiting])
+        try save(row, page.document.uuidString, page.page.uuidString, db)
         return done
+    }
+
+    func save(_ row: ScanRow, _ document: String, _ page: String, _ db: Database) throws {
+        try db.execute(sql: "INSERT OR REPLACE INTO scan_page (document, page, note, hash, image, title, transcript, todos, waiting) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       arguments: [document, page, row.note.id.uuidString, row.hash, row.image?.uuidString, row.title, row.transcript,
+                                   JSON.encode(row.todos.sorted()), row.waiting])
     }
 
     /// The page's note. When I've deleted one for good and written on the page again, the next has another id.
     private func scanRef(_ page: ScanPage, _ n: Int) -> RecordRef {
         RecordRef(.note, .derived(from: page.page, "scan/note/\(page.key)/\(n)", at: scanDay(page)))
+    }
+
+    /// The note of a page that isn't in the table, as after a restore: its own, or one made under a stand-in's id.
+    private func scanFound(_ page: ScanPage, _ db: Database) throws -> RecordRef? {
+        let own = try scanNotes(page, db).last { try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scan_page WHERE note = ?)", arguments: [$0.id.uuidString]) == false }
+        return try own ?? strays(db).first { try hasPicture($0.ref, page.hash, db) }?.ref
     }
 
     /// The notes the page has had, the last of them last. Not by the whole id: the day in it may have been another.
@@ -377,7 +389,9 @@ extension ServerStore {
         return try !(Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM blob WHERE id = ? AND removed_at IS NULL)", arguments: [blob]) ?? false)
     }
 
-    private func wasJustRestored(_ now: Date, _ db: Database) throws -> Bool {
+    public func wasJustRestored(now: Date = Date()) throws -> Bool { try db.read { try wasJustRestored(now, $0) } }
+
+    func wasJustRestored(_ now: Date, _ db: Database) throws -> Bool {
         let last = try Int64.fetchOne(db, sql: "SELECT MAX(start) FROM restored") ?? 0
         return last / 1000 > Self.millis(now - Self.scanRestorePause)
     }
@@ -417,5 +431,5 @@ extension ServerStore {
 
     private func clock(_ date: Date) -> HLC { HLC(millis: UInt64(max(0, Self.millis(date))), counter: 0, node: "server") }
     private func after(_ clock: HLC) -> HLC { HybridClock.next(millis: clock.millis, after: clock.counter, node: "server") }
-    private func later(_ note: RecordState, _ now: Date) -> HLC { max(clock(now), after(note.clocks.values.max() ?? .zero)) }
+    func later(_ note: RecordState, _ now: Date) -> HLC { max(clock(now), after(note.clocks.values.max() ?? .zero)) }
 }

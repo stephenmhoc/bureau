@@ -9,6 +9,7 @@ import Logging
 ///
 ///     BureauServer keygen <path> [--key-id N]   write a new private key (mode 0600) and print its key config
 ///     BureauServer key-config                   print the key config of $BUREAU_KEY_FILE (base64) and fingerprint
+///     BureauServer remarkable-check <folder>    say what bringing in a tablet's folder would do, in counts, doing none of it
 ///     BureauServer admin …                      manage devices and agents in $BUREAU_DB, with the server running or not
 ///
 /// Admin commands write to the same database as the running server, which reads tokens from it on every request, so
@@ -18,6 +19,9 @@ func usage() -> Never {
         usage: BureauServer [serve]
                BureauServer keygen <path> [--key-id N]
                BureauServer key-config
+               BureauServer remarkable-check <folder>
+                   what bringing in the tablet's pages from there would do: counts and reasons only. Opens no database
+                   and changes nothing. Leaves out what $BUREAU_REMARKABLE_SKIP says.
                BureauServer admin issue-setup-code [--url <server url>]
                    recovery: a setup code that makes an owner device with the whole library, no approval needed
                BureauServer admin new-token <device>
@@ -92,6 +96,9 @@ do {
         guard let path = env["BUREAU_KEY_FILE"] else { fail("BUREAU_KEY_FILE is not set") }
         let keyID = env["BUREAU_KEY_ID"].flatMap(UInt8.init) ?? 1
         printKeyConfig(try KeyRing(current: (keyID, try KeyRing.readKey(at: path))))
+    case "remarkable-check":
+        guard args.count == 2 else { usage() }
+        print(try RemarkableCheck.run(RemarkableSource(directory: args[1], skip: (env["BUREAU_REMARKABLE_SKIP"] ?? "").split(separator: ",").map(String.init))), terminator: "")
     case "admin":
         try admin(Array(args.dropFirst()))
     default:
