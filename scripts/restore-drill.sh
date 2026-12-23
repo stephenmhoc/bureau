@@ -112,7 +112,7 @@ PY
 detail+=$'\n'"  images:  ${blobs_named:-0} images and files, all in the bucket; ${blobs_checked:-0} fetched"
 
 if [[ $marked == yes ]]; then detail+=$'\n'"  marked:  yes, a server started on it knows it was restored"
-else detail+=$'\n'"  marked:  NO. Restoring it for real needs, before the server starts: cd /opt/bureau && docker compose run --rm server admin restored"; fi
+else detail+=$'\n'"  marked:  NO. If it is unpacked by hand, run once before the server starts: cd /opt/bureau && docker compose run --rm server admin restored"; fi
 
 echo "==> starting $BUREAU_TEST_NAME on the restored database"
 BUREAU_TEST_RESTORE="$DIR/restore/bureau.sqlite" scripts/testenv.sh up

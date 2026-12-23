@@ -220,7 +220,10 @@ restore() {
     log "it's marked as a copy: a server started on it knows it was restored"
   else
     marked=no
-    log "IT ISN'T MARKED AS A COPY. Before starting the real server on it, or its devices lose changes, run once:"
+    # The file here is marked now, so it's safe to start a server on. The backup itself isn't.
+    sqlite3 "$out/bureau.sqlite" 'PRAGMA user_version = 1'
+    log "THE BACKUP WASN'T MARKED AS A COPY; $out/bureau.sqlite is now. If you unpack the backup any other way, run this once"
+    log "before the server starts, or its devices lose changes:"
     log "    cd /opt/bureau && docker compose run --rm server admin restored"
   fi
   restore_blobs "$out"
