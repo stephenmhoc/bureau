@@ -449,17 +449,17 @@ struct NoteEditorTests {
         #expect(e.view.text.hasPrefix("- [ ] a") && !e.view.text.hasPrefix("- [ ] a **") && UIPasteboard.general.string == "**b**")
     }
 
-    /// Bureau's own addresses, one of which can hold a key, are only for Bureau.
     /// Share and dragging take the words as they are.
     @Test func aSetupLinkIsNotSharedOrDragged() throws {
         let link = "bureau://connect?token=abc", e = try open("the key \(link)\n\n| a |\n|---|\n| \(link) |\n")
         let edit = UIMenu(identifier: .standardEdit, children: []), share = UIMenu(identifier: .share, children: [])
-        let all = NSRange(location: 0, length: 8 + link.utf16.count), words = NSRange(location: 0, length: 7)
+        let all = NSRange(location: 0, length: 8 + link.utf16.count), words = NSRange(location: 0, length: 7), cell = NoteCellView()
         #expect(e.view.safe([edit, share], for: all) == [edit] && e.view.safe([edit, share], for: words) == [edit, share])
-        #expect(e.view.textDragDelegate != nil && e.view.title.textDragDelegate != nil && NoteCellView().textDragDelegate != nil)
+        #expect(e.view.textDragDelegate != nil && e.view.title.textDragDelegate != nil && cell.textDragDelegate === cell)
         #expect(e.view.holdsSetupLink(all) && !e.view.holdsSetupLink(words) && !e.view.holdsSetupLink(NSRange(location: 0, length: 9999)))
     }
 
+    /// Bureau's own addresses, one of which can hold a key, are only for Bureau.
     @Test func whatsCopiedHasNoAddressOfBureausForOtherApps() throws {
         let plan = try #require(library.addNote("Plan", body: "x")), image = "bureau://attachment/\(UUID.v7().uuidString.lowercased())"
         let text = "**See [Plan](\(RecordLink.url(plan)))** and bureau://connect?token=abc\n- [ ] ![Hills](\(image)) `bureau://connect?token=abc`", e = try open(text), board = UIPasteboard.general
