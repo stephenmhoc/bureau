@@ -14,7 +14,16 @@ final class NoteTextView: NSTextView {
     /// What's above and below the title, from SwiftUI: where the note is, and its linked to-dos.
     private var above: NSView?, below: NSView?
     private var aboveHeight: CGFloat = 0, belowHeight: CGFloat = 0
-    private var top: CGFloat = 0
+    /// A handwritten note's page, beside the text or above it, and its to-dos, which come after both.
+    private(set) var paper: NotePaperView?
+    private var foot: NSView?
+    private var footHeight: CGFloat = 0
+    /// Where the text begins.
+    private var top: CGFloat = 0, left: CGFloat = 0
+    /// Only the page is showing. The text is there, but isn't laid out.
+    private(set) var hidesText = false
+    /// What's below the text reaches down to here, and the window to there.
+    private var contentHeight: CGFloat = 0, clipHeight: CGFloat = 0
     private var laidOutWidth: CGFloat = -1
     private var wantsFocus = false
     /// Off while the saved choices are put back, so putting them back doesn't save them again.
@@ -36,6 +45,8 @@ final class NoteTextView: NSTextView {
     private static let margin: CGFloat = 32
     private static let topMargin: CGFloat = 14
     private static let bottomMargin: CGFloat = 80
+    /// Between the page and the text beside it, and the least width for the two together.
+    private static let gutter: CGFloat = 28, roomForBoth: CGFloat = 540
 
     init(title: NoteTitleView) {
         self.title = title
@@ -109,17 +120,57 @@ final class NoteTextView: NSTextView {
     // MARK: The page
 
     /// The title and what's around it sit inside the text view, where accessibility wouldn't look.
-    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []).filter { ($0 as AnyObject) !== cell } + [above, title, below].compactMap { $0 } + boxElements() + fileElements() + tableElements() }
+    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []).filter { ($0 as AnyObject) !== cell } + [above, title, below, paper].compactMap { $0 } + (hidesText ? [] : boxElements() + fileElements() + tableElements()) + [foot].compactMap { $0 } }
 
     /// Only while the page is in a window: the views hold the editor, which holds this, and nothing else would let go.
     private func updateSurroundings() {
         guard let editor else { return }
         if window == nil {
-            [above, below].forEach { $0?.removeFromSuperview() }
-            (above, below) = (nil, nil)
+            [above, below, paper, foot].forEach { $0?.removeFromSuperview() }
+            (above, below, paper, foot) = (nil, nil, nil, nil)
         } else if above == nil {
             setSurroundings(above: NoteContextLine(editor: editor).environment(editor.library), below: NoteBelowTitle(editor: editor).environment(editor.library))
+            pageChanged()
         }
+    }
+
+    /// The note's page came, went, or is another one now.
+    func pageChanged() {
+        guard let editor, window != nil else { return }
+        if let id = editor.note?.page {
+            if paper == nil {
+                // What's after the text goes by where the text ends.
+                marks.allowsNonContiguousLayout = false
+                marks.delegate = self
+                let paper = NotePaperView(page: self)
+                addSubview(paper)
+                self.paper = paper
+                foot = host(NotePageTodos(editor: editor).environment(editor.library)) { [weak self] height in
+                    guard let self, abs(height - footHeight) > 0.5 else { return }
+                    footHeight = height
+                    placeFoot()
+                }
+            }
+            paper?.show(id)
+        } else if paper != nil {
+            [paper, foot].forEach { $0?.removeFromSuperview() }
+            (paper, foot, footHeight) = (nil, nil, 0)
+        }
+        layOutPage()
+        needsDisplay = true
+    }
+
+    /// Puts what comes after the text there, and makes the page tall enough for it.
+    fileprivate func placeFoot() {
+        guard let foot, let paper, let container = textContainer else {
+            contentHeight = 0
+            return fill()
+        }
+        if !hidesText { marks.ensureLayout(for: container) }
+        let text = hidesText ? 0 : top + max(marks.usedRect(for: container).maxY, 24), y = max(text, paper.isHidden ? 0 : paper.frame.maxY) + 22
+        foot.frame = NSRect(x: title.frame.minX, y: y, width: title.frame.width, height: max(1, footHeight))
+        contentHeight = y + footHeight + 40
+        fill()
     }
 
     private func setSurroundings(above: some View, below: some View) {
@@ -164,14 +215,19 @@ final class NoteTextView: NSTextView {
     /// The page reaches the bottom of the window, so a click below a short note's text lands in it.
     @objc private func fillClip() {
         guard let clip = superview as? NSClipView else { return }
-        let height = max(0, clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom)
+        clipHeight = max(0, clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom)
+        fill()
+    }
+
+    private func fill() {
+        let height = max(clipHeight, contentHeight)
         guard minSize.height != height else { return }
         minSize = NSSize(width: 0, height: height)
         sizeToFit()
     }
 
     /// The inset is the same above and below, so the origin moves the text down below the header.
-    override var textContainerOrigin: NSPoint { NSPoint(x: textContainerInset.width, y: top) }
+    override var textContainerOrigin: NSPoint { NSPoint(x: left, y: top) }
 
     func layOutPage() {
         guard let editor, bounds.width > 0 else { return }
@@ -179,39 +235,70 @@ final class NoteTextView: NSTextView {
         defer { editor.settle() }
         // Centred whenever there's room, with a margin that never goes below the minimum.
         let measure = Self.measure(editor.styler.size)
-        let side = max(Self.margin, ((bounds.width - measure) / 2).rounded()), width = min(measure, bounds.width - side * 2)
-        guard width > 0 else { return }
+        // A handwritten note can have its page beside the text, and then is as wide as the two.
+        let mode = paper == nil ? .text : PageMode.saved, room = bounds.width - Self.margin * 2, isBeside = mode == .both && room >= Self.roomForBoth
+        let shape = paper?.shape ?? .zero, tall = shape.height / max(shape.width, 1)
+        let widest = isBeside ? measure + Self.gutter + 440 : mode == .page ? (measure * 1.25).rounded() : measure
+        let side = max(Self.margin, ((bounds.width - widest) / 2).rounded()), whole = min(widest, bounds.width - side * 2)
+        guard whole > 0 else { return }
+        var width = whole
         var y = Self.topMargin
-        above?.frame = NSRect(x: side, y: y, width: width, height: max(1, aboveHeight))
+        above?.frame = NSRect(x: side, y: y, width: whole, height: max(1, aboveHeight))
         y += aboveHeight > 0 ? aboveHeight + 6 : 0
-        let titleHeight = title.height(width: width)
-        title.frame = NSRect(x: side, y: y, width: width, height: titleHeight)
+        let titleHeight = title.height(width: whole)
+        title.frame = NSRect(x: side, y: y, width: whole, height: titleHeight)
         y += titleHeight + (belowHeight > 0 ? 8 : 0)
-        below?.frame = NSRect(x: side, y: y, width: width, height: max(1, belowHeight))
+        below?.frame = NSRect(x: side, y: y, width: whole, height: max(1, belowHeight))
         y += belowHeight + editor.styler.size * 0.7
-        let widthChanged = textContainer?.size.width != width
-        guard laidOutWidth != bounds.width || top != y || textContainer?.size.width != width else { return }
+        var x = side
+        if let paper, mode != .text {
+            y += 4
+            let wide = isBeside ? min(max(whole * 0.42, 220), 440).rounded() : whole
+            paper.frame = NSRect(x: side, y: y, width: wide, height: (wide * tall).rounded())
+            if isBeside { x = side + wide + Self.gutter; width = whole - wide - Self.gutter } else { y = paper.frame.maxY + 22 }
+        }
+        paper?.isHidden = mode == .text
+        defer { placeFoot() }
+        let widthChanged = textContainer?.size.width != width, hides = mode == .page
+        guard laidOutWidth != bounds.width || top != y || left != x || hidesText != hides || widthChanged else { return }
         laidOutWidth = bounds.width
-        top = y
+        (top, left) = (y, x)
+        if hidesText != hides { hideText(hides) }
         textContainer?.size.width = width
         if widthChanged { editor.pageWidthChanged() }
-        textContainerInset = NSSize(width: side, height: (top + Self.bottomMargin) / 2)
+        textContainerInset = NSSize(width: left, height: (top + Self.bottomMargin) / 2)
         // All of it, or marks like a spelling underline can stay where the text used to be.
         marks.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: textStorage?.length ?? 0))
         needsDisplay = true
     }
 
+    /// With no room in its container only a line of the text is laid out, and that isn't drawn, clicked or typed in.
+    private func hideText(_ hides: Bool) {
+        if hides, window?.firstResponder === self || window?.firstResponder === cell { window?.makeFirstResponder(nil) }
+        hidesText = hides
+        textContainer?.size.height = hides ? 0.5 : .greatestFiniteMagnitude
+        isEditable = !hides && editor?.isEditable == true
+        isSelectable = !hides
+    }
+
     override func draw(_ dirtyRect: NSRect) {
+        guard !hidesText else { return }
         super.draw(dirtyRect)
         guard let editor, isEditable, textStorage?.length == 0, !hasMarkedText() else { return }
-        ("Start writing" as NSString).draw(at: textContainerOrigin, withAttributes: [.font: editor.styler.body, .foregroundColor: NSColor.tertiaryLabelColor])
+        // Nobody has read the page yet, which isn't for me to do, though I can.
+        let words = editor.note?.isUnread == true ? "Not transcribed yet. You can also type what it says." : "Start writing", size = textContainer?.size.width ?? 0
+        (words as NSString).draw(with: NSRect(origin: textContainerOrigin, size: NSSize(width: size, height: 200)), options: .usesLineFragmentOrigin,
+                                 attributes: [.font: editor.styler.body, .foregroundColor: NSColor.tertiaryLabelColor])
     }
 
     // MARK: Focus
 
+    /// With only the page showing, for Quick Look's panel, which asks whoever has the keyboard.
+    override var acceptsFirstResponder: Bool { hidesText || super.acceptsFirstResponder }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became { editor?.focusChanged(true) }
+        if became, !hidesText { editor?.focusChanged(true) }
         return became
     }
 
@@ -482,6 +569,7 @@ final class NoteTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard !hidesText else { return }
         let point = convert(event.locationInWindow, from: nil)
         if clickFile(event, at: point) { return }
         if event.clickCount == 1, let box = box(at: point) {
@@ -502,6 +590,8 @@ final class NoteTextView: NSTextView {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
+        if let paper, !paper.isHidden, paper.frame.contains(point) { return NSCursor.zoomIn.set() }
+        guard !hidesText else { return NSCursor.arrow.set() }
         if box(at: point) != nil { NSCursor.arrow.set() }
         else if let hit = tableHit(at: point) {
             if hit.grid.link(at: hit.point) != nil, event.modifierFlags.contains(.command) || !isEditable || !isWriting { NSCursor.pointingHand.set() }
@@ -581,7 +671,7 @@ final class NoteTextView: NSTextView {
             editor?.tables.open(hit.grid.place(at: hit.point), at: hit.location, .point(hit.point))
             return cell.menu(for: event)
         }
-        guard let menu = super.menu(for: event) else { return nil }
+        guard !hidesText, let menu = super.menu(for: event) else { return nil }
         Self.tidy(menu)
         var mine = fileMenu(at: convert(event.locationInWindow, from: nil))
         func add(_ title: String, _ action: Selector, _ object: Any? = nil) {
@@ -642,6 +732,13 @@ final class NoteTextView: NSTextView {
     }
     @objc private func makeTodo() { editor?.newTodoFromSelection() }
     @objc private func addLink() { editor?.perform(.link) }
+}
+
+extension NoteTextView: @preconcurrency NSLayoutManagerDelegate {
+    func layoutManager(_ manager: NSLayoutManager, didCompleteLayoutFor container: NSTextContainer?, atEnd: Bool) {
+        // Not in the middle of laying out, which this is.
+        if atEnd, paper != nil { DispatchQueue.main.async { [weak self] in self?.placeFoot() } }
+    }
 }
 
 /// Links in notes, which agents write too: only the kinds that open a page or a new message, or show something in Bureau.

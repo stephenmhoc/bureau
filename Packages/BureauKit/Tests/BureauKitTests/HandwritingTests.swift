@@ -50,7 +50,7 @@ struct HandwritingTests {
 
     @Test func aPagesToDosAreAddedTurnedDownOrMineAlready() throws {
         let note = try page(), mine = try #require(library.addTodo("Ask IT", at: .inbox)), other = try #require(library.addTodo("Something else", at: .inbox))
-        let found = [UUID.v7(), UUID.v7()]
+        let found = [1, 2].map { UUID.v7(now: .now.addingTimeInterval($0)) }
         try pull(found.enumerated().map { i, id in
             (RecordRef(.todo, id), ["title": .string("Found \(i)"), "state": "suggested", "sortKey": "U", "source": .string("scan:\(note.id.uuidString.lowercased())#\(i)")])
         } + (found + [mine]).map { id in
@@ -59,7 +59,7 @@ struct HandwritingTests {
         library.link(RecordRef(.todo, other), to: note.ref)
         func on() -> [PageTodo] { library.snapshot.pageTodos(of: note) }
         // One I linked myself isn't on the page.
-        #expect(Set(on().map(\.id)) == Set(found + [mine]))
+        #expect(on().map(\.id) == [mine] + found)
         #expect(on().filter(\.isSuggested).count == 2 && on().first { $0.id == mine }?.isSame == true)
 
         step { library.accept(found[0], undo: undo) }
@@ -138,5 +138,9 @@ struct HandwritingTests {
         // Counted, though only so many are shown.
         let few = await library.findEverything("sync serv", limit: 1)
         #expect(few.count(.todos) == 3 && few.hits(in: .todos).count == 1)
+        // Many done ones don't take the place of an open one.
+        for _ in 0..<5 { library.complete(try #require(library.addTodo("sync server", at: .inbox))) }
+        #expect(await library.findEverything("sync serv", limit: 2).hits(in: .todos).allSatisfy { $0.id != done })
+        #expect(await library.findEverything("sync serv", limit: 3).hits(in: .todos).count == 3)
     }
 }

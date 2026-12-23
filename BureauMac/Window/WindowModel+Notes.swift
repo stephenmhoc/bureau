@@ -28,6 +28,8 @@ extension WindowModel: NoteHost {
     var activeNoteTag: String? { tagFilter.flatMap { tag in library.noteTags(in: list).first { $0.caseInsensitiveCompare(tag) == .orderedSame } } }
     var orderedNoteSelection: [UUID] { orderedNotes.map(\.id).filter(noteSelection.contains) }
 
+    var shownEditor: NoteEditor? { isSearching ? foundEditor : noteEditor }
+
     /// Notes are what's in front: ⌘N makes one.
     var showsNotes: Bool { !isSearching && (list.isNotes || noteEditor != nil) }
 
@@ -63,6 +65,45 @@ extension WindowModel: NoteHost {
         editor.session.opened()
         noteEditor = editor
         library.markRead(id)
+    }
+
+    // MARK: What a search found
+
+    /// The selection changed in the results: a note opens beside them, at the words that were looked for.
+    func followFound() {
+        let id = isSearching && showsFound && selection.count == 1 ? selection.first.flatMap { library.snapshot.note($0)?.id } : nil
+        guard id != foundEditor?.id else { return }
+        // Written so it's no longer among them: it stays until I choose or look for something else.
+        if selection.isEmpty, showsFound, let open = foundEditor?.id, !foundOrder.contains(open), foundFor == [searchText, searchScope.rawValue] { return }
+        closeFound()
+        guard let id, let editor = editor(for: id) else { return }
+        editor.session.opened()
+        foundEditor = editor
+        foundFor = [searchText, searchScope.rawValue]
+        editor.find(SearchWords(searchText))
+        library.markRead(id)
+    }
+
+    func closeFound() {
+        guard let editor = foundEditor else { return }
+        foundEditor = nil
+        editor.flush()
+        editor.session.close()
+    }
+
+    /// Deleted elsewhere, unless what was typed here brings it back.
+    func leaveFoundIfGone() {
+        guard let editor = foundEditor, library.snapshot.note(editor.id) == nil else { return }
+        editor.flush()
+        if library.snapshot.note(editor.id) == nil { closeFound() }
+    }
+
+    /// From the search field to the results, the first of them if none is chosen.
+    func goToResults() -> Bool {
+        guard isSearching, let first = foundOrder.first else { return false }
+        if selection.isDisjoint(with: foundOrder) { selection = [first] }
+        listFocusRequest += 1
+        return true
     }
 
     /// Recent notes keep their page, so going back to one finds the same place and Undo.
@@ -136,7 +177,7 @@ extension WindowModel: NoteHost {
 
     /// Esc in the text: to the column, or back to the list the note was opened over.
     private func leaveText() {
-        if list.isNotes { noteListFocusRequest += 1 } else { leaveNote() }
+        if isSearching { listFocusRequest += 1 } else if list.isNotes { noteListFocusRequest += 1 } else { leaveNote() }
     }
 
     /// The open note was deleted: on another device, in another window, or by undoing. What was typed here and not saved

@@ -15,7 +15,7 @@ enum SampleLaunchOptions {
         if let name = d.string(forKey: "BureauSampleList") {
             let lists: [String: ListID] = ["inbox": .inbox, "today": .today, "upcoming": .upcoming, "anytime": .anytime,
                                            "someday": .someday, "logbook": .logbook, "trash": .trash,
-                                           "notes": .notes, "journal": .journal]
+                                           "notes": .notes, "handwritten": .handwritten, "journal": .journal]
             if let id = lists[name] { model.go(to: id) }
             else if name.hasPrefix("project:"), let p = s.projects.first(where: { $0.title == name.dropFirst(8) }) { model.go(to: .project(p.id)) }
             else if name.hasPrefix("area:"), let a = s.areas.first(where: { $0.title == name.dropFirst(5) }) { model.go(to: .area(a.id)) }
@@ -29,6 +29,8 @@ enum SampleLaunchOptions {
         }
         // `-BureauSampleNote Offsite`: that note open, over the list or beside its column.
         if let title = d.string(forKey: "BureauSampleNote"), let n = s.notes(in: .notes).first(where: { $0.title.hasPrefix(title) }) { model.openNoteOverList(n.id) }
+        // `-BureauSamplePageMode page|text|both`: how a handwritten one is shown.
+        if let mode = d.string(forKey: "BureauSamplePageMode").flatMap(PageMode.init) { NoteEditor.setPageMode(mode) }
         // `-BureauSampleTypeInNote " >>pl"` types at its end, or in its first table with `-BureauSampleInTable YES`, and `-BureauSampleLink YES` opens ⌘K's popover, on the last word.
         if d.string(forKey: "BureauSampleTypeInNote") != nil || d.bool(forKey: "BureauSampleLink") {
             Task { @MainActor in
@@ -91,6 +93,16 @@ enum SampleLaunchOptions {
         if let q = d.string(forKey: "BureauSampleSearch") {
             model.searchPresented = true
             model.searchText = q
+            // `-BureauSampleFound Offsite`: the result whose title starts so, chosen, and `-BureauSampleScope handwritten` only that kind.
+            if let scope = d.string(forKey: "BureauSampleScope").flatMap(SearchScope.init) { model.searchScope = scope }
+            if let found = d.string(forKey: "BureauSampleFound") {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    let id = model.library.search(q).first { $0.title.hasPrefix(found) }?.id ?? model.library.searchNotes(q).first { $0.title.hasPrefix(found) }?.id
+                    model.selection = Set([id].compactMap { $0 })
+                    _ = model.goToResults()
+                }
+            }
         }
         if let kind = d.string(forKey: "BureauSamplePopover"), let first = rows.first {
             let kinds: [String: EditorPopover.Kind] = ["when": .when, "deadline": .deadline, "move": .move, "tags": .tags, "repeat": .repeatRule]

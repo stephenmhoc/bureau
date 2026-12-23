@@ -12,9 +12,9 @@ struct NoteCommands: Commands {
 
     private var host: (any NoteHost)? { (quickNote.host ?? focused)?.host }
     /// The note being written in, or nil.
-    private var editor: NoteEditor? { host?.noteEditor.flatMap { $0.isEditable && $0.isFocused ? $0 : nil } }
+    private var editor: NoteEditor? { host?.shownEditor.flatMap { $0.isEditable && $0.isFocused ? $0 : nil } }
 
-    private var showsNote: Bool { host?.noteEditor != nil && (host as? WindowModel)?.isSearching != true }
+    private var showsNote: Bool { host?.shownEditor != nil }
 
     var body: some Commands {
         let _ = zoom
@@ -23,8 +23,8 @@ struct NoteCommands: Commands {
         }
         // After Import and Export's place in the File menu.
         CommandGroup(after: .importExport) {
-            Button("Insert Image…") { host?.noteEditor?.choose(images: true) }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
-            Button("Insert File…") { host?.noteEditor?.choose(images: false) }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
+            Button("Insert Image…") { host?.shownEditor?.choose(images: true) }.disabled(!showsNote || host?.shownEditor?.isEditable != true)
+            Button("Insert File…") { host?.shownEditor?.choose(images: false) }.disabled(!showsNote || host?.shownEditor?.isEditable != true)
             Divider()
             Menu("Export as") {
                 ForEach(NoteFileKind.allCases, id: \.self) { kind in
@@ -32,8 +32,8 @@ struct NoteCommands: Commands {
                 }
             }
             .disabled(!showsNote)
-            NoteShareMenu { kind in if let editor = host?.noteEditor { NoteSharing.share(kind, editor) } }.disabled(!showsNote)
-            Button("Publish…") { host?.noteEditor?.publish() }.disabled(!showsNote || host?.noteEditor?.isEditable != true)
+            NoteShareMenu(hasPage: host?.shownEditor?.note?.page != nil) { kind in if let editor = host?.shownEditor { NoteSharing.share(kind, editor) } }.disabled(!showsNote)
+            Button("Publish…") { host?.shownEditor?.publish() }.disabled(!showsNote || host?.shownEditor?.isEditable != true)
         }
         CommandGroup(before: .sidebar) {
             if let model = host as? WindowModel, model.list.isNotes, model.list != .journal, !model.isSearching {
@@ -42,6 +42,8 @@ struct NoteCommands: Commands {
                 Menu("Sort Notes By") {}.disabled(true)
                 Button("Group Notes by Date") {}.disabled(true)
             }
+            Divider()
+            NotePageItems(editor: showsNote ? host?.shownEditor : nil)
             Divider()
             Button("Zoom In") { NoteZoom.step(1) }.keyboardShortcut("+").disabled(!showsNote || !NoteZoom.canStep(1))
             Button("Zoom Out") { NoteZoom.step(-1) }.keyboardShortcut("-").disabled(!showsNote || !NoteZoom.canStep(-1))
