@@ -531,6 +531,32 @@ final class Device {
         #expect(d.publishing.status(of: note) == .published(note.published, isBehind: false))
     }
 
+    @Test func linksToOtherNotesStayBehindOrGoToTheirPosts() async throws {
+        let d = Device("mac", sites), first = d.note("First", "One.")
+        let id = d.note("Second", "After [the first](\(RecordLink.url(first))).")
+        func sheet() throws -> PublishDraft { try #require(PublishDraft(id, publishing: d.publishing, library: d.library, defaults: UserDefaults(suiteName: UUID().uuidString)!)) }
+        let words = try sheet()
+        #expect(words.checks.first { $0.id == "notes" }?.result == .warning && words.canPublish)
+        words.toggle(FakeSites.ghostSite.id)
+        words.toggle(FakeSites.microSite.id)
+        #expect(words.publish())
+        await d.settle()
+        #expect(text(FakeSites.microSite) == "After the first.")
+        let sent = try #require(d.library.snapshot.note(id))
+        #expect(d.publishing.status(of: sent) == .published(sent.published, isBehind: false), "the note is what was sent")
+
+        // The first is on the site now, so the link goes there.
+        try d.publish(first, to: FakeSites.microSite)
+        await d.settle()
+        let post = try #require(d.library.snapshot.note(first).flatMap { d.publishing.publication(of: $0, on: FakeSites.microSite.id)?.url })
+        let linked = try sheet()
+        if !linked.chosen.contains(FakeSites.microSite.id) { linked.toggle(FakeSites.microSite.id) }
+        #expect(linked.checks.first { $0.id == "notes" }?.result == .passed)
+        #expect(linked.publish())
+        await d.settle()
+        #expect(sites.blogPosts.contains { ($0["content"] as? [String])?.first == "After [the first](\(post.absoluteString))." })
+    }
+
     @Test func cancellingTheGhostPostStopsTheLinkToIt() async throws {
         let d = Device("mac", sites), id = d.note()
         let sheet = try #require(PublishDraft(id, publishing: d.publishing, library: d.library, defaults: UserDefaults(suiteName: UUID().uuidString)!))

@@ -62,6 +62,9 @@ public struct Note: Hashable, Sendable, Identifiable {
     /// The first words of its text, without Markdown, for a row in a list.
     public var preview: String { words.of(self).preview }
 
+    /// What its text links to.
+    public var links: [UUID] { words.links(of: self) }
+
     fileprivate func isIn(_ list: ListID) -> Bool {
         switch list {
         case .notes: kind == .note || kind == .handwritten
@@ -106,15 +109,23 @@ public struct Note: Hashable, Sendable, Identifiable {
     }
 }
 
-/// What `Note.firstWords` came to, kept with the note and its copies. It follows from the title and text, so it's no part of what
+/// What `Note.firstWords` and its links came to, kept with the note and its copies. It follows from the title and text, so it's no part of what
 /// makes two notes the same.
 private final class NoteWords: Hashable, Sendable {
     private let known = Mutex<(title: String, preview: String)?>(nil)
+    private let linked = Mutex<[UUID]?>(nil)
 
     func of(_ note: Note) -> (title: String, preview: String) {
         if let known = known.withLock({ $0 }) { return known }
         let made = note.firstWords
         known.withLock { $0 = made }
+        return made
+    }
+
+    func links(of note: Note) -> [UUID] {
+        if let linked = linked.withLock({ $0 }) { return linked }
+        let made = RecordLink.ids(in: note.body)
+        linked.withLock { $0 = made }
         return made
     }
 

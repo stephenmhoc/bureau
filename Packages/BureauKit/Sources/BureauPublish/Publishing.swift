@@ -580,7 +580,7 @@ public final class Publishing {
                 // It only points at the whole post, so it isn't out of date when the note changes.
                 (p.link, p.digest) = (url.absoluteString, nil)
             } else {
-                (p.link, p.digest) = (nil, Publication.digest(title: job.title, body: job.body))
+                (p.link, p.digest) = (nil, job.digest ?? Publication.digest(title: job.title, body: job.body))
             }
         }
         // Only found there, it gives way to what the device that sent it says.

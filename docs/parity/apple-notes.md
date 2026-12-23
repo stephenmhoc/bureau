@@ -126,11 +126,14 @@ Bureau notes are stored as Markdown (CommonMark + GFM tables and task lists). Fo
 
 ## 7. Links between notes
 
-- [ ] Typing ">>" opens a picker to link to another note by title — not yet compared
-- [ ] Note links update when the target note's title changes — not yet compared
-- [ ] Clicking a note link opens the target note — not yet compared
-- [ ] Add Link dialog can link to a note (⌘K) (verify) — not yet compared
-- [ ] Note-to-note links → md: decide format (e.g. `[[Title]]` or relative link) — not yet compared
+Built, but not yet used side by side with Apple Notes.
+
+- [ ] Typing ">>" opens a picker to link to another note by title, or to make one: recent notes first, on all three devices
+- [ ] Note links update when the target note's title changes: a deliberate difference. The words stay as they were written, since changing them would edit every note that links there; the Mac's tooltip shows the title now
+- [ ] Clicking a note link opens the target note; ⌘-click opens it in a new window; Back on the iPhone returns to the note it was in
+- [ ] Add Link dialog can link to a note (⌘K), or to a to-do or project, with a name; it edits the link the cursor is in
+- [ ] Note-to-note links → md: `[Title](bureau://show?id=…)`, described in `docs/ARCHITECTURE.md`
+- [ ] "Linked from" under the title lists the notes that link here, which Apple Notes doesn't have
 
 ## 8. Search
 
