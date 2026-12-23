@@ -197,6 +197,8 @@ public final class AttachmentStore {
             guard let transport else { throw Failure.offline }
             let ciphertext: Data
             do { ciphertext = try await transport.download(attachment: id) } catch { throw Self.failure(error) }
+            // The share sheet's too: until they're sent, they're only here.
+            takeMarks()
             let keep = Set(states.keys.compactMap { attachment($0)?.blob })
             return try await Self.offMain {
                 guard let data = try? Blob.open(ciphertext, id: a.blob, key: a.key) else { throw Failure.damaged }
