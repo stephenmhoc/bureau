@@ -81,7 +81,11 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
         return item
     }
 
-    override var keyCommands: [UIKeyCommand]? { [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(leave))] }
+    override var keyCommands: [UIKeyCommand]? {
+        let leave = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(leave))
+        leave.wantsPriorityOverSystemBehavior = true
+        return [leave]
+    }
     override var canBecomeFirstResponder: Bool { true }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)

@@ -194,7 +194,7 @@ final class NoteEditor: NSObject {
     func showText() { if view.hidesText { change(to: .both) } }
 
     /// The page full screen, or another try at loading it.
-    func openPage() { if let sheet = view.sheet { open(sheet, onStatus: false) } }
+    func openPage() { if let sheet = view.sheet, presenter?.presentedViewController == nil { open(sheet, onStatus: false) } }
 
     /// Whether the page is there to be opened.
     var isHandwritten: Bool { paper != nil }

@@ -245,4 +245,31 @@ final class NotesTests: XCTestCase {
         image.press(forDuration: 1.2)
         XCTAssert(button("Copy").waitForExistence(timeout: 3))
     }
+
+    func testReadingAHandwrittenPage() {
+        app.terminate()
+        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleNote", "Offsite_—_sync_and_agents", "-note.pageMode", "both"]
+        app.launch()
+        let paper = app.buttons["Handwritten page, Page 2 of Offsite"]
+        XCTAssert(paper.waitForExistence(timeout: 10))
+        // Quickly, one after the other: each tap has to count.
+        for _ in 0..<3 {
+            for choice in ["Page", "Text", "Both"] {
+                button(choice).tap()
+                XCTAssert(button(choice).isSelected, choice)
+            }
+        }
+        XCTAssert(paper.waitForExistence(timeout: 3))
+        paper.tap()
+        XCTAssert(button("Save to Photos").waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label ==[c] %@", "close")).firstMatch.tap()
+        pause(1.5)
+        XCTAssertFalse(button("Save to Photos").exists)
+        page.swipeUp()
+        if isPhone { button("Show To-Dos").tap() }
+        let add = button("Add Write the API spec for agents")
+        if isPhone { XCTAssert(add.waitForExistence(timeout: 3)); page.swipeUp() }
+        add.tap()
+        XCTAssert(add.waitForNonExistence(timeout: 3))
+    }
 }
