@@ -570,6 +570,19 @@ struct NoteTableTests {
     }
 
     /// The first line that's drawn as a table's and isn't one, or the other way round.
+    /// One typed by hand becomes a table when its dashes are left, also by deleting a selection somewhere else.
+    @Test func leavingTheDashesByDeletingASelectionMakesTheTable() async throws {
+        try await withNote("a line of words\nmore words\nand\nmore\n| a |\n| b |\n\nand a good many more words after it\n") { e, _ in
+            let at = (e.page.string as NSString).range(of: "| a |").location
+            e.page.setSelectedRange(NSRange(location: at + 5, length: 0))
+            for c in "\n|---|" { e.page.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            #expect(e.page.string.contains("| a |\n|---|\n| b |\n") && e.tableRange(at: at) == nil, "not while they're typed")
+            e.page.setSelectedRange(NSRange(location: 0, length: 23))
+            e.page.deleteBackward(nil)
+            #expect(e.page.string.hasPrefix("rds\nand\n") && drawnWrong(e) == nil && e.tableRange(at: at - 23) != nil)
+        }
+    }
+
     private func drawnWrong(_ e: NoteEditor) -> String? {
         let s = e.page.string as NSString
         var at = 0
@@ -699,7 +712,7 @@ struct NoteTableTests {
                 let now = "seed \(seed) step \(step) after \(did.suffix(5))\n\(before.debugDescription)\n\(page.string.debugDescription)"
                 #expect(!page.hasMarkedText() && !cell.hasMarkedText())
                 #expect(page.string == e.session.text, "\(now)")
-                if let wrong = drawnWrong(e) { Issue.record("drawn wrong at \(wrong)\n\(now)"); return }
+                if let wrong = drawnWrong(e) { Issue.record("drawn wrong at \(wrong), selected \(page.selectedRange())\n\(now)"); return }
                 if let p = e.tables.place {
                     #expect(e.tables.grid?.table.text(p) == MarkdownTable.decoded(MarkdownTable.encoded(cell.string)), "\(now)")
                 } else if window.firstResponder === page, page.selectedRange().length == 0 {

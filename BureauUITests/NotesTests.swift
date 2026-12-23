@@ -42,7 +42,7 @@ final class NotesTests: XCTestCase {
         let margin: CGFloat = isPhone ? 29 : page.frame.width > 700 ? (page.frame.width - 680) / 2 + 9 : 49
         page.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: margin, dy: isPhone ? 217 : 200)).tap()
         pause()
-        XCTAssert(text.hasPrefix("- [x] Tent"), "the box didn't tick: \(text)")
+        XCTAssert(text.hasPrefix("Checked, Tent"), "the box didn't tick: \(text)")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "ticking brought the keyboard up")
 
         if isPhone { button("Notes").tap() }

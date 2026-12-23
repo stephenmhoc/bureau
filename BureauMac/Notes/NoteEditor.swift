@@ -200,7 +200,12 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         if let cellEdit, tables.isOpen, !(cellEdit.removed + cellEdit.inserted).contains(where: \.isNewline), let storage = page.textStorage {
             styleTables(storage, around: styled, isGrid: true)
             styleFiles(around: styled)
-        } else { style(around: styled) }
+        } else {
+            // The line the cursor was on when it isn't there now, as after deleting a selection that went on from it.
+            let left = activeLines.map { changes.reduce($0.location) { $1.moved($0) } }
+            style(around: styled)
+            if let left, left <= page.string.utf16.count, activeLines.map({ NSLocationInRange(left, $0) || left == NSMaxRange($0) }) != true { style(around: NSRange(location: left, length: 0)) }
+        }
         if cellEdit == nil { tables.follow() }
         session.edit(text: text, from: base)
         if session.text != text { pull() }
@@ -472,7 +477,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     private func showMarks() {
         guard let storage = page.textStorage else { return }
         let s = storage.string as NSString, selection = page.selectedRange()
-        guard NSMaxRange(selection) <= s.length else { return }
+        // The cursor is said to have moved before the text is said to have changed, and `typed` sees to the line it left.
+        guard NSMaxRange(selection) <= s.length, page.hasMarkedText() || s.length == text.utf16.count else { return }
         var new: NSRange?
         if hasKeyboard, isEditable {
             var end = 0, contents = 0, start = 0

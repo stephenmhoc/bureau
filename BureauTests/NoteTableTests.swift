@@ -226,7 +226,7 @@ struct NoteTableTests {
             e.view.textStorage.enumerateAttribute(.noteTable, in: line) { value, _, _ in if value != nil { isDrawn = true } }
             let table = MarkdownTable(s, at: at)
             // One isn't made while the cursor is in its dashes, as when they're being typed.
-            if let table, !isDrawn, !e.tables.isOpen, NSLocationInRange(e.view.selectedRange.location, table.range) { at = NSMaxRange(table.range); continue }
+            if let table, !isDrawn, !e.tables.isOpen, NSLocationInRange(e.view.selectedRange.location, s.lineRange(for: table.line(nil))) { at = NSMaxRange(table.range); continue }
             if (table != nil) != isDrawn { return "\(at): \(s.substring(with: line))" }
             at = NSMaxRange(line)
         }

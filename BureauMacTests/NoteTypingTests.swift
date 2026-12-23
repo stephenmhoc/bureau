@@ -251,7 +251,7 @@ struct NoteTypingTests {
             let p = NSPasteboard.withUniqueName()
             e.page.setSelectedRange(NSRange(location: 6, length: e.page.string.utf16.count - 6))
             #expect(e.page.writeSelection(to: p, types: e.page.writablePasteboardTypes))
-            #expect(p.string(forType: .string) == e.page.string)
+            #expect(p.string(forType: .string) == "- [ ] a **b**\n- [x] c\n\np" && p.copied?.raw == e.page.string)
             let html = try #require(p.string(forType: .html))
             #expect(html.contains("<li>\u{2610} a <b>b</b></li>") && !html.contains("bureau://"))
             // Apps that take RTF first would get the marks hidden rather than gone.
