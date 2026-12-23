@@ -49,7 +49,7 @@ nonisolated enum PageLook {
 
 /// Pages as they were last shown, so going back to one doesn't blink. Only of the library that's open.
 @MainActor
-private enum PageCache {
+enum PageCache {
     private static let images = { let c = NSCache<NSString, CGImage>(); c.totalCostLimit = 120 << 20; return c }()
     private static weak var store: AttachmentStore?
 

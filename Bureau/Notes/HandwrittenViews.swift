@@ -223,13 +223,14 @@ struct PageThumb: View {
     var width: CGFloat = 46
     @Environment(AppModel.self) private var app
     @Environment(\.displayScale) private var scale
+    @Environment(\.colorScheme) private var scheme
     /// And the page it's of: a page written on again keeps its old picture until the new one is here.
-    @State private var shown: (page: UUID, image: CGImage)?
+    @State private var shown: (page: UUID, isDark: Bool, image: CGImage)?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous), height = width * NotePaper.usual
         ZStack {
-            shape.fill(shown == nil ? Palette.tray : .white)
+            shape.fill(Palette.tray)
             if let shown { Image(decorative: shown.image, scale: scale).resizable().aspectRatio(contentMode: .fill).frame(width: width, height: height, alignment: .top).transition(.opacity) }
             else { Glyph("pencil", size: 16).foregroundStyle(Palette.checkBorder) }
         }
@@ -237,18 +238,18 @@ struct PageThumb: View {
         .clipShape(shape)
         .overlay { shape.strokeBorder(isFound ? Palette.star : Palette.rim, lineWidth: isFound ? 2 : 0.5) }
         .accessibilityHidden(true)
-        .task(id: [page.uuidString, app.syncStatus.lastSynced.map { shown?.page == page ? "" : $0.description } ?? ""]) { await load() }
+        .task(id: [page.uuidString, "\(scheme)", app.syncStatus.lastSynced.map { shown?.page == page ? "" : $0.description } ?? ""]) { await load() }
     }
 
     private func load() async {
         guard let files = app.attachments else { return }
-        let pixels = Int(width * NotePaper.usual * scale)
-        if let known = files.knownThumbnail(for: page, maxPixels: pixels) { shown = (page, known); return }
+        let pixels = Int(width * NotePaper.usual * scale), isDark = scheme == .dark
+        if let known = PageCache.known(page, pixels, dark: isDark, in: files) { shown = (page, isDark, known); return }
         // Flicked past, it was never wanted.
         try? await Task.sleep(for: .milliseconds(60))
         guard !Task.isCancelled else { return }
         // Another sync tries again.
-        guard (try? await files.fetch(page)) != nil, let made = try? await PictureQueue.shared.run({ try await files.thumbnail(for: page, maxPixels: pixels) }), !Task.isCancelled else { return }
-        withAnimation(.easeOut(duration: 0.15)) { shown = (page, made) }
+        guard (try? await files.fetch(page)) != nil, let made = try? await PictureQueue.shared.run({ try await PageCache.load(page, pixels, dark: isDark, from: files) }), !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.15)) { shown = (page, isDark, made) }
     }
 }

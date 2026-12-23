@@ -22,6 +22,9 @@ class NotePictureView: UIView {
     var keepsOld: Bool { false }
     /// How tall the whole picture is.
     var pixelHeight: CGFloat { bounds.height }
+    /// Its image, if it has been made before, and making it.
+    func known(_ id: UUID, _ pixels: Int, in files: AttachmentStore?) -> CGImage? { files?.knownThumbnail(for: id, maxPixels: pixels) }
+    func make(_ id: UUID, _ pixels: Int, from files: AttachmentStore) async throws -> CGImage? { try await files.thumbnail(for: id, maxPixels: pixels) }
     /// A picture is in place.
     func arrived() {}
     func words(for failure: AttachmentStore.Failure) -> String { failure.description }
@@ -99,7 +102,7 @@ class NotePictureView: UIView {
         loading?.cancel()
         trouble = nil
         let files = files, pixels = pixels
-        if let known = files?.knownThumbnail(for: id, maxPixels: pixels) {
+        if let known = known(id, pixels, in: files) {
             message.isHidden = true
             imageView.image = UIImage(cgImage: known)
             shown = id
@@ -115,8 +118,8 @@ class NotePictureView: UIView {
                 // Before its turn, so one that's slow to come doesn't hold up those already here.
                 try await files?.fetch(id)
                 let made = try await PictureQueue.shared.run { () throws -> UIImage in
-                    guard let files else { throw AttachmentStore.Failure.missing }
-                    guard let image = try await files.thumbnail(for: id, maxPixels: pixels) else { throw AttachmentStore.Failure.notAnImage }
+                    guard let self, let files else { throw AttachmentStore.Failure.missing }
+                    guard let image = try await self.make(id, pixels, from: files) else { throw AttachmentStore.Failure.notAnImage }
                     return UIImage(cgImage: image)
                 }
                 guard let self, self.id == id, !Task.isCancelled else { return }

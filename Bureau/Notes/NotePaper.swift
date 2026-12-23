@@ -67,7 +67,7 @@ struct PaperPlan: Equatable {
     }
 }
 
-/// A handwritten page in its note: white in the dark too, as paper is. One that has been written on again takes the place of the
+/// A handwritten page in its note, on dark paper in the dark. One that has been written on again takes the place of the
 /// old one only once it's here.
 final class NotePaperView: NotePictureView {
     /// The whole page's height at this width, which can be more than there's room for.
@@ -80,7 +80,6 @@ final class NotePaperView: NotePictureView {
         layer.cornerRadius = 16
         layer.borderWidth = 1 / max(1, traitCollection.displayScale)
         backgroundColor = UIColor(Palette.tray)
-        fade.colors = [UIColor.white.withAlphaComponent(0).cgColor, UIColor.white.cgColor]
         fade.isHidden = true
         layer.insertSublayer(fade, above: imageView.layer)
         spinner.hidesWhenStopped = true
@@ -95,12 +94,24 @@ final class NotePaperView: NotePictureView {
         hoverStyle = UIHoverStyle(effect: .highlight, shape: .rect(cornerRadius: 16))
         isAccessibilityElement = true
         colour()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: NotePaperView, _) in v.colour() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: NotePaperView, _) in
+            v.colour()
+            v.load()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private func colour() { layer.borderColor = UIColor(Palette.rim).resolvedColor(with: traitCollection).cgColor }
+    private var isDark: Bool { traitCollection.userInterfaceStyle == .dark }
+
+    private func colour() {
+        let paper = UIColor(PagePicture.paper).resolvedColor(with: traitCollection)
+        layer.borderColor = UIColor(Palette.rim).resolvedColor(with: traitCollection).cgColor
+        fade.colors = [paper.withAlphaComponent(0).cgColor, paper.cgColor]
+    }
+
+    override func known(_ id: UUID, _ pixels: Int, in files: AttachmentStore?) -> CGImage? { PageCache.known(id, pixels, dark: isDark, in: files) }
+    override func make(_ id: UUID, _ pixels: Int, from files: AttachmentStore) async throws -> CGImage? { try await PageCache.load(id, pixels, dark: isDark, from: files) }
 
     override var keepsOld: Bool { true }
     override var pixelHeight: CGFloat { max(bounds.height, whole) }
@@ -133,8 +144,6 @@ final class NotePaperView: NotePictureView {
     override func arrived() {
         slow?.cancel()
         spinner.stopAnimating()
-        // What isn't drawn on can be left out of the image.
-        imageView.backgroundColor = image == nil ? nil : .white
         setNeedsLayout()
     }
 

@@ -128,7 +128,6 @@ struct HandwrittenTests {
         let sheet = try #require(e.view.sheet)
         try await wait { sheet.image != nil }
         let old = try #require(sheet.image)
-        #expect(sheet.imageView.backgroundColor == .white, "in the dark too, if the image has no background")
         e.view.selectedRange = NSRange(location: 5, length: 0)
         // Written on again, and this device can't have the new image yet.
         SampleHandwriting.bring(SampleHandwriting.pages[2], as: n.id, to: library, files, isAway: true)
@@ -142,6 +141,41 @@ struct HandwrittenTests {
         show(try #require(library.snapshot.note(n.id)), in: e)
         try await wait { sheet.trouble == nil && sheet.image != nil && sheet.image !== old }
         #expect(!sheet.isLate && sheet.image !== old && e.view.sheet === sheet)
+    }
+
+    @Test func thePageIsOnDarkPaperOnlyInTheDark() async throws {
+        let e = try open(), sheet = try #require(e.view.sheet), id = try #require(sheet.picture?.id)
+        func corner(_ image: CGImage) throws -> [UInt8] {
+            var p = [UInt8](repeating: 0, count: 4)
+            let c = try #require(CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.draw(try #require(image.cropping(to: CGRect(x: 2, y: 2, width: 4, height: 4))), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return p
+        }
+        window.overrideUserInterfaceStyle = .light
+        try await wait { sheet.image != nil }
+        let light = try #require(sheet.image?.cgImage)
+        #expect(try corner(light)[0] > 0xF0)
+        window.overrideUserInterfaceStyle = .dark
+        try await wait { sheet.image?.cgImage !== light }
+        #expect(try corner(try #require(sheet.image?.cgImage))[0] < 0x40)
+        // A copy or a file is the page as it is.
+        let kept = try #require(UIImage(data: try await files.data(for: id))?.cgImage)
+        #expect(try corner(kept)[0] == 0xFF)
+    }
+
+    @Test func undoLeavesHiddenTextAlone() throws {
+        let e = try open(), was = e.session.text
+        e.view.selectedRange = NSRange(location: 0, length: 0)
+        if e.textView(e.view, shouldChangeTextIn: e.view.selectedRange, replacementText: "x") { e.view.insertText("x") }
+        let written = e.session.text
+        #expect(written != was)
+        e.show(.page)
+        #expect(!e.view.undo.canUndo)
+        e.undo()
+        #expect(e.session.text == written)
+        e.show(.both)
+        e.undo()
+        #expect(e.session.text == was)
     }
 
     /// As Nightly sends it, once it has read the page.

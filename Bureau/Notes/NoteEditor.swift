@@ -387,12 +387,12 @@ final class NoteEditor: NSObject {
 
     func undo() {
         finishComposing()
-        if !isReadOnly, let step = steps.takeUndo() { replay(step.changes.reversed().map(\.reversed), selecting: step.before) }
+        if !isReadOnly, !view.hidesText, let step = steps.takeUndo() { replay(step.changes.reversed().map(\.reversed), selecting: step.before) }
     }
 
     func redo() {
         finishComposing()
-        if !isReadOnly, let step = steps.takeRedo() { replay(step.changes, selecting: step.after) }
+        if !isReadOnly, !view.hidesText, let step = steps.takeRedo() { replay(step.changes, selecting: step.after) }
     }
 
     private func replay(_ changes: [NoteHistory.Change], selecting selection: NSRange) {

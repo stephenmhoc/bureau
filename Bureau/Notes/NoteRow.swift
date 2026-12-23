@@ -27,7 +27,8 @@ struct NoteRow: View {
 
     /// When it was edited, or written, as its list goes by.
     private var date: String {
-        let order = list.map { library.notesHere.order(of: $0) } ?? NoteOrder(), date = note.kind == .journal ? note.createdAt : list.map { note.date(in: $0, by: order, calendar: library.calendar) } ?? note.editedAt
+        // Found by a search, a page has the date its own list gives it.
+        let list = list ?? (note.page != nil ? .handwritten : nil), order = list.map { library.notesHere.order(of: $0) } ?? NoteOrder(), date = note.kind == .journal ? note.createdAt : list.map { note.date(in: $0, by: order, calendar: library.calendar) } ?? note.editedAt
         return note.page != nil && order.by != .edited && order.by != .title ? DayText.written(date, today: library.today, calendar: library.calendar) : DayText.edited(date, today: library.today, calendar: library.calendar)
     }
 

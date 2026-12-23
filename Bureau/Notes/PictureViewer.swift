@@ -13,15 +13,17 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
     private var words: String
     private var fitted = CGSize.zero
     private var hidesBars = false
+    private var isPaper = false
+    private var loading: Task<Void, Never>?
 
     /// - Parameters:
     ///   - source: where it is in the page now, to grow out of and go back to.
     ///   - shown: how much of the image that shows, from its top.
-    ///   - isPaper: white where nothing is drawn.
+    ///   - isPaper: a handwritten page, on dark paper in the dark. What's shared and saved is the page as it is.
     static func present(_ picture: NoteImage, _ thumbnail: UIImage?, from presenter: UIViewController, files: AttachmentStore,
                         source: @escaping () -> UIView?, shown: @escaping () -> CGFloat = { 1 }, isPaper: Bool = false, describe: ((String) -> Void)?, delete: (() -> Void)?) {
         let viewer = PictureViewer(picture, thumbnail, files, describe, delete), nav = UINavigationController(rootViewController: viewer)
-        if isPaper { viewer.imageView.backgroundColor = .white }
+        viewer.isPaper = isPaper
         nav.isToolbarHidden = false
         nav.modalPresentationStyle = .fullScreen
         let options = UIViewController.Transition.ZoomOptions()
@@ -69,9 +71,21 @@ final class PictureViewer: UIViewController, UIScrollViewDelegate {
         if delete != nil { items += [.flexibleSpace(), button("Delete", "trash") { $0.confirmDelete($1) }] }
         toolbarItems = items
 
-        Task { [weak self, files, picture] in
+        if isPaper { registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (v: PictureViewer, _) in v.load(v.traitCollection) } } else { load(traitCollection) }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // Only now is it known whether it's dark.
+        if isPaper, loading == nil { load(traitCollection) }
+    }
+
+    private func load(_ traits: UITraitCollection) {
+        loading?.cancel()
+        loading = Task { [weak self, files, picture, isPaper, isDark = traits.userInterfaceStyle == .dark] in
             // Enough to zoom into, without holding a camera's whole frame.
-            guard let full = try? await files.thumbnail(for: picture.id, maxPixels: 3072), let self else { return }
+            let full = isPaper ? try? await PageCache.load(picture.id, 3072, dark: isDark, from: files) : try? await files.thumbnail(for: picture.id, maxPixels: 3072)
+            guard let full, !Task.isCancelled, let self else { return }
             self.imageView.image = UIImage(cgImage: full)
             self.fit(resets: self.scroll.zoomScale <= self.scroll.minimumZoomScale)
         }
