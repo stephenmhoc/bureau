@@ -33,6 +33,7 @@ enum ImagePreparation {
            let clean = withoutLocation(data, source, type), clean.count <= Blob.maxPlainBytes {
             return Prepared(data: clean, mime: type.preferredMIMEType ?? "image/png", width: size.width, height: size.height)
         }
+        guard canDraw(source, sparingly: sparingly) else { throw Failure.notAnImage }
         // Drawn again, which leaves every kind of metadata behind.
         let hasAlpha = CGImageSourceCopyPropertiesAtIndex(source, 0, nil).flatMap { ($0 as NSDictionary)[kCGImagePropertyHasAlpha] as? Bool } ?? false
         let first: UTType = type == .jpeg || type == .heic ? type : hasAlpha || type == .png || type == .gif ? .png : .jpeg
@@ -55,11 +56,35 @@ enum ImagePreparation {
         return (p[kCGImagePropertyOrientation] as? Int ?? 1) >= 5 ? (h, w) : (w, h)
     }
 
+    /// Whether there's memory to draw it at all: a file of a few MB can hold an enormous one. ImageIO reads most in parts, and needs about
+    /// 100 MB at worst for a phone's 200 megapixels at a quarter of their size. A GIF, WebP, or picture that comes in passes is
+    /// whole in memory first, at up to 8 bytes a pixel.
+    static func canDraw(_ source: CGImageSource, sparingly: Bool = false) -> Bool {
+        guard let size = dimensions(source), let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as NSDictionary? else { return false }
+        let type = (CGImageSourceGetType(source) as String?).flatMap { UTType($0) }
+        let inPasses = (p[kCGImagePropertyJFIFDictionary] as? NSDictionary)?[kCGImagePropertyJFIFIsProgressive] as? Bool == true
+            || (p[kCGImagePropertyPNGDictionary] as? NSDictionary)?[kCGImagePropertyPNGInterlaceType] as? Int ?? 0 != 0
+        let inParts = !inPasses && type.map { t in [UTType.jpeg, .png, .heic, .heif, .tiff, .bmp, .rawImage].contains { t.conforms(to: $0) } } == true
+        return canDraw(size.width, size.height, inParts: inParts, sparingly: sparingly)
+    }
+
+    static func canDraw(_ width: Int, _ height: Int, inParts: Bool, sparingly: Bool) -> Bool {
+        let (pixels, isTooMany) = width.multipliedReportingOverflow(by: height)
+        return !isTooMany && pixels <= (inParts ? 300 : sparingly ? 10 : 64) * 1_000_000
+    }
+
     static func draw(_ source: CGImageSource, side: Int) -> CGImage? {
-        CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        guard canDraw(source) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: side,
         ] as CFDictionary)
+    }
+
+    /// A picture in a file, small, for an extension.
+    static func small(_ url: URL, side: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), canDraw(source, sparingly: true) else { return nil }
+        return draw(source, side: side)
     }
 
     static func encode(_ image: CGImage, as type: UTType) -> Data? {

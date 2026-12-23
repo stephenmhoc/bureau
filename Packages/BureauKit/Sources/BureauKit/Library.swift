@@ -625,7 +625,8 @@ public final class Library {
     /// unless it turns out that someone was writing in it: see `RecordState.isInTrash`.
     private func discard(_ ref: RecordRef, undo: UndoManager? = nil) {
         guard run({
-            try store.perform(.set([Schema.discarded: true]), on: ref)
+            // An image or file has no such field, and is never in the Trash.
+            if ref.type != .attachment { try store.perform(.set([Schema.discarded: true]), on: ref) }
             try store.perform(.delete, on: ref)
         }) else { return }
         undo?.registerUndo(withTarget: self) { lib in lib.undiscard(ref, undo: undo) }
@@ -634,7 +635,7 @@ public final class Library {
     private func undiscard(_ ref: RecordRef, undo: UndoManager?) {
         guard run({
             try store.perform(.restore, on: ref)
-            try store.perform(.set([Schema.discarded: .null]), on: ref)
+            if ref.type != .attachment { try store.perform(.set([Schema.discarded: .null]), on: ref) }
         }) else { return }
         undo?.registerUndo(withTarget: self) { lib in lib.takeBack(ref, undo: undo) }
     }

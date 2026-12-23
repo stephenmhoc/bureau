@@ -2,7 +2,7 @@ import BureauKit
 import Foundation
 
 /// What another app shared, as a to-do: the page's title as its title, and the link and any selected text as its
-/// notes. It comes from outside, so it's only ever text, and its links are only ones a browser or an app would open.
+/// notes. It comes from outside, so it's only ever text, and its links only go to a page, a message or a call.
 nonisolated struct SharedItem: Equatable, Sendable {
     var title: String
     var notes: String
@@ -11,10 +11,10 @@ nonisolated struct SharedItem: Equatable, Sendable {
     ///   - title: the page's title, when the app gave one.
     ///   - text: the text shared, or selected on the page.
     init(title: String?, url: URL?, text: String?) {
-        let url = Outside.link(url)
+        let words = Outside.text(text, url), url = Outside.link(url)
         let link = url.map { AppLink.clean($0.absoluteString, limit: AppLink.longestNotes, lines: false) }
         var name = AppLink.clean(title ?? "", limit: AppLink.longestTitle, lines: false)
-        var text = AppLink.clean(text ?? "", limit: AppLink.longestNotes, lines: true)
+        var text = AppLink.clean(words ?? "", limit: AppLink.longestNotes, lines: true)
         // Some apps share the link, or the title again, as text.
         if text == link || text == name { text = "" }
         if name.isEmpty, !text.isEmpty {
