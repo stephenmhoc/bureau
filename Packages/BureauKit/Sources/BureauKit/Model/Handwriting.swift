@@ -77,11 +77,20 @@ public extension LibrarySnapshot {
         }
     }
 
-    /// A suggestion from a page that isn't recent stays on its page: a notebook brought in whole would bury Today.
+    /// A suggestion from a page that isn't recent stays on its page: a notebook brought in whole would bury Today. One whose page
+    /// was deleted is nowhere until the page is put back. Only what's still suggested: one I've added is mine, wherever its page is.
     internal func isForToday(_ suggestion: Todo, _ today: Day, _ calendar: Calendar) -> Bool {
         guard let id = suggestion.pageNote else { return true }
         guard let note = note(id) else { return false }
         return Day(note.written(calendar), calendar: calendar).days(until: today, calendar: calendar) <= 7
+    }
+}
+
+extension Library {
+    /// What's still suggested on these pages, which can't come back, goes too. If I'd added one on another device that hasn't
+    /// synced, it's in the Trash rather than gone.
+    func dropSuggestions(of notes: Set<UUID>) {
+        for t in snapshot.todos where t.state == .suggested && t.pageNote.map(notes.contains) == true { takeAway(t.ref) }
     }
 }
 
