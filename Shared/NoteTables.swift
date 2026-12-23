@@ -2,64 +2,78 @@ import BureauKit
 import SwiftUI
 
 nonisolated extension NSAttributedString.Key {
-    /// On a table row with a line under it: true for the headings' stronger one.
-    static let noteTableLine = NSAttributedString.Key("bureau.noteTableLine")
-    /// On the rows of a table set in columns.
+    /// A `NoteTableRow`, on each line of a table. Its Markdown is there but takes no room of its own: the grid is drawn over it.
     static let noteTable = NSAttributedString.Key("bureau.noteTable")
-    /// On a row the text view draws itself, wrapped, since the table is too wide to be set with spacing alone.
-    static let noteTableRow = NSAttributedString.Key("bureau.noteTableRow")
 }
 
-/// Sets Markdown tables in columns, over `NoteStyler`'s plain type. As everywhere, only attributes change. The pipes and
-/// the row of dashes show, quietly, while the cursor is in the table, and the columns stay lined up as cells are typed in.
+/// What a line of a table stands for: which grid, and which of its rows. nil for the line of dashes.
+nonisolated final class NoteTableRow: NSObject, @unchecked Sendable {
+    let grid: NoteGrid
+    let index: Int?
+    let height: CGFloat
+
+    init(_ grid: NoteGrid, _ index: Int?, height: CGFloat) { (self.grid, self.index, self.height) = (grid, index, height) }
+}
+
+/// Makes a grid of each table in a note, over `NoteStyler`'s type. As everywhere, only attributes change.
 @MainActor
 enum NoteTables {
-    /// A table's lines, the second being its dashes, and what each of the others is made of: a pipe, then a cell up to the next.
-    struct Table {
-        var rows: [NSRange]
-        var pieces: [[NSRange]]
-    }
-
     /// - Parameters:
-    ///   - range: where the text was just styled; every table it touches is set again, all of it.
+    ///   - range: where the text was just styled; every table it touches is looked at again.
     ///   - room: how wide the page is.
-    ///   - tooWide: sets a table with more in it than fits across, or returns false to leave it as it was written.
-    static func style(_ storage: NSTextStorage, around range: NSRange, active: NSRange?, styler: NoteStyler, room: CGFloat,
-                      tooWide: (NSTextStorage, Table) -> Bool = { _, _ in false }) {
+    ///   - fits: on paper, where a table can't be scrolled.
+    ///   - writing: where the cursor is in the text itself. A table's dashes being typed by hand aren't taken away from under it.
+    static func style(_ storage: NSTextStorage, around range: NSRange, styler: NoteStyler, room: CGFloat, isNight: Bool = false, fits: Bool = false, writing: Int? = nil) {
         let s = storage.string as NSString
-        guard s.length > 0 else { return }
-        // Asking whether a table is inside a code block reads the note up to there, so only if there are any.
-        let hasCode = ["```", "~~~"].contains { s.range(of: $0, options: .literal).location != NSNotFound }
-        storage.beginEditing()
-        defer { storage.endEditing() }
+        guard s.length > 0, room > 0 else { return }
         var at = s.lineRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
         let end = min(s.length, NSMaxRange(range) + 1)
+        // Finding the code blocks reads the whole note, so only if there's a table to ask about.
+        var code: [NSRange]?, used = Set<ObjectIdentifier>(), began = false
+        defer { if began { storage.endEditing() } }
         while at < end {
             var line = s.lineRange(for: NSRange(location: at, length: 0))
             guard line.length > 0 else { return }
             guard isRow(s, line) else { at = NSMaxRange(line); continue }
-            while line.location > 0 {
-                let previous = s.lineRange(for: NSRange(location: line.location - 1, length: 0))
-                guard isRow(s, previous) else { break }
-                line = previous
-            }
-            var rows = [line]
-            while NSMaxRange(rows[rows.count - 1]) < s.length {
-                let next = s.lineRange(for: NSRange(location: NSMaxRange(rows[rows.count - 1]), length: 0))
-                guard isRow(s, next) else { break }
-                rows.append(next)
-            }
-            let whole = NSRange(location: rows[0].location, length: NSMaxRange(rows[rows.count - 1]) - rows[0].location)
-            if !(hasCode && MarkdownEditing.isInCode(storage.string, at: rows[0].location)), set(storage, s, rows, active: active, size: styler.size, room: room, tooWide: tooWide) {
-                storage.addAttribute(.noteTable, value: true, range: whole)
-            } else {
-                // No longer a table, or too wide now: back to plain type, all of it.
+            if code == nil { code = MarkdownTable.codeBlocks(s) }
+            if !began { storage.beginEditing(); began = true }
+            guard let table = MarkdownTable(s, at: at, code: code), !(writing.map { isWriting($0, table, storage) } ?? false) else {
+                // No longer a table: back to plain type, all of it.
+                while line.location > 0, case let l = s.lineRange(for: NSRange(location: line.location - 1, length: 0)), isRow(s, l) { line = NSUnionRange(line, l) }
+                while NSMaxRange(line) < s.length, case let l = s.lineRange(for: NSRange(location: NSMaxRange(line), length: 0)), isRow(s, l) { line = NSUnionRange(line, l) }
                 var was = false
-                storage.enumerateAttribute(.noteTable, in: whole) { value, _, _ in if value != nil { was = true } }
-                if was { styler.style(storage, around: NSRange(location: whole.location, length: max(0, whole.length - 1)), active: active) }
+                storage.enumerateAttribute(.noteTable, in: line) { value, _, stop in if value != nil { was = true; stop.pointee = true } }
+                if was { styler.style(storage, around: NSRange(location: line.location, length: line.length - 1), active: writing.map { NSRange(location: $0, length: 0) }) }
+                at = NSMaxRange(line)
+                continue
             }
-            at = NSMaxRange(whole)
+            var grid: NoteGrid?
+            storage.enumerateAttribute(.noteTable, in: table.range) { value, _, stop in
+                if let g = (value as? NoteTableRow)?.grid, !used.contains(ObjectIdentifier(g)) { grid = g; stop.pointee = true }
+            }
+            let shown = grid ?? NoteGrid()
+            used.insert(ObjectIdentifier(shown))
+            shown.set(table, size: styler.size, room: room, isNight: isNight, fits: fits)
+            for row in [nil] + Array(0..<table.rowCount) { set(storage, s, table, shown, row) }
+            at = NSMaxRange(table.range)
         }
+    }
+
+    /// Only a line that's new or a different height, since the text view lays every one out again.
+    private static func set(_ storage: NSTextStorage, _ s: NSString, _ table: MarkdownTable, _ grid: NoteGrid, _ row: Int?) {
+        let line = s.lineRange(for: NSRange(location: table.line(row).location, length: 0)), height = grid.lineHeight(row)
+        var range = NSRange()
+        if let was = storage.attribute(.noteTable, at: line.location, longestEffectiveRange: &range, in: line) as? NoteTableRow,
+           was.grid === grid, was.index == row, was.height == height, range == line { return }
+        let p = NSMutableParagraphStyle()
+        (p.minimumLineHeight, p.maximumLineHeight, p.lineBreakMode) = (height, height, .byClipping)
+        storage.setAttributes([.font: PlatformFont.systemFont(ofSize: 0.01), .foregroundColor: PlatformColor.clear, .paragraphStyle: p, .noteTable: NoteTableRow(grid, row, height: height)], range: line)
+    }
+
+    private static func isWriting(_ caret: Int, _ table: MarkdownTable, _ storage: NSTextStorage) -> Bool {
+        let dashes = table.line(nil)
+        guard caret > dashes.location, caret <= NSMaxRange(dashes) else { return false }
+        return storage.attribute(.noteTable, at: table.start, effectiveRange: nil) == nil
     }
 
     private static func isRow(_ s: NSString, _ line: NSRange) -> Bool {
@@ -68,88 +82,31 @@ enum NoteTables {
         return i < NSMaxRange(line) && s.character(at: i) == 124
     }
 
-    /// Only pipes, dashes, colons and spaces, with a dash.
-    private static func isDivider(_ s: NSString, _ line: NSRange) -> Bool {
-        let text = s.substring(with: line)
-        return text.contains("-") && text.allSatisfy { "|-:".contains($0) || $0.isWhitespace }
+    /// The table drawn at a place in the text, from its first character to the end of its last line, and its grid.
+    static func table(at location: Int, in storage: NSTextStorage) -> (range: NSRange, grid: NoteGrid)? {
+        guard storage.length > 0, location >= 0, location <= storage.length else { return nil }
+        let s = storage.mutableString
+        // The end of the note is on its last line only if that isn't finished.
+        if location == storage.length, [10, 13].contains(s.character(at: location - 1)) { return nil }
+        let at = min(location, storage.length - 1)
+        guard let row = storage.attribute(.noteTable, at: at, effectiveRange: nil) as? NoteTableRow else { return nil }
+        let table = row.grid.table, line = s.lineRange(for: NSRange(location: at, length: 0)).location
+        guard row.index.map({ $0 < table.rowCount }) ?? true else { return nil }
+        let start = line - (table.line(row.index).location - table.start)
+        guard start >= 0, start + table.length <= storage.length else { return nil }
+        return (NSRange(location: start, length: table.length), row.grid)
     }
 
-    private static func set(_ storage: NSTextStorage, _ s: NSString, _ rows: [NSRange], active: NSRange?, size: CGFloat, room: CGFloat,
-                            tooWide: (NSTextStorage, Table) -> Bool) -> Bool {
-        guard rows.count >= 2, isDivider(s, rows[1]) else { return false }
-        let whole = NSRange(location: rows[0].location, length: NSMaxRange(rows[rows.count - 1]) - rows[0].location)
-        let isActive = active.map { $0.location < NSMaxRange(whole) && NSMaxRange($0) >= whole.location || (NSMaxRange(whole) == s.length && $0.location == s.length && !endsLine(s)) } ?? false
-        let cell = PlatformFont.systemFont(ofSize: size * 0.8), heading = PlatformFont.systemFont(ofSize: size * 0.8, weight: .semibold), none = PlatformFont.systemFont(ofSize: 0.01)
-        // Each row as the pieces its columns are made of: a pipe, then a cell up to the next.
-        var pieces: [[NSRange]] = [], widths: [[CGFloat]] = [], columns: [CGFloat] = []
-        for (n, row) in rows.enumerated() where n != 1 {
-            var out: [NSRange] = [], start: Int?
-            var i = row.location, contents = NSMaxRange(row)
-            while contents > row.location, [10, 13].contains(s.character(at: contents - 1)) { contents -= 1 }
-            while i < contents {
-                let c = s.character(at: i)
-                if c == 92 { i += 2; continue }
-                if c == 124 {
-                    if let start { out.append(NSRange(location: start, length: i - start)) }
-                    start = i
-                }
-                i += 1
-            }
-            // The last pipe closes the row, unless there are words after it.
-            if let start, contents - start > 1 { out.append(NSRange(location: start, length: contents - start)) }
-            var w: [CGFloat] = []
-            for (column, piece) in out.enumerated() {
-                let text = s.substring(with: piece), font = n == 0 ? heading : cell
-                let width = isActive ? (text as NSString).size(withAttributes: [.font: font]).width
-                    : (text.dropFirst().trimmingCharacters(in: .whitespaces) as NSString).size(withAttributes: [.font: font]).width
-                w.append(width)
-                if column < columns.count { columns[column] = max(columns[column], width) } else { columns.append(width) }
-            }
-            pieces.append(out)
-            widths.append(w)
+    /// A selection that has none of a table or all of it, its last line's ending aside, so that lines after it aren't joined on.
+    static func whole(_ new: NSRange, from old: NSRange, in storage: NSTextStorage) -> NSRange {
+        guard new.length > 0 else { return new }
+        // Making it smaller lets go of a table rather than being stuck to it.
+        let shrinks = old.length > new.length && old.location <= new.location && NSMaxRange(old) >= NSMaxRange(new)
+        var from = new.location, to = NSMaxRange(new)
+        if let t = table(at: from, in: storage)?.range, from > t.location { from = shrinks && from != old.location ? NSMaxRange(t) : t.location }
+        if let (t, grid) = table(at: to, in: storage), to > t.location, to < t.location + grid.table.contents.length || to == storage.length {
+            to = shrinks && to != NSMaxRange(old) ? t.location : t.location + grid.table.contents.length
         }
-        let gap = size * 1.6, natural = columns.reduce(0, +) + gap * CGFloat(columns.count - 1)
-        guard !columns.isEmpty else { return false }
-        storage.removeAttribute(.noteTableRow, range: whole)
-        guard natural <= room else { return tooWide(storage, Table(rows: rows, pieces: pieces)) }
-        // Room to spare goes between the columns, as far as is still easy to read across.
-        let extra = columns.count > 1 ? min(size * 3, (room - natural) / CGFloat(columns.count)) : 0
-        let quiet = PlatformColor(Palette.checkBorder), ink = PlatformColor(Palette.ink), muted = PlatformColor(Palette.muted)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = size * 0.62
-        paragraph.lineBreakMode = .byClipping
-        var n = 0
-        for (index, row) in rows.enumerated() {
-            if index == 1 {
-                let p = NSMutableParagraphStyle()
-                if isActive { p.lineSpacing = size * 0.3 } else { p.maximumLineHeight = 1; p.lineBreakMode = .byClipping }
-                storage.addAttributes([.font: isActive ? cell : none, .foregroundColor: isActive ? quiet : PlatformColor.clear, .paragraphStyle: p], range: row)
-                continue
-            }
-            storage.addAttributes([.font: index == 0 ? heading : cell, .foregroundColor: index == 0 ? muted : ink, .paragraphStyle: paragraph], range: row)
-            if index < rows.count - 1 { storage.addAttribute(.noteTableLine, value: index == 0, range: row) } else { storage.removeAttribute(.noteTableLine, range: row) }
-            for (column, piece) in pieces[n].enumerated() {
-                let end = NSMaxRange(piece)
-                if isActive {
-                    storage.addAttribute(.foregroundColor, value: quiet, range: NSRange(location: piece.location, length: 1))
-                } else {
-                    // The pipe and the spaces around the words take no room, but the last character carries the column's.
-                    var from = piece.location + 1, to = end
-                    while from < end, s.character(at: from) == 32 { from += 1 }
-                    while to > from, s.character(at: to - 1) == 32 { to -= 1 }
-                    for r in [NSRange(location: piece.location, length: from - piece.location), NSRange(location: to, length: end - to)] where r.length > 0 {
-                        storage.addAttributes([.font: none, .foregroundColor: PlatformColor.clear], range: r)
-                    }
-                }
-                storage.addAttribute(.kern, value: columns[column] - widths[n][column] + gap + extra, range: NSRange(location: end - 1, length: 1))
-            }
-            if let last = pieces[n].last, NSMaxRange(last) < NSMaxRange(row), s.character(at: NSMaxRange(last)) == 124 {
-                storage.addAttributes(isActive ? [.foregroundColor: quiet] : [.font: none, .foregroundColor: PlatformColor.clear], range: NSRange(location: NSMaxRange(last), length: 1))
-            }
-            n += 1
-        }
-        return true
+        return NSRange(location: from, length: max(0, to - from))
     }
-
-    private static func endsLine(_ s: NSString) -> Bool { s.length > 0 && [10, 13].contains(s.character(at: s.length - 1)) }
 }

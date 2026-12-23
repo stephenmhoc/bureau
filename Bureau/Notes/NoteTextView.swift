@@ -21,6 +21,13 @@ final class NoteTextView: UITextView {
     var pictureMenu: (NotePictureView) -> UIMenu? = { _ in nil }
     /// And whether it was the note that it hasn't been sent that was tapped.
     var onOpenPicture: (NotePictureView, Bool) -> Void = { _, _ in }
+    /// The tables on screen, each with its grid.
+    private var tables: [NoteTableView] = []
+    /// Over the cell being written in.
+    let cell = NoteCellView()
+    private(set) lazy var tableHandles = [NoteTableHandle(.row) { [weak self] in self?.openTable() }, NoteTableHandle(.column) { [weak self] in self?.openTable() }]
+    var openTable: () -> NoteTableEditor? = { nil }
+    var onOpenCell: (MarkdownTable.Place, Int, NoteTableEditor.Caret) -> Void = { _, _, _ in }
     /// Pasting something other than words. Returns whether there was anything.
     var onPasteFiles: () -> Bool = { false }
 
@@ -107,6 +114,8 @@ final class NoteTextView: UITextView {
         super.layoutSubviews()
         layoutChecks()
         layoutPictures()
+        layoutTables()
+        placeCell()
     }
 
     /// The paragraphs on screen, with where they are in the page.
@@ -143,6 +152,102 @@ final class NoteTextView: UITextView {
         for view in checks.dropFirst(used) { view.isHidden = true }
     }
 
+    // MARK: Tables
+
+    /// The page or a cell in it has the keyboard.
+    var isWriting: Bool { isFirstResponder || cell.isFirstResponder }
+
+    /// Puts each table in sight over its lines, and the one being written in wherever it is.
+    func layoutTables() {
+        guard let manager = textLayoutManager else { return }
+        var old = tables, shown: [NoteTableView] = []
+        func show(_ grid: NoteGrid, _ location: Int, _ top: CGFloat) {
+            guard !shown.contains(where: { $0.grid === grid }) else { return }
+            let view: NoteTableView
+            if let i = old.firstIndex(where: { $0.grid === grid }) { view = old.remove(at: i) } else {
+                view = NoteTableView(grid, page: self)
+                addSubview(view)
+            }
+            shown.append(view)
+            view.location = location
+            // The text view colours in every line that's selected with its ending, which the last of a table that ends the selection isn't.
+            let isSelected = selectedRange.length > 0 && selectedRange.location <= location && NSMaxRange(selectedRange) == location + grid.table.contents.length
+            view.lay(at: CGPoint(x: textContainerInset.left, y: top), visible: bounds, selection: isSelected ? tintColor.withAlphaComponent(0.2) : nil)
+        }
+        if let open = openTable(), open.isOpen, let grid = open.grid, let range = open.range, let top = tableTop(range.location) { show(grid, range.location, top) }
+        visibleFragments { f, frame in
+            guard let text = (f.textElement as? NSTextParagraph)?.attributedString, text.length > 0, let row = text.attribute(.noteTable, at: 0, effectiveRange: nil) as? NoteTableRow,
+                  let at = NoteTables.table(at: manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location), in: textStorage) else { return }
+            show(row.grid, at.range.location, frame.minY - (row.index.map(row.grid.lineTop) ?? row.grid.lineHeight(0)))
+        }
+        for view in old { view.removeFromSuperview() }
+        tables = shown
+    }
+
+    private func tableTop(_ location: Int) -> CGFloat? {
+        guard let manager = textLayoutManager, let at = manager.location(manager.documentRange.location, offsetBy: location) else { return nil }
+        manager.ensureLayout(for: NSTextRange(location: at))
+        return manager.textLayoutFragment(for: at).map { $0.layoutFragmentFrame.minY + textContainerInset.top }
+    }
+
+    /// Puts the text view for a cell over it, and the handles beside it.
+    func placeCell(revealing: Bool = false) {
+        guard let open = openTable(), let p = open.place, let grid = open.grid, let table = tables.first(where: { $0.grid === grid }) else { return }
+        let frame = grid.frame(p), inset = UIEdgeInsets(top: grid.padding.height, left: grid.padding.width, bottom: 0, right: grid.padding.width)
+        if cell.superview !== table.scroller { table.scroller.addSubview(cell) }
+        cell.isHidden = false
+        if cell.textContainerInset != inset { cell.textContainerInset = inset }
+        if cell.frame != frame { cell.frame = frame }
+        if revealing, grid.overflow > 0 {
+            let x = grid.scroll, to = frame.minX < x ? frame.minX : frame.maxX > x + grid.room ? min(frame.minX, frame.maxX - grid.room) : x
+            if to != x { table.scroller.setContentOffset(CGPoint(x: to, y: 0), animated: false) }
+        }
+        placeHandles()
+    }
+
+    func placeHandles() {
+        guard let open = openTable(), let p = open.place, let grid = open.grid, let table = tables.first(where: { $0.grid === grid }) else { return }
+        let frame = grid.frame(p).offsetBy(dx: table.frame.minX - grid.scroll, dy: table.frame.minY), left = max(frame.minX, table.frame.minX), right = min(frame.maxX, table.frame.maxX)
+        for handle in tableHandles {
+            if handle.superview !== self { addSubview(handle) }
+            switch handle.kind {
+            case .row:
+                let x = table.frame.minX - 9
+                handle.isHidden = false
+                handle.place(target: CGRect(x: max(0, x - 24), y: frame.midY - 22, width: 44, height: 44), mark: CGPoint(x: x, y: frame.midY))
+            case .column:
+                let mark = CGPoint(x: (left + right) / 2, y: table.frame.minY + grid.tops[0] - 8)
+                handle.isHidden = right - left < 24
+                handle.place(target: CGRect(x: mark.x - 22, y: mark.y - 32, width: 44, height: 44), mark: mark)
+            }
+        }
+    }
+
+    /// The field keeps the keyboard, out of sight, until something else has it: the keyboard would come down and up again.
+    func removeCell() {
+        for handle in tableHandles { handle.removeFromSuperview() }
+        cell.isHidden = true
+        setNeedsLayout()
+        Task { if openTable()?.isOpen != true { cell.removeFromSuperview() } }
+    }
+
+    /// The table at a point in the page.
+    func table(at point: CGPoint) -> NoteTableView? { tables.first { $0.frame.contains(point) } }
+
+    /// What's touched in a table is a cell, not the text its Markdown is in.
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if isEditable, g.view === self, !(g is UIPanGestureRecognizer), table(at: g.location(in: self)) != nil { return false }
+        return super.gestureRecognizerShouldBegin(g)
+    }
+
+    /// The title and what's under it, or over it.
+    var beforeText: [UIView] {
+        let under: [UIView] = header.map { [$0] } ?? []
+        return headerIsAbove ? under + [title] : [title] + under
+    }
+    /// Cells for VoiceOver, for the page to put among its elements.
+    var tableElements: [Any] { tables.flatMap { $0.elements() } }
+
     /// Puts each image in sight in the room above its line's text. Views stay with their image while the page scrolls and changes.
     private func layoutPictures() {
         guard let manager = textLayoutManager else { return }
@@ -176,6 +281,8 @@ final class NoteTextView: UITextView {
         guard let hit = super.hitTest(point, with: event) else { return nil }
         // The handles of a selection beside one come first.
         if isFirstResponder, selectedRange.length > 0, let r = selectedTextRange, [r.start, r.end].contains(where: { caretRect(for: $0).insetBy(dx: -22, dy: -14).contains(point) }) { return hit }
+        // A handle reaches over the cell beside it, whose words come first.
+        if hit is NoteTableHandle, !cell.isHidden, cell.superview != nil, cell.convert(cell.bounds, to: self).contains(point) { return cell.hitTest(convert(point, to: cell), with: event) ?? hit }
         return picture(at: point) ?? hit
     }
 
@@ -242,8 +349,8 @@ final class NoteTextView: UITextView {
     /// Read out, an image is what it shows rather than its address. While I'm typing it's the text as it is, which the cursor is in.
     override var accessibilityValue: String? {
         get {
-            guard !isFirstResponder, let text, text.contains(AttachmentLink.prefix) else { return super.accessibilityValue }
-            return text.replacing(/(!?)\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) {
+            guard !isFirstResponder, let text else { return super.accessibilityValue }
+            return withoutTables(text).replacing(/(!?)\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) {
                 let kind = $0.1.isEmpty ? "File" : "Image"
                 return $0.2.isEmpty ? kind : "\(kind): \($0.2)"
             }
@@ -251,13 +358,16 @@ final class NoteTextView: UITextView {
         set { super.accessibilityValue = newValue }
     }
 
-    /// A tap on a table's row that's drawn goes to the letter that shows there.
-    override func closestPosition(to point: CGPoint) -> UITextPosition? {
-        let p = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
-        guard let manager = textLayoutManager, let f = manager.textLayoutFragment(for: p) as? NoteFragment, let row = f.row,
-              f.layoutFragmentFrame.minY <= p.y, p.y < f.layoutFragmentFrame.maxY else { return super.closestPosition(to: point) }
-        let start = manager.offset(from: manager.documentRange.location, to: f.rangeInElement.location)
-        return position(from: beginningOfDocument, offset: start + row.character(at: CGPoint(x: p.x, y: p.y - f.layoutFragmentFrame.minY)))
+    /// A table's cells are read one by one, after the text.
+    private func withoutTables(_ text: String) -> String {
+        let s = NSMutableString(string: text)
+        var found: [(NSRange, NoteGrid)] = []
+        textStorage.enumerateAttribute(.noteTable, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
+            guard value != nil, let t = NoteTables.table(at: range.location, in: textStorage), found.last?.0.location != t.range.location else { return }
+            found.append((NSRange(location: t.range.location, length: t.grid.table.contents.length), t.grid))
+        }
+        for (range, grid) in found.reversed() where NSMaxRange(range) <= s.length { s.replaceCharacters(in: range, with: "Table, \(grid.table.rowCount) rows, \(grid.table.columns) columns") }
+        return s as String
     }
 
     func textRange(_ r: NSRange) -> UITextRange? {

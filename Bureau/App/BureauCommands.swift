@@ -41,6 +41,9 @@ struct BureauCommands: Commands {
                 Button("Italic") { editor?.format(.wrap("*")) }.keyboardShortcut("i")
                 Button("Add Link") { editor?.format(.link) }.keyboardShortcut(editor == nil ? nil : KeyboardShortcut("k"))
                 Divider()
+                Button("Insert Table") { editor?.format(.table) }.keyboardShortcut("t", modifiers: [.command, .option])
+                TableItems(editor: editor)
+                Divider()
                 Button("Indent") { editor?.format(.indent(1)) }.keyboardShortcut("]")
                 Button("Outdent") { editor?.format(.indent(-1)) }.keyboardShortcut("[")
             }
@@ -92,5 +95,19 @@ struct BureauCommands: Commands {
 
     private func act(_ body: (ScreenModel, [UUID]) -> Void) {
         if let screen { body(screen, screen.targets) }
+    }
+}
+
+/// What can be done to the table being written in.
+private struct TableItems: View {
+    let editor: NoteEditor?
+
+    var body: some View {
+        Menu("Table") {
+            ForEach(NoteTableCommand.row + NoteTableCommand.column + [NoteTableCommand.align] + NoteTableCommand.table, id: \.self) { group in
+                Section { ForEach(group, id: \.self) { command in Button(command.alignment == nil ? command.title : "Align \(command.title)") { editor?.tables.perform(command) } } }
+            }
+        }
+        .disabled(editor?.isInCell != true)
     }
 }
