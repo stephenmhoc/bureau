@@ -22,7 +22,9 @@ enum ImagePreparation {
     /// The types kept as they are. Anything else (TIFF from the pasteboard, camera raw) becomes PNG or JPEG.
     private static let kept: [UTType] = [.jpeg, .png, .heic, .gif, .webP]
 
-    static func prepare(_ data: Data) throws -> Prepared {
+    /// - Parameter sparingly: for an extension, which iOS stops at about 120 MB: a 48-megapixel JPEG takes 425 MB to draw at
+    ///   `maxPixels`. ImageIO needs far less for a JPEG at a half or a quarter of its size, which it never decodes in full.
+    static func prepare(_ data: Data, sparingly: Bool = false) throws -> Prepared {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
               let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }),
               let size = dimensions(source) else { throw Failure.notAnImage }
@@ -34,7 +36,12 @@ enum ImagePreparation {
         // Drawn again, which leaves every kind of metadata behind.
         let hasAlpha = CGImageSourceCopyPropertiesAtIndex(source, 0, nil).flatMap { ($0 as NSDictionary)[kCGImagePropertyHasAlpha] as? Bool } ?? false
         let first: UTType = type == .jpeg || type == .heic ? type : hasAlpha || type == .png || type == .gif ? .png : .jpeg
-        for (format, side) in [(first, maxPixels), (hasAlpha ? .png : .jpeg, maxPixels), (hasAlpha ? .png : .jpeg, maxPixels / 2)] {
+        var most = maxPixels
+        if sparingly {
+            most = largest
+            while most > 3000 { most /= 2 }
+        }
+        for (format, side) in [(first, most), (hasAlpha ? .png : .jpeg, most), (hasAlpha ? .png : .jpeg, most / 2)] {
             guard let image = draw(source, side: min(side, largest)), let out = encode(image, as: format) else { continue }
             if out.count <= maxBytes { return Prepared(data: out, mime: format.preferredMIMEType ?? "image/png", width: image.width, height: image.height) }
         }

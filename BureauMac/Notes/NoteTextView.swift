@@ -1,4 +1,5 @@
 import AppKit
+import BureauCore
 import BureauKit
 import SwiftUI
 
@@ -108,7 +109,7 @@ final class NoteTextView: NSTextView {
     // MARK: The page
 
     /// The title and what's around it sit inside the text view, where accessibility wouldn't look.
-    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + [above, title, below].compactMap { $0 } + fileElements() + tableElements() }
+    override func accessibilityChildren() -> [Any]? { (super.accessibilityChildren() ?? []) + [above, title, below].compactMap { $0 } + boxElements() + fileElements() + tableElements() }
 
     /// Only while the page is in a window: the views hold the editor, which holds this, and nothing else would let go.
     private func updateSurroundings() {
@@ -277,9 +278,12 @@ final class NoteTextView: NSTextView {
             setSelectedRange(NSRange(location: NSMaxRange(image.range), length: 0))
             return super.insertNewline(sender)
         }
+        guard isEditable, !hasMarkedText(), let editor else { return super.insertNewline(sender) }
+        editor.catchUp()
         if isPlainCaret, finishDashes() { return }
-        guard isEditable, !hasMarkedText(), let editor, let edit = MarkdownEditing.newline(editor.text, selectedRange()) else { return super.insertNewline(sender) }
-        editor.apply(edit, name: NoteHistory.typing)
+        guard let edit = MarkdownEditing.newline(editor.text, selectedRange()) else { return super.insertNewline(sender) }
+        // On an empty item it's no new line, but one level out, or the end of the list.
+        editor.apply(edit, name: edit.text.contains(where: \.isNewline) ? NoteHistory.typing : "Outdent")
         scrollRangeToVisible(selectedRange())
     }
 
@@ -288,9 +292,11 @@ final class NoteTextView: NSTextView {
     override func insertNewlineIgnoringFieldEditor(_ sender: Any?) { super.insertNewline(sender) }
 
     override func insertTab(_ sender: Any?) {
+        editor?.catchUp()
         if isEditable, !hasMarkedText(), let editor, let edit = MarkdownEditing.indent(editor.text, selectedRange(), by: 1) {
             editor.apply(edit, name: "Indent")
-        } else {
+        } else if hasMarkedText() || editor.map({ !$0.isInList || MarkdownEditing.isInCode($0.text, at: selectedRange().location) }) ?? true {
+            // An item with nothing to go under stays: a tab in the middle of it would be worse.
             super.insertTab(sender)
         }
     }
@@ -298,6 +304,7 @@ final class NoteTextView: NSTextView {
     /// ⇧Tab moves a list item out, and elsewhere goes up to the title.
     override func insertBacktab(_ sender: Any?) {
         guard isEditable, !hasMarkedText(), let editor else { return super.insertBacktab(sender) }
+        editor.catchUp()
         if let edit = MarkdownEditing.indent(editor.text, selectedRange(), by: -1) { editor.apply(edit, name: "Outdent") }
         else if !editor.isInList { title.focusAtEnd() }
     }
@@ -388,28 +395,20 @@ final class NoteTextView: NSTextView {
 
     // MARK: Undo
 
-    /// Typing first, then the window's own steps, such as a note deleted or moved.
-    @objc func undo(_ sender: Any?) {
-        guard let editor else { return }
-        if editor.history.canUndo { editor.undo() } else { window?.undoManager?.undo() }
-    }
-
-    @objc func redo(_ sender: Any?) {
-        guard let editor else { return }
-        if editor.history.canRedo { editor.redo() } else { window?.undoManager?.redo() }
-    }
+    @objc func undo(_ sender: Any?) { if !hasMarkedText() { editor?.undoLast() } }
+    @objc func redo(_ sender: Any?) { if !hasMarkedText() { editor?.redoNext() } }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        let history = editor?.history, menuItem = item as? NSMenuItem
+        let menuItem = item as? NSMenuItem
         switch item.action {
         case #selector(undo(_:)):
-            if let step = history?.undos.last { menuItem?.title = "Undo \(step.name)"; return !hasMarkedText() }
-            menuItem?.title = window?.undoManager?.undoMenuItemTitle ?? "Undo"
-            return window?.undoManager?.canUndo ?? false
+            let next = editor?.nextUndo()
+            menuItem?.title = next?.title ?? "Undo"
+            return next != nil && !hasMarkedText()
         case #selector(redo(_:)):
-            if let step = history?.redos.last { menuItem?.title = "Redo \(step.name)"; return !hasMarkedText() }
-            menuItem?.title = window?.undoManager?.redoMenuItemTitle ?? "Redo"
-            return window?.undoManager?.canRedo ?? false
+            let next = editor?.nextRedo()
+            menuItem?.title = next?.title ?? "Redo"
+            return next != nil && !hasMarkedText()
         default:
             return super.validateUserInterfaceItem(item)
         }
@@ -432,9 +431,11 @@ final class NoteTextView: NSTextView {
     }
 
     private func keepsLiteral(_ result: NSTextCheckingResult) -> Bool {
+        // Checking takes a moment, and text from another device can move the words meanwhile. The word stays as it was typed.
+        if [.dash, .quote, .replacement, .correction].contains(result.resultType), let editor, Date().timeIntervalSince(editor.arrived) < 2 { return true }
         guard result.resultType == .dash || result.resultType == .quote || result.resultType == .replacement else { return false }
         let s = string as NSString, found = result.range
-        guard found.location != NSNotFound, NSMaxRange(found) <= s.length else { return false }
+        guard found.location != NSNotFound, NSMaxRange(found) <= s.length else { return true }
         let line = s.lineRange(for: NSRange(location: found.location, length: 0))
         let before = s.substring(with: NSRange(location: line.location, length: found.location - line.location))
         if !before.count(where: { $0 == "`" }).isMultiple(of: 2) || MarkdownEditing.isInCode(string, at: found.location) { return true }
@@ -531,15 +532,40 @@ final class NoteTextView: NSTextView {
         let selected = selectedRange()
         if pasteFiles(from: .general) { return }
         if isEditable, !hasMarkedText(), selected.length > 0, selectedImage == nil, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           NoteLinks.isAddress(pasted), !(string as NSString).substring(with: selected).contains(where: \.isNewline),
+           NoteLinks.isAddress(pasted), !MarkdownEditing.isLiteral(editor.text, at: selected.location), !(string as NSString).substring(with: selected).contains(where: \.isNewline),
            !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
             editor.apply(MarkdownEditing.link(editor.text, selected, to: pasted), name: "Add Link")
+        } else if let editor, !hasMarkedText(), selectedImage == nil, editor.pasteRich(from: .general) {
         } else {
             pasteAsPlainText(sender)
         }
     }
 
+    /// Paste and Match Style: the words exactly as they came. A note's images still become this one's.
+    override func pasteAsPlainText(_ sender: Any?) {
+        if let editor, isEditable, !hasMarkedText(), let text = NSPasteboard.general.string(forType: .string) {
+            editor.insert(text: text, at: selectedRange())
+            scrollRangeToVisible(selectedRange())
+        } else {
+            super.pasteAsPlainText(sender)
+        }
+    }
+
     override func copy(_ sender: Any?) { if let image = selectedImage { copyFile(image) } else { super.copy(sender) } }
+
+    /// A copy, a drag or a service gets the Markdown as it's written, and the same formatted.
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { super.writablePasteboardTypes + [.html] }
+
+    override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        // What's dragged is taken from where it was, so it's only what was selected.
+        let range = pasteboard.name == .drag ? selectedRange() : MarkdownEditing.copied(string, selectedRange())
+        switch type {
+        // The text view offers the old name of the same type.
+        case .string, NSPasteboard.PasteboardType("NSStringPboardType"): return range.length > 0 && pasteboard.setString((string as NSString).substring(with: range), forType: .string)
+        case .html: return range.length > 0 && pasteboard.setString(MarkdownEditing.formatted(string, range), forType: .html)
+        default: return super.writeSelection(to: pasteboard, type: type)
+        }
+    }
 
     override func cut(_ sender: Any?) {
         guard isEditable, let image = selectedImage else { return super.cut(sender) }
@@ -639,7 +665,7 @@ enum NoteLinks {
 /// The title at the top of the page. Return, Tab and ↓ go on to the text.
 final class NoteTitleView: NSTextView, NSTextViewDelegate {
     weak var editor: NoteEditor?
-    private let undo = UndoManager()
+    let undo = UndoManager()
     /// The title the note and this last agreed on.
     private var shown = ""
     private var wantsFocus = false
@@ -653,6 +679,7 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
         layout.addTextContainer(container)
         super.init(frame: .zero, textContainer: container)
         delegate = self
+        UndoTimes.follow(undo)
         drawsBackground = false
         isRichText = false
         importsGraphics = false
@@ -694,11 +721,39 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
         let at = min(selectedRange().location, title.utf16.count)
         string = title
         setSelectedRange(NSRange(location: at, length: 0))
+        // Nothing older is undone in its place.
+        lost = max(lost, UndoTimes.last(undo))
         undo.removeAllActions()
         needsDisplay = true
     }
 
+    /// When the last of the title's steps was made that a title from elsewhere took away.
+    private(set) var lost: UInt64 = 0
+
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
+    /// Accepting a word as it stands isn't reported as a change.
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if !hasMarkedText() { composingEnded() }
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        composingEnded()
+    }
+
+    private func composingEnded() {
+        // Once the input method has finished what it's doing.
+        DispatchQueue.main.async { [weak self] in self?.editor?.takeIn() }
+    }
+
+    /// Gives the editor what's been typed, if it hasn't heard of it.
+    func handOver() {
+        guard !hasMarkedText(), !string.utf16.elementsEqual(shown.utf16) else { return }
+        shown = string
+        editor?.titleChanged(string)
+    }
 
     func textDidChange(_ notification: Notification) {
         needsDisplay = true
@@ -709,6 +764,8 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
 
     /// One line: pasted line breaks become spaces.
     func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString new: String?) -> Bool {
+        // Typing goes on in the step before, unless something else was done meanwhile.
+        if let editor, max(editor.history.made, UndoTimes.made(editor.undoManager() ?? window?.undoManager)) > UndoTimes.made(undo) { breakUndoCoalescing() }
         guard let new, new.contains(where: \.isNewline) else { return true }
         insertText(new.split(whereSeparator: \.isNewline).joined(separator: " "), replacementRange: range)
         return false
@@ -728,22 +785,14 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
         DispatchQueue.main.async { [weak self] in self?.focusAtEnd() }
     }
 
-    /// The title's own typing first, then the text's and the window's.
-    @objc func undo(_ sender: Any?) { if undo.canUndo { undo.undo() } else { editor?.page.undo(sender) } }
-    @objc func redo(_ sender: Any?) { if undo.canRedo { undo.redo() } else { editor?.page.redo(sender) } }
+    /// In the order things were done, with the text's typing and the window's steps.
+    @objc func undo(_ sender: Any?) { editor?.page.undo(sender) }
+    @objc func redo(_ sender: Any?) { editor?.page.redo(sender) }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        let menuItem = item as? NSMenuItem
         switch item.action {
-        case #selector(undo(_:)):
-            guard undo.canUndo else { return editor?.page.validateUserInterfaceItem(item) ?? false }
-            menuItem?.title = undo.undoMenuItemTitle
-            return true
-        case #selector(redo(_:)):
-            guard undo.canRedo else { return editor?.page.validateUserInterfaceItem(item) ?? false }
-            menuItem?.title = undo.redoMenuItemTitle
-            return true
-        default: return super.validateUserInterfaceItem(item)
+        case #selector(undo(_:)), #selector(redo(_:)): editor?.page.validateUserInterfaceItem(item) ?? false
+        default: super.validateUserInterfaceItem(item)
         }
     }
 

@@ -40,8 +40,23 @@ public final class PublishDraft: Identifiable {
     public let tagsDiffer: Bool
     /// The digest of the text I've allowed scripts in.
     private var allowed: String?
-    public var slug: String
-    public var excerpt: String
+    /// What I've typed, or nil while each post keeps its own.
+    private var typedSlug: String?
+    private var typedExcerpt: String?
+    /// The end of the address on Ghost. Left alone, each post keeps its own, and a new one gets it from the title.
+    public var slug: String {
+        get { typedSlug ?? shared(\.slug) }
+        set { typedSlug = newValue == shared(\.slug) ? nil : newValue }
+    }
+    public var excerpt: String {
+        get { typedExcerpt ?? shared(\.excerpt) }
+        set { typedExcerpt = newValue == shared(\.excerpt) ? nil : newValue }
+    }
+    /// The Ghost posts it goes to have different ones, so the field starts empty.
+    public var slugsDiffer: Bool { theirs(\.slug).count > 1 }
+    public var excerptsDiffer: Bool { theirs(\.excerpt).count > 1 }
+    private func theirs(_ field: (Publication) -> String?) -> Set<String> { Set(ready.filter { $0.site.kind == .ghost }.map { $0.existing.flatMap(field) ?? "" }) }
+    private func shared(_ field: (Publication) -> String?) -> String { let all = theirs(field); return all.count == 1 ? all.first! : "" }
     /// Micro.blog gets a link to the Ghost post and the first paragraph, rather than the whole note again.
     public var sendsLink = true
     public private(set) var error: String?
@@ -66,15 +81,12 @@ public final class PublishDraft: Identifiable {
         // Opened again to see how it's going, it suggests nothing new.
         let start = isOnItsWay ? [] : !posts.isEmpty ? Set((behind.isEmpty ? posts : behind).map(\.site)) : used.isDisjoint(with: free) ? Set(free.prefix(1)) : used
         let chosen = start.intersection(free)
-        let ghost = posts.first { publishing.site($0.site)?.kind == .ghost }
         self.chosen = chosen
         let there = Set(posts.map(\.tags))
         tagsDiffer = there.count > 1
         // The note's own tags are for me, so they're offered rather than sent.
         startingTags = tagsDiffer ? "" : (there.first ?? []).joined(separator: ", ")
         tags = startingTags
-        slug = ghost?.slug ?? ""
-        excerpt = ghost?.excerpt ?? ""
         allowed = (defaults.dictionary(forKey: Self.allowedKey) as? [String: String])?[note.uuidString]
         if let blog = posts.first(where: { publishing.site($0.site)?.kind == .microblog }) { sendsLink = blog.link != nil }
         check()
@@ -83,9 +95,9 @@ public final class PublishDraft: Identifiable {
     private func check() {
         let images = publishing.images
         textChecks = PublishChecks.run(title: title, body: body) { images?.kind(of: $0) ?? .missing }
-        html = PublishChecks.HTML(body)
-        raw = (PublishText.Raw(PublishText.withoutOwnImages(body)), PublishText.Raw(PublishText.withoutOwnImages(PublishText.firstParagraph(body))))
-        digest = Publication.digest(title: "", body: body)
+        html = PublishChecks.HTML(body, title: title)
+        raw = (PublishText.Raw(PublishText.withoutOwnImages(title + "\n\n" + body)), PublishText.Raw(PublishText.withoutOwnImages(PublishText.firstParagraph(body))))
+        digest = Publication.digest(title: title, body: body)
         loadPictures()
     }
 
@@ -189,6 +201,9 @@ public final class PublishDraft: Identifiable {
     public func toggle(_ site: String) {
         guard publishing.job(for: note, on: site) == nil else { return }
         if chosen.remove(site) == nil { chosen.insert(site) }
+        // A field emptied for one post says nothing about another's, and looks the same as one left alone.
+        if typedSlug == "", slugsDiffer { typedSlug = nil }
+        if typedExcerpt == "", excerptsDiffer { typedExcerpt = nil }
         // It may be one added since.
         loadPictures()
     }
@@ -294,7 +309,7 @@ public final class PublishDraft: Identifiable {
 
     private func makeJobs(date: Date) -> [PublishJob] {
         let typed = Self.list(tags), keepsTags = tags == startingTags
-        let slug = slug.trimmingCharacters(in: .whitespaces), excerpt = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = typedSlug?.trimmingCharacters(in: .whitespaces), excerpt = typedExcerpt?.trimmingCharacters(in: .whitespacesAndNewlines)
         // Ghost's first, for the others to link to.
         var jobs: [PublishJob] = []
         for d in ready.sorted(by: { $0.site.kind == .ghost && $1.site.kind != .ghost }) {
@@ -304,8 +319,8 @@ public final class PublishDraft: Identifiable {
             (job.post, job.version) = (d.existing?.post, d.existing?.version)
             if d.site.kind == .ghost {
                 // Left alone unless changed here: Ghost makes its own from the title and the first words.
-                if !slug.isEmpty, slug != d.existing?.slug { job.slug = slug }
-                if excerpt != d.existing?.excerpt ?? "" { job.excerpt = excerpt }
+                if let slug, !slug.isEmpty, slug != d.existing?.slug { job.slug = slug }
+                if let excerpt, excerpt != d.existing?.excerpt ?? "" { job.excerpt = excerpt }
             } else if canSendLink, sendsLink {
                 if sendsToPublicGhost, let ghost = jobs.first(where: { job in ready.contains { $0.id == job.site && $0.site.kind == .ghost && status($0) == .published } }) { job.form = .linkAfter(ghost.id) }
                 else if let linkTarget { job.form = .link(linkTarget) }

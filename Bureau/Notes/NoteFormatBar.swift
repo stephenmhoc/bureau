@@ -3,7 +3,7 @@ import UIKit
 
 /// What the format bar and the keyboard can do to a note.
 enum NoteFormat: Hashable {
-    case block(MarkdownEditing.Block), wrap(String), indent(Int), link, table
+    case block(MarkdownEditing.Block), wrap(String), indent(Int), link, table, tick, tickAll(Bool), moveTicked, move(up: Bool)
 }
 
 /// Formatting on glass over the keyboard, and hiding the keyboard on its own at the end. The formats scroll when there
@@ -122,6 +122,10 @@ final class NoteFormatBar: UIView {
             ]),
             UIMenu(options: .displayInline, children: [action("Numbered List", "list.number", .block(.number)), action("Quote", "text.quote", .block(.quote))]),
             UIMenu(options: .displayInline, children: [action("Strikethrough", "strikethrough", .wrap("~~")), action("Code", "chevron.left.forwardslash.chevron.right", .wrap("`"))]),
+            UIMenu(title: "Checklist Items", image: UIImage(systemName: "checklist"), children: [
+                action("Check All", "checkmark.circle", .tickAll(true)), action("Uncheck All", "circle", .tickAll(false)),
+                action("Move Checked to Bottom", "arrow.down.to.line", .moveTicked),
+            ]),
         ])
     }
 

@@ -77,14 +77,6 @@ final class NoteStyler {
         return p
     }
 
-    private static func pattern(_ s: String) -> NSRegularExpression { try! NSRegularExpression(pattern: s) }
-    private static let codeSpan = pattern("(`+)(?!`)(.+?)(?<!`)\\1(?!`)")
-    private static let strong = pattern(#"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)
-    private static let emphasis = pattern(#"(?<![*_\w])([*_])(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![*_\w])|(?<=\*\*)(\*)(?=[^\s*])(.+?)(?<=[^\s*])\3(?=\*\*)"#)
-    private static let strike = pattern(#"(~~)(?=\S)(.+?)(?<=\S)\1"#)
-    private static let words = pattern(#"(?<!!)\[([^\]\n]+)\]\(([^)\s]+)\)"#)
-    private static let address = pattern(#"(?<![(\w])https?://[^\s<>()]*[^\s<>().,;:!?'"]"#)
-
     /// - Parameters:
     ///   - range: what changed, or nil for the whole note.
     ///   - active: the selection, whose lines show their marks. nil when the note isn't being edited.
@@ -128,7 +120,7 @@ final class NoteStyler {
             var end = 0, contents = 0
             s.getLineStart(nil, end: &end, contentsEnd: &contents, for: NSRange(location: at, length: 0))
             let line = NSRange(location: at, length: contents - at), isActive = active.map { $0.location <= contents && NSMaxRange($0) >= at } ?? false
-            inline(cell, s.substring(with: line), at: at, NSRange(location: 0, length: line.length), heading: heading) { r in
+            inline(cell, s.substring(with: line), at: at, from: 0, heading: heading) { r in
                 cell.addAttributes(isActive ? [.foregroundColor: Self.quiet] : [.font: fonts["none"]!, .foregroundColor: PlatformColor.clear], range: r)
             }
             at = end
@@ -221,61 +213,45 @@ final class NoteStyler {
         case .body, .fence:
             break
         }
-        inline(storage, text, at: l.location, NSRange(location: line.prefix, length: max(0, (text as NSString).length - line.prefix)), heading: font != "body", hide: hide)
+        inline(storage, text, at: l.location, from: line.prefix, heading: font != "body", hide: hide)
     }
 
-    /// - Parameter at: where the line starts in the note; `r` is within the line. The patterns run on the line alone, since
-    ///   handing them the note would copy it for every line.
-    private func inline(_ storage: NSMutableAttributedString, _ line: String, at start: Int, _ r: NSRange, heading: Bool, hide: (NSRange) -> Void) {
-        guard r.length > 0, line.utf16.contains(where: { $0 == 42 || $0 == 95 || $0 == 96 || $0 == 126 || $0 == 91 || $0 == 58 }) else { return }
-        let ns = line as NSString
+    /// - Parameter at: where the line starts in the note, whose words start at `from`.
+    private func inline(_ storage: NSMutableAttributedString, _ line: String, at start: Int, from: Int, heading: Bool, hide: (NSRange) -> Void) {
+        let spans = MarkdownInline.spans(line, from: from)
+        guard !spans.isEmpty else { return }
         func moved(_ r: NSRange) -> NSRange { NSRange(location: r.location + start, length: r.length) }
-        var literal = IndexSet(), bold = IndexSet()
-        func each(_ p: NSRegularExpression, _ body: (NSTextCheckingResult) -> Void) {
-            p.enumerateMatches(in: line, options: [.withTransparentBounds], range: r) { m, _, _ in
-                if let m, !literal.contains(m.range.location) { body(m) }
+        var literal = IndexSet(), bold = IndexSet(), italic = IndexSet()
+        for x in spans {
+            let words = moved(x.inner), inner = x.inner.location..<NSMaxRange(x.inner)
+            switch x.kind {
+            case .code:
+                literal.insert(integersIn: inner)
+                storage.addAttributes([.font: fonts["code"]!, .backgroundColor: Self.code], range: words)
+            case .strong: bold.insert(integersIn: inner)
+            case .emphasis: italic.insert(integersIn: inner)
+            case .strike: storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: Self.muted], range: words)
+            case .link(let url):
+                storage.addAttributes([.foregroundColor: Self.link, .noteLink: url], range: words)
+                #if os(macOS)
+                // The words can say anything, so resting the pointer on them shows where they really go.
+                storage.addAttribute(.toolTip, value: url, range: words)
+                #endif
+            case .address(let url): storage.addAttributes([.foregroundColor: Self.link, .noteLink: url], range: words)
+            case .escape: break
+            // `NoteImages` has those of the note's own; any other is as it was written.
+            case .image: continue
             }
         }
-        /// Sets type on words, leaving any code among them as code.
-        func set(_ font: String, _ r: NSRange) {
-            guard let words = Range(r) else { return }
-            for part in IndexSet(integersIn: words).subtracting(literal).rangeView { storage.addAttribute(.font, value: fonts[font]!, range: moved(NSRange(part))) }
+        if !heading {
+            for (font, set) in [("bold", bold.subtracting(italic)), ("italic", italic.subtracting(bold)), ("both", bold.intersection(italic))] {
+                for r in set.subtracting(literal).rangeView { storage.addAttribute(.font, value: fonts[font]!, range: moved(NSRange(r))) }
+            }
         }
-        func ends(_ m: NSTextCheckingResult, _ n: Int) {
-            hide(moved(NSRange(location: m.range.location, length: n)))
-            hide(moved(NSRange(location: NSMaxRange(m.range) - n, length: n)))
-        }
-        each(Self.codeSpan) { m in
-            literal.insert(integersIn: m.range.location..<NSMaxRange(m.range))
-            storage.addAttributes([.font: fonts["code"]!, .backgroundColor: Self.code], range: moved(m.range(at: 2)))
-            ends(m, m.range(at: 1).length)
-        }
-        each(Self.strong) { m in
-            bold.insert(integersIn: m.range.location..<NSMaxRange(m.range))
-            if !heading { set("bold", m.range(at: 2)) }
-            ends(m, 2)
-        }
-        each(Self.emphasis) { m in
-            let inner = m.range(at: 2).location == NSNotFound ? m.range(at: 4) : m.range(at: 2)
-            if !heading { set(bold.contains(inner.location) ? "both" : "italic", inner) }
-            ends(m, 1)
-        }
-        each(Self.strike) { m in
-            storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: Self.muted], range: moved(m.range(at: 2)))
-            ends(m, 2)
-        }
-        each(Self.words) { m in
-            literal.insert(integersIn: m.range.location..<NSMaxRange(m.range))
-            storage.addAttributes([.foregroundColor: Self.link, .noteLink: ns.substring(with: m.range(at: 2))], range: moved(m.range(at: 1)))
-            #if os(macOS)
-            // The words can say anything, so resting the pointer on them shows where they really go.
-            storage.addAttribute(.toolTip, value: ns.substring(with: m.range(at: 2)), range: moved(m.range(at: 1)))
-            #endif
-            hide(moved(NSRange(location: m.range.location, length: 1)))
-            hide(moved(NSRange(location: NSMaxRange(m.range(at: 1)), length: NSMaxRange(m.range) - NSMaxRange(m.range(at: 1)))))
-        }
-        each(Self.address) { m in
-            storage.addAttributes([.foregroundColor: Self.link, .noteLink: ns.substring(with: m.range)], range: moved(m.range))
+        // After the type, which would show them again.
+        for x in spans {
+            if case .image = x.kind { continue }
+            for r in [NSRange(location: x.outer.location, length: x.inner.location - x.outer.location), NSRange(location: NSMaxRange(x.inner), length: NSMaxRange(x.outer) - NSMaxRange(x.inner))] where r.length > 0 { hide(moved(r)) }
         }
     }
 }

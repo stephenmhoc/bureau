@@ -163,7 +163,7 @@ public struct MicropubClient: Sendable {
     private func postURL(_ body: some Encodable, fallback: String? = nil) async throws -> String {
         let (_, response) = try await exchange(Self.endpoint, method: "POST", body: try JSONEncoder().encode(body),
                                                contentType: "application/json")
-        guard let url = response.value(forHTTPHeaderField: "Location") ?? fallback else {
+        guard let url = response.value(forHTTPHeaderField: "Location").flatMap({ $0.isEmpty ? nil : $0 }) ?? fallback else {
             throw GhostError.unexpectedResponse("No post URL returned.")
         }
         return url
@@ -197,11 +197,12 @@ public struct MicropubClient: Sendable {
         guard let http = response as? HTTPURLResponse else {
             throw GhostError.unexpectedResponse("Not an HTTP response.")
         }
-        guard (200..<300).contains(http.statusCode) else { throw Self.error(status: http.statusCode, data: data) }
+        guard (200..<300).contains(http.statusCode) else { throw Self.error(status: http.statusCode, data: data, method: method) }
         return (data, http)
     }
 
-    static func error(status: Int, data: Data) -> GhostError {
+    static func error(status: Int, data: Data, method: String = "GET") -> GhostError {
+        if let unclear = GhostError.unclear(status: status, method: method) { return unclear }
         // Anything else in the body may be a whole web page, or my own post sent back.
         let said = (try? JSONDecoder().decode(ErrorIn.self, from: data))?.errorDescription, message = said.map(GhostError.capped) ?? "It gave no reason."
         switch status {
@@ -248,7 +249,8 @@ private struct ItemIn: Decodable {
         let content: [String]?
         let category: [String]?
         let published: [String]?
-        let url: [String]
+        // Not said by every site when it was asked by its address.
+        let url: [String]?
         let postStatus: [String]?
         enum CodingKeys: String, CodingKey {
             case name, content, category, published, url
@@ -258,10 +260,10 @@ private struct ItemIn: Decodable {
     let properties: Properties
 
     var post: MicropubPost {
-        MicropubPost(url: properties.url.first ?? "", title: properties.name?.first ?? "",
+        MicropubPost(url: properties.url?.first ?? "", title: properties.name?.first ?? "",
                      content: properties.content?.first ?? "", categories: properties.category ?? [],
                      status: properties.postStatus?.first == "draft" ? .draft : .published,
-                     published: properties.published?.first.flatMap { try? Date($0, strategy: .iso8601) })
+                     published: properties.published?.first.flatMap { (try? Date($0, strategy: .iso8601)) ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0)) })
     }
 }
 

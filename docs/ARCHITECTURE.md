@@ -529,12 +529,17 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 - **Widgets, the share extension and App Intents** open the replica itself, which lives in the App Group on iOS.
   - The file is in WAL mode with a busy timeout, and opening it is coordinated between processes. The clock is read and advanced inside the write transaction, so processes that share the replica's node id never issue the same clock.
   - An extension opens the file briefly, changes it only through `Library`, closes it, and tells the app with a Darwin notification. It may send the outbox, but only the app pulls.
+  - The share sheet's images and files are encrypted into the replica's folder and marked as waiting. The app sends their bytes at its next sync, since an extension may not live long enough.
   - The app suspends its database before iOS suspends the app, since iOS kills one that keeps a lock on a shared file.
   - A `bureau://` link is untrusted: `show` and `add` only navigate or fill in a draft, and `connect` and `invite` wait for the person to confirm in the app.
 - **Mac Quick Entry.**
   - Opens with ⌃⌥Space, which is configurable, registered with `RegisterEventHotKey`.
   - Shows a non-activating `NSPanel`.
   - Also available from Services and from App Intents.
+- **Mac Quick Note.**
+  - Opens with ⌃⌥N, which is configurable, from the Dock menu, and from Services with the words or files selected in another app.
+  - Shows a non-activating `NSPanel` with the ordinary note editor. The note is real from the start; one left blank is taken away.
+  - There's no Mac share extension: it would need an App ID, a provisioning profile and an App Group of its own, and the replica to move out of the app's container.
 - **Menu bar extra.** An `NSStatusItem` with an `NSPanel`, as in MenuMines.
 - **Sandbox.**
   - `~/reMarkable` and the export folder are chosen once and kept as security-scoped bookmarks.

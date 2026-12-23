@@ -2,6 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// A note's page: its title, the line under it and its text, scrolling together. It draws and lays out; `NoteEditor` decides.
 final class NoteTextView: UITextView {
@@ -35,6 +36,8 @@ final class NoteTextView: UITextView {
     var onWrap: (String) -> Void = { _ in }
     /// A link pasted over some words. Returns whether it was taken.
     var onPasteLink: (String) -> Bool = { _ in false }
+    /// Pasting words, just as they are or with their formatting. Returns whether there were any.
+    var onPaste: (_ isPlain: Bool) -> Bool = { _ in false }
     /// Return, and Backspace, at a place in a list. Returns whether there was something else to do than usual.
     var onReturn: (NSRange) -> Bool = { _ in false }
     var onDeleteMark: (Int) -> Bool = { _ in false }
@@ -378,7 +381,8 @@ final class NoteTextView: UITextView {
     // MARK: Keys and the edit menu
 
     override var keyCommands: [UIKeyCommand]? {
-        guard isEditable, markedTextRange == nil else { return super.keyCommands }
+        // Also asked while the title, which is in it, has the keyboard.
+        guard isEditable, isFirstResponder, markedTextRange == nil else { return super.keyCommands }
         let tabs = [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tab)), UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(backTab))]
         for c in tabs { c.wantsPriorityOverSystemBehavior = true }
         return (super.keyCommands ?? []) + tabs
@@ -393,13 +397,34 @@ final class NoteTextView: UITextView {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(toggleBoldface(_:)) || action == #selector(toggleItalics(_:)) { return isEditable && isFirstResponder }
         if action == #selector(paste(_:)), isEditable, isFirstResponder, UIPasteboard.general.hasImages { return true }
+        if action == #selector(pasteAndMatchStyle(_:)) { return isEditable && isFirstResponder && UIPasteboard.general.hasStrings }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
         if isEditable, selectedRange.length > 0, UIPasteboard.general.hasURLs, let url = UIPasteboard.general.url?.absoluteString, onPasteLink(url) { return }
-        if isEditable, onPasteFiles() { return }
+        if isEditable, onPasteFiles() || onPaste(false) { return }
         super.paste(sender)
+    }
+
+    override func pasteAndMatchStyle(_ sender: Any?) { if !onPaste(true) { super.pasteAndMatchStyle(sender) } }
+
+    override func copy(_ sender: Any?) {
+        guard let items = copied() else { return super.copy(sender) }
+        UIPasteboard.general.setItems([items])
+    }
+
+    override func cut(_ sender: Any?) {
+        let items = copied()
+        super.cut(sender)
+        if let items { UIPasteboard.general.setItems([items]) }
+    }
+
+    /// The selection's Markdown as it's written, and the same formatted for other apps.
+    private func copied() -> [String: Any]? {
+        guard selectedRange.length > 0, let text else { return nil }
+        let range = MarkdownEditing.copied(text, selectedRange)
+        return [UTType.utf8PlainText.identifier: (text as NSString).substring(with: range), UTType.html.identifier: Data(MarkdownEditing.formatted(text, range).utf8)]
     }
 
     let undo = NoteUndo()
@@ -429,6 +454,17 @@ final class NoteTextView: UITextView {
 final class NoteTitleView: UITextView {
     let placeholder = UILabel()
     var onComposed: () -> Void = {}
+    /// Tab goes on to the text, as Return does.
+    var onTab: () -> Void = {}
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard isEditable, isFirstResponder, markedTextRange == nil else { return super.keyCommands }
+        let tab = UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(tab))
+        tab.wantsPriorityOverSystemBehavior = true
+        return (super.keyCommands ?? []) + [tab]
+    }
+
+    @objc private func tab() { onTab() }
 
     override func unmarkText() {
         super.unmarkText()

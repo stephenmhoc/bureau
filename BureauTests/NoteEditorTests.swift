@@ -343,6 +343,117 @@ struct NoteEditorTests {
         #expect(e.view.selectedRange.location == 6)
     }
 
+    @Test func numbersFollowTheirItemsInOneStep() throws {
+        let e = try open("1. a\n2. b\n3. c"), undo = try #require(e.view.undoManager)
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 4, length: 0)
+        e.view.insertText("\n")
+        #expect(e.view.text == "1. a\n2. \n3. b\n4. c" && e.view.selectedRange == NSRange(location: 8, length: 0))
+        #expect(e.session.text == e.view.text)
+        undo.undo()
+        #expect(e.view.text == "1. a\n2. b\n3. c")
+        e.view.selectedRange = NSRange(location: 9, length: 0)
+        e.view.onTab(1)
+        #expect(e.view.text == "1. a\n   1. b\n2. c" && undo.undoActionName == "Indent")
+        undo.undo()
+        #expect(e.view.text == "1. a\n2. b\n3. c")
+        // The first has nothing to go under, and a tab in it would help nobody.
+        e.view.selectedRange = NSRange(location: 4, length: 0)
+        e.view.onTab(1)
+        #expect(e.view.text == "1. a\n2. b\n3. c")
+    }
+
+    @Test func returnOnAnEmptyItemGoesOutAndRenumbers() throws {
+        let e = try open("1. a\n   1. \n   2. b\n2. c")
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 11, length: 0)
+        e.view.insertText("\n")
+        #expect(e.view.text == "1. a\n2. \n   1. b\n3. c")
+        e.view.undoManager?.undo()
+        #expect(e.view.text == "1. a\n   1. \n   2. b\n2. c")
+    }
+
+    @Test func tabInTheTitleGoesToTheText() throws {
+        let e = try open("one")
+        e.view.title.becomeFirstResponder()
+        // The text's own Tab, which the title is inside, isn't offered.
+        #expect(e.view.keyCommands?.contains { $0.input == "\t" } != true)
+        let tab = try #require(e.view.title.keyCommands?.first { $0.input == "\t" }?.action)
+        _ = e.view.title.perform(tab)
+        #expect(e.view.isFirstResponder && e.view.text == "one" && e.view.title.text == "Trip")
+        // And back, where there's no list to take it.
+        e.view.onTab(-1)
+        #expect(e.view.title.isFirstResponder)
+    }
+
+    @Test func movingAndCheckingAreStepsToUndo() throws {
+        let e = try open("- [x] a\n- [ ] b\n- [ ] c"), undo = try #require(e.view.undoManager)
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 7, length: 0)
+        e.format(.move(up: false))
+        #expect(e.view.text == "- [ ] b\n- [x] a\n- [ ] c" && e.view.selectedRange.location == 15)
+        e.format(.moveTicked)
+        e.format(.tick)
+        #expect(e.view.text == "- [ ] b\n- [ ] c\n- [ ] a")
+        e.format(.tickAll(true))
+        #expect(e.view.text == "- [x] b\n- [x] c\n- [x] a")
+        for _ in 0..<4 { undo.undo() }
+        #expect(e.view.text == "- [x] a\n- [ ] b\n- [ ] c")
+    }
+
+    @Test func formattedTextIsPastedAsMarkdownUnlessPlainIsAskedFor() throws {
+        let e = try open("see  now\n```\n\n```"), was: String = e.view.text
+        defer { UIPasteboard.general.items = [] }
+        e.view.becomeFirstResponder()
+        UIPasteboard.general.setItems([["public.html": Data("<ul><li>x</li></ul><p>the <b>plan</b></p>".utf8), "public.utf8-plain-text": "x\n3. *plan*"]])
+        e.view.selectedRange = NSRange(location: 4, length: 0)
+        e.view.paste(nil)
+        #expect(e.view.text == "see \n\n- x\n\nthe **plan** now\n```\n\n```")
+        e.view.undoManager?.undo()
+        #expect(e.view.text == was)
+        // The words as they came, and in code always.
+        e.view.selectedRange = NSRange(location: 4, length: 0)
+        #expect(e.view.canPerformAction(#selector(UIResponderStandardEditActions.pasteAndMatchStyle(_:)), withSender: nil))
+        e.view.pasteAndMatchStyle(nil)
+        #expect(e.view.text == "see x\n3. *plan* now\n```\n\n```")
+        e.view.undoManager?.undo()
+        e.view.selectedRange = NSRange(location: 13, length: 0)
+        e.view.paste(nil)
+        #expect(e.view.text == "see  now\n```\nx\n3. *plan*\n```")
+    }
+
+    @Test func aCopyHasTheMarkdownAndItFormatted() throws {
+        let e = try open("- [ ] a **b**\n- [x] c")
+        defer { UIPasteboard.general.items = [] }
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 6, length: 15)
+        e.view.copy(nil)
+        #expect(UIPasteboard.general.string == "- [ ] a **b**\n- [x] c")
+        let html = try #require(UIPasteboard.general.data(forPasteboardType: "public.html").map { String(decoding: $0, as: UTF8.self) })
+        #expect(html.contains("<li>\u{2610} a <b>b</b></li>"))
+        // Back in Bureau, it's the same.
+        e.view.selectedRange = NSRange(location: 21, length: 0)
+        e.view.insertText("\n\n")
+        e.view.paste(nil)
+        #expect(e.view.text.hasSuffix("\n\n- [ ] a **b**\n- [x] c"))
+        e.view.selectedRange = NSRange(location: 8, length: 5)
+        e.view.cut(nil)
+        #expect(e.view.text.hasPrefix("- [ ] a") && !e.view.text.hasPrefix("- [ ] a **") && UIPasteboard.general.string == "**b**")
+    }
+
+    /// An input method, dictation or autocorrect that holds on to a place finds the word it meant there, or is refused.
+    @Test func aLateReplacementLandsWhereItsWordWent() async throws {
+        let e = try open("teh cat\n")
+        e.view.becomeFirstResponder()
+        let word = try #require(e.view.textRange(NSRange(location: 0, length: 3)))
+        try arrive(e.id, "one\nteh cat\n")
+        try await Task.sleep(for: .milliseconds(100))
+        if e.view.text(in: word) == "teh" { e.view.replace(word, withText: "the") }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(["one\nteh cat\n", "one\nthe cat\n"].contains(e.view.text))
+        #expect(e.session.text == e.view.text)
+    }
+
     @Test func aNoteDeletedElsewhereComesBackIfIKeepTyping() throws {
         let e = try open("one")
         library.delete(RecordRef(.note, e.id))

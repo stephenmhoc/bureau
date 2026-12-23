@@ -115,6 +115,10 @@ private let sampleKey = "6ae4057d55c8400001a47b58:" + String(repeating: "ab", co
         #expect(GhostClient.error(status: 403, data: Data()) == .forbidden("forbidden"))
         #expect(GhostClient.error(status: 503, data: Data()).isTransient)
         #expect(!GhostClient.error(status: 422, data: Data()).isTransient)
+        for error in [GhostClient.error, MicropubClient.error] as [(Int, Data, String) -> GhostError] {
+            for status in [303, 408, 460, 499, 500, 504, 524] { #expect(!error(status, Data(), "POST").isRefusal, "\(status) may have done it") }
+            for status in [301, 400, 401, 403, 404, 409, 413, 422, 429, 451] { #expect(error(status, Data(), "POST").isRefusal, "\(status)") }
+        }
     }
 }
 
