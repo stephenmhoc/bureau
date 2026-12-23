@@ -144,4 +144,17 @@ struct RecordLinkTests {
         print("SPEED links in 5,000 notes: \(took)")
         #expect(took < .seconds(2))
     }
+
+    /// All of it goes, whatever is in the device's name and however it's written: it holds a key.
+    @Test func nothingIsLeftOfASetupLink() {
+        let link = "bureau://connect?u=https://a.example&k=KEY&d=Ada's%20Mac%20(2)&t=bud_SECRET"
+        for body in [link, "x \(link) y", "[setup](\(link))", "![s](\(link))", "<\(link)>", "`\(link)`", "| a |\n|---|\n| \(link) |", "[a\\]b](\(link))", "```\n\(link)\n```", "[s][1]\n\n[1]: \(link)",
+                     "bureau:\\/\\/connect?t=bud_SECRET", "bureau&#58;//connect?t=bud_SECRET", "bureau://connect?u=x&t=bud\\_SECRET", "bureau:connect?t=bud_SECRET", "BUREAU://CONNECT?T=bud_SECRET", "bureau://connect?d=a\"b|c&t=bud_SECRET"] {
+            #expect(RecordLink.hasAddress(body), "\(body)")
+            for out in [RecordLink.shareable(body), RecordLink.withoutAddresses(body), RecordLink.publishable(body), RichText(markdown: body).html()] {
+                #expect(!out.contains("SECRET") && !out.contains("KEY"), "\(body) gave \(out)")
+            }
+        }
+        #expect(RecordLink.shareable("x \(link) y") == "x y" && RecordLink.shareable("[setup](\(link)) y") == "setup y" && RecordLink.shareable("Bureau: connect it") == "Bureau: connect it")
+    }
 }

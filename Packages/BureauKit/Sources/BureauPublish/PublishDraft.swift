@@ -45,19 +45,36 @@ public final class PublishDraft: Identifiable {
     /// What I've typed, or nil while each post keeps its own.
     private var typedSlug: String?
     private var typedExcerpt: String?
+    /// The sites whose excerpt I've taken out. It says nothing about a post chosen later.
+    private var emptied: Set<String> = []
     /// The end of the address on Ghost. Left alone, each post keeps its own, and a new one gets it from the title.
     public var slug: String {
         get { typedSlug ?? shared(\.slug) }
         set { typedSlug = newValue == shared(\.slug) ? nil : newValue }
     }
     public var excerpt: String {
-        get { typedExcerpt ?? shared(\.excerpt) }
-        set { typedExcerpt = newValue == shared(\.excerpt) ? nil : newValue }
+        get { typedExcerpt ?? (excerpts.count == 1 ? excerpts.first! : "") }
+        set {
+            guard newValue != excerpt else { return }
+            let sites = ghosts.map(\.id), there = shared(\.excerpt)
+            typedExcerpt = newValue.isEmpty || newValue == there ? nil : newValue
+            if newValue.isEmpty, !there.isEmpty { emptied.formUnion(sites) } else if !newValue.isEmpty, newValue == there { emptied.subtract(sites) }
+        }
     }
     /// The Ghost posts it goes to have different ones, so the field starts empty.
     public var slugsDiffer: Bool { theirs(\.slug).count > 1 }
-    public var excerptsDiffer: Bool { theirs(\.excerpt).count > 1 }
-    private func theirs(_ field: (Publication) -> String?) -> Set<String> { Set(ready.filter { $0.site.kind == .ghost }.map { $0.existing.flatMap(field) ?? "" }) }
+    public var excerptsDiffer: Bool { excerpts.count > 1 }
+    /// What an empty field means for the posts it's about.
+    public var slugPrompt: String { slugsDiffer ? "Each post keeps its own" : shared(\.slug).isEmpty ? "Made from the title" : "Stays as it is" }
+    public var excerptPrompt: String {
+        guard excerptsDiffer else { return "The first words" }
+        let none = ghosts.filter { emptied.contains($0.id) && $0.existing?.excerpt?.isEmpty == false }.map(\.site.name)
+        return none.isEmpty ? "Each post keeps its own" : "None on \(none.formatted(.list(type: .and))). The rest keep their own"
+    }
+    private var ghosts: [Destination] { ready.filter { $0.site.kind == .ghost } }
+    /// As they'd be with nothing typed.
+    private var excerpts: Set<String> { Set(ghosts.map { emptied.contains($0.id) ? "" : $0.existing?.excerpt ?? "" }) }
+    private func theirs(_ field: (Publication) -> String?) -> Set<String> { Set(ghosts.map { $0.existing.flatMap(field) ?? "" }) }
     private func shared(_ field: (Publication) -> String?) -> String { let all = theirs(field); return all.count == 1 ? all.first! : "" }
     /// Micro.blog gets a link to the Ghost post and the first paragraph, rather than the whole note again.
     public var sendsLink = true
@@ -169,9 +186,10 @@ public final class PublishDraft: Identifiable {
             }
         }
         let note = current, blog = blog
+        let typed = makeJobs(date: .now).contains { $0.fields.contains { PublishText.hasAddress($0) || PublishText.hasSetupLink($0) } }
         let leads = blog?.leadsToBureau == true && !textChecks.contains { $0.result == .blocked }
         return PublishChecks.review(unreviewed: note?.unreviewed ?? 0, conflicts: note?.conflicts ?? 0)
-            + html.checks(isAllowed: allowsActiveHTML, agent: agent, raw: blog, isRawAllowed: allowsRaw) + textChecks + linkCheck + (leads ? [PublishChecks.rawBureau] : []) + PublishChecks.images(states)
+            + html.checks(isAllowed: allowsActiveHTML, agent: agent, raw: blog, isRawAllowed: allowsRaw) + textChecks + linkCheck + (leads ? [PublishChecks.rawBureau] : []) + (typed ? [PublishChecks.fields] : []) + PublishChecks.images(states)
     }
 
     /// The agent whose changes are in the text, if one's are still to review or it wrote last.
@@ -220,9 +238,6 @@ public final class PublishDraft: Identifiable {
     public func toggle(_ site: String) {
         guard publishing.job(for: note, on: site) == nil else { return }
         if chosen.remove(site) == nil { chosen.insert(site) }
-        // A field emptied for one post says nothing about another's, and looks the same as one left alone.
-        if typedSlug == "", slugsDiffer { typedSlug = nil }
-        if typedExcerpt == "", excerptsDiffer { typedExcerpt = nil }
         // It may be one added since.
         loadPictures()
     }
@@ -328,20 +343,22 @@ public final class PublishDraft: Identifiable {
 
     private func makeJobs(date: Date) -> [PublishJob] {
         let typed = Self.list(tags), keepsTags = tags == startingTags
-        let slug = typedSlug?.trimmingCharacters(in: .whitespaces), excerpt = typedExcerpt?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = typedSlug?.trimmingCharacters(in: .whitespaces), words = typedExcerpt?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only spaces, it's as good as empty, which says nothing when they differ.
+        let excerpt = words?.isEmpty == true && excerptsDiffer ? nil : words
         // Ghost's first, for the others to link to.
         var jobs: [PublishJob] = []
         for d in ready.sorted(by: { $0.site.kind == .ghost && $1.site.kind != .ghost }) {
             // Nil for a post I haven't changed that about: it stays as it is there, even if that's news here.
-            let sent = RecordLink.outside(body) { address(of: $0, on: d.id) }
-            var job = PublishJob(note: note, site: d.site, title: title, body: sent, status: d.existing == nil ? status(d) : statuses[d.id],
+            let sent = RecordLink.publishable(body) { address(of: $0, on: d.id) }, name = RecordLink.withoutAddresses(title)
+            var job = PublishJob(note: note, site: d.site, title: name, body: sent, status: d.existing == nil ? status(d) : statuses[d.id],
                                  tags: keepsTags && d.existing != nil ? nil : typed, date: date)
             (job.post, job.version) = (d.existing?.post, d.existing?.version)
-            if sent != body { job.digest = digest }
+            if sent != body || name != title { job.digest = digest }
             if d.site.kind == .ghost {
                 // Left alone unless changed here: Ghost makes its own from the title and the first words.
                 if let slug, !slug.isEmpty, slug != d.existing?.slug { job.slug = slug }
-                if let excerpt, excerpt != d.existing?.excerpt ?? "" { job.excerpt = excerpt }
+                if let excerpt = excerpt ?? (emptied.contains(d.id) ? "" : nil), excerpt != d.existing?.excerpt ?? "" { job.excerpt = excerpt }
             } else if canSendLink, sendsLink {
                 if sendsToPublicGhost, let ghost = jobs.first(where: { job in ready.contains { $0.id == job.site && $0.site.kind == .ghost && status($0) == .published } }) { job.form = .linkAfter(ghost.id) }
                 else if let linkTarget { job.form = .link(linkTarget) }

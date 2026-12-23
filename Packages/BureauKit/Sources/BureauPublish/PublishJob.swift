@@ -154,6 +154,9 @@ public struct PublishJob: Codable, Sendable, Identifiable, Equatable {
     /// The site gets that as Markdown and makes the page itself. Ghost gets the page.
     var isSentAsMarkdown: Bool { action == .post && !site.hasPrefix("ghost:") }
 
+    /// What I typed for it, rather than what the note says.
+    var fields: [String] { [slug, excerpt].compactMap(\.self) + (tags ?? []) }
+
     /// The title and Markdown that go to the site.
     func content() -> (title: String, markdown: String) {
         let text = PublishText.replacingImages(uploaded, in: body)

@@ -62,16 +62,36 @@ public enum RecordLink {
 
     /// Any address of Bureau's own, which may hold an id or a key. Not the full stop after it.
     private static let address = #"bureau://[^\s<>()\[\]"'`|\\]*[^\s<>()\[\]"'`|\\.,;:!?*_~]"#
-    private static let addresses = try! NSRegularExpression(pattern: "<?" + address + ">?", options: .caseInsensitive)
+    /// A setup link holds a key, and a device's name may have anything in it, so all of it goes, up to the next space. Also one
+    /// written with entities or escapes, which is whole again once it's on a page.
+    private static let setup = #"bureau(?:\\?:|&#0*58;|&#x0*3a;|&colon;)(?:\\?/|&#0*47;|&#x0*2f;|&sol;)*connect\S*"#
+    private static let addresses = try! NSRegularExpression(pattern: "[<`]*" + setup + "|<?" + address + ">?", options: .caseInsensitive)
     /// But for the links to a note's own images and files, which whoever sends it out puts something in place of.
-    private static let others = try! NSRegularExpression(pattern: #"(?:(?<!\]\()(?<!\]\(<)(?<!\]: )|(?=<?bureau://(?!attachment/)))<?"# + address + ">?", options: .caseInsensitive)
+    private static let others = try! NSRegularExpression(pattern: "[<`]*" + setup + #"|(?:(?<!\]\()(?<!\]\(<)(?<!\]: )|(?=<?bureau://(?!attachment/)))<?"# + address + ">?", options: .caseInsensitive)
+
+    /// But for the note's own images and files.
+    private static let notOwn = try! NSRegularExpression(pattern: "[<`]*" + setup + "|(?!<?bureau://attachment/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})<?" + address + ">?", options: .caseInsensitive)
 
     /// `outside`, without the addresses that are only typed there either: for sharing, exporting and printing.
     public static func shareable(_ markdown: String) -> String {
-        guard markdown.range(of: "bureau://", options: .caseInsensitive) != nil else { return markdown }
-        // Links to other things here, or written wrong, are their words too.
-        return remove(others, from: outside(markdown).replacingOccurrences(of: #"\[([^\]\n]*)\]\(<?bureau://(?!attachment/)[^)\s]*\)"#, with: "$1", options: [.regularExpression, .caseInsensitive]))
+        guard mayHaveAddress(markdown) else { return markdown }
+        return remove(others, from: words(ofLinksIn: outside(markdown)))
     }
+
+    /// Links to other things here, or written wrong, are their words too.
+    private static func words(ofLinksIn markdown: String) -> String {
+        markdown.replacingOccurrences(of: #"\[([^\]\n]*)\]\(<?"# + setup, with: "$1", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: #"\[([^\]\n]*)\]\(<?bureau://(?!attachment/)[^)\s]*\)"#, with: "$1", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// The same for a post on the web, which gets the note's own images wherever the text has them.
+    /// - Parameter address: as in `outside`.
+    public static func publishable(_ markdown: String, address: (UUID) -> URL? = { _ in nil }) -> String {
+        guard mayHaveAddress(markdown) else { return markdown }
+        return remove(notOwn, from: words(ofLinksIn: outside(markdown, address: address)))
+    }
+
+    public static func hasAddress(_ words: String) -> Bool { !places(of: addresses, in: words).isEmpty }
 
     /// Words without any address of Bureau's own.
     public static func withoutAddresses(_ words: String) -> String { remove(addresses, from: words) }
@@ -98,8 +118,10 @@ public enum RecordLink {
         return out as String
     }
 
+    private static func mayHaveAddress(_ s: String) -> Bool { s.range(of: "bureau", options: .caseInsensitive) != nil }
+
     private static func places(of what: NSRegularExpression, in s: String) -> [NSRange] {
-        guard s.range(of: "bureau://", options: .caseInsensitive) != nil else { return [] }
+        guard mayHaveAddress(s) else { return [] }
         let s = s as NSString
         return what.matches(in: s as String, range: NSRange(location: 0, length: s.length)).map { m in
             // And one of the spaces it was between.

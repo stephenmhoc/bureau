@@ -855,10 +855,23 @@ final class Device {
         #expect(second.slug == "slug-b" && second.excerpt == "About b" && !second.slugsDiffer, "shows the one it goes to")
         second.excerpt = ""
         #expect(jobs(second).map(\.excerpt) == [""], "taken out there")
+        // Emptied for one, which says nothing about the other's, and isn't forgotten for that one.
         let grown = try sheet(d, id, on: [two])
         grown.excerpt = ""
         grown.toggle(one.id)
-        #expect(grown.excerptsDiffer && jobs(grown).map(\.excerpt) == [nil, nil], "emptied for one, which says nothing about the other")
+        #expect(grown.excerpt.isEmpty && grown.excerptPrompt == "None on Other. The rest keep their own")
+        grown.excerpt = "x"
+        grown.excerpt = ""
+        #expect(jobs(grown).map(\.excerpt) == [nil, ""])
+        let back = try sheet(d, id, on: [two])
+        back.excerpt = ""
+        #expect(back.excerpt.isEmpty && back.excerptPrompt == "The first words")
+        back.excerpt = "About b"
+        back.toggle(one.id)
+        #expect(back.excerptPrompt == "Each post keeps its own" && jobs(back).map(\.excerpt) == [nil, nil], "put back as it was")
+        let address = try sheet(d, id, on: [two])
+        address.slug = ""
+        #expect(address.slug.isEmpty && address.slugPrompt == "Stays as it is" && jobs(address).map(\.slug) == [nil], "a post always has one")
         both.slug = "new"
         #expect(jobs(both).map(\.slug) == ["new", "new"], "said for both")
         both.slug = ""
@@ -1629,6 +1642,70 @@ final class Device {
         let photo = try await d.pictures.addImage(picture(8, 8, .png), to: id).attachment.id
         d.edit(id, "[photo](\(AttachmentLink.url(photo))) <a href='bureau://note/1'>x</a>")
         #expect(try sheet(d, id).checks.contains { $0.id == "bureau" && $0.result == .blocked }, "said, though another link is fine")
+    }
+
+    /// Typed as text or code rather than as a link, it's still an id that's no one else's business.
+    @Test(arguments: both) func addressesOnlyTypedStayBehind(_ site: PublishSite) async throws {
+        let d = Device("mac", sites), other = UUID(), url = RecordLink.url(other), id = d.note("Why \(url)", "")
+        let photo = try await d.pictures.addImage(picture(8, 8, .png), to: id).markdown
+        for isUpdate in [false, true] {
+            d.edit(id, "First \(isUpdate), see \(url) now.\n\n\(photo)\n\n`\(url.uppercased())` ![A \(url) map](https://a.example/1.png)\n\n```\n\(url)\nbureau://attachment/odd\n```\n\n| a |\n|---|\n| \(url) |")
+            #expect(throws: Publishing.Refusal.leadsToBureau) { try d.publish(id, to: site) }
+            let s = try sheet(d, id, on: [site])
+            try await ready(s)
+            #expect(s.checks.first { $0.id == "addresses" }?.result == .warning && s.canPublish)
+            #expect(s.publish())
+            await d.settle(2)
+            let post = site.kind == .ghost ? sites.ghostPosts.map { "\($0)" } : sites.blogPosts.map { "\($0)" }
+            #expect(post.count == 1 && text(site).contains("First \(isUpdate), see now.") && text(site).contains("map"))
+            #expect(!["bureau://", other.uuidString].contains { post[0].range(of: $0, options: .caseInsensitive) != nil }, "\(post)")
+            let note = try #require(d.library.snapshot.note(id))
+            #expect(d.publishing.status(of: note) == .published(note.published, isBehind: false), "the note is what was sent")
+        }
+        #expect(sites.uploads.count == 1)
+    }
+
+    /// It holds a key, so nothing goes until it's gone from the note.
+    @Test func aSetupLinkStopsEverything() async throws {
+        let d = Device("mac", sites), key = "connect?u=https://a.example&k=secret&t=token"
+        let fine = try sheet(d, d.note()), id = d.note("Why", "")
+        #expect(fine.canPublish)
+        for link in ["bureau://\(key)", "`BUREAU://\(key)`", "```\nbureau://\(key)\n```", "[x](bureau://\(key))", "bureau&#58;//\(key)", "bureau:\\/\\/\(key)", "<!-- bureau://\(key) -->"] {
+            d.edit(id, "First.\n\n" + link)
+            for site in Self.both {
+                let s = try sheet(d, id, on: [site])
+                #expect(s.checks.first { $0.id == "key" }?.result == .blocked && !s.canPublish, "\(link)")
+                #expect(throws: Publishing.Refusal.setupLink, "\(link)") { try d.publish(id, to: site) }
+            }
+            let titled = d.note(link.replacingOccurrences(of: "\n", with: " "), "Fine.")
+            #expect(try sheet(d, titled).checks.contains { $0.id == "key" } && !sheet(d, titled).canPublish, "\(link)")
+            #expect(throws: Publishing.Refusal.setupLink, "\(link)") { try d.publish(titled) }
+        }
+        #expect(d.publishing.jobs.isEmpty && sites.requests.isEmpty)
+    }
+
+    /// One that was waiting when a version of Bureau that let them through was updated.
+    @Test func aWaitingPostWithAnAddressStops() async throws {
+        let d = Device("mac", sites), id = d.note()
+        try OutboxStore(url: d.url).save([PublishJob(note: id, site: FakeSites.ghostSite, title: "Why", body: "`\(RecordLink.url(UUID()))`", date: d.time)])
+        d.launch()
+        await d.settle(3)
+        #expect(sites.requests.isEmpty && d.publishing.jobs.map(\.problem) == [.other])
+    }
+
+    @Test func whatIsTypedInTheSheetIsCheckedToo() async throws {
+        let d = Device("mac", sites), id = d.note(), url = RecordLink.url(UUID())
+        for change in [{ $0.excerpt = "See \(url)" }, { $0.slug = url }, { $0.tags = "life, \(url)" }, { $0.tags = AttachmentLink.url(UUID()) }] as [(PublishDraft) -> Void] {
+            let s = try sheet(d, id)
+            change(s)
+            #expect(s.checks.contains { $0.id == "fields" && $0.result == .blocked } && !s.canPublish)
+        }
+        for change in [{ $0.excerpt = "See \(url)" }, { $0.slug = url }, { $0.tags = ["life", url] }, { $0.title = url }, { $0.body = "`bureau&#58;//show?id=1`" }] as [(inout PublishJob) -> Void] {
+            var job = PublishJob(note: id, site: FakeSites.ghostSite, title: "Why", body: "Words.", date: d.time)
+            change(&job)
+            #expect(throws: Publishing.Refusal.leadsToBureau) { try d.publishing.publish([job]) }
+        }
+        #expect(d.publishing.jobs.isEmpty && sites.requests.isEmpty)
     }
 
     private func file(in upload: FakeSites.Request) throws -> Data {

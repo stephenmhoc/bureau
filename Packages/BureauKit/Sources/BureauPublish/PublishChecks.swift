@@ -31,12 +31,22 @@ public enum PublishChecks {
         if title.allSatisfy(\.isWhitespace), body.allSatisfy(\.isWhitespace) {
             out.append(PublishCheck(id: "empty", title: "There’s nothing to publish yet", result: .blocked))
         }
-        if PublishText.titleLeadsToBureau(title) {
+        if PublishText.hasSetupLink(title) || PublishText.hasSetupLink(body) {
+            out.append(PublishCheck(id: "key", title: "There’s a setup link in it", detail: "It holds a key to your Bureau. Take it out of the note to publish the rest.", result: .blocked))
+        }
+        if PublishText.titleLeadsToBureau(title) || PublishText.hasAddress(RecordLink.withoutAddresses(title)) {
             out.append(PublishCheck(id: "title", title: "The title opens your Bureau", detail: "Nobody else can go there. Take the address out of the title to publish the rest.", result: .blocked))
         }
         out += tables(body, outline)
         out += links(outline)
         out += attachments(body, outline, kind)
+        let sent = RecordLink.publishable(body)
+        if !out.contains(where: { $0.result == .blocked }), sent != body || RecordLink.hasAddress(title) {
+            // What's left is written so that it's one only on the page.
+            out.append(PublishText.hasAddress(PublishText.withoutOwnImages(sent))
+                ? PublishCheck(id: "bureau", title: "There’s an address in your Bureau in it", detail: "Nobody else can go there. Take it out to publish the rest.", result: .blocked)
+                : PublishCheck(id: "addresses", title: "Addresses in your Bureau stay behind", detail: "Nobody else can go there, so they’re left out of the post.", result: .warning))
+        }
         return out
     }
 
@@ -81,6 +91,9 @@ public enum PublishChecks {
             return first.map { [PublishCheck(id: "html", title: "There’s HTML in it", detail: "“\($0)” goes out as it is, not as words." + who, result: .warning)] } ?? []
         }
     }
+
+    /// In the tags, the address or the excerpt.
+    static let fields = PublishCheck(id: "fields", title: "What you typed has an address in your Bureau", detail: "Nobody else can go there. Take it out of the tags, address or excerpt.", result: .blocked)
 
     /// Something Micro.blog could make a link into Bureau of.
     static let rawBureau = PublishCheck(id: "bureau", title: "Something in it may open your Bureau", detail: "Micro.blog makes the page itself, so even a code sample with a link to Bureau can become one there. Take it out to publish the rest.", result: .blocked)

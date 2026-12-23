@@ -32,6 +32,15 @@ import Testing
         #expect(try Connection.parse(setupLink: "  \(link())\n").deviceName == "mac")
     }
 
+    /// Pasted somewhere, nothing in it ends it early.
+    @Test func aDevicesNameDoesntEndTheLink() throws {
+        let c = Connection(serverURL: URL(string: "https://bureau.example.com")!, keyConfig: keyConfig, token: token, deviceName: "Ada's Mac (2)")
+        #expect(!c.setupLink.contains { "'() ".contains($0) })
+        #expect(URLComponents(string: c.setupLink)?.queryItems?.last?.value == "Ada's Mac (2)")
+        let i = Invitation(serverURL: c.serverURL, keyConfig: keyConfig, code: "ABCDEFGHJKMN", suggestedName: "Ada's Mac (2)")
+        #expect(!i.link.contains { "'() ".contains($0) })
+    }
+
     @Test func survivesAShellPrintedLink() throws {
         // deploy.sh builds the link with printf: the key config in base64url, everything else as is.
         let printed = "bureau://connect?u=https://bureau.example.com&k=\(base64URL(keyConfig))&t=\(token)&d=mac"
