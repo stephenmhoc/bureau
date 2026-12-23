@@ -201,14 +201,14 @@ extension WindowModel: NoteHost {
     }
 
     /// ⌘C in the column: the notes' text, for anywhere else.
-    func copyNotes() {
+    func copyNotes(to board: NSPasteboard = .general) {
         noteEditor?.flush()
         let notes = noteTargets.compactMap { library.snapshot.note($0) }
         guard !notes.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(notes.map { [$0.title, $0.body].filter { !$0.isEmpty }.joined(separator: "\n\n") }.joined(separator: "\n\n"), forType: .string)
         let blocks = notes.flatMap { ($0.title.isEmpty ? [] : [RichText.Block(.heading(1), [RichText.Run($0.title)])]) + RichText(markdown: $0.body).blocks }
-        NSPasteboard.general.setString(RichText(blocks).html(), forType: .html)
+        func text(_ title: (String) -> String) -> String { notes.map { [$0.title.isEmpty ? "" : title($0.title), $0.body].filter { !$0.isEmpty }.joined(separator: "\n\n") }.joined(separator: "\n\n") }
+        // Pasted in a note, a title is still one.
+        board.setMarkdown(text { RichText([RichText.Block(.heading(1), [RichText.Run($0)])]).markdown() }, plain: text { $0 }, html: RichText(blocks).html())
     }
 
     /// Notes dropped on a list in the sidebar: an area or project takes them, the Trash deletes them.

@@ -219,7 +219,7 @@ private struct RefusedChanges: View {
             }
         }
         if change.canRetry { Button("Try Again", systemImage: "arrow.clockwise") { retry(change) } }
-        if !change.text.isEmpty { Button("Copy Text", systemImage: "doc.on.doc") { UIPasteboard.general.string = change.text } }
+        if !change.text.isEmpty { Button("Copy Text", systemImage: "doc.on.doc") { UIPasteboard.general.setMarkdown(change.text) } }
         if change.kept {
             // To the Trash, not gone: this is its only copy.
             Button("Delete", systemImage: "trash", role: .destructive) { app.library?.delete(change.record) }

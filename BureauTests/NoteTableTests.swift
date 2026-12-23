@@ -224,7 +224,10 @@ struct NoteTableTests {
             let line = s.lineRange(for: NSRange(location: at, length: 0))
             var isDrawn = false
             e.view.textStorage.enumerateAttribute(.noteTable, in: line) { value, _, _ in if value != nil { isDrawn = true } }
-            if (MarkdownTable(s, at: at) != nil) != isDrawn { return "\(at): \(s.substring(with: line))" }
+            let table = MarkdownTable(s, at: at)
+            // One isn't made while the cursor is in its dashes, as when they're being typed.
+            if let table, !isDrawn, !e.tables.isOpen, NSLocationInRange(e.view.selectedRange.location, table.range) { at = NSMaxRange(table.range); continue }
+            if (table != nil) != isDrawn { return "\(at): \(s.substring(with: line))" }
             at = NSMaxRange(line)
         }
         return nil
@@ -511,9 +514,11 @@ struct NoteTableTests {
     }
 
     /// A key takes about as long in a cell as in the text. The limit only catches it becoming slow to type in.
-    @Test(arguments: ["300 rows", "100 KB"]) func aCellTakesKeysQuickly(_ size: String) async throws {
+    @Test(arguments: ["300 rows", "1,000 rows of 9", "100 KB"]) func aCellTakesKeysQuickly(_ size: String) async throws {
         let row = "| some words here | and more of them, which wrap when it's narrow | 12 | the end |\n", table = "| a | b | c | d |\n|---|---|---|---|\n"
-        let e = try open(size == "300 rows" ? table + String(repeating: row, count: 300) : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "```\nlet code\n```\n" + table + String(repeating: row, count: 10))
+        // Every cell its own words.
+        let many = "|" + String(repeating: " h |", count: 9) + "\n|" + String(repeating: "---|", count: 9) + "\n" + (0..<1000).map { r in "|" + (0..<9).map { " cell \(r) \($0) |" }.joined() + "\n" }.joined()
+        let e = try open(size == "300 rows" ? table + String(repeating: row, count: 300) : size.hasPrefix("1,000") ? many : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "```\nlet code\n```\n" + table + String(repeating: row, count: 10))
         enter(e, 5, 1)
         try await settle(300)
         let clock = ContinuousClock()
@@ -521,6 +526,6 @@ struct NoteTableTests {
         for _ in 0..<30 { keys.append(clock.measure { e.view.cell.insertText("a"); e.view.layoutIfNeeded() }) }
         keys.sort()
         print("CELL SPEED \(size) median \(keys[15]) worst \(keys[29])")
-        #expect(keys[15] < .milliseconds(60) && e.view.text.contains(String(repeating: "a", count: 30)))
+        #expect(keys[15] < .milliseconds(size.hasPrefix("1,000") ? 150 : 60) && e.view.text.contains(String(repeating: "a", count: 30)))
     }
 }

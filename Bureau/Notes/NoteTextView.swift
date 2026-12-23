@@ -364,14 +364,14 @@ final class NoteTextView: UITextView {
         set {}
     }
 
-    /// Read out, an image is what it shows rather than its address. While I'm typing it's the text as it is, which the cursor is in.
+    /// Read out, an image is what it shows rather than its address, a link its words, and a box whether it's checked. While I'm typing it's the text as it is, which the cursor is in.
     override var accessibilityValue: String? {
         get {
             guard !isFirstResponder, let text else { return super.accessibilityValue }
-            return withoutTables(text).replacing(/(!?)\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) {
+            return RecordLink.outside(withoutTables(text)).replacing(/(!?)\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) {
                 let kind = $0.1.isEmpty ? "File" : "Image"
                 return $0.2.isEmpty ? kind : "\(kind): \($0.2)"
-            }
+            }.replacing(#/^([ \t>]*)[-*+] \[([ xX])\] /#.anchorsMatchLineEndings()) { "\($0.1)\($0.2 == " " ? "Unchecked" : "Checked"), " }
         }
         set { super.accessibilityValue = newValue }
     }
@@ -427,7 +427,7 @@ final class NoteTextView: UITextView {
     }
 
     override func paste(_ sender: Any?) {
-        if isEditable, selectedRange.length > 0, UIPasteboard.general.hasURLs, let url = UIPasteboard.general.url?.absoluteString, onPasteLink(url) { return }
+        if isEditable, selectedRange.length > 0, let url = NoteEditor.address(on: .general), onPasteLink(url) { return }
         if isEditable, onPasteFiles() || onPaste(false) { return }
         super.paste(sender)
     }
@@ -436,20 +436,19 @@ final class NoteTextView: UITextView {
 
     override func copy(_ sender: Any?) {
         guard let items = copied() else { return super.copy(sender) }
-        UIPasteboard.general.setItems([items])
+        UIPasteboard.general.set(items)
     }
 
     override func cut(_ sender: Any?) {
         let items = copied()
         super.cut(sender)
-        if let items { UIPasteboard.general.setItems([items]) }
+        if let items { UIPasteboard.general.set(items) }
     }
 
     /// The selection's Markdown as it's written, and the same formatted for other apps.
-    private func copied() -> [String: Any]? {
+    private func copied() -> [(type: String, text: String)]? {
         guard selectedRange.length > 0, let text else { return nil }
-        let range = MarkdownEditing.copied(text, selectedRange)
-        return [UTType.utf8PlainText.identifier: (text as NSString).substring(with: range), UTType.html.identifier: Data(MarkdownEditing.formatted(text, range).utf8)]
+        return NoteCopy.items(text, MarkdownEditing.copied(text, selectedRange))
     }
 
     let undo = NoteUndo()

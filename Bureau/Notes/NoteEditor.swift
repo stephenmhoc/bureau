@@ -592,7 +592,7 @@ final class NoteEditor: NSObject {
         return true
     }
 
-    /// Backspace just after a list's mark takes the whole mark away.
+    /// Backspace just after a list's mark goes out a level, and on the first takes the whole mark away.
     private func deleteMark(_ caret: Int) -> Bool {
         let l = line(at: caret)
         // On the line under a table, it's selected first. An empty line just goes.
@@ -602,6 +602,7 @@ final class NoteEditor: NSObject {
         }
         if deletePicture(caret, l.range) { return true }
         guard !isApplying, l.line.isList, caret == l.range.location + l.line.prefix, !MarkdownEditing.isInCode(view.text, at: caret) else { return false }
+        if l.line.indent > 0, let edit = MarkdownEditing.indent(view.text, NSRange(location: caret, length: 0), by: -1) { apply(edit, name: "Outdent"); return true }
         apply(TextEdit(NSRange(location: l.range.location, length: l.line.prefix), "", selection: NSRange(location: l.range.location, length: 0)), name: "Remove List")
         return true
     }
@@ -742,6 +743,13 @@ final class NoteEditor: NSObject {
 
     static func isLink(_ s: String) -> Bool { URL(string: s)?.scheme.map { schemes.contains($0.lowercased()) } ?? false && url(s) != nil }
 
+    /// One address on the pasteboard, or what Copy Link gives, whose own the pasteboard doesn't count as one.
+    static func address(on board: UIPasteboard) -> String? {
+        if board.hasURLs, let url = board.url?.absoluteString, isLink(url) { return url }
+        guard board.hasStrings, let words = board.words?.trimmingCharacters(in: .whitespacesAndNewlines), RecordLink.id(words) != nil else { return nil }
+        return words
+    }
+
     private func pasteLink(_ url: String) -> Bool {
         guard Self.isLink(url), let edit = MarkdownEditing.link(view.text, pasting: url, over: view.selectedRange) else { return false }
         apply(edit, name: "Add Link")
@@ -755,12 +763,13 @@ final class NoteEditor: NSObject {
     private func paste(isPlain: Bool) -> Bool {
         guard !isReadOnly, view.markedTextRange == nil else { return false }
         let board = UIPasteboard.general, at = view.selectedRange, text: String = view.text
-        if !isPlain, !MarkdownEditing.isLiteral(text, at: at.location),
-           let rich = RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) {
+        let copied = board.copied, formatted = copied?.rich, isFormatted = !isPlain && !MarkdownEditing.isLiteral(text, at: at.location)
+        if isFormatted, copied == nil || formatted != nil,
+           let rich = formatted ?? RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) {
             apply(besideTables(rich.insertion(into: text, at: at)), name: Self.paste)
             return true
         }
-        guard let words = board.string, !words.isEmpty else { return false }
+        guard let words = isFormatted ? copied?.markdown ?? board.string : board.words, !words.isEmpty else { return false }
         // Text from another note may show its images, which this one then needs for itself.
         let own = files?.adopt(words, into: id) ?? words
         if !typeBeside(at, own) { apply(besideTables(TextEdit(at, own, selection: NSRange(location: at.location + own.utf16.count, length: 0))), name: Self.paste) }

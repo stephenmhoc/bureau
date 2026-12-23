@@ -383,18 +383,20 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
     override func paste(_ sender: Any?) {
         guard markedTextRange == nil, let editor else { return }
         let board = UIPasteboard.general, isCode = MarkdownEditing.isLiteral(text, at: selectedRange.location)
-        if selectedRange.length > 0, board.hasURLs, let url = board.url, NoteEditor.isLink(url.absoluteString), let edit = MarkdownEditing.link(text, pasting: url.absoluteString, over: selectedRange) {
+        if selectedRange.length > 0, let url = NoteEditor.address(on: board), let edit = MarkdownEditing.link(text, pasting: url, over: selectedRange) {
             return apply(edit, name: "Add Link")
         }
         if editor.pasteFiles() { return }
-        if !isCode, let rich = RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) { put(rich.cellWords(), cells: rich.tableCells) }
+        if !isCode, let copied = board.copied {
+            if let rich = copied.isCell ? nil : copied.rich { put(rich.cellWords(), cells: rich.tableCells) } else { put(editor.files?.adopt(copied.markdown, into: editor.id) ?? copied.markdown) }
+        } else if !isCode, let rich = RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) { put(rich.cellWords(), cells: rich.tableCells) }
         else { pasteAndMatchStyle(sender) }
     }
 
     /// The words as they came. Rows and columns still go into cells.
     override func pasteAndMatchStyle(_ sender: Any?) {
         // Text from another note may show its images, which this one then needs for itself.
-        if markedTextRange == nil, let editor, let pasted = UIPasteboard.general.string { put(editor.files?.adopt(pasted, into: editor.id) ?? pasted) }
+        if markedTextRange == nil, let editor, let pasted = UIPasteboard.general.words { put(editor.files?.adopt(pasted, into: editor.id) ?? pasted) }
     }
 
     func put(_ words: String, cells: [[String]]? = nil) {
@@ -403,18 +405,18 @@ final class NoteCellView: UITextView, UITextViewDelegate, NoteCellField {
         apply(TextEdit(at, new, selection: NSRange(location: at.location + new.utf16.count, length: 0)), name: NoteEditor.paste)
     }
 
-    override func copy(_ sender: Any?) { if let items = copied() { UIPasteboard.general.setItems([items]) } }
+    override func copy(_ sender: Any?) { if let items = copied() { UIPasteboard.general.set(items) } }
 
     override func cut(_ sender: Any?) {
         guard markedTextRange == nil, let items = copied() else { return }
-        UIPasteboard.general.setItems([items])
+        UIPasteboard.general.set(items)
         apply(TextEdit(selectedRange, "", selection: NSRange(location: selectedRange.location, length: 0)), name: "Cut")
     }
 
     /// As from the text: the words as they're written, and the same formatted.
-    private func copied() -> [String: Any]? {
+    private func copied() -> [(type: String, text: String)]? {
         guard selectedRange.length > 0, let text else { return nil }
-        return [UTType.utf8PlainText.identifier: (text as NSString).substring(with: selectedRange), UTType.html.identifier: Data(MarkdownEditing.formatted(text, selectedRange).utf8)]
+        return NoteCopy.items(text, selectedRange, isCell: true)
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {

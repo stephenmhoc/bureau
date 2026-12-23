@@ -1,4 +1,5 @@
 import AppKit
+import BureauCore
 import BureauKit
 
 /// The text view over the table cell being written in, as a table view's field editor is. What's typed goes into the note at
@@ -251,20 +252,27 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
 
     override func paste(_ sender: Any?) {
         guard let page, !hasMarkedText() else { return }
-        if page.pasteFiles(from: .general) { return }
-        let board = NSPasteboard.general, selected = selectedRange(), isCode = MarkdownEditing.isLiteral(string, at: selected.location)
-        let one = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let board = editor?.linking.pasteboard ?? .general
+        // An image goes under the table. Words with a file or an image among them stay in the cell.
+        let words = board.words ?? ""
+        if AttachmentLink.ids(in: words).isEmpty || NoteImages.image(in: words.trimmingCharacters(in: .whitespacesAndNewlines)) != nil, page.pasteFiles(from: board) { return }
+        let selected = selectedRange(), isCode = MarkdownEditing.isLiteral(string, at: selected.location)
+        let one = words.trimmingCharacters(in: .whitespacesAndNewlines)
         if selected.length > 0, NoteLinks.isAddress(one) || RecordLink.id(one) != nil, let edit = MarkdownEditing.link(string, pasting: one, over: selected) { return apply(edit, name: "Add Link") }
-        if !isCode, let rich = RichPaste.read(html: board.data(forType: .html), rtf: board.data(forType: .rtf)) { put(rich.cellWords(), cells: rich.tableCells) }
+        if !isCode, let copied = board.copied {
+            if let rich = copied.isCell ? nil : copied.rich { put(rich.cellWords(), cells: rich.tableCells) } else { put(mine(copied.markdown)) }
+        } else if !isCode, let rich = RichPaste.read(html: board.data(forType: .html), rtf: board.data(forType: .rtf)) { put(rich.cellWords(), cells: rich.tableCells) }
         else { pasteAsPlainText(sender) }
     }
 
     /// The words as they came. Rows and columns still go into cells.
     override func pasteAsPlainText(_ sender: Any?) {
-        guard !hasMarkedText(), let pasted = NSPasteboard.general.string(forType: .string) else { return }
-        // Text from another note may show its images, which this one then needs for itself.
-        put(editor.flatMap { $0.files.store?.adopt(pasted, into: $0.id) } ?? pasted)
+        guard !hasMarkedText(), let pasted = (editor?.linking.pasteboard ?? .general).words else { return }
+        put(mine(pasted))
     }
+
+    /// Text from another note may show its images, which this one then needs for itself.
+    private func mine(_ pasted: String) -> String { editor.flatMap { $0.files.store?.adopt(pasted, into: $0.id) } ?? pasted }
 
     private func put(_ words: String, cells: [[String]]? = nil) {
         if tables?.paste(words, cells: cells) == true { return }
@@ -273,11 +281,10 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
     }
 
     /// As from the text: the words as they're written, and the same formatted.
-    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { super.writablePasteboardTypes + [.html] }
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.init(NoteCopy.raw), .init(NoteCopy.cell)] + super.writablePasteboardTypes + [.html] }
 
     override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard type == .html else { return super.writeSelection(to: pasteboard, type: type) }
-        return selectedRange().length > 0 && pasteboard.setString(MarkdownEditing.formatted(string, selectedRange()), forType: .html)
+        pasteboard.write(NoteCopy.items(string, selectedRange(), isCell: true), as: type) ?? super.writeSelection(to: pasteboard, type: type)
     }
 
     @objc func undo(_ sender: Any?) { if !hasMarkedText() { page?.undo(sender) } }
@@ -331,9 +338,12 @@ final class NoteCellView: NSTextView, NSTextViewDelegate, NoteCellField {
             }
         }
         // In the note's own text, which is what's changed.
-        let linked = character(at: event).flatMap { tables?.textRange(NSRange(location: $0 + 1, length: 0)) }.flatMap { at in editor.flatMap { MarkdownEditing.link(in: $0.text, at: at) } }
+        let at = character(at: event), linked = at.flatMap { tables?.textRange(NSRange(location: $0 + 1, length: 0)) }.flatMap { at in editor.flatMap { MarkdownEditing.link(in: $0.text, at: at) } }
         if let linked {
-            mine.append(NoteTableMenu.item("Edit Link…") { [weak page] in page?.editor?.linking.edit(linked) })
+            mine.append(NoteTableMenu.item("Edit Link…") { [weak self] in
+                if let at { self?.setSelectedRange(NSRange(location: at + 1, length: 0)) }
+                self?.editor?.linking.edit()
+            })
             if !linked.isBare { mine.append(NoteTableMenu.item("Remove Link") { [weak page] in page?.editor?.linking.remove(linked) }) }
         } else { mine.append(NoteTableMenu.item("Add Link…") { [weak page] in page?.editor?.perform(.link) }) }
         mine.append(.separator())

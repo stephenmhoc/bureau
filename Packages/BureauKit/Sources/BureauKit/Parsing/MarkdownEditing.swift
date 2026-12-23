@@ -437,8 +437,22 @@ public enum MarkdownEditing {
 
     /// Part of a note as HTML, for other apps. Words from the middle of something bold are bold.
     public static func formatted(_ text: String, _ range: NSRange) -> String {
+        let (lead, markdown) = closed(text, range)
+        var rich = RichText(markdown: markdown)
+        if !lead.isEmpty, !rich.blocks.isEmpty { rich.blocks[0].runs.insert(.init(lead), at: 0) }
+        return rich.html()
+    }
+
+    /// The same as Markdown.
+    public static func markdown(_ text: String, _ range: NSRange) -> String {
+        let (lead, markdown) = closed(text, range)
+        return lead + markdown
+    }
+
+    /// Part of a note with whatever it's from the middle of opened before it and closed after, and the spaces it starts with.
+    private static func closed(_ text: String, _ range: NSRange) -> (lead: String, markdown: String) {
         let s = text as NSString, words = s.substring(with: range)
-        if isInCode(text, at: range.location) { return RichText([.init(.code(language: ""), [.init(words)])]).html() }
+        if isInCode(text, at: range.location) { return ("", RichText([.init(.code(language: ""), [.init(words)])]).markdown()) }
         func cut(_ at: Int) -> [MarkdownInline.Span] {
             let l = line(s, at: at), at = at - l.range.location
             return MarkdownInline.spans(l.text, from: l.line.prefix).filter { x in
@@ -455,11 +469,9 @@ public enum MarkdownEditing {
         // Marks go against the words, with any spaces outside, or they'd only be stars.
         let lead = range.location > line(s, at: range.location).range.location ? String(words.prefix { $0 == " " }) : "", rest = words.dropFirst(lead.count)
         let tail = close.isEmpty ? 0 : rest.reversed().prefix { $0 == " " }.count
-        guard !rest.isEmpty else { return RichText(markdown: words).html() }
-        var rich = RichText(markdown: open.map { mark($0, range.location, open: true) }.joined() + rest.dropLast(tail)
+        guard !rest.isEmpty else { return ("", words) }
+        return (lead, open.map { mark($0, range.location, open: true) }.joined() + rest.dropLast(tail)
             + close.map { mark($0, NSMaxRange(range), open: false) }.joined() + rest.suffix(tail))
-        if !lead.isEmpty, !rich.blocks.isEmpty { rich.blocks[0].runs.insert(.init(lead), at: 0) }
-        return rich.html()
     }
 
     /// Puts a link round the selection; without an address, the cursor goes where it's typed.
