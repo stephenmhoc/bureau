@@ -51,6 +51,24 @@ struct NoteSpeedTests {
         return Double(d.seconds) * 1000 + Double(d.attoseconds) / 1e15
     }
 
+    @Test func searching() async throws {
+        let library = try Self.library(notes: 5000).library
+        for q in ["t", "the", "morning", "page slow", "part 44"] {
+            var index: [Double] = [], all: [Double] = []
+            for _ in 0..<7 {
+                index.append(Self.ms { _ = library.searchNotes(q, limit: 30) })
+                let start = ContinuousClock.now
+                _ = await library.findNotes(q)
+                all.append(Double((ContinuousClock.now - start).components.attoseconds) / 1e15)
+            }
+            Self.say("searching for \(q), the index", index)
+            Self.say("searching for \(q), with excerpts", all)
+        }
+        library.notesHere.setOrder(NoteOrder(by: .title), of: .notes)
+        Self.say("first list by title", [Self.ms { _ = library.noteSections(in: .notes) }])
+        Self.say("next lists by title", (0..<7).map { _ in Self.ms { _ = library.noteSections(in: .notes) } })
+    }
+
     static func say(_ what: String, _ times: [Double]) {
         let t = times.sorted()
         print("SPEED \(what): median \(String(format: "%.2f", t[t.count / 2])) ms, worst \(String(format: "%.2f", t.last!)) ms")

@@ -62,7 +62,7 @@ public struct Note: Hashable, Sendable, Identifiable {
     /// The first words of its text, without Markdown, for a row in a list.
     public var preview: String { words.of(self).preview }
 
-    fileprivate func isIn(_ list: ListID) -> Bool {
+    func isIn(_ list: ListID) -> Bool {
         switch list {
         case .notes: kind == .note || kind == .handwritten
         case .handwritten: kind == .handwritten
@@ -97,12 +97,31 @@ public struct Note: Hashable, Sendable, Identifiable {
         var out: [String] = []
         // Rows ask for this as they're drawn, and only ever need how a note starts.
         for line in body.prefix(4000).split(whereSeparator: \.isNewline) where out.count < limit {
-            var s = String(line.prefix(400))
-            for (mark, with) in marks { s = mark.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: s.utf16.count), withTemplate: with) }
-            s = s.trimmingCharacters(in: .whitespaces)
-            if !s.isEmpty { out.append(s) }
+            if let s = plainLine(line.prefix(400)) { out.append(s) }
         }
         return out
+    }
+
+    /// One line, however long, or nil when it has no words.
+    static func plainLine(_ line: some StringProtocol) -> String? {
+        var s = String(line)
+        // Most lines are only words, and need none of this.
+        if s.utf8.contains(where: { "#>-+*_`~[|0123456789".utf8.contains($0) }) {
+            for (mark, with) in marks { s = mark.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: s.utf16.count), withTemplate: with) }
+        }
+        s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
+    }
+
+    /// The text without its Markdown, for a search outside Bureau. Off the main thread, since it reads all it's asked for.
+    public func plainBody(limit: Int) -> String {
+        var out: [String] = [], count = 0
+        for line in body.split(whereSeparator: \.isNewline) where count < limit {
+            guard let s = Self.plainLine(line.prefix(limit)) else { continue }
+            out.append(s)
+            count += s.utf16.count + 1
+        }
+        return String(out.joined(separator: "\n").prefix(limit))
     }
 }
 
@@ -183,10 +202,19 @@ public extension LibrarySnapshot {
     var pinnedNotes: [Note] { notes(in: .notes).filter(\.pinned).sorted { ($0.sortKey, $0.id.uuidString) < ($1.sortKey, $1.id.uuidString) } }
 
     /// Notes grouped by when they were edited, as Apple Notes does: Pinned first, then Today, Yesterday, and so on back.
-    func noteSections(in list: ListID, today: Day, calendar: Calendar = .current) -> [NoteSection] {
-        let all = notes(in: list)
-        let pinned = list == .journal ? [] : all.filter(\.pinned)
+    /// - Parameter order: how I've chosen to see the list. The journal is always by day.
+    func noteSections(in list: ListID, today: Day, calendar: Calendar = .current, order: NoteOrder = NoteOrder()) -> [NoteSection] {
+        noteSections(of: notes(in: list), in: list, today: today, calendar: calendar, order: order)
+    }
+
+    internal func noteSections(of all: [Note], in list: ListID, today: Day, calendar: Calendar, order: NoteOrder) -> [NoteSection] {
+        let isJournal = list == .journal, all = isJournal || order.by != .created ? all : all.sorted { $0.createdAt > $1.createdAt }
+        let pinned = isJournal ? [] : all.filter(\.pinned)
         var out = pinned.isEmpty ? [] : [NoteSection(id: "pinned", title: "Pinned", notes: pinned)]
+        if !isJournal, !order.isGrouped {
+            let rest = all.filter { !$0.pinned }
+            return rest.isEmpty ? out : out + [NoteSection(id: "notes", title: pinned.isEmpty ? "" : "Notes", notes: rest)]
+        }
         let month = DateFormatter()
         month.calendar = calendar
         month.timeZone = calendar.timeZone
@@ -194,7 +222,7 @@ public extension LibrarySnapshot {
         // Newest first, so most notes are in the group of the one before, which a date tells without the calendar.
         var start = Date.distantFuture
         for note in all where list == .journal || !note.pinned {
-            let date = list == .journal ? note.createdAt : note.editedAt
+            let date = isJournal || order.by == .created ? note.createdAt : note.editedAt
             if date >= start, !out.isEmpty { out[out.count - 1].notes.append(note); continue }
             let day = Day(date, calendar: calendar), ago = day.days(until: today, calendar: calendar)
             let (id, title) = switch ago {
@@ -295,10 +323,9 @@ public extension Library {
         undo?.setActionName("Remove Link")
     }
 
-    /// Notes matching every word as a prefix, best first. Works offline.
+    /// Notes matching every word as a prefix, best first, or by their tags. Works offline.
     func searchNotes(_ query: String, limit: Int = 100) -> [Note] {
-        guard let refs = try? store.search(query, types: [.note], limit: limit) else { return [] }
-        return refs.compactMap { snapshot.note($0.id) }
+        Array(Self.matches(query, store, snapshot, limit: limit).prefix(limit))
     }
 }
 

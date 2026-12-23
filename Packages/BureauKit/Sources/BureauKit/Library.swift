@@ -39,6 +39,10 @@ public final class Library {
     }
     public static let loggedThroughKey = "logbookLoggedThrough"
 
+    /// How this device shows notes: the order of its lists, and where I was in each note. Never synced.
+    public let notesHere = NotesHere()
+    @ObservationIgnored let titleOrder = TitleOrder()
+
     public let store: ReplicaStore
     /// Called after every local change, so sync pushes it promptly.
     @ObservationIgnored public var onLocalChange: @MainActor () -> Void = {}
@@ -563,6 +567,7 @@ public final class Library {
         let inTrash = refs.filter { ref in (try? store.record(ref)).map { $0.deleted && !$0.purged } ?? false }
         guard !inTrash.isEmpty else { return }
         _ = run { for ref in inTrash { try store.perform(.purge, on: ref) } }
+        if inTrash.contains(where: { $0.type == .note }) { forgetPurgedPlaces() }
     }
 
     /// Takes back something just made here, or a repeat's unused next copy, without it reaching the Trash. If someone else
@@ -640,13 +645,14 @@ public final class Library {
         set(t.ref, ["checklist": ChecklistItem.value(items)], undo: undo, action: "Change Checklist")
     }
 
+    /// Sets the tags of a to-do or a note.
     public func setTags(_ id: UUID, _ tags: [String], undo: UndoManager? = nil) {
-        guard let t = snapshot.todo(id) else { return }
-        set(t.ref, ["tags": tags.isEmpty ? .null : .array(tags.map { .string($0) })], undo: undo, action: "Change Tags")
+        guard let ref = snapshot.todo(id)?.ref ?? snapshot.note(id)?.ref else { return }
+        set(ref, ["tags": tags.isEmpty ? .null : .array(tags.map { .string($0) })], undo: undo, action: "Change Tags")
     }
 
-    /// Every tag in use, for completion.
-    public var allTags: [String] { Array(Set(snapshot.todos.flatMap(\.tags))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
+    /// Every tag in use, on to-dos and notes, for completion.
+    public var allTags: [String] { Array(Set(snapshot.todos.flatMap(\.tags) + snapshot.notes.flatMap(\.tags))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
 
     // MARK: Areas, projects, headings
 
