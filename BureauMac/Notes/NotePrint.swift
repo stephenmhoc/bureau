@@ -27,7 +27,8 @@ enum NotePrint {
     /// - Parameter files: with the note's images already loaded.
     static func view(for note: Note, width: CGFloat, files: NoteFiles? = nil) -> NSTextView {
         // Without the blank lines at the end: one after an image would be as tall as the image.
-        let body = String(note.body.reversed().drop(while: \.isWhitespace).reversed())
+        // On paper or in a PDF a link into Bureau goes nowhere, and a PDF would keep its address.
+        let body = String(RecordLink.outside(note.body).reversed().drop(while: \.isWhitespace).reversed())
         let size: CGFloat = 12, marks = NoteLayoutManager(), storage = NSTextStorage(string: body)
         let container = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0

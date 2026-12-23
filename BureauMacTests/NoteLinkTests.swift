@@ -171,6 +171,46 @@ struct NoteLinkTests {
         }
     }
 
+    /// What arrives just before the words isn't part of what they were.
+    @Test func whatArrivesBeforeTheWordsStaysBeforeTheLink() async throws {
+        try await open("this") { e, _, _ in
+            e.flush()
+            try library.store.acknowledge(Dictionary(uniqueKeysWithValues: library.store.pending().map { ($0.id, .applied(seq: 1)) }))
+            e.page.setSelectedRange(NSRange(location: 0, length: 4))
+            e.perform(.link)
+            try #require(e.linking.draft?.0).address = "a.com"
+            var s = try #require(try library.store.record(RecordRef(.note, e.id)))
+            s.fields["body"] = .string("See this")
+            s.seq += 10
+            try library.store.apply(PullResponse(records: [s], cursor: s.seq, more: false))
+            library.reload()
+            try await settle()
+            e.linking.finish()
+            #expect(e.page.string == "See [this](https://a.com)")
+        }
+    }
+
+    /// A click on a row while a word is being composed takes all of the word.
+    @Test func choosingWhileComposing() async throws {
+        try await open("See") { e, _, _ in
+            let plan = try #require(library.addNote("Plan", body: "x"))
+            type(" >>", in: e)
+            let choice = try #require(e.linking.completion?.choices.first)
+            e.page.setMarkedText("pl", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            e.linking.take(choice)
+            #expect(e.page.string == "See " + RecordLink.markdown("Plan", plan) && !e.page.hasMarkedText())
+        }
+    }
+
+    @Test func anAddressAmongALinksWordsGoesWhereTheLinkDoes() async throws {
+        try await open("[See https://a.com](https://b.com) x\n") { e, _, _ in
+            let at = (e.page.string as NSString).range(of: "a.com").location
+            #expect(e.page.textStorage?.attribute(.noteLink, at: at, effectiveRange: nil) as? String == "https://b.com")
+            let printed = try #require(library.addNote("Printed", body: "See [Plan](\(RecordLink.url(UUID())))"))
+            #expect(NotePrint.view(for: try #require(library.snapshot.note(printed)), width: 468).string.hasSuffix("See Plan"), "a PDF keeps what's hidden too")
+        }
+    }
+
     @Test func linksGoWhereTheySay() async throws {
         let plan = try #require(library.addNote("Plan", body: "x")), gone = UUID()
         try await open("a") { e, model, _ in
@@ -184,6 +224,11 @@ struct NoteLinkTests {
             e.linking.follow(.record(gone))
             #expect(e.problem != nil && model.noteEditor?.id == e.id)
             e.problem = nil
+            for list in [ListID.project(gone), .area(plan)] {
+                e.linking.follow(.list(list))
+                #expect(e.problem != nil && model.noteEditor?.id == e.id)
+                e.problem = nil
+            }
             e.linking.follow(url)
             #expect(model.noteEditor?.id == plan)
             #expect(e.textView(e.page, willDisplayToolTip: RecordLink.url(plan), forCharacterAt: 0) == "Plan")

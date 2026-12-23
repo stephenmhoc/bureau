@@ -63,9 +63,12 @@ public enum RecordLink {
     private static func each(_ markdown: String, _ body: (_ outer: NSRange, _ inner: NSRange, UUID) -> Void) {
         let s = markdown as NSString, code = MarkdownEditing.codeBlocks(markdown)
         var at = 0
+        // Only the lines that have one are read as Markdown.
         while at < s.length {
-            let l = MarkdownEditing.line(s, at: at), next = NSMaxRange(s.lineRange(for: NSRange(location: at, length: 0)))
-            if l.text.contains(prefix), !code.contains(where: { NSLocationInRange(l.range.location, $0) }) {
+            let found = s.range(of: prefix, options: .caseInsensitive, range: NSRange(location: at, length: s.length - at))
+            guard found.location != NSNotFound else { return }
+            let l = MarkdownEditing.line(s, at: found.location), next = NSMaxRange(s.lineRange(for: found))
+            if !code.contains(where: { NSLocationInRange(l.range.location, $0) }) {
                 for x in MarkdownInline.spans(l.text, from: l.line.prefix) {
                     guard case .link(let url) = x.kind, let id = id(url) else { continue }
                     body(NSRange(location: x.outer.location + l.range.location, length: x.outer.length), NSRange(location: x.inner.location + l.range.location, length: x.inner.length), id)
@@ -79,12 +82,13 @@ public enum RecordLink {
     private static func mayHaveLinks(_ s: String) -> Bool {
         var s = s
         return s.withUTF8 { text in
-            let rest = Array("//show?id=".utf8)
+            let rest = Array("//show?id=".utf8CString.dropLast())
             guard let start = text.baseAddress else { return false }
             var i = 0
             while i < text.count, let found = memchr(start + i, 58, text.count - i) {
                 let after = UnsafePointer(found.assumingMemoryBound(to: UInt8.self)) - start + 1
-                if text.count - after >= rest.count, memcmp(start + after, rest, rest.count) == 0 { return true }
+                // Upper case works as an address too.
+                if text.count - after >= rest.count, strncasecmp(UnsafeRawPointer(start + after).assumingMemoryBound(to: CChar.self), rest, rest.count) == 0 { return true }
                 i = after
             }
             return false
@@ -189,6 +193,21 @@ public extension MarkdownEditing {
         return nil
     }
 
+    /// The part of a selection that would be a link's words: not the space or the line's end that selecting by word or by line
+    /// takes in, nor what makes the line a heading or a list's item.
+    static func linkable(_ text: String, _ selection: NSRange) -> NSRange {
+        let s = text as NSString, blank = CharacterSet.whitespacesAndNewlines
+        func isBlank(_ i: Int) -> Bool { Unicode.Scalar(s.character(at: i)).map(blank.contains) ?? false }
+        var from = selection.location, to = NSMaxRange(selection)
+        while to > from, isBlank(to - 1) { to -= 1 }
+        while from < to, isBlank(from) { from += 1 }
+        if from < to {
+            let l = line(s, at: from)
+            from = min(max(from, l.range.location + l.line.prefix), to)
+        }
+        return NSRange(location: from, length: to - from)
+    }
+
     /// Whether a link can go in place of a selection: on one line, not in code, and not through part of an image or another link.
     static func canLink(_ text: String, _ selection: NSRange) -> Bool {
         guard !isLiteral(text, at: selection.location), !(text as NSString).substring(with: selection).contains(where: \.isNewline) else { return false }
@@ -213,6 +232,14 @@ public extension MarkdownEditing {
         if !words.isEmpty { return made(words) }
         if case .address(let to)? = only(url)?.kind, to == url { return url }
         return made(RecordLink.words(url.hasPrefix("mailto:") ? String(url.dropFirst(7)) : url))
+    }
+
+    /// An address pasted over some words, or over a link's, which then goes there. nil where it's only text to paste.
+    static func link(_ text: String, pasting url: String, over selection: NSRange) -> TextEdit? {
+        let words = (text as NSString).substring(with: selection), old = link(in: text, at: selection)
+        if let old { guard !old.isBare, old.range == selection || old.words == words else { return nil } } else if words.allSatisfy(\.isWhitespace) || !canLink(text, selection) { return nil }
+        let new = link(named: old?.words ?? words, as: old?.words ?? words, to: url), range = old?.range ?? selection
+        return TextEdit(range, new, selection: NSRange(location: range.location + new.utf16.count, length: 0))
     }
 
     /// The words alone.

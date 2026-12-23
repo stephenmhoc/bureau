@@ -562,6 +562,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         review.textChanged()
         guard !places.isEmpty else { return }
         places = places.mapValues { r in
+            // Something put in just before some words isn't part of them.
+            if change.removed.isEmpty, change.location == r.location, r.length > 0 { return NSRange(location: r.location + change.inserted.utf16.count, length: r.length) }
             let a = change.moved(r.location), b = change.moved(NSMaxRange(r))
             // Words that were to be replaced have been written over since, and what's there now isn't to go.
             let isTouched = change.location < NSMaxRange(r) && change.location + change.removed.utf16.count > r.location || change.location > r.location && change.location < NSMaxRange(r)

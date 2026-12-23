@@ -71,6 +71,8 @@ struct BureauMacApp: App {
             OpenedLinks.openList = { openWindow(id: MainWindow.sceneID, value: $0.storageKey) }
             OpenedLinks.openMain = quickNote.openMainWindow
             OpenedLinks.openSettings = { NSApp.activate(); openSettings() }
+            // The one that launched Bureau may have come first.
+            if model.pendingSetupLink != nil { OpenedLinks.openSettings() }
         }
         .onChange(of: model.reminders.revealing) { _, id in
             guard id != nil else { return }

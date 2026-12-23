@@ -217,6 +217,8 @@ final class NoteStyler {
                 // The words can say anything, so resting the pointer on them shows where they really go.
                 storage.addAttribute(.toolTip, value: url, range: words)
                 #endif
+            // An address among a link's words goes where the link does.
+            case .address where spans.contains { if case .link = $0.kind { NSLocationInRange(x.outer.location, $0.outer) } else { false } }: continue
             case .address(let url): storage.addAttributes([.foregroundColor: Self.link, .noteLink: url], range: words)
             case .escape: break
             // `NoteImages` has those of the note's own; any other is as it was written.

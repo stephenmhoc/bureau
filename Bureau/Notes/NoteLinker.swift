@@ -29,7 +29,7 @@ final class NoteLinker {
         if inserted == ">", completion == nil, !editor.isReadOnly, view.isFirstResponder,
            let query = LinkTyping.query(view.text, at: view.selectedRange.location), query.words.isEmpty {
             completion = NoteCompletion(query, for: editor.id, in: library)
-            mark = editor.spot(query.range.location)
+            mark = editor.spot(query.range.location, isStart: true)
             show()
         } else { moved() }
     }
@@ -55,7 +55,7 @@ final class NoteLinker {
     }
 
     /// Whether the arrows, Return and Esc are the list's.
-    var takesKeys: Bool { completion?.choices.isEmpty == false && view.markedTextRange == nil }
+    var takesKeys: Bool { editor.page.showsChoices && view.markedTextRange == nil }
 
     func move(by n: Int) {
         completion?.move(by: n)
@@ -72,9 +72,9 @@ final class NoteLinker {
     }
 
     func take(_ choice: NoteLinkChoice) {
-        guard let completion else { return }
-        // A word may still be being composed, or have been corrected just now.
+        // A word may still be being composed, or have been corrected just now, which can move or close the list.
         editor.finishComposing()
+        guard let completion else { return }
         closeCompletion()
         guard let edit = completion.take(choice, for: editor.id, in: library, undo: undo()) else { return }
         editor.apply(edit, name: "Add Link")
@@ -88,7 +88,7 @@ final class NoteLinker {
         closeCompletion()
         editor.finishComposing()
         guard let new = LinkDraft(view.text, at: view.selectedRange, note: editor.id, in: library) else { return UINotificationFeedbackGenerator().notificationOccurred(.warning) }
-        place = editor.spot(new.range.location)
+        place = editor.spot(new.range.location, isStart: new.range.length > 0)
         draft = new
     }
 
@@ -101,7 +101,7 @@ final class NoteLinker {
         // Written over from elsewhere since, it isn't there to replace.
         let isThere = NSMaxRange(was) <= s.length && s.substring(with: was) == draft.original, at = isThere ? was : NSRange(location: was.location, length: 0)
         if removing {
-            if isThere, let link = draft.link { editor.apply(draft.edit(link.isBare ? "" : link.words, in: view.text, at: at), name: "Remove Link") }
+            if isThere, let link = draft.link { editor.apply(draft.edit(link.words, in: view.text, at: at), name: "Remove Link") }
         } else if let new = draft.markdown, new != draft.original { editor.apply(draft.edit(new, in: view.text, at: at), name: draft.link == nil ? "Add Link" : "Edit Link") }
     }
 
@@ -125,7 +125,7 @@ final class NoteLinker {
         }
         if !editor.isReadOnly {
             items.append(UIAction(title: "Edit Link…", image: UIImage(systemName: "pencil")) { [weak self] _ in self?.edit() })
-            items.append(UIAction(title: "Remove Link", image: UIImage(systemName: "xmark")) { [weak self] _ in self?.remove(link) })
+            if !link.isBare { items.append(UIAction(title: "Remove Link", image: UIImage(systemName: "xmark")) { [weak self] _ in self?.remove(link) }) }
         }
         return UIMenu(options: .displayInline, children: items)
     }
@@ -134,7 +134,7 @@ final class NoteLinker {
     func remove(_ link: MarkdownEditing.Link) {
         editor.finishComposing()
         guard MarkdownEditing.link(in: view.text, at: link.range) == link else { return }
-        editor.apply(link.isBare ? TextEdit(link.range, "") : MarkdownEditing.unlink(link), name: "Remove Link")
+        editor.apply(MarkdownEditing.unlink(link), name: "Remove Link")
     }
 
     /// Copy Link on a note or a to-do: its address, and its title too, which is what's pasted in a note.
@@ -182,14 +182,14 @@ struct LinkSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(i == draft.highlighted && !draft.address.isEmpty ? Palette.rowSelection : Palette.trayRow)
+                            .listRowBackground(i == draft.highlighted ? Palette.rowSelection : Palette.trayRow)
                             .accessibilityLabel(c.spoken)
                         }
                     }
                 } else if draft.url == nil, !draft.address.allSatisfy(\.isWhitespace) {
                     Text("Nothing matches, and it isn’t an address.").foregroundStyle(Palette.muted).listRowBackground(Color.clear)
                 }
-                if draft.link != nil {
+                if draft.canRemove {
                     Section { Button("Remove Link", role: .destructive, action: remove) }.listRowBackground(Palette.trayRow)
                 }
             }
@@ -213,6 +213,6 @@ struct LinkSheet: View {
 
     /// Return takes the row that's highlighted, then the link.
     private func submit(_ choices: [NoteLinkChoice]) {
-        if !draft.address.isEmpty, let i = draft.highlighted, choices.indices.contains(i) { draft.choose(choices[i]); focused = true } else if draft.url != nil { done() }
+        if let i = draft.highlighted, choices.indices.contains(i) { draft.choose(choices[i]); focused = true } else if draft.url != nil { done() }
     }
 }

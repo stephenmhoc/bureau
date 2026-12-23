@@ -44,6 +44,7 @@ final class ScreenModel {
     private(set) var note: NoteEditor?
     /// The notes it was reached from by links, still open under it: Back goes through them.
     private(set) var trail: [NoteEditor] = []
+    var noteStack: [NoteEditor] { trail + [note].compactMap(\.self) }
     /// Why a link that was followed went nowhere, until it's been read.
     var missingLink: String?
     /// Whether the notes have room to show their list and the open one together.
@@ -171,8 +172,6 @@ final class ScreenModel {
         from.stopEditing()
         from.session.save()
         trail.append(from)
-        // Far enough back for anyone.
-        if trail.count > 20 { trail.removeFirst().close() }
         _ = editor(session, n)
         library.markRead(id)
     }
@@ -195,8 +194,11 @@ final class ScreenModel {
     }
 
     /// What Back says from a note: where it goes.
-    var noteBackTitle: String {
-        if let last = trail.last { return library.snapshot.note(last.id)?.displayTitle ?? "Note" }
+    var noteBackTitle: String { noteBackTitle(from: trail.count) }
+
+    /// - Parameter depth: how many notes are under it.
+    func noteBackTitle(from depth: Int) -> String {
+        if depth > 0, trail.indices.contains(depth - 1) { return library.snapshot.note(trail[depth - 1].id)?.displayTitle ?? "Note" }
         guard let shown, shown != .notes else { return "Notes" }
         return shown == .journal ? "Journal" : shown.title(in: library.snapshot)
     }

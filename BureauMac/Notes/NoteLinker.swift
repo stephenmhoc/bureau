@@ -72,8 +72,10 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
     }
 
     func take(_ choice: NoteLinkChoice) {
-        guard let completion else { return }
+        // Clicked while a word is still being composed: that's typed first, and may move or close the list.
+        editor.page.commitComposing()
         editor.catchUp()
+        guard let completion else { return }
         // Closed first, since making a note changes the library under it.
         closeCompletion()
         guard let edit = completion.take(choice, for: editor.id, in: editor.library, undo: editor.undoManager() ?? editor.page.window?.undoManager) else { return }
@@ -152,7 +154,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
         editor.catchUp()
         // The menu was opened a moment ago, and the text may have changed since.
         guard let now = MarkdownEditing.link(in: editor.text, at: NSRange(location: min(link.range.location + 1, editor.text.utf16.count), length: 0)), now == link else { return }
-        editor.apply(now.isBare ? TextEdit(now.range, "") : MarkdownEditing.unlink(now), name: "Remove Link")
+        editor.apply(MarkdownEditing.unlink(now), name: "Remove Link")
     }
 
     func finish(removing: Bool = false) {
@@ -162,7 +164,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
         popover?.close()
         if removing {
             // One written over from elsewhere since isn't there to remove.
-            if let link = draft.link, (editor.text as NSString).substring(with: place) == draft.original { editor.apply(draft.edit(link.isBare ? "" : link.words, in: editor.text, at: place), name: "Remove Link") }
+            if let link = draft.link, (editor.text as NSString).substring(with: place) == draft.original { editor.apply(draft.edit(link.words, in: editor.text, at: place), name: "Remove Link") }
         } else if let new = draft.markdown, new != draft.original { editor.apply(draft.edit(new, in: editor.text, at: place), name: draft.link == nil ? "Add Link" : "Edit Link") }
         editor.page.focusWhenReady()
     }
@@ -181,7 +183,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
     }
 
     func follow(_ route: AppRoute, inNewWindow: Bool = false) {
-        if case .record(let id) = route, editor.library.snapshot.title(of: id) == nil { editor.problem = editor.library.missing(id); return }
+        if let why = editor.library.problem(route) { editor.problem = why; return }
         closeCompletion()
         editor.onFollow(route, inNewWindow)
     }
@@ -230,7 +232,7 @@ struct LinkForm: View {
                 Text(draft.address.allSatisfy(\.isWhitespace) ? "Type an address or a note’s title." : "Nothing matches, and it isn’t an address.").font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
             }
             HStack {
-                if !isNew { Button("Remove Link", role: .destructive, action: remove) }
+                if draft.canRemove { Button("Remove Link", role: .destructive, action: remove) }
                 Spacer()
                 Button(isNew ? "Add Link" : "Done") { submit([]) }.buttonStyle(.borderedProminent).disabled(draft.url == nil)
             }

@@ -30,12 +30,8 @@ extension ScreenModel {
     /// - Parameter inNote: from a link in the open note, which another note opens over.
     func follow(_ route: AppRoute, inNote: Bool = false) {
         let s = library.snapshot
-        switch route {
-        case .record(let id), .list(.project(let id)), .list(.area(let id)):
-            if s.title(of: id) == nil { missingLink = library.missing(id); return }
-            if inNote, s.note(id) != nil { return openLinked(id) }
-        default: break
-        }
+        if let why = library.problem(route) { missingLink = why; return }
+        if inNote, case .record(let id) = route, s.note(id) != nil { return openLinked(id) }
         // Whatever was open over the lists would hide where this goes.
         editor = nil
         noteRequest = nil

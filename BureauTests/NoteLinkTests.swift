@@ -136,6 +136,62 @@ struct NoteLinkTests {
         #expect(model.note == nil)
     }
 
+    /// An iPad's window made narrow puts every note on the stack at once.
+    @Test func eachNoteUnderKnowsItsOwnWayBack() throws {
+        let b = try #require(library.addNote("B", body: "b")), a = try open("a")
+        model.follow(.record(b), inNote: true)
+        #expect(model.noteStack.map(\.id) == [a.id, b])
+        #expect(model.noteBackTitle(from: 1) == "Trip" && model.noteBackTitle(from: 0) != "Trip")
+    }
+
+    /// What arrives just before the words a link is for, while its sheet is open, stays out of it.
+    @Test func whatArrivesBeforeTheWordsStaysBeforeTheLink() async throws {
+        let e = try open("plan")
+        e.view.selectedRange = NSRange(location: 0, length: 4)
+        e.format(.link)
+        try #require(e.linker?.draft).address = "example.com"
+        e.session.save()
+        try library.store.acknowledge(Dictionary(uniqueKeysWithValues: library.store.pending().map { ($0.id, .applied(seq: 1)) }))
+        var s = try #require(try library.store.record(RecordRef(.note, e.id)))
+        s.fields["body"] = .string("Header\nplan")
+        s.seq += 10
+        try library.store.apply(PullResponse(records: [s], cursor: s.seq, more: false))
+        library.reload()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(e.view.text == "Header\nplan")
+        e.linker?.finish()
+        #expect(e.view.text == "Header\n[plan](https://example.com)")
+    }
+
+    /// A row tapped while a word is being composed takes all of the word.
+    @Test func choosingWhileComposing() throws {
+        let plan = try #require(library.addNote("Plan", body: "x")), e = try open("See")
+        type(" >>", e)
+        let choice = try #require(e.linker?.completion?.choices.first)
+        e.view.setMarkedText("pl", selectedRange: NSRange(location: 2, length: 0))
+        e.linker?.take(choice)
+        #expect(e.view.text == "See " + RecordLink.markdown("Plan", plan) && e.view.markedTextRange == nil)
+    }
+
+    @Test func anAddressCanAlsoBeATitle() throws {
+        let readme = try #require(library.addNote("README.md", body: "x")), e = try open("- item")
+        e.view.selectedRange = NSRange(location: 0, length: 6)
+        e.format(.link)
+        let draft = try #require(e.linker?.draft)
+        #expect(draft.name == "item" && draft.highlighted == nil)
+        draft.address = "README.md"
+        #expect(draft.url == "https://README.md" && draft.highlighted == nil && draft.choices.map(\.id) == [.record(readme)])
+        draft.choose(draft.choices[0])
+        #expect(draft.choices.isEmpty)
+        e.linker?.finish()
+        #expect(e.view.text == "- [item](\(RecordLink.url(readme)))")
+        // The address on its own can't stop being one.
+        e.apply(TextEdit(NSRange(location: 0, length: e.view.text.utf16.count), "https://a.com"), name: "x")
+        e.view.selectedRange = NSRange(location: 3, length: 0)
+        e.format(.link)
+        #expect(e.linker?.draft?.canRemove == false)
+    }
+
     @Test func aLinkToNothingSaysSo() throws {
         let e = try open("a")
         model.follow(.record(UUID()), inNote: true)

@@ -140,7 +140,7 @@ final class LinkDraft: Identifiable {
     @ObservationIgnored private let startingName: String
 
     /// An address, words to look for, or the title of what was chosen.
-    var address: String { didSet { if address != oldValue { highlighted = choices.isEmpty ? nil : 0 } } }
+    var address: String { didSet { if address != oldValue { find() } } }
     var name: String
     var highlighted: Int?
     private var chosen: (id: UUID, title: String)?
@@ -148,23 +148,23 @@ final class LinkDraft: Identifiable {
     /// nil where there can't be a link: in code, over several lines, on an image.
     /// - Parameter copied: an address to start with, when it isn't a link already.
     init?(_ text: String, at selection: NSRange, note: UUID, in library: Library, copied: String? = nil) {
-        // Selecting by word or by line takes in the space or the line's end, which aren't the link's.
-        let s = text as NSString, blank = CharacterSet.whitespacesAndNewlines
-        var selection = selection
-        while selection.length > 0, let c = Unicode.Scalar(s.character(at: NSMaxRange(selection) - 1)), blank.contains(c) { selection.length -= 1 }
-        while selection.length > 0, let c = Unicode.Scalar(s.character(at: selection.location)), blank.contains(c) { selection.location += 1; selection.length -= 1 }
+        let s = text as NSString, selection = MarkdownEditing.linkable(text, selection)
         let link = MarkdownEditing.link(in: text, at: selection), range = link?.range ?? selection
         guard link != nil || MarkdownEditing.canLink(text, selection) else { return nil }
         (self.library, self.note, self.link, self.range) = (library, note, link, range)
         original = s.substring(with: range)
         let words = RichText(markdown: link?.words ?? original).blocks.flatMap(\.runs).map(\.text).joined().trimmingCharacters(in: .whitespaces)
         let isAddress = link == nil && LinkAddress.read(original).map { !$0.hasPrefix("mailto:") } == true
-        let start = link?.isBare == true || isAddress ? "" : words
-        (name, startingName) = (start, start)
+        let named = link?.isBare == true || isAddress ? "" : words
+        (name, startingName) = (named, named)
         var goes = link?.url ?? (isAddress ? original : copied.flatMap(LinkAddress.read)) ?? ""
         if let id = RecordLink.id(goes), let title = library.snapshot.title(of: id) { (chosen, goes) = ((id, title), title) }
         (address, startingAddress) = (goes, goes)
+        find()
     }
+
+    /// An address on its own is a link for as long as it's there.
+    var canRemove: Bool { link?.isBare == false }
 
     var target: UUID? { chosen.flatMap { $0.title == address ? $0.id : nil } }
 
@@ -175,9 +175,17 @@ final class LinkDraft: Identifiable {
         return link != nil && address == startingAddress ? link?.url : LinkAddress.read(address)
     }
 
-    /// What could be meant, the last edited notes first, then to-dos and projects. Nothing once there's an address.
-    var choices: [NoteLinkChoice] {
-        guard url == nil else { return [] }
+    /// What could be meant, the last edited notes first, then to-dos and projects. Return takes the first, unless what's typed is
+    /// an address: `notes.md` is one, and may be a note's title too.
+    private(set) var choices: [NoteLinkChoice] = []
+
+    private func find() {
+        choices = found()
+        highlighted = choices.isEmpty || address.isEmpty || url != nil ? nil : 0
+    }
+
+    private func found() -> [NoteLinkChoice] {
+        if target != nil || link != nil && address == startingAddress || url != nil && (address.contains(":") || address.contains("@")) { return [] }
         let s = library.snapshot, q = address.trimmingCharacters(in: .whitespaces)
         let notes = s.notes(titled: q, except: note, limit: q.isEmpty ? 5 : 6).map { NoteLinkChoice.note($0, s) }
         guard !q.isEmpty else { return notes }
@@ -193,7 +201,7 @@ final class LinkDraft: Identifiable {
         if name.isEmpty { name = c.title }
         chosen = (id, c.title)
         address = c.title
-        highlighted = nil
+        find()
     }
 
     /// The link as it goes in the note.
@@ -210,6 +218,22 @@ final class LinkDraft: Identifiable {
         let s = text as NSString, at = min(place.location, s.length), length = min(place.length, s.length - at)
         let range = NSRange(location: at, length: length), isThere = s.substring(with: range) == original
         return TextEdit(isThere ? range : NSRange(location: NSMaxRange(range), length: 0), new, selection: NSRange(location: (isThere ? at : NSMaxRange(range)) + new.utf16.count, length: 0))
+    }
+}
+
+extension Library {
+    /// Why a link has nowhere to go, or nil when it has.
+    func problem(_ route: AppRoute) -> String? {
+        let s = snapshot
+        let (id, isThere): (UUID, Bool)
+        switch route {
+        case .record(let r): (id, isThere) = (r, s.title(of: r) != nil)
+        case .list(.project(let p)): (id, isThere) = (p, s.project(p) != nil)
+        case .list(.area(let a)): (id, isThere) = (a, s.area(a) != nil)
+        default: return nil
+        }
+        // Something else can have that id only when the link was written wrong.
+        return isThere ? nil : s.title(of: id) == nil ? missing(id) : "This link doesn’t go to anything in Bureau."
     }
 }
 

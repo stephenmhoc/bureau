@@ -104,7 +104,7 @@ struct MainView: View {
                     switch place {
                     case .list(let list) where list.isNotes: NoteListScreen(model: model, list: list, fillsWindow: true).id(list)
                     case .list(let list): ListScreen(model: model, list: list, fillsWindow: true).id(list)
-                    case .note(let id, _): NoteDestination(model: model, id: id).id(id)
+                    case .note(let id, let depth): NoteDestination(model: model, id: id, depth: depth).id(id)
                     }
                 }
         }
@@ -115,8 +115,8 @@ struct MainView: View {
 
     private var path: [Place] {
         guard let list = model.shown else { return [] }
-        guard let id = model.noteID else { return [.list(list)] }
-        return [.list(list)] + (model.trail.map(\.id) + [id]).enumerated().map { .note($1, depth: $0) }
+        guard model.note != nil else { return [.list(list)] }
+        return [.list(list)] + model.noteStack.map(\.id).enumerated().map { .note($1, depth: $0) }
     }
 
     private func go(back new: [Place]) {
@@ -209,10 +209,12 @@ private struct NoteDestination: View {
     @State private var editor: NoteEditor?
     @State private var back: String
 
-    init(model: ScreenModel, id: UUID) {
+    /// - Parameter depth: how many notes are under it. An iPad's window made narrow puts them all on the stack at once.
+    init(model: ScreenModel, id: UUID, depth: Int) {
         self.model = model
-        _editor = State(initialValue: model.note?.id == id ? model.note : nil)
-        _back = State(initialValue: model.noteBackTitle)
+        let open = model.noteStack
+        _editor = State(initialValue: open.indices.contains(depth) && open[depth].id == id ? open[depth] : nil)
+        _back = State(initialValue: model.noteBackTitle(from: depth))
     }
 
     var body: some View {

@@ -433,8 +433,8 @@ final class NoteEditor: NSObject {
     }
 
     /// A place in the text to come back to.
-    func spot(_ location: Int) -> NoteSpot {
-        let spot = NoteSpot(location)
+    func spot(_ location: Int, isStart: Bool = false) -> NoteSpot {
+        let spot = NoteSpot(location, isStart: isStart)
         spots = spots.filter { $0.value != nil } + [Weak(value: spot)]
         return spot
     }
@@ -695,9 +695,8 @@ final class NoteEditor: NSObject {
 
     private func pasteLink(_ url: String) -> Bool {
         guard let scheme = URL(string: url)?.scheme?.lowercased(), Self.schemes.contains(scheme),
-              !MarkdownEditing.isLiteral(view.text, at: view.selectedRange.location),
-              !view.textStorage.mutableString.substring(with: view.selectedRange).contains(where: \.isNewline) else { return false }
-        apply(MarkdownEditing.link(view.text, view.selectedRange, to: url))
+              Self.url(url) != nil, let edit = MarkdownEditing.link(view.text, pasting: url, over: view.selectedRange) else { return false }
+        apply(edit, name: "Add Link")
         return true
     }
 
@@ -971,17 +970,19 @@ final class NotePage: UIView {
     // MARK: Notes to link to
 
     private var choices: (any UIView & UIContentView)?
+    var showsChoices: Bool { choices != nil }
 
     /// The list `>>` opens: under that line, or over it when there's more room there, and scrolling when there isn't enough.
     func show(_ completion: NoteCompletion?, at location: Int, choose: @escaping (NoteLinkChoice) -> Void) {
-        guard let completion, !completion.choices.isEmpty, let start = view.position(from: view.beginningOfDocument, offset: location) else {
+        let top = covered.top + 4, bottom = bounds.maxY - view.contentInset.bottom + (barShows ? 12 : 0)
+        // Gone while its line is scrolled out of sight.
+        guard let completion, !completion.choices.isEmpty, let start = view.position(from: view.beginningOfDocument, offset: location),
+              case let line = convert(view.caretRect(for: start), from: view), line.minY.isFinite, line.maxY > top, line.minY < bottom else {
             choices?.removeFromSuperview()
             choices = nil
             return
         }
-        let line = convert(view.caretRect(for: start), from: view)
-        guard line.minY.isFinite, !line.isNull else { return }
-        let top = covered.top + 4, bottom = bounds.maxY - view.contentInset.bottom + (barShows ? 12 : 0), full = NoteCompletionRows.height(completion.choices.count)
+        let full = NoteCompletionRows.height(completion.choices.count)
         let below = bottom - line.maxY - 6, above = line.minY - 6 - top, isBelow = below >= min(full, max(above, 0), NoteCompletionRows.row * 3.5), height = min(full, max(isBelow ? below : above, NoteCompletionRows.row * 1.5))
         let width = min(NoteCompletionRows.width, bounds.width - 24)
         let new = UIHostingConfiguration {

@@ -32,22 +32,17 @@ enum OpenedLinks {
         case .route(.add), nil: return
         case .route(let route):
             guard let library = app.library else { return }
-            if let why = problem(route, library) { return tell("That Link Can’t Be Opened", why) }
+            if let why = library.problem(route) { return tell("That Link Can’t Be Opened", why) }
             app.run({ $0.follow(route) }, openWindow: openMain)
         case .setup(let link):
             if case .failed = app.state { return }
             if app.connection != nil, app.syncStatus.phase != .unauthorized {
                 return tell("Bureau Is Already Connected", "The setup link you opened wasn’t used. To use it, first disconnect in Settings › Sync, keeping the copy here if changes are still waiting.")
             }
+            // It would wait out of sight, and turn up in the field later.
+            if app.registration != nil { return tell("Bureau Is Already Being Set Up", "The setup link you opened wasn’t used. To use it, first cancel the one that’s waiting in Settings › Sync.") }
             app.pendingSetupLink = link
             openSettings()
-        }
-    }
-
-    static func problem(_ route: AppRoute, _ library: Library) -> String? {
-        switch route {
-        case .record(let id), .list(.project(let id)), .list(.area(let id)): library.snapshot.title(of: id) == nil ? library.missing(id) : nil
-        default: nil
         }
     }
 

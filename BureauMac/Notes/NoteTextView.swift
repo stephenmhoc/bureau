@@ -493,9 +493,8 @@ final class NoteTextView: NSTextView {
         let selected = selectedRange()
         if pasteFiles(from: .general) { return }
         if isEditable, !hasMarkedText(), selected.length > 0, selectedImage == nil, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           NoteLinks.isAddress(pasted) || RecordLink.id(pasted) != nil, !MarkdownEditing.isLiteral(editor.text, at: selected.location), !(string as NSString).substring(with: selected).contains(where: \.isNewline),
-           !NoteLinks.isAddress((string as NSString).substring(with: selected)) {
-            editor.apply(MarkdownEditing.link(editor.text, selected, to: pasted), name: "Add Link")
+           NoteLinks.isAddress(pasted) || RecordLink.id(pasted) != nil, let edit = MarkdownEditing.link(string, pasting: pasted, over: selected) {
+            editor.apply(edit, name: "Add Link")
         } else if let editor, !hasMarkedText(), selectedImage == nil, editor.pasteRich(from: .general) {
         } else {
             pasteAsPlainText(sender)

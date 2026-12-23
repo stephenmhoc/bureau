@@ -15,6 +15,7 @@ struct NoteHistoryView: View {
     @State private var undoing: String?
     @State private var isFetching = false
     @State private var couldntFetch = false
+    @State private var missing: String?
     @State private var path: [NoteHistoryModel.Item] = []
 
     var body: some View {
@@ -44,11 +45,16 @@ struct NoteHistoryView: View {
         }
         // Over the page, it makes way for what's opened.
         .environment(\.openURL, OpenURLAction { url in
-            if AppLink(url) != nil { close() }
+            if case .route(let route)? = AppLink(url) {
+                // Said here, since an alert isn't shown over a sheet that's going.
+                if let why = library.problem(route) { missing = why; return .handled }
+                close()
+            }
             editor.openLink(url.absoluteString)
             return .handled
         })
         .task { await history.load() }
+        .alert("That Link Can’t Be Opened", isPresented: Binding(get: { missing != nil }, set: { if !$0 { missing = nil } })) {} message: { Text(missing ?? "") }
         .alert("Couldn’t undo them all", isPresented: $couldntFetch) {} message: { Text(HistoryWords.couldntUndoAll) }
         .onChange(of: app.syncStatus.lastSynced) { Task { await history.syncChanged() } }
     }
@@ -346,7 +352,7 @@ struct DiffView: View {
             ForEach(shown) { line in
                 Text(Self.text(line)).font(.system(.callout, design: .serif)).lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel("\(line.kind == .added ? "Added" : "Removed"): \(Self.shown(line.text))")
+                    .accessibilityLabel("\(line.kind == .added ? "Added" : "Removed"): \(String(Self.text(line).characters))")
             }
             if lines.isEmpty { Text(HistoryWords.onlySpacing).font(.footnote).foregroundStyle(Palette.muted) }
             if shown.count < lines.count {

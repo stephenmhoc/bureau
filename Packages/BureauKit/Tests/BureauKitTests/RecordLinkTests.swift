@@ -44,6 +44,29 @@ struct RecordLinkTests {
         #expect(RecordLink.outside("Nothing here: at all") == "Nothing here: at all")
     }
 
+    @Test func upperCaseIsTheSameAddress() {
+        let text = "one\n[A](BUREAU://Show?id=\(id.uuidString)) x\ntwo"
+        #expect(RecordLink.ids(in: text) == [id])
+        #expect(RecordLink.outside(text) == "one\nA x\ntwo")
+    }
+
+    @Test func whatOfASelectionCanBeALink() {
+        let text = "one\n- the plan \n## Title\n"
+        func words(_ s: String) -> String { (text as NSString).substring(with: MarkdownEditing.linkable(text, (text as NSString).range(of: s))) }
+        #expect(words("- the plan \n") == "the plan" && words(" plan ") == "plan" && words("## Title\n") == "Title" && words("e pl") == "e pl")
+        #expect(MarkdownEditing.linkable(text, NSRange(location: 2, length: 0)) == NSRange(location: 2, length: 0))
+    }
+
+    @Test func pastingAnAddressOverWords() {
+        func pasted(_ text: String, _ words: String) -> String? {
+            MarkdownEditing.link(text, pasting: "https://a.com", over: (text as NSString).range(of: words)).map { after($0, text) }
+        }
+        #expect(pasted("see *it* now", "*it*") == "see [*it*](https://a.com) now")
+        #expect(pasted("see item [1", "item [1") == "see [item \\[1](https://a.com)")
+        #expect(pasted("see [it](https://b.com) now", "it") == "see [it](https://a.com) now", "a link goes there instead")
+        #expect(pasted("see [it all](https://b.com)", "it ") == nil && pasted("see https://b.com", "https://b.com") == nil && pasted("`code`", "code") == nil && pasted("a\nb", "a\nb") == nil)
+    }
+
     @Test func copyingALinkAndCopyingText() {
         #expect(RichText(html: Data(RecordLink.html("A & <b>", id).utf8))?.markdown() == "[A & \\<b>](\(RecordLink.url(id)))")
         let copied = RichText(markdown: "See " + RecordLink.markdown("Plan", id)).html()
