@@ -174,7 +174,7 @@ struct AppLinkTests {
     @Test @MainActor func erasingCantTellWhileTheServerIsPutBack() throws {
         let app = try offline("restored")
         defer { app.disconnect(eraseLocalData: true) }
-        let store = try #require(app.store)
+        let store = try #require(app.library).store
         #expect(app.disconnectWarning.hasPrefix("Everything is on the server.") && !app.canSendFirst)
         try store.rejoin(LostHistory(restore: 10, after: 5))
         #expect(try store.unconfirmedCount() == 0 && store.isRejoining())
