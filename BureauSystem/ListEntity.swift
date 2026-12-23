@@ -51,11 +51,12 @@ struct ListQuery: EntityStringQuery {
         return try await all().filter { wanted.contains($0.id) }
     }
 
-    /// On a locked phone, only one that's called just that: a choice of several would read out their names.
+    /// On a locked phone, only one that's called just that, without its area: a choice of several would read out their names.
     func entities(matching string: String) async throws -> [ListEntity] {
-        let all = try await all(), known = ListEntity.builtIn.filter { $0.name.localizedStandardContains(string) }
+        let all = try await all()
         guard await Replica.isLocked() else { return all.filter { $0.name.localizedStandardContains(string) } }
-        return known.isEmpty ? Array(all.filter { $0.name.localizedCaseInsensitiveCompare(string) == .orderedSame }.prefix(1)) : known
+        if let named = all.first(where: { $0.name.localizedCaseInsensitiveCompare(string) == .orderedSame }) { return [named] }
+        return ListEntity.builtIn.filter { $0.name.localizedStandardContains(string) }
     }
 
     func suggestedEntities() async throws -> [ListEntity] { await Replica.isLocked() ? ListEntity.builtIn : try await all() }
@@ -64,6 +65,9 @@ struct ListQuery: EntityStringQuery {
 
     /// The built-in lists are there even before connecting.
     private func all() async throws -> [ListEntity] {
-        await MainActor.run { (try? Replica.read { ListEntity.all(in: $0) }) ?? ListEntity.builtIn }
+        await MainActor.run {
+            let all = (try? Replica.read { ListEntity.all(in: $0) }) ?? ListEntity.builtIn
+            return Replica.isLocked() ? all.map { ListEntity($0.list, name: $0.name) } : all
+        }
     }
 }

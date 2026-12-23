@@ -392,7 +392,7 @@ struct LockedTests {
 
     @Test(arguments: [true, false]) func namesAreOnlyForMe(locked: Bool) async throws {
         try await with(locked: locked) { library in
-            let secret = try #require(library.addProject("Surprise party", area: nil)), id = try #require(library.addTodo("Order cake", at: .today(evening: false)))
+            let area = try #require(library.addArea("Divorce")), secret = try #require(library.addProject("Surprise party", area: area)), day = try #require(library.addProject("Day", area: nil)), id = try #require(library.addTodo("Order cake", at: .today(evening: false)))
             let note = try #require(library.addNote("Guests", body: "x")), own = ListEntity(.project(secret), name: "").id
             func names(_ e: [ListEntity]) -> Bool { e.contains { $0.name == "Surprise party" } }
             #expect(try await names(ListQuery().suggestedEntities()) == !locked)
@@ -400,8 +400,10 @@ struct LockedTests {
             #expect(try await names(CreateNoteIntent.PlaceOptions().results()) == !locked)
             // Said in full, or chosen before, it can still be added to.
             #expect(try await ListQuery().entities(matching: "surprise party").map(\.id) == [own])
-            #expect(try await ListQuery().entities(for: [own]).count == 1)
+            #expect(try await ListQuery().entities(for: [own]).map(\.area) == [locked ? nil : "Divorce"])
+            if locked { #expect(try await ListQuery().entities(matching: "day").map(\.id) == [ListEntity(.project(day), name: "").id], "not Today") }
             for find in [{ try await TodoQuery().suggestedEntities().map(\.id) }, { try await TodoQuery().entities(matching: "cake").map(\.id) },
+                         { try await TodoQuery().entities(for: [id]).map(\.id) }, { try await NoteQuery().entities(for: [note]).map(\.id) },
                          { try await TodoQuery().entities(matching: [], mode: .and, sortedBy: [], limit: nil).map(\.id) },
                          { try await NoteQuery().suggestedEntities().map(\.id) }, { try await NoteQuery().entities(matching: "guests").map(\.id) }] as [() async throws -> [UUID]] {
                 if locked { await #expect(throws: ReplicaFailure.locked) { try await find() } } else { let found = try await find(); #expect([[id], [note]].contains(found)) }

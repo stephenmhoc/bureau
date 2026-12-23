@@ -88,7 +88,10 @@ struct TodoQuery: EntityStringQuery, EntityPropertyQuery {
     }
 
     func entities(for identifiers: [UUID]) async throws -> [TodoEntity] {
-        try await MainActor.run { try Replica.read { s in identifiers.compactMap { s.todo($0) }.map { TodoEntity($0, in: s) } } }
+        try await MainActor.run {
+            guard !Replica.isLocked() else { throw ReplicaFailure.locked }
+            return try Replica.read { s in identifiers.compactMap { s.todo($0) }.map { TodoEntity($0, in: s) } }
+        }
     }
 
     /// Open to-dos by any of their words, best first, as the app's search finds them.
@@ -185,7 +188,10 @@ struct NoteEntity: IndexedEntity {
 
 struct NoteQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [NoteEntity] {
-        try await MainActor.run { try Replica.read { s in identifiers.compactMap { s.note($0) }.map { NoteEntity($0, in: s) } } }
+        try await MainActor.run {
+            guard !Replica.isLocked() else { throw ReplicaFailure.locked }
+            return try Replica.read { s in identifiers.compactMap { s.note($0) }.map { NoteEntity($0, in: s) } }
+        }
     }
 
     func entities(matching string: String) async throws -> [NoteEntity] { try await found { $0.searchNotes(string, limit: 30).filter { [.note, .handwritten].contains($0.kind) } } }
