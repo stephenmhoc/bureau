@@ -24,7 +24,7 @@ final class NoteTextView: UITextView {
     var onOpenPicture: (NotePictureView, Bool) -> Void = { _, _ in }
     /// The page it was written on, for a handwritten note, and what's under the text.
     var paper: NotePaper? { didSet { if paper != oldValue { setNeedsLayout() } } }
-    var shows = PageShows.both { didSet { if shows != oldValue { setNeedsLayout() } } }
+    var shows = PageMode.both { didSet { if shows != oldValue { setNeedsLayout() } } }
     private(set) var sheet: NotePaperView?
     /// What was searched for is on the page: said once it's on screen.
     var lightsSheet = false { didSet { if lightsSheet { setNeedsLayout() } } }

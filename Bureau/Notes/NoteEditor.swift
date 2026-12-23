@@ -69,7 +69,7 @@ final class NoteEditor: NSObject {
     private(set) var history: NoteHistoryModel?
     var showsHistory = false
     /// What a handwritten note shows, and whether it's one.
-    private(set) var shows = PageShows.chosen
+    private(set) var shows = PageMode.saved
     @ObservationIgnored private(set) var paper: NotePaper?
     @ObservationIgnored private var attachments: [UUID: Attachment] = [:]
     /// Shown in the note, but not here yet: their records come with a sync of their own.
@@ -165,14 +165,14 @@ final class NoteEditor: NSObject {
         }
     }
 
-    func show(_ new: PageShows) {
+    func show(_ new: PageMode) {
         guard new != shows else { return }
         if new == .page { stopEditing() }
-        PageShows.chosen = new
+        PageMode.save(new)
         change(to: new)
     }
 
-    private func change(to new: PageShows) {
+    private func change(to new: PageMode) {
         let anchor = shows == .page ? nil : anchor()
         stopSettling()
         shows = new

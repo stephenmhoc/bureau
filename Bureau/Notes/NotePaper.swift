@@ -2,19 +2,12 @@ import BureauCore
 import BureauKit
 import UIKit
 
-/// What a handwritten note shows. The one chosen last is what the next opens with.
-enum PageShows: String, CaseIterable {
-    case both, page, text
-
-    /// On the bar, and in the menu bar.
-    var title: String { switch self { case .both: "Both"; case .page: "Page"; case .text: "Text" } }
+extension PageMode {
+    /// In the menu bar.
     var command: String { switch self { case .both: "Page and Text"; case .page: "Page Only"; case .text: "Text Only" } }
 
-    private static let key = "handwrittenShows"
-    static var chosen: PageShows {
-        get { UserDefaults.standard.string(forKey: key).flatMap(PageShows.init) ?? .both }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
-    }
+    /// The one chosen last is what the next note opens with.
+    static func save(_ mode: PageMode) { UserDefaults.standard.set(mode.rawValue, forKey: key) }
 }
 
 /// The page a note was written on: its image, called what the page is, and its height for a width of 1.
@@ -44,7 +37,7 @@ struct PaperPlan: Equatable {
     var textLeft: CGFloat { isBeside ? side + (page?.width ?? 0) + Self.gap : side }
     var textWidth: CGFloat { isBeside ? column - (page?.width ?? 0) - Self.gap : column }
 
-    init(in size: CGSize, bodySize: CGFloat, ratio: CGFloat?, shows: PageShows) {
+    init(in size: CGSize, bodySize: CGFloat, ratio: CGFloat?, shows: PageMode) {
         let margin: CGFloat = size.width < 500 ? 20 : 40, room = max(0, size.width - margin * 2)
         // The longest line that's comfortable to read, and what's in sight under the buttons.
         let line = bodySize * 40, sight = max(240, size.height - 160)

@@ -15,8 +15,8 @@ struct PageTodosBox: View {
 
     /// "2 to-dos on this page. 1 is the same as one you already have; add the other."
     /// - Returns: what's said, and the last words, which add the rest.
-    static func words(_ todos: [PageTodo]) -> (said: String, add: String?) {
-        let n = todos.count, same = todos.count(where: \.isSame), new = todos.count(where: \.isSuggested), added = n - same - new
+    static func words(_ n: Int, same: Int, new: Int) -> (said: String, add: String?) {
+        let added = n - same - new
         let start = "\(n) to-do\(n == 1 ? "" : "s") on this page."
         let add = new == 0 ? nil : new == n ? (n == 1 ? "Add it" : "Add \(n == 2 ? "both" : "all \(n)")") : new == 1 ? "add the other" : "add the other \(new)"
         if new == n { return (start, add) }
@@ -51,7 +51,7 @@ struct PageTodosBox: View {
     }
 
     private func sentence(_ todos: [PageTodo]) -> some View {
-        let (said, add) = Self.words(todos)
+        let (said, add) = Self.words(todos.count, same: todos.count(where: \.isSame), new: todos.count(where: \.isSuggested))
         var words = AttributedString(said + (add == nil ? "" : " "))
         if let add {
             var link = AttributedString(add)
@@ -115,7 +115,7 @@ private struct PageTodoRow: View {
                     Button { model.reveal(t.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title).foregroundStyle(t.isDone ? Palette.muted : Palette.ink)
-                            if item.isSame { Label(same(t), systemImage: "link").labelStyle(.tightIcon).type(13).foregroundStyle(Palette.muted) }
+                            if item.isSame { Label(PageWords.same(t, today: library.today, calendar: library.calendar), systemImage: "link").labelStyle(.tightIcon).type(13).foregroundStyle(Palette.muted) }
                         }
                         .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
@@ -135,10 +135,6 @@ private struct PageTodoRow: View {
         .type(16)
         .padding(.vertical, 9)
     }
-
-    private func same(_ t: Todo) -> String {
-        "Same as your to-do from " + DayText.edited(t.createdAt, today: library.today, calendar: library.calendar)
-    }
 }
 
 /// Along the bottom of a handwritten note: what to show, and sharing it.
@@ -154,7 +150,7 @@ struct PageBar: View {
     /// As the mockup draws it. The system's segmented control loses taps inside glass that answers to them itself.
     private var choice: some View {
         HStack(spacing: 0) {
-            ForEach(PageShows.allCases, id: \.self) { shows in
+            ForEach(PageMode.allCases, id: \.self) { shows in
                 let isOn = editor.shows == shows
                 Button { editor.show(shows) } label: {
                     Text(shows.title).font(.subheadline.weight(isOn ? .semibold : .medium)).foregroundStyle(Palette.ink).lineLimit(1).minimumScaleFactor(0.8)

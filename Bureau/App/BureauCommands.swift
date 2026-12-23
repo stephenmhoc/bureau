@@ -77,7 +77,7 @@ struct BureauCommands: Commands {
                 .disabled(screen == nil)
         }
         CommandGroup(before: .toolbar) {
-            ForEach(Array(PageShows.allCases.enumerated()), id: \.element) { i, shows in
+            ForEach(Array(PageMode.allCases.enumerated()), id: \.element) { i, shows in
                 Toggle(shows.command, isOn: Binding(get: { page?.shows == shows }, set: { _ in page?.show(shows) }))
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
             }
