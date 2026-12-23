@@ -51,11 +51,14 @@ struct ListQuery: EntityStringQuery {
         return try await all().filter { wanted.contains($0.id) }
     }
 
+    /// On a locked phone, only one that's called just that: a choice of several would read out their names.
     func entities(matching string: String) async throws -> [ListEntity] {
-        try await all().filter { $0.name.localizedStandardContains(string) }
+        let all = try await all(), known = ListEntity.builtIn.filter { $0.name.localizedStandardContains(string) }
+        guard await Replica.isLocked() else { return all.filter { $0.name.localizedStandardContains(string) } }
+        return known.isEmpty ? Array(all.filter { $0.name.localizedCaseInsensitiveCompare(string) == .orderedSame }.prefix(1)) : known
     }
 
-    func suggestedEntities() async throws -> [ListEntity] { try await all() }
+    func suggestedEntities() async throws -> [ListEntity] { await Replica.isLocked() ? ListEntity.builtIn : try await all() }
 
     func defaultResult() async -> ListEntity? { ListEntity.builtIn.first }
 

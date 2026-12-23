@@ -31,6 +31,7 @@ final class SystemIntegration: ReplicaHost {
     init(app: AppModel) {
         self.app = app
         Replica.host = self
+        Replica.isLocked = { !UIApplication.shared.isProtectedDataAvailable }
         CrossProcess.observe { [weak self] in self?.changedElsewhere() }
         app.reminders.whileResponding = { [weak self] respond in
             guard let self else { respond(); return }
@@ -208,6 +209,7 @@ final class SystemIntegration: ReplicaHost {
         onScreen = true
         ReplicaStore.resumeAll()
         app.resumeSync()
+        spotlight.updateWaitingPhrases()
     }
 
     /// Sends what's waiting, brings the widgets up to date and stops, rather than be cut off mid-way.
