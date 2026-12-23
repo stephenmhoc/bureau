@@ -18,8 +18,10 @@ public actor RemarkableImporter {
     private var gathered: [UUID: Int64] = [:]
     private var isRunning = false
     /// Pages that couldn't be brought in, and when to try that version again: soon, and then less and less often.
-    private var failed: [String: (hash: String, until: Date, wait: TimeInterval)] = [:]
-    /// A job that has been at work for so long has been cut off.
+    private var failed: [String: (hash: String, until: Date, wait: TimeInterval, why: String)] = [:]
+    /// Since when the other job has been at work every time.
+    private var busySince: Date?
+    /// One that has been for so long was cut off, or never gets anywhere.
     static let stuck: TimeInterval = 2 * 3600
     /// What was last said to be in the way, so that it isn't said every few minutes.
     private var trouble = ""
@@ -62,7 +64,7 @@ public actor RemarkableImporter {
             unread = trouble
             loop: for candidate in pages where !Task.isCancelled {
                 let page = candidate.page, key = "\(page.document)/\(page.page)"
-                if let f = failed[key], f.hash == page.hash, now < f.until { unread += 1; continue }
+                if let f = failed[key], f.hash == page.hash, now < f.until { (unread, problem) = (unread + 1, f.why); continue }
                 // A page at a time in memory, and everyone else gets a turn at the database in between.
                 do {
                     let step = try await blocking { [isFull] in try Self.look(at: candidate, in: source, moment, store, takesImages: !isFull, now: now) }
@@ -89,8 +91,8 @@ public actor RemarkableImporter {
                 } catch let e where !(e is RemarkableFolder.Trouble) {
                     // One page that can't be brought in doesn't keep out the rest.
                     let wait = failed[key].flatMap { $0.hash == page.hash ? min($0.wait * 2, 86_400) : nil } ?? 240
-                    failed[key] = (page.hash, now + wait, wait)
                     problem = "\(type(of: e))"
+                    failed[key] = (page.hash, now + wait, wait, problem)
                     unread += 1
                 }
             }
@@ -113,9 +115,10 @@ public actor RemarkableImporter {
         }
         // The other job is at work for part of every hour. That's no trouble.
         if problem == "busy" {
-            guard let since = (try? await blocking({ try RemarkableFolder(source).busySince() })) ?? nil, now.timeIntervalSince(since) > Self.stuck else { return done }
+            busySince = busySince ?? now
+            guard now.timeIntervalSince(busySince!) > Self.stuck else { return done }
             problem = "the other job has been at work for hours"
-        }
+        } else { busySince = nil }
         let trouble = problem.isEmpty && unread == 0 ? "" : "\(problem) \(unread)"
         if trouble != self.trouble, !trouble.isEmpty { logger.warning("handwritten pages left for later", metadata: ["reason": "\(problem.isEmpty ? "unreadable" : problem)", "count": "\(unread)"]) }
         self.trouble = trouble
@@ -152,7 +155,7 @@ public actor RemarkableImporter {
         case .record: break
         case .image:
             guard takesImages else { return .nothing }
-            guard let picture = folder.picture(candidate.picture, hash: page.hash) else { return .unread }
+            guard let picture = folder.picture(candidate.picture, hash: page.hash) else { return (try? folder.moment()) == moment ? .unread : .moved }
             image = ScanImage(blob: try Blob.seal(picture.data), size: picture.data.count, width: picture.width, height: picture.height)
         }
         // The transcript was read before the other job began again, or it could be another page's.

@@ -75,7 +75,7 @@ extension ServerStore {
         try db.read { db in
             let row = try scanRow(page, db)
             guard let row else {
-                if try wasJustRestored(now, db) { return .nothing }
+                if try wasJustRestored(now, db) || isUnsure(page, db) { return .nothing }
                 guard let note = try scanFound(page, db).flatMap({ try load($0, db) }) else { return .image }
                 if note.deleted { return try isWrittenOnSince(note, page, db) ? .image : .record }
                 return try scanImage(page, of: note.ref, db).stored != nil ? .record : .image
@@ -100,7 +100,7 @@ extension ServerStore {
             let known = try scanRow(page, db)
             var row = try known ?? ScanRow(note: scanFound(page, db) ?? scanRef(page, scanNotes(page, db).count), hash: page.hash)
             var note = try load(row.note, db)
-            if try wasJustRestored(now, db) { return done }
+            if try wasJustRestored(now, db) || (known == nil && isUnsure(page, db)) { return done }
             if let n = note, n.deleted {
                 // I threw it away. It stays away, until I write on the page again: that's new, so it comes back with it.
                 guard try known != nil || isWrittenOnSince(n, page, db) else { return try save(row, page, db, done) }
@@ -164,7 +164,8 @@ extension ServerStore {
                 try perform(.create(fields), on: RecordRef(.attachment, id), nil, job: Self.scanJob, clock: begun, now: now, db)
                 done.images += 1
             }
-            if let said { done.todos = try suggest(from: said, before: before, &row, page, note!, now: now, db) }
+            // One that hasn't been read since it was written on may have some of it crossed out.
+            if isRewritten, page.transcript == nil { row.waiting = false } else if let said { done.todos = try suggest(from: said, before: before, &row, page, note!, now: now, db) }
             return try save(row, page, db, done)
         }
     }
@@ -282,7 +283,7 @@ extension ServerStore {
         // Lines that aren't there any more may be there in other words.
         var gone = before.map { was in ScanTodo.open(in: was).filter { i in row.todos.contains(i.hash) && !items.contains { $0.hash == i.hash } } } ?? []
         var left = Self.scanSuggestionsADay - (try usage(of: Self.scanUsage, now: now, db).suggestions), made = 0
-        let clock = scanBegun(page, now), zone = try timeZone(db), isRecent = (page.written ?? page.firstSeen) >= LocalDay.of(now - Double(Self.scanSuggestedDays) * 86_400, in: zone)
+        let clock = scanBegun(page, now), zone = try timeZone(db), isRecent = (Scan(note.fields[Schema.scan])?.written ?? page.firstSeen) >= LocalDay.of(now - Double(Self.scanSuggestedDays) * 86_400, in: zone)
         var mine: [String: RecordRef]?
         func link(_ todo: RecordRef, kind: String?) throws { try linkScan(todo, to: note.ref, kind: kind, clock: clock, now: now, db) }
         for item in news {
@@ -370,8 +371,23 @@ extension ServerStore {
 
     /// The note of a page that isn't in the table, as after a restore: its own, or one made under a stand-in's id.
     private func scanFound(_ page: ScanPage, _ db: Database) throws -> RecordRef? {
-        let own = try scanNotes(page, db).last { try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scan_page WHERE note = ?)", arguments: [$0.id.uuidString]) == false }
-        return try own ?? strays(sent: true, db).first { try hasPicture($0.ref, page.hash, db) }?.ref
+        let own = try scanOwn(page, db).last { try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scan_page WHERE note = ?)", arguments: [$0.id.uuidString]) == false }
+        return try own ?? strays(db).first { try hasPicture($0.ref, page.hash, db) }?.ref
+    }
+
+    /// Those that may be the page's note. An agent can't have sent one back, only made one with that id.
+    private func scanOwn(_ page: ScanPage, _ db: Database) throws -> [RecordRef] {
+        try scanNotes(page, db).filter { ref in
+            try load(ref, db).map { $0.purged || (!$0.createdBy.isAgent && $0.fields["kind"]?.string == NoteKind.handwritten.rawValue) } ?? false
+        }
+    }
+
+    /// Whether the page's note was sent back only by a device that hasn't the whole library, and maybe not all that became of
+    /// it: it may have been moved out of that one's sight. One that has says so when it's back, and until then the page waits.
+    private func isUnsure(_ page: ScanPage, _ db: Database) throws -> Bool {
+        guard let start = try Int64.fetchOne(db, sql: "SELECT MAX(start) FROM restored"), let ref = try scanFound(page, db), let note = try load(ref, db), !note.purged,
+              case .user = note.createdBy, try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM scan_sent WHERE note = ?)", arguments: [ref.id.uuidString]) == false else { return false }
+        return try !String.fetchAll(db, sql: "SELECT scope FROM device_pull WHERE start = ?", arguments: [start]).contains { try JSON.decode(Scope.self, $0).everything }
     }
 
     /// The notes the page has had, the last of them last. Not by the whole id: the day in it may have been another.

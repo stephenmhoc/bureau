@@ -105,15 +105,10 @@ struct RemarkableFolder {
 
     func moment() throws -> Moment {
         guard let run = root.file(["last-run.json"])?.whole(limit: 1 << 20), let status = try? JSONDecoder().decode(LastRun.self, from: run).status else { throw Trouble.unreadable }
-        guard ["ok", "partial", "error"].contains(status) else { throw Trouble.busy }
+        guard status != "running" else { throw Trouble.busy }
+        guard ["ok", "partial", "error"].contains(status) else { throw Trouble.unreadable }
         guard let list = root.file(["manifest.json"])?.mark else { throw Trouble.unreadable }
         return Moment(run: run, list: list, isCutOff: status == "error")
-    }
-
-    /// Since when the other job has been at work, if it is.
-    func busySince() -> Date? {
-        guard case .some(let file) = root.file(["last-run.json"]), (try? moment()) == nil, file.whole(limit: 1 << 20).flatMap({ try? JSONDecoder().decode(LastRun.self, from: $0) })?.status == "running" else { return nil }
-        return Date(timeIntervalSince1970: Double(file.mark.modified) / 1e9)
     }
 
     func read(_ memory: inout Memory, now: Date = Date()) throws -> Reading {

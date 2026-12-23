@@ -163,7 +163,8 @@ struct Desk {
             try d.bring(to: store); try d.bring(to: store); try d.check(store)
             let after = try #require(try store.record(ref))
             #expect(!after.deleted && after.fields["title"] == "Plans" && after.fields["area"] ?? .null == .null)
-            if !isRestored { #expect(try store.record(sent)?.deleted == false && Scan(store.record(sent)?.fields[Schema.scan]) == nil, "it's nothing of this job's") }
+            #expect(try after.fields["body"] == .string(page.words) && store.conflictCopies(of: ref.id).isEmpty, "nor to write in it")
+            #expect(try store.record(sent)?.deleted == false && Scan(store.record(sent)?.fields[Schema.scan]) == nil, "it's nothing of this job's")
             // Nor when the page's note is gone, or the page is new.
             try mac.sync(with: store); try mac.store.perform(.delete, on: ref); try mac.sync(with: store)
             try take(Desk.hash(page), on: store)
@@ -175,6 +176,33 @@ struct Desk {
             try d.check(store, all: false)
             try work.sync(with: store)
             #expect(try work.store.records(.note).allSatisfy { $0.fields["title"] == "Taken" && $0.fields["body"] == "From work\n" })
+        }
+    }
+
+    /// The page's own note, which it had until I moved that out of its sight. Only a device with everything knows I did.
+    @Test func aNoteSentBackByADeviceWithOneAreaWaitsForOneWithAll() throws {
+        var rng = Rng(state: 11), d = Desk()
+        d.notebooks = [.init(path: "Plans", pages: [Self.page(&rng)])]
+        d.sync(); d.transcribe()
+        let backup = try server.backup()
+        try d.bring(to: server); try mac.sync(with: server)
+        let ref = try notes()[0].ref, area = Self.area.uuidString.lowercased()
+        try mac.store.perform(.set(["area": .string(area)]), on: ref); try mac.sync(with: server); try work.sync(with: server)
+        #expect(try work.store.records(.note).count == 1)
+        try mac.store.perform(.set(["area": .null]), on: ref); try mac.sync(with: server)
+        Self.write(&d.notebooks[0].pages[0], &rng); d.notebooks[0].turn += 1
+        d.sync(); d.transcribe()
+        let restored = try ServerStore(path: backup.path)
+        try ServerStore.$scanRestorePause.withValue(-60) {
+            try work.sync(with: restored)
+            let was = try #require(try restored.record(ref))
+            try d.bring(to: restored); try d.bring(to: restored)
+            #expect(try restored.record(ref) == was && notes(restored).count == 1)
+            try mac.sync(with: restored)
+            try d.bring(to: restored); try d.check(restored)
+            try work.sync(with: restored); try mac.sync(with: restored)
+            #expect(try notes(restored).map(\.ref) == [ref] && notes(restored)[0].fields["area"] ?? .null == .null && mac.agrees(with: restored))
+            #expect(try work.store.records(.note).filter { !$0.deleted }.isEmpty)
         }
     }
 
@@ -344,6 +372,42 @@ struct Desk {
         try mac.store.perform(.purge, on: first); try mac.sync(with: server)
         let a = try #require(try server.record(image))
         #expect(!a.purged && a.fields["owner"]?.string == kept.description && a.fields["key"]?.string == blob.key)
+    }
+
+    /// Both notes suggested the same line, and I turned one down.
+    @Test func aToDoIDealtWithStaysSoWhenNotesAreJoined() throws {
+        var rng = Rng(state: 12), d = namesakes(&rng, 1)
+        d.notebooks[0].pages[0].words += "- [ ] Order bean poles\n"; d.notebooks[0].turn += 1; d.notebooks[1].turn += 1
+        d.sync(); d.transcribe()
+        // `Desk` dates its pages.
+        let now = ISO8601DateFormatter().date(from: "2026-12-05T12:00:00Z")!
+        func todos() throws -> [RecordState] { try server.allRecords().filter { $0.ref.type == .todo && !$0.deleted } }
+        try d.bring(to: server, now: now); try mac.sync(with: server)
+        let first = try #require(try todos().first)
+        try mac.store.perform(.set(["state": "dismissed"]), on: first.ref); try mac.sync(with: server)
+        let page = d.notebooks[0].pages[0], picture = try Blob.seal(Data("p".utf8))
+        try server.blobStored(picture.id, bytes: picture.ciphertext.count) { true }
+        _ = try server.bring(ScanPage(document: d.notebooks[0].id, page: page.id, hash: String(repeating: "e", count: 64), from: "reMarkable", name: "Plans", folder: ["Home"], place: 1, places: 1, firstSeen: "2026-12-01", written: "2026-12-02",
+                                      transcript: page.words, reader: "scribe"), image: ScanImage(blob: picture, size: 1, width: 10, height: 10), now: now)
+        #expect(try todos().count == 2)
+        Self.write(&d.notebooks[0].pages[0], &rng); d.notebooks[0].turn += 1
+        d.sync(); d.transcribe()
+        try d.bring(to: server, now: now); try d.check(server)
+        #expect(try todos().map(\.ref) == [first.ref] && todos()[0].fields["state"] == "dismissed")
+    }
+
+    /// The first copy of its picture was lost, and a device sends back only the next.
+    @Test func aNoteIsKnownByAnyCopyOfItsPicture() throws {
+        var rng = Rng(state: 13), d = Desk()
+        d.notebooks = [.init(path: "Plans", pages: [Self.page(&rng)])]
+        d.sync(); d.transcribe()
+        let restored = try ServerStore(path: server.backup().path), note = RecordRef(.note, .v7()), page = d.notebooks[0].pages[0], blob = try Blob.seal(Data("p".utf8))
+        try restored.blobStored(blob.id, bytes: blob.ciphertext.count) { true }
+        try mac.store.perform(.create(["kind": "handwritten", "title": "Mine", "body": .string(page.words)]), on: note)
+        try mac.store.perform(.create(["owner": .string(note.description), "blob": .string(blob.id), "key": .string(blob.key), "mime": "image/png", "size": .int(1)]), on: RecordRef(.attachment, .derived(from: note.id, "scan/image/\(Desk.hash(page))/1")))
+        try mac.sync(with: restored)
+        try ServerStore.$scanRestorePause.withValue(-60) { try d.bring(to: restored) }
+        #expect(try notes(restored).map(\.ref) == [note])
     }
 
     /// With pictures that can't be compared, what names the whole notebook or its place has to do.

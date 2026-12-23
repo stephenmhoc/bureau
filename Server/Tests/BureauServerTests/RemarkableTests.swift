@@ -556,9 +556,7 @@ final class Tablet {
         final class Said: @unchecked Sendable, LogHandler {
             var said: [String] = [], metadata: Logger.Metadata = [:], logLevel = Logger.Level.info
             subscript(metadataKey key: String) -> Logger.Metadata.Value? { get { metadata[key] } set { metadata[key] = newValue } }
-            func log(level: Logger.Level, message: Logger.Message, metadata: Logger.Metadata?, source: String, file: String, function: String, line: UInt) {
-                if level >= .warning { said.append("\(message) \(metadata ?? [:])") }
-            }
+            func log(event: LogEvent) { if event.level >= .warning { said.append("\(event.message) \(event.metadata ?? [:])") } }
         }
         let parts = try parts(), importer = try #require(parts.remarkable), said = Said(), logger = Logger(label: "test") { _ in said }, now = Date()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -567,7 +565,7 @@ final class Tablet {
         try tablet.status("running")
         for hours in [0.0, 1] { await importer.run(logger: logger, now: now + hours * 3600) }
         #expect(said.said.isEmpty)
-        for hours in [2.0, 3, 4] { await importer.run(logger: logger, now: now + hours * 3600) }
+        for hours in [2.5, 3, 4] { await importer.run(logger: logger, now: now + hours * 3600) }
         #expect(said.said.count == 1 && said.said[0].contains("for hours") && !said.said[0].contains("Plans"))
         try tablet.status("ok", at: "2")
         #expect(await importer.run(logger: logger, now: now + 5 * 3600).made == 1)

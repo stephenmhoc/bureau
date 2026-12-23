@@ -325,10 +325,19 @@ import Testing
         #expect(try bring(version(old, "b", old.transcript! + "- [ ] Call Dan about the shed\n", "2026-12-07")).todos == 1)
         #expect(try todos().contains { $0.fields["title"] == "Call Dan about the shed" } && todos().count == 2)
         #expect(try bring(Self.page("a", text: "- [ ] Buy twine\n", written: "2026-11-08")).todos == 1)
+        // Its folder has forgotten since when it has it. And one that's written on isn't read by what it said before.
+        #expect(try bring(version(old, "b", old.transcript! + "- [ ] Call Dan about the shed\n- [ ] Oil the gate\n", "2026-12-07")).todos == 1)
+        let reset = Self.page("a", written: "2026-11-01")
+        try bring(reset)
+        #expect(try bring(version(reset, "a", "- [ ] Prune the roses\n", "2026-12-07")).todos == 0)
         // One that waited its turn for too long doesn't get it.
         let pile = Self.page("a", text: (1...30).map { "- [ ] Matter \($0) of the pile\n" }.joined())
-        #expect(try bring(pile).todos == 18 && bring(pile, on: Self.monday + 40 * Self.day).todos == 0)
+        #expect(try bring(pile).todos == 17 && bring(pile, on: Self.monday + 40 * Self.day).todos == 0)
         #expect(try server.need(of: pile, now: Self.monday + 41 * Self.day) == .nothing)
+        let crossed = Self.page("a", text: (1...30).map { "- [ ] Thing \($0) to cross out\n" }.joined() + "- [ ] Water the lemon tree\n", written: "2027-01-20"), later = Self.monday + 44 * Self.day
+        #expect(try bring(crossed, on: later).todos == 20)
+        #expect(try bring(version(crossed, "b"), on: later + Self.day).todos == 0, "it hasn't been read since")
+        #expect(try bring(version(crossed, "b", "- [ ] Water the lemon tree\n"), on: later + Self.day).todos == 1)
     }
 
     // MARK: Restores
