@@ -12,6 +12,8 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
     private var panel: NSPanel?
     private(set) var popover: NSPopover?
     private(set) var draft: (LinkDraft, place: UUID)?
+    /// The column of the cell it's for, whose words it's about rather than the text's.
+    private var column: Int?
     /// Set by tests, since the Mac's is the person's.
     var pasteboard = NSPasteboard.general
 
@@ -132,17 +134,19 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
         closeCompletion()
         editor.finishComposing()
         let copied = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let selection = link.map { NSRange(location: $0.range.location, length: $0.range.length) } ?? editor.selection
-        guard NSMaxRange(selection) <= editor.text.utf16.count, let window = editor.page.window,
-              let new = LinkDraft(editor.text, at: selection, note: editor.id, in: editor.library, copied: copied.flatMap { NoteLinks.isAddress($0) || RecordLink.id($0) != nil ? $0 : nil }) else { return NSSound.beep() }
+        let cell = link == nil ? editor.tables.place : nil, words = cell == nil ? editor.text : editor.page.cell.string
+        let selection = link?.range ?? (cell == nil ? editor.selection : editor.page.cell.selectedRange())
+        guard NSMaxRange(selection) <= words.utf16.count, let window = editor.page.window,
+              let new = LinkDraft(words, at: selection, note: editor.id, in: editor.library, copied: copied.flatMap { NoteLinks.isAddress($0) || RecordLink.id($0) != nil ? $0 : nil }) else { return NSSound.beep() }
         if !editor.tables.isOpen { editor.page.scrollRangeToVisible(new.range) }
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = NSHostingController(rootView: LinkForm(draft: new, isNew: new.link == nil, done: { [weak self] in self?.finish() }, remove: { [weak self] in self?.finish(removing: true) }))
-        draft = (new, editor.keepPlace(new.range))
+        column = cell?.column
+        draft = (new, editor.keepPlace(cell == nil ? new.range : NSRange(location: editor.tables.location, length: 0)))
         self.popover = popover
-        let page = editor.page, screen = editor.screenRect(new.range)
+        let page = editor.page, screen = editor.screenRect(cell == nil ? new.range : editor.selection)
         var at = page.convert(window.convertFromScreen(screen), from: nil).intersection(page.visibleRect)
         if at.isNull { at = NSRect(origin: NSPoint(x: page.visibleRect.midX, y: page.visibleRect.midY), size: .zero) }
         popover.show(relativeTo: at.insetBy(dx: -1, dy: -1), of: page, preferredEdge: .maxY)
@@ -159,8 +163,12 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
     func finish(removing: Bool = false) {
         guard let (draft, key) = draft else { return }
         editor.finishComposing()
-        let place = editor.place(key)
+        let place = editor.place(key), column = column
         popover?.close()
+        if let column {
+            if editor.tables.reopen(column: column, at: place.location) { editor.tables.finish(draft, removing: removing) }
+            return
+        }
         if removing {
             // One written over from elsewhere since isn't there to remove.
             if let link = draft.link, (editor.text as NSString).substring(with: place) == draft.original { editor.apply(draft.edit(link.words, in: editor.text, at: place), name: "Remove Link") }
@@ -170,7 +178,7 @@ final class NoteLinker: NSObject, NSPopoverDelegate {
 
     func popoverWillClose(_ notification: Notification) {
         if let draft { editor.forgetPlace(draft.place) }
-        (popover, draft) = (nil, nil)
+        (popover, draft, column) = (nil, nil, nil)
     }
 
     // MARK: Following

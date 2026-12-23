@@ -212,11 +212,17 @@ final class LinkDraft: Identifiable {
                                     as: name == startingName && !name.isEmpty ? link?.words ?? original : nil, to: url)
     }
 
+    /// Whether what it's about is still at a place.
+    func isThere(in text: String, at place: NSRange) -> Bool {
+        let s = text as NSString
+        return NSMaxRange(place) <= s.length && s.substring(with: place) == original
+    }
+
     /// The change to the note: over what was selected, or if that has been written over from elsewhere since, beside it.
     /// - Parameter place: where what was selected is now.
     func edit(_ new: String, in text: String, at place: NSRange) -> TextEdit {
         let s = text as NSString, at = min(place.location, s.length), length = min(place.length, s.length - at)
-        let range = NSRange(location: at, length: length), isThere = s.substring(with: range) == original
+        let range = NSRange(location: at, length: length), isThere = isThere(in: text, at: range)
         return TextEdit(isThere ? range : NSRange(location: NSMaxRange(range), length: 0), new, selection: NSRange(location: (isThere ? at : NSMaxRange(range)) + new.utf16.count, length: 0))
     }
 }

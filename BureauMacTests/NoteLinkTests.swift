@@ -246,6 +246,25 @@ struct NoteLinkTests {
         }
     }
 
+    /// A cell its row doesn't have yet, and words on either side of a line break.
+    @Test func inACellThatIsntWrittenYet() async throws {
+        try await open("| A | B | C |\n|---|---|---|\n| x |\n| one<br>two |\n") { e, _, _ in
+            e.tables.open(.init(1, 2), at: 0, .end)
+            e.perform(.link)
+            try #require(e.linking.draft?.0).address = "example.com"
+            e.linking.finish()
+            #expect(e.tables.grid?.table.text(1, 2) == "https://example.com" && e.tables.grid?.table.text(1, 0) == "x")
+            e.tables.open(.init(2, 0), at: 0, .all)
+            e.perform(.link)
+            #expect(e.linking.draft == nil)
+            e.tables.open(.init(2, 0), at: 0, .at(NSRange(location: 4, length: 3)))
+            e.perform(.link)
+            try #require(e.linking.draft?.0).address = "example.com"
+            e.linking.finish()
+            #expect(e.text.hasSuffix("| one<br>[two](https://example.com) |\n"))
+        }
+    }
+
     @Test func anAddressAmongALinksWordsGoesWhereTheLinkDoes() async throws {
         try await open("[See https://a.com](https://b.com) x\n") { e, _, _ in
             let at = (e.page.string as NSString).range(of: "a.com").location

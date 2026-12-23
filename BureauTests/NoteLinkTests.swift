@@ -205,6 +205,25 @@ struct NoteLinkTests {
         #expect(e.tables.place == .init(1, 0) && cell.isFirstResponder)
     }
 
+    /// A cell its row doesn't have yet, and words on either side of a line break.
+    @Test func inACellThatIsntWrittenYet() throws {
+        let e = try open("| A | B | C |\n|---|---|---|\n| x |\n| one<br>two |\n")
+        e.tables.open(.init(1, 2), at: 0, .end)
+        e.format(.link)
+        try #require(e.linker?.draft).address = "example.com"
+        e.linker?.finish()
+        #expect(e.tables.grid?.table.text(1, 2) == "https://example.com" && e.tables.grid?.table.text(1, 0) == "x")
+        e.linker?.sheetClosed()
+        e.tables.open(.init(2, 0), at: 0, .all)
+        e.format(.link)
+        #expect(e.linker?.draft == nil)
+        e.tables.open(.init(2, 0), at: 0, .at(NSRange(location: 4, length: 3)))
+        e.format(.link)
+        try #require(e.linker?.draft).address = "example.com"
+        e.linker?.finish()
+        #expect(e.view.text.hasSuffix("| one<br>[two](https://example.com) |\n"))
+    }
+
     @Test func anAddressCanAlsoBeATitle() throws {
         let readme = try #require(library.addNote("README.md", body: "x")), e = try open("- item")
         e.view.selectedRange = NSRange(location: 0, length: 6)
