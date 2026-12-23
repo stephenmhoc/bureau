@@ -34,6 +34,14 @@ struct Device {
         principal = .device(name: name, scope: scope)
     }
 
+    /// An agent that may read and suggest to-dos.
+    init(agent: String) {
+        name = agent
+        wall = Wall()
+        store = try! ReplicaStore(actor: .agent(agent: agent, session: "s"), node: agent)
+        principal = .agent(AgentPolicy(name: agent, permissions: [.readTodos, .suggestTodos], scope: .all), session: "s")
+    }
+
     @discardableResult
     func push(to server: ServerStore) throws -> [UUID: OpResult] {
         let results = try server.push(store.pending(), as: principal)

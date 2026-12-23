@@ -13,7 +13,7 @@ import Testing
 
 /// The server's store, reached as an agent's key reaches it.
 final class LocalServer: AgentTransport, @unchecked Sendable {
-    let store: ServerStore
+    var store: ServerStore
     var policy: AgentPolicy
     let session: String
     var pushes = 0, losesNextAnswer = false
@@ -30,7 +30,7 @@ final class LocalServer: AgentTransport, @unchecked Sendable {
     func push(_ request: PushRequest) async throws -> PushResponse {
         pushes += 1
         try note("push")
-        let response = PushResponse(results: try store.push(request.ops, as: principal))
+        let response = try store.push(request, as: principal)
         if losesNextAnswer { losesNextAnswer = false; throw URLError(.networkConnectionLost) }
         return response
     }
@@ -330,6 +330,40 @@ struct MCPTests {
         try syncMac()
         #expect(try await call("read_my_note_for_tonight")["note"]?["body"] == "Look at the build.")
         #expect(try await call("write_note", ["title": "No text"])["error"] == "body is missing.")
+    }
+
+    /// Filing a note needs the lists' names and nothing else of them.
+    @Test func anAgentForNotesFilesThemByName() async throws {
+        let t = try MCPTests([.readNotes, .writeNotes])
+        let area = RecordRef(.area, .v7()), project = RecordRef(.project, .v7())
+        try t.mac.perform(.create(["title": "Home"]), on: area)
+        try t.mac.perform(.create(["title": "Garden", "area": .ref(area.id), "notes": "hidden words"]), on: project)
+        try t.mac.perform(.create(["title": "hidden to-do", "state": "open", "project": .ref(project.id)]), on: RecordRef(.todo, .v7()))
+        try t.syncMac()
+        let lists = try await t.call("projects")
+        #expect(lists["areas"]?[0]?["title"] == "Home" && lists["areas"]?[0]?["projects"]?[0]?["title"] == "Garden")
+        #expect(try await t.call("write_note", ["title": "Beds", "body": "x", "list": "garden"])["project"]?["title"] == "Garden")
+        let list = try await t.call("list", ["list": "Garden"])
+        #expect(list["notes"]?[0]?["title"] == "Beds")
+        #expect(!"\(lists)\(list)".contains("hidden"))
+    }
+
+    /// The server is restored from a backup while an agent is at work: it reads what's there now, and its next change goes in.
+    @Test func goesOnAfterARestore() async throws {
+        #expect(try await call("write_note", ["title": "Kept", "body": "x"])["done"] == true)
+        let path = FileManager.default.temporaryDirectory.appending(path: "mcp-restore-\(UUID().uuidString).sqlite").path
+        defer { for end in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + end) } }
+        try await server.store.db.writeWithoutTransaction { try $0.execute(sql: "VACUUM INTO ?", arguments: [path]) }
+        #expect(try await call("write_note", ["title": "Lost", "body": "x"])["done"] == true)
+        server.store = try ServerStore(path: path)
+        try server.store.beginAfterRestore()
+        func titles() async throws -> [String] {
+            guard case .array(let notes)? = try await call("list", ["list": "notes"])["notes"] else { return [] }
+            return notes.compactMap { $0["title"]?.string }.sorted()
+        }
+        #expect(try await titles() == ["Kept"])
+        #expect(try await call("write_note", ["title": "After", "body": "x"])["done"] == true)
+        #expect(try await titles() == ["After", "Kept"])
     }
 
     // MARK: Text edits

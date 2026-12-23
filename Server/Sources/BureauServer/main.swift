@@ -34,6 +34,9 @@ func usage() -> Never {
                BureauServer admin agents
                    each agent's limits and what it has used of them today
                BureauServer admin revoke-agent <agent>
+               BureauServer admin restored
+                   say that $BUREAU_DB was put back from a copy, so devices send what they've seen since. Only for a
+                   copy that isn't one of the backups, which say so themselves; with the server stopped.
                BureauServer admin time-zone [<name>]
                    show or set the time zone daily limits and Nightly go by, such as Europe/London
 
@@ -203,6 +206,11 @@ func admin(_ args: [String]) throws {
             let u = try store.usage(of: name)
             print("\(name)\tsuggestions \(u.suggestions)/\(l.suggestions) (\(u.blockedSuggestions) blocked)\tneeds you \(u.needsYou)/\(l.needsYou) (\(u.blockedNeedsYou) blocked)\tnotes \(u.notes)/\(l.notes) (\(u.blockedNotes) blocked)")
         }
+    case "restored":
+        only()
+        // Opening the store has already done it for a backup that's marked.
+        if !store.beganAfterRestore { try store.beginAfterRestore() }
+        print("devices will send back what they've seen since this copy was made")
     case "time-zone":
         only()
         if let name = rest.first {

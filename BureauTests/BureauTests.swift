@@ -114,6 +114,23 @@ struct ScreenModelTests {
         #expect(library.snapshot.todos.first?.state == .canceled && library.openTodos(inProject: project).isEmpty)
     }
 
+    /// From the ••• menu as from a swipe: only something empty goes unasked.
+    @Test func deletingAListAsksWhenThereIsSomethingInIt() throws {
+        let empty = try #require(library.addProject("Empty", area: nil)), project = try #require(library.addProject("Trip", area: nil))
+        model.askToDeleteList(RecordRef(.project, empty))
+        #expect(model.deletingList == nil && library.snapshot.project(empty) == nil)
+        let note = try #require(library.addNote("Ideas", in: NotePlace(project: project)))
+        let session = try #require(library.noteSession(note))
+        model.go(to: .project(project))
+        session.edit(text: "typed just now")
+        model.askToDeleteList(RecordRef(.project, project))
+        #expect(model.deletingList == RecordRef(.project, project) && library.snapshot.project(project) != nil)
+        model.deleteList(RecordRef(.project, project))
+        session.save()
+        #expect(library.snapshot.project(project) == nil && library.snapshot.note(note) == nil)
+        #expect(try library.store.record(RecordRef(.note, note))?.fields["body"] == "typed just now")
+    }
+
     @Test func aDeletedProjectIsLeft() throws {
         let project = try #require(library.addProject("Trip", area: nil))
         model.go(to: .project(project))

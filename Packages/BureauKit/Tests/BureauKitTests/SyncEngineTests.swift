@@ -2,6 +2,8 @@ import BureauClient
 import BureauCore
 import BureauEngine
 import Foundation
+import GRDB
+import Synchronization
 import Testing
 @testable import BureauKit
 
@@ -221,5 +223,43 @@ import Testing
         #expect(SyncEngine.classify(SealedClient.Failure.server(status: 500, error: "secret title")) == (.offline, "The server answered with an error (500)."))
         #expect(SyncEngine.classify(SealedClient.Failure.transport(status: 0)).0 == .offline)
         #expect(SyncEngine.classify(URLError(.timedOut)) == (.offline, "Can't reach the server."))
+    }
+}
+
+/// The server is replaced by one restored from a backup while the devices' engines run.
+@Suite struct SyncEngineRestore {
+    final class Swapped: SyncTransport {
+        let server: Mutex<ServerStore>, principal: Principal
+        init(_ server: ServerStore, _ name: String) { self.server = Mutex(server); principal = .device(name: name, scope: .all) }
+        private var now: LocalTransport { LocalTransport(server: server.withLock { $0 }, principal: principal, control: TransportControl()) }
+        func push(_ request: PushRequest) async throws -> PushResponse { try await now.push(request) }
+        func pull(_ request: PullRequest) async throws -> PullResponse { try await now.pull(request) }
+        func wait(since: Int64) async throws -> WaitResponse { try await now.wait(since: since) }
+    }
+
+    @Test func enginesPutBackWhatTheServerLost() async throws {
+        let first = try ServerStore()
+        let stores = try ["mac", "phone"].map { try ReplicaStore(actor: .user(device: $0), node: $0) }
+        let transports = [Swapped(first, "mac"), Swapped(first, "phone")]
+        let engines = zip(stores, transports).map { SyncEngine(store: $0, transport: $1) }
+        let note = RecordRef(.note, .v7()), todo = RecordRef(.todo, .v7())
+        try stores[0].perform(.create(["kind": "note", "body": "one\n"]), on: note)
+        for e in engines { await e.syncNow() }
+        let url = FileManager.default.temporaryDirectory.appending(path: "bureau-kit-restore-\(UUID().uuidString).sqlite")
+        try await first.db.writeWithoutTransaction { try $0.execute(sql: "VACUUM INTO ?", arguments: [url.path]) }
+        try stores[0].editNote(note, body: "one\ntwo\n")
+        try stores[0].perform(.create(["title": "Milk", "state": "open"]), on: todo)
+        for e in engines { await e.syncNow() }
+
+        let second = try ServerStore(path: url.path)
+        try second.beginAfterRestore()   // as `admin restored`
+        for t in transports { t.server.withLock { $0 = second } }
+        try stores[1].editNote(note, body: "one\ntwo\nthree\n")
+        for e in engines + engines { await e.syncNow() }
+        #expect(try second.record(note)?.fields["body"] == "one\ntwo\nthree\n" && second.record(todo)?.fields["title"] == "Milk")
+        for (s, e) in zip(stores, engines) {
+            #expect(try s.record(note)?.fields["body"] == "one\ntwo\nthree\n" && s.unconfirmedCount() == 0 && !s.isRejoining())
+            #expect(e.currentStatus.phase == .idle && e.currentStatus.rejectedCount == 0)
+        }
     }
 }

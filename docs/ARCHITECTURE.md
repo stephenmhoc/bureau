@@ -171,6 +171,8 @@ A record out of scope is indistinguishable from one that doesn't exist, in words
 
 **Where a record counts as filed** (`Placing`): in every place it names, and a scoped caller must have all of them. An attachment or a link is where what it belongs to is, and an agent also needs permission to read that. Something under a heading, note or other owner that's missing or purged is nowhere anyone can tell, so only a caller with everything has it: it isn't Unfiled. Agents may set the same few fields when they make a record as when they change one.
 
+**An agent that works on notes** and may not read to-dos is still sent the areas and projects in its scope, with only their title, area, status and order, so it can file a note. Not their notes, headings or to-dos, and it can't change them or read their history.
+
 **New things on a limited device.** Each pull tells a device its own scope. On one without Unfiled, a to-do or project made with no list goes to its first area, or else its first project (`Library.unfiledHome`), since the server would refuse it in the Inbox.
 
 ## Operations and sync
@@ -277,9 +279,34 @@ All three travel as sealed requests:
 - **Wait.** A long poll that returns when `seq` passes the device's cursor.
 - **Pages never split a sequence number.** Moving a project, heading or note gives every record placed under it the same new `seq`, so scoped devices add or drop them on their next pull.
 
-**What a scoped device can learn about records outside its scope** (a deliberate, small leak to my own devices): `wait` wakes on any change, and an incremental pull names the type and id of changed records it can no longer see, so it can drop them. A pull from zero names none, on any page, except what changed while it was under way: its first page gives the newest `seq` (`head`), and the device sends it back with the later ones (`startedAt`). Older apps don't, and later pages still name records to them. It never names agents, devices, sessions or settings, which a scoped device can't have had. Those that were purged are also listed as `purged`, so the device drops unsent changes to them instead of keeping their text to show. None of it carries any content.
+**What a scoped device can learn about records outside its scope** (a deliberate, small leak to my own devices): `wait` wakes on any change, and an incremental pull names the type and id of records it had and can no longer see, so it can drop them. A pull from zero names none, on any page, except what changed while it was under way: its first page gives the newest `seq` (`head`), and the device sends it back with the later ones (`startedAt`). Older apps don't, and later pages still name records to them. It names a record only if the caller could see it as of `since`, found by unwinding the op log's before-images, so what was private all along isn't named, nor when it changed. For one purged since, the log can't say: a device is told, and an agent is told only to fetch everything again (`resyncRequired`). It never names agents, devices, sessions or settings, which a scoped device can't have had. Those that were purged are also listed as `purged`, so the device drops unsent changes to them instead of keeping their text to show. A device that makes a record again under an id it already had, as after a restore, is told that it's there, since only one that had it knows the id; an agent isn't. None of it carries any content.
 
 **How devices send note edits.** A note edit carries the text the person started from (`baseBody`), so the server merges against exactly what they saw, even when it includes their own edits the device hasn't pulled back yet. Quick successive typing collapses into one edit only while the screen still shows exactly that edit's text; once a pull has merged other changes in, the next edit goes separately. Sent edits are never merged into, and acknowledged ones stay on screen until the pull that carries them arrives. The 10,000-run convergence soak caught lost and doubled lines before this rule.
+
+**After a restore.** A server put back from a backup has lost what its devices were told since. It must not give those
+sequence numbers out again: a device whose cursor is past the backup's last one would miss the changes that got them.
+
+- **The server** goes on from a number no device has seen (the time in microseconds), and keeps the gap in `restored`. It
+  knows it was restored because backups carry a mark (`PRAGMA user_version = 1`), or `admin restored` says so. A database
+  that never was has an empty table, and nobody starts again because of an upgrade.
+- **The device** says in each push and pull the newest number it has heard (`seen`). One inside a gap, or past the server's
+  last, gets `lost` instead of an answer, and nothing it pushed is taken yet. It keeps a copy of what it had been told,
+  pulls everything from zero, and compares (`ReplicaStore.rejoin`).
+- **It sends back** each field whose clock is newer than the server's, with the clock it was written with, so a newer
+  change made since the restore stays, a deletion still wins, and it makes no difference which device is first or how many
+  send the same. What was deleted for good goes back as deleted for good, so no other device can bring it back. Its own
+  waiting changes go after that, those the server had taken and lost included.
+- **Notes** have one text, so theirs needs a base to merge from. A text sent back carries the sequence number it had, in an
+  op id derived from the note, the restore and that number. The server merges it from the newest text it has of the lost
+  history: the backup's, or one another device sent back. An older one than that changes nothing. When the gap isn't
+  known (nobody said it was restored) there's no base, and a text that differs is kept beside the note as a conflict.
+- **A device with part of the library** isn't told which records left its sight since the backup. It sends them back like the
+  rest, and drops those the server says it already has elsewhere.
+- **Images and files** the device has are offered again; the server takes those it lacks.
+- **Old and new.** Apps up to 0.2.0 send no `seen` and are served as before: they get every change made since, and send
+  back nothing, not even when updated later: by then they've heard numbers from after the restore. Older servers ignore
+  `seen`.
+- `RestoreTests` restores servers in the middle of random histories.
 
 ### History
 

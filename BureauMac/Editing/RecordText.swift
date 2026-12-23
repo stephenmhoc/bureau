@@ -117,6 +117,13 @@ final class RecordText {
         if let now = Self.content(of: ref, in: library.snapshot) { saved = now }
     }
 
+    /// Whether something typed couldn't be saved, when it should have been: the record is there and it's different.
+    var isUnsaved: Bool {
+        let new = shown.clean
+        return Self.content(of: ref, in: library.snapshot) != nil
+            && (new.title != saved.title && !new.title.isEmpty || new.notes != saved.notes || new.checklist != saved.checklist)
+    }
+
     /// Saves what I changed and ends the burst of typing in `fields`, as one undo step for each that changed.
     func finish(_ fields: [Field] = Field.allCases) {
         save()

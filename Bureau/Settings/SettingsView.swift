@@ -98,6 +98,7 @@ private struct SyncSettings: View {
     @Environment(AppModel.self) private var app
     @State private var error: String?
     @State private var confirmsDisconnect = false
+    @State private var isSendingFirst = false
     @State private var problem: String?
 
     var body: some View {
@@ -142,14 +143,22 @@ private struct SyncSettings: View {
     }
 
     private var disconnectButton: some View {
-        Button("Disconnect…", role: .destructive) { confirmsDisconnect = true }
+        Button(isSendingFirst ? "Sending…" : "Disconnect…", role: .destructive) { app.saveEdits(); confirmsDisconnect = true }
+            .disabled(isSendingFirst)
             .confirmationDialog("Disconnect \(thisDevice) from the server?", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
+                if app.canSendFirst { Button("Send Everything First", action: sendFirst) }
                 Button("Disconnect and Erase the Copy Here", role: .destructive) { disconnect(erase: true) }
                 if app.publishing.keepsBlogs {
                     Button("Disconnect, Erase, and Remove Blogs", role: .destructive) { if removeBlogs() { disconnect(erase: true) } }
                 }
                 Button("Disconnect, Keep the Copy") { disconnect(erase: false) }
             } message: { Text(app.disconnectWarning) }
+    }
+
+    /// Then asks again, saying what's left.
+    private func sendFirst() {
+        isSendingFirst = true
+        Task { await app.sendFirst(); isSendingFirst = false; confirmsDisconnect = true }
     }
 
     private func removeBlogs() -> Bool {

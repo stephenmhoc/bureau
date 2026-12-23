@@ -22,9 +22,13 @@ public final class NoteSession: Identifiable {
     @ObservationIgnored private var conflictShown = ""
     /// The text both versions came from, so `keepMine()` can tell the lines that clash from others' changes elsewhere in the note.
     @ObservationIgnored private var conflictBase = ""
-    /// What I last wrote and the text it was based on, until the server's answer has come back: only then is it known
+    /// What I last wrote and the server's text beneath it, until the server's answer has come back: only then is it known
     /// whether the same lines were changed elsewhere.
     @ObservationIgnored private var undelivered: (base: String, mine: String)?
+    /// `serverCopies` as of then.
+    @ObservationIgnored private var copies: Int64 = 0
+    /// Every text written since the server last had them all. The one that clashed is kept there as a conflict copy.
+    @ObservationIgnored private var written: Set<String> = []
 
     @ObservationIgnored private let library: Library
     /// The replica's text and title as this session last saw them: what typing since then is based on.
@@ -47,16 +51,20 @@ public final class NoteSession: Identifiable {
     }
 
     public var ref: RecordRef { RecordRef(.note, id) }
-    public var hasUnsavedChanges: Bool { text != seen || title != seenTitle }
+    public var hasUnsavedChanges: Bool { !text.isExactly(seen) || title != seenTitle }
 
     /// - Parameter base: the text the editor started from, when it may be behind `text`: a change can arrive while an
     ///   input method is composing, when the editor can't take it in. `new` is then merged into what's here.
     public func edit(text new: String, from base: String? = nil) {
-        guard new != text else { return }
-        if let base, base != text {
+        guard !new.isExactly(text) else { return }
+        if let base, !base.isExactly(text) {
             let merged = TextMerge.merge(base: base, current: text, incoming: new)
-            if !merged.isClean { setConflict(new, over: merged.text, from: base) }
-            guard merged.text != text else { return }
+            if !merged.isClean {
+                // While the question is open, the rest of the word goes with my version there.
+                if let mine = conflict { conflict = TextMerge.merge(base: base, current: mine, incoming: new).text; written.insert(mine) }
+                else { setConflict(new, over: merged.text, from: base) }
+            }
+            guard !merged.text.isExactly(text) else { return }
             text = merged.text
         } else {
             text = new
@@ -96,29 +104,55 @@ public final class NoteSession: Identifiable {
         guard !isSaving, hasUnsavedChanges else { return }
         if !title.allSatisfy(\.isWhitespace) || !text.allSatisfy(\.isWhitespace) { hadWords = true }
         isSaving = true
-        defer { isSaving = false }
+        let done = writeChanges()
+        isSaving = false
+        guard done else { return }
+        sendSoon()
+        // Each change written is read back with whatever else has arrived.
+        refresh()
+    }
+
+    private func writeChanges() -> Bool {
         if title != seenTitle {
             let new = title
-            if library.run(sends: false, { try library.store.perform(.set(["title": .string(new)]), on: ref) }) { seenTitle = new }
+            guard library.run(sends: false, { try library.store.perform(.set(["title": .string(new)]), on: ref) }) else { return false }
+            seenTitle = new
         }
-        if text != seen {
-            let mine = text, base = seen, first = undelivered?.base ?? seen
-            var conflicts = 0
-            let done = library.run(sends: false) {
-                if try !library.isStored(body: base, of: ref) {
-                    let shown = try library.store.record(ref)?.fields[Schema.body]?.string ?? ""
-                    if shown != base { conflicts = TextMerge.merge(base: first, current: shown, incoming: mine).conflicts }
-                }
-                try library.store.editNote(ref, body: mine, seen: base)
+        guard !text.isExactly(seen) else { return true }
+        let mine = text, base = seen
+        var clash: String?
+        let done = library.run(sends: false) {
+            if try !library.isStored(body: base, of: ref) {
+                let shown = try library.store.record(ref)?.fields[Schema.body]?.string ?? ""
+                if !shown.isExactly(base) { clash = Self.clash(shown, contested, (base, mine)) }
             }
-            guard done else { return }
-            // Read back by `run`: merged, if someone else changed it.
-            seen = library.snapshot.note(id)?.body ?? (try? library.store.record(ref))??.fields[Schema.body]?.string ?? mine
-            text = seen
-            if conflicts > 0 { setConflict(mine, over: seen, from: first) } else { undelivered = (first, mine) }
+            try library.store.editNote(ref, body: mine, seen: base)
         }
-        sendSoon()
+        guard done else { return false }
+        written.insert(mine)
+        // Read back by `run`: merged, if someone else changed it.
+        seen = library.snapshot.note(id)?.body ?? (try? library.store.record(ref))??.fields[Schema.body]?.string ?? mine
+        text = seen
+        if let clash { setConflict(mine, over: seen, from: clash) } else { undelivered = (serverText ?? undelivered?.base ?? base, seen); copies = serverCopies }
+        return true
     }
+
+    /// What `shown` and mine both came from, if the same lines of it are different in the two: what I'd written and the
+    /// server hadn't answered, or what I've typed since I last saw the note. Each is compared with what it was based on: against
+    /// an older text, my own lines would look like someone else's.
+    private static func clash(_ shown: String, _ mine: (base: String, mine: String)?...) -> String? {
+        mine.lazy.compactMap(\.self).first { TextMerge.merge(base: $0.base, current: shown, incoming: $0.mine).conflicts > 0 }?.base
+    }
+
+    /// What `undelivered` says, unless the server has taken it all and set nothing of mine aside: then whoever changed those
+    /// lines since had mine before them.
+    private var contested: (base: String, mine: String)? {
+        (try? library.store.isAwaitingDelivery(ref)) == false && serverCopies <= copies ? nil : undelivered
+    }
+
+    /// How many conflict copies of the note the server says there are.
+    private var serverCopies: Int64 { (try? library.store.serverRecord(ref))??.fields[Schema.conflicts]?.int ?? 0 }
+    private var serverText: String? { (try? library.store.serverRecord(ref))??.fields[Schema.body]?.string }
 
     /// Tells sync at the next pause in typing, or after a while without one.
     private func sendSoon() {
@@ -144,11 +178,14 @@ public final class NoteSession: Identifiable {
         guard !isSaving, let note = library.snapshot.note(id) else { return }
         if title == seenTitle, title != note.title { title = note.title }
         seenTitle = note.title
-        defer { if undelivered != nil, (try? library.store.isAwaitingDelivery(ref)) == false { undelivered = nil } }
-        guard note.body != seen else { return }
-        guard text == seen else { return write() }
+        defer { if undelivered != nil, (try? library.store.isAwaitingDelivery(ref)) == false { (undelivered, written) = (nil, []) } }
+        guard !note.body.isExactly(seen) else { return }
+        guard text.isExactly(seen) else { return write() }
         // Written here already, but another change to the same lines got to the server first.
-        if let (base, mine) = undelivered, TextMerge.merge(base: base, current: note.body, incoming: mine).conflicts > 0 { setConflict(mine, over: note.body, from: base) }
+        if let mine = contested {
+            if let base = Self.clash(note.body, mine) { setConflict(mine.mine, over: note.body, from: base) }
+            else { undelivered = (serverText ?? mine.base, note.body) }
+        }
         (text, seen) = (note.body, note.body)
     }
 
@@ -161,7 +198,7 @@ public final class NoteSession: Identifiable {
     /// Puts back what I'd typed on the lines that clashed. Everything else in the version that's showing stays.
     public func keepMine() {
         guard let mine = conflict else { return }
-        conflict = nil
+        settle()
         // The current side wins a clash, so mine is that here.
         let kept = TextMerge.merge(base: conflictBase, current: mine, incoming: conflictShown).text
         // What's been typed, or has arrived, since the question came up stays, unless it's on the very same lines.
@@ -169,7 +206,13 @@ public final class NoteSession: Identifiable {
         save()
     }
 
-    public func keepTheirs() { conflict = nil }
+    public func keepTheirs() { settle() }
+
+    /// The choice is made, for the copy the server kept of my version too.
+    private func settle() {
+        if let conflict { library.settleCopies(of: written.union([conflict]), in: ref) }
+        (conflict, written) = (nil, [])
+    }
 
     /// How many windows show the note, counted by those that call `opened()`.
     @ObservationIgnored private var viewers = 0

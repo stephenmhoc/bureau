@@ -11,7 +11,8 @@ Every `BACKUP_INTERVAL_SECONDS` (3600) the sidecar:
 
 1. takes a consistent snapshot with SQLite's `VACUUM INTO`, from a read-only connection to
    `/opt/bureau/data/bureau.sqlite` (mounted read-only), waiting out the server's writes;
-2. runs `PRAGMA integrity_check` on the snapshot and stops if it isn't `ok`;
+2. runs `PRAGMA integrity_check` on the snapshot and stops if it isn't `ok`, then marks it as a copy
+   (`PRAGMA user_version = 1`), so the server that starts on it knows it was restored;
 3. writes `manifest.json`: the time, record counts by type, the last oplog sequence, and the row
    counts of `oplog` and `revision`;
 4. copies images and files the bucket doesn't have yet from `/opt/bureau/data/blobs` to
@@ -218,10 +219,36 @@ has stopped uploading (check `scripts/deploy.sh logs`).
 
 ## Restoring for real
 
-With the server stopped, put the backup's `bureau.sqlite` in `/opt/bureau/data` (remove `bureau.sqlite-wal` and `-shm`),
-then the images and files: `rclone copy store:bureau-backups/bureau-blobs /opt/bureau/data/blobs`, with the settings in
-`deploy/backup/backup.sh`. Files already there are kept. Everything in `data` belongs to `10001:10001`. The server
-matches its records to the files within minutes of starting.
+1. Stop the server: `docker stop bureau-server`. Keep what's in `/opt/bureau/data` until everything is back.
+2. Put the backup's `bureau.sqlite` in `/opt/bureau/data`, and remove `bureau.sqlite-wal` and `-shm`.
+3. Put back the images and files: `rclone copy store:bureau-backups/bureau-blobs /opt/bureau/data/blobs`, with the
+   settings in `deploy/backup/backup.sh`. Files already there are kept. Everything in `data` belongs to `10001:10001`.
+4. **Only for a backup from before backups were marked, or a copy made another way:** say that it was restored, once,
+   before the server starts and any device reaches it. From `/opt/bureau`:
+
+   ```sh
+   docker compose run --rm server admin restored
+   ```
+
+   `sqlite3 bureau.sqlite 'PRAGMA user_version'` says `1` for a marked one, which needs nothing: the server sees to it.
+5. Start the server. It matches its records to the files within minutes.
+6. Open Bureau on each device. Each notices that it has seen more than the server, fetches everything again and sends
+   back what the server lost, images and files included. Two devices that send the same thing make one of it, whatever is
+   newer stays, and what was deleted stays deleted.
+
+What doesn't come back by itself:
+
+- what only a device running Bureau 0.2.0 or older had. It goes on syncing with the restored server, but doesn't notice,
+  and once it has synced it can't tell any more. Update Bureau on it before step 5, or keep it offline until then;
+- devices and agents' keys made since the backup: connect those again. One revoked since then works again, so revoke it
+  again (`BureauServer admin devices`, `admin agents`);
+- the versions of a note between the backup's and the newest one, and what was still waiting for review. What a device
+  sends back counts as written on that device;
+- what only an agent had. Agents keep nothing.
+
+If step 4 was forgotten, the server finds out from the first device with the whole library that has seen more than it
+has. Until then changes may be made under numbers that device already knows, so some may have to be put right by hand.
+Notes changed on both sides are kept as "Changed in two places", and lines deleted since the backup may be back.
 
 ## Images from GHCR
 

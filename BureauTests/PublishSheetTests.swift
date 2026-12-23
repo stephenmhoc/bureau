@@ -17,6 +17,9 @@ struct PublishSheetTests {
         try publishing.add(ghost)
         try publishing.add(micro)
         let note = try #require(library.addNote("Why", body: "Words."))
+        // Typed just before Publish was tapped, and not written yet.
+        let session = try #require(library.noteSession(note))
+        session.edit(text: "Words, and more.")
         try library.recordPublished([Publication(site: ghost.id, post: "1", status: .draft, at: .now)], on: note)
 
         Self.setAccessibility(on: true)
@@ -27,6 +30,7 @@ struct PublishSheetTests {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         try await Task.sleep(for: .milliseconds(600))
+        #expect(library.snapshot.note(note)?.body == "Words, and more.")
         let row = try #require(Self.element("My Blog", in: window))
         #expect(Self.element("Updates the draft, which stays a draft", in: window) != nil)
         #expect(row.accessibilityActivate())
@@ -40,7 +44,7 @@ struct PublishSheetTests {
         #expect(try #require(Self.element("Publish Now", in: window)).accessibilityActivate())
         let jobs = publishing.jobs
         #expect(jobs.map(\.site) == [ghost.id, micro.id] && jobs.map(\.post) == ["1", nil] && jobs.map(\.status) == [nil, .published])
-        #expect(jobs.allSatisfy { $0.title == "Why" && $0.body == "Words." && $0.form == .whole } && jobs.map(\.tags) == [nil, []])
+        #expect(jobs.allSatisfy { $0.title == "Why" && $0.body == "Words, and more." && $0.form == .whole } && jobs.map(\.tags) == [nil, []])
     }
 
     /// SwiftUI only says what's on screen while something is asking, as UI tests do through this switch.

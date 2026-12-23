@@ -53,7 +53,7 @@ struct LocalTransport: SyncTransport {
 
     func push(_ request: PushRequest) async throws -> PushResponse {
         try control.check()
-        return PushResponse(results: try server.push(request.ops, as: principal))
+        return try server.push(request, as: principal)
     }
 
     func pull(_ request: PullRequest) async throws -> PullResponse {

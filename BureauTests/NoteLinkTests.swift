@@ -34,8 +34,10 @@ struct NoteLinkTests {
 
     private func type(_ s: String, _ e: NoteEditor) { for c in s { e.view.insertText(String(c)) } }
 
-    @Test func choosingANoteAfterTwoArrows() throws {
+    @Test func choosingANoteAfterTwoArrows() async throws {
         let plan = try #require(library.addNote("Plan", body: "x"))
+        // Edited later, which is counted in milliseconds.
+        try await Task.sleep(for: .milliseconds(5))
         library.addNote("Plants", body: "x")
         let e = try open("See")
         type(" >>", e)
