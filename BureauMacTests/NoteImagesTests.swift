@@ -2,6 +2,7 @@ import AppKit
 import BureauCore
 import BureauEngine
 import BureauKit
+import BureauPublish
 import SwiftUI
 import Testing
 @testable import BureauMac
@@ -133,7 +134,7 @@ struct NoteImagesTests {
             try await until { e.text.contains(AttachmentLink.prefix) }
             let id = try #require(AttachmentLink.ids(in: e.text).first)
             #expect(e.text == "See [Agenda 1.pdf](\(AttachmentLink.url(id))).")
-            #expect(NoteFiles.name("../a/b", e.files.record(id)) == "a b.pdf")
+            #expect(NoteExport.fileName("../a/b", for: e.files.record(id)) == "a b.pdf")
             e.move(id, to: 0)
             #expect(e.text == "[Agenda 1.pdf](\(AttachmentLink.url(id)))See .")
             let p = pasteboard { $0.setString("1\t2", forType: .string); $0.setData(png(), forType: .png) }

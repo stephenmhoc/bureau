@@ -164,12 +164,13 @@ public enum NoteExport {
         return name.isEmpty ? fallback : name
     }
 
-    /// Its ending is what it is, not what someone called it.
-    nonisolated static func fileName(_ words: String, for a: Attachment) -> String {
-        let name = fileName(words, or: a.isImage ? "Image" : "File")
+    /// The name of a note's image or file wherever it's saved, dragged, opened or shared. Its ending is what it is, not what
+    /// someone called it.
+    public nonisolated static func fileName(_ words: String, for a: Attachment?) -> String {
+        let name = fileName(words, or: a?.isImage == true ? "Image" : "File")
         let has = (name as NSString).pathExtension.lowercased()
         // Nobody knows what it is, so it keeps its ending, unless opening one of those would do something.
-        guard let type = UTType(mimeType: a.mime), type != .data, let ending = type.preferredFilenameExtension else { return runs(has) ? name + ".data" : name }
+        guard let a, let type = UTType(mimeType: a.mime), type != .data, let ending = type.preferredFilenameExtension else { return runs(has) ? name + ".data" : name }
         // Not one of a kind of it: a shell script is plain text too.
         return type.tags[.filenameExtension]?.contains(has) == true ? name : name + "." + ending
     }
