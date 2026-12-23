@@ -44,7 +44,7 @@ struct SearchView: View {
             #if DEBUG
             .onAppear { if query.isEmpty { query = SampleLaunchOptions.query } }
             #endif
-            .task(id: [q, library.version]) { await search.update(q, library: library) }
+            .task(id: q.isEmpty ? [] : [q, library.version]) { await search.update(q, library: library) }
             .searchable(text: $query, isPresented: $searching, prompt: "Quick Find")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
             .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)

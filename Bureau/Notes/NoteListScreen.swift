@@ -47,7 +47,7 @@ struct NoteListScreen: View {
         .onAppear { if query.isEmpty { query = SampleLaunchOptions.query } }
         #endif
         .onChange(of: list) { query = "" }
-        .task(id: [q, library.version, "\(list)"]) { await search.update(q, in: list, library: library) }
+        .task(id: q.isEmpty ? [] : [q, library.version, "\(list)"]) { await search.update(q, in: list, library: library) }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 1)
         .scrollContentBackground(.hidden)

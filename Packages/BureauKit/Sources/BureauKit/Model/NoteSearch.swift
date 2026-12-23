@@ -184,7 +184,11 @@ public final class NoteSearch {
     /// - Parameter list: only what a list of notes holds, or nil for all of them.
     public func update(_ query: String, in list: ListID? = nil, library: Library) async {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { (found, self.query) = ([], ""); return }
+        guard !q.isEmpty else {
+            // Nothing to say again, which would have every list redrawn.
+            if !found.isEmpty || !self.query.isEmpty { (found, self.query) = ([], "") }
+            return
+        }
         let new = await library.findNotes(q, in: list)
         guard !Task.isCancelled else { return }
         if new != found { found = new }
