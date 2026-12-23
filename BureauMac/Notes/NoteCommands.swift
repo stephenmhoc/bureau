@@ -59,6 +59,16 @@ struct NoteStyleItems: View {
         block(.number, "9", [.command, .shift])
         block(.quote, "'")
         Divider()
+        item("Check Item", .tick, "u", [.command, .shift]).disabled(editor.map { $0.block != .check } ?? true)
+        Menu("Checklist Items") {
+            item("Check All", .tickAll(true))
+            item("Uncheck All", .tickAll(false))
+            item("Move Checked to Bottom", .moveTicked)
+        }
+        .disabled(editor.map { $0.block != .check } ?? true)
+        item("Move Up", .move(up: true), .upArrow, [.command, .control])
+        item("Move Down", .move(up: false), .downArrow, [.command, .control])
+        Divider()
         item("Table", .table)
         Divider()
         item("Indent", .indent, "]").disabled(editor.map { !$0.isInList } ?? true)

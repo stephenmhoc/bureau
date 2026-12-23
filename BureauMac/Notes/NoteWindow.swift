@@ -53,7 +53,7 @@ struct NoteWindow: View {
 
     private func open() {
         guard model?.noteEditor == nil, let id, let session = library.noteSession(id) else { return }
-        let m = NoteWindowModel(NoteEditor(session, in: library, app: app), in: library)
+        let m = NoteWindowModel(NoteEditor(session, in: library, app: app), in: library, app: app)
         m.undo = undoManager
         // To-dos and lists are shown in the main window.
         m.noteEditor?.onOpenTodo = { todo in app.run({ $0.reveal(todo) }) { openWindow(id: MainWindow.sceneID) } }
@@ -68,13 +68,14 @@ struct NoteWindow: View {
 @Observable
 final class NoteWindowModel: NoteHost {
     let library: Library
-    @ObservationIgnored var undo: UndoManager?
+    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored var undo: UndoManager? { didSet { UndoTimes.follow(undo) } }
     private(set) var noteEditor: NoteEditor?
     var showsNoteHistory = false
     var noteTargets: [UUID] { noteEditor.map { [$0.id] } ?? [] }
 
-    init(_ editor: NoteEditor, in library: Library) {
-        self.library = library
+    init(_ editor: NoteEditor, in library: Library, app: AppModel? = nil) {
+        (self.library, self.app) = (library, app)
         noteEditor = editor
         editor.session.opened()
         library.markRead(editor.id)
@@ -98,7 +99,8 @@ final class NoteWindowModel: NoteHost {
 
     func deleteNotes(_ ids: [UUID]) {
         noteEditor?.flush()
-        library.deleteNotes(ids, undo: undo)
+        // This window closes, and its undo with it, so it's the main window's to take back.
+        library.deleteNotes(ids, undo: app?.frontWindow?.undo ?? undo)
     }
 
     func moveNotes() { noteEditor?.isMoving = true }
