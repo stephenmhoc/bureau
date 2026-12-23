@@ -8,9 +8,11 @@ public extension ReplicaStore {
     /// server answers a repeated op id as it did the first time.
     func sendOutbox(to transport: any SyncTransport) async throws {
         while true {
-            let ops = try pending()
+            // What a restored server lost goes first, which takes a pull: the app's to do as well.
+            if try isRejoining() { return }
+            let request = try nextPush(), ops = request.ops
             if ops.isEmpty { return }
-            let results = try await transport.push(PushRequest(ops: ops)).results
+            let results = try await transport.push(request).results
             try acknowledge(results)
             // A server that answers none of them would otherwise be asked forever.
             guard ops.contains(where: { results[$0.id] != nil }) else { return }

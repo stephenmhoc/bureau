@@ -131,6 +131,13 @@ public final class ReplicaStore: @unchecked Sendable {
             }
             for ref in refs { try rebuild(ref, db) }
         }
+        m.registerMigration("v4") { db in
+            // What the server had told this device before it was restored from a backup, until it has been compared with what
+            // the server has now. `restore` as in `LostHistory`.
+            try db.execute(sql: "CREATE TABLE lost (type TEXT NOT NULL, id TEXT NOT NULL, state TEXT NOT NULL, restore INTEGER, PRIMARY KEY (type, id)) WITHOUT ROWID")
+            // Whether the server set aside some of a note edit it took: that wasn't in the note's text then.
+            try db.execute(sql: "ALTER TABLE outbox ADD COLUMN clashed INTEGER NOT NULL DEFAULT 0")
+        }
         return m
     }
 
@@ -168,7 +175,7 @@ public final class ReplicaStore: @unchecked Sendable {
         try db.write { db in
             guard let shown = try viewState(ref, db) else { throw OpError.notFound }
             let shownBody = shown.fields[Schema.body]?.string ?? ""
-            if let seen, seen != shownBody {
+            if let seen, !seen.isExactly(shownBody) {
                 let op = Op(actor: actor, record: ref, kind: .noteEdit(baseRevision: try snapshot(ref, db)?.revision ?? 0, body: body, baseBody: seen),
                             clock: try tick(db))
                 try enqueue(op, db)
@@ -181,7 +188,7 @@ public final class ReplicaStore: @unchecked Sendable {
                 SELECT local, op, is_note_edit, sent, acked_seq FROM outbox WHERE type = ? AND id = ? ORDER BY local DESC LIMIT 1
                 """, arguments: [ref.type.rawValue, ref.id.uuidString])
             if let last, last["is_note_edit"] as Bool, !(last["sent"] as Bool), (last["acked_seq"] as Int64?) == nil,
-               case .noteEdit(let r, let incoming, let b?) = try JSON.decode(Op.self, last["op"]).kind, incoming == shownBody {
+               case .noteEdit(let r, let incoming, let b?) = try JSON.decode(Op.self, last["op"]).kind, incoming.isExactly(shownBody) {
                 base = (r, b)
                 try db.execute(sql: "DELETE FROM outbox WHERE local = ?", arguments: [last["local"] as Int64])
             }
@@ -216,6 +223,9 @@ public final class ReplicaStore: @unchecked Sendable {
         try forgetContent(of: ref, db)
         if let snap {
             try db.execute(sql: "UPDATE snapshot SET state = ? WHERE type = ? AND id = ?",
+                           arguments: [JSON.encode(snap.purging(clock: op.clock, by: actor)), ref.type.rawValue, ref.id.uuidString])
+            // Or it would be sent back to a server that lost it.
+            try db.execute(sql: "UPDATE lost SET state = ? WHERE type = ? AND id = ?",
                            arguments: [JSON.encode(snap.purging(clock: op.clock, by: actor)), ref.type.rawValue, ref.id.uuidString])
         }
         try enqueue(op, db)
@@ -284,6 +294,9 @@ public final class ReplicaStore: @unchecked Sendable {
         }
     }
 
+    /// A record as the server last sent it, without what's been changed here since. nil when it never has.
+    public func serverRecord(_ ref: RecordRef) throws -> RecordState? { try db.read { try snapshot(ref, $0) } }
+
     /// Records the server's answers. Applied ops stay in the view until the pull that carries them; refused ones go
     /// now, except a refused create, which is kept in view with the refusal (see `rejectedChanges`).
     ///
@@ -296,7 +309,8 @@ public final class ReplicaStore: @unchecked Sendable {
             for row in try Row.fetchAll(db, sql: "SELECT op_id, op FROM outbox WHERE acked_seq IS NULL ORDER BY local") {
                 guard let id = UUID(uuidString: row["op_id"]), let result = results[id] else { continue }
                 if let seq = result.seq {
-                    try db.execute(sql: "UPDATE outbox SET acked_seq = ? WHERE op_id = ?", arguments: [seq, id.uuidString])
+                    let clashed = if case .merged(_, let conflicts) = result { conflicts > 0 } else { false }
+                    try db.execute(sql: "UPDATE outbox SET acked_seq = ?, clashed = ? WHERE op_id = ?", arguments: [seq, clashed, id.uuidString])
                 } else if case .rejected(let code, let reason) = result {
                     let op = try JSON.decode(Op.self, row["op"])
                     if Self.isClockRefusal(code: code, reason: reason) { ahead = min(ahead ?? op.clock, op.clock); continue }
@@ -315,6 +329,14 @@ public final class ReplicaStore: @unchecked Sendable {
         // Two devices that both complete a repeating to-do offline create its next copy with the same
         // derived id. The server keeps the first; the second create is a duplicate, not a lost change.
         if case .create = op.kind, reason.hasSuffix("that record already exists") { return try rebuild(op.record, db) }
+        // Sent back after a restore, and since then it went where this device can't see it, or for good.
+        if case .create = op.kind, reason == OpError.elsewhereReason, try snapshot(op.record, db) == nil {
+            try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ? AND local < 0", arguments: [op.record.type.rawValue, op.record.id.uuidString])
+            try dropHidden(op.record, db)
+            return try rebuild(op.record, db)
+        }
+        // Another device sent back the same text of a note after a restore.
+        if op.isRecovered, reason.hasSuffix("op id already used") { return try rebuild(op.record, db) }
         // The snapshot was emptied when it was purged here, but the server still has the record: fetch it back.
         if case .purge = op.kind { try startResync(db) }
         try keepRefused(op, code: code, reason: reason, db)
@@ -333,6 +355,17 @@ public final class ReplicaStore: @unchecked Sendable {
             }
         }
         try rebuild(op.record, db)
+    }
+
+    /// The record is out of this device's sight. Changes made here that never reached the server are kept to show the person,
+    /// not dropped.
+    private func dropHidden(_ ref: RecordRef, _ db: Database) throws {
+        try db.execute(sql: """
+            INSERT OR REPLACE INTO rejected (op_id, type, id, op, code, reason)
+            SELECT op_id, type, id, op, 'not_found', ? FROM outbox
+            WHERE type = ? AND id = ? AND acked_seq IS NULL
+            """, arguments: [Self.movedOutOfScope, ref.type.rawValue, ref.id.uuidString])
+        try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
     }
 
     private func keepRefused(_ op: Op, code: String, reason: String, _ db: Database) throws {
@@ -454,7 +487,148 @@ public final class ReplicaStore: @unchecked Sendable {
             func meta(_ key: String) throws -> Int64? {
                 try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = ?", arguments: [key]).flatMap { Int64($0) }
             }
-            return PullRequest(since: try meta("cursor") ?? 0, limit: limit, startedAt: try meta("started_at"))
+            return PullRequest(since: try meta("cursor") ?? 0, limit: limit, startedAt: try meta("started_at"), seen: try seen(db))
+        }
+    }
+
+    /// What to push next: `pending`, and what the server has told this device.
+    public func nextPush(limit: Int = 200) throws -> PushRequest {
+        PushRequest(ops: try pending(limit: limit), seen: try db.read { try seen($0) })
+    }
+
+    /// The newest sequence number the server has given here, in a pull or for a change it took that hasn't come back yet.
+    private func seen(_ db: Database) throws -> Int64 {
+        try Int64.fetchOne(db, sql: """
+            SELECT MAX(COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'cursor'), 0), COALESCE((SELECT MAX(acked_seq) FROM outbox), 0))
+            """) ?? 0
+    }
+
+    // MARK: After the server was restored
+
+    /// The server was restored from a backup, and lost changes this device has seen. Pulls start again from zero, and when
+    /// that's done, what the server lost is sent back: see `sendBack`. Changes it had taken from here may be lost too, so
+    /// they go again; it answers those it still has as it did before. An agent only starts again: nothing it was told is
+    /// its own to send.
+    public func rejoin(_ lost: LostHistory) throws {
+        try db.write { db in
+            if !actor.isAgent {
+                // Restored again before this was done: the first copy has the most.
+                try db.execute(sql: "INSERT OR IGNORE INTO lost (type, id, state, restore) SELECT type, id, state, ? FROM snapshot", arguments: [lost.restore])
+                try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('rejoining', '1'), ('check_files', '1')")
+            }
+            for row in try Row.fetchAll(db, sql: "SELECT local, op, acked_seq, clashed FROM outbox") {
+                let op = try JSON.decode(Op.self, row["op"]), seq = row["acked_seq"] as Int64?
+                switch op.kind {
+                case .noteEdit:
+                    guard let seq, seq > lost.after ?? 0 else { continue }
+                    // Another device may send back a text that has it. One that clashed was only partly in the note, and without
+                    // knowing the restore there's no telling what was: then there's nothing to merge it from (0 is no
+                    // restore), and what the note doesn't have of it is set aside.
+                    let again = op.retaken(restore: row["clashed"] ? 0 : lost.restore ?? 0, seq: seq)
+                    try db.execute(sql: "UPDATE outbox SET op = ?, op_id = ? WHERE local = ?", arguments: [JSON.encode(again), again.id.uuidString, row["local"] as Int64])
+                case .review, .undoSession:
+                    // Revisions made since the backup are numbered anew, so it could be about another one now, unless the
+                    // backup has the note as it was here.
+                    if case .review = op.kind, seq == nil, let after = lost.after, let was = try snapshot(op.record, db), was.seq <= after { continue }
+                    try db.execute(sql: "DELETE FROM outbox WHERE local = ?", arguments: [row["local"] as Int64])
+                default: continue
+                }
+            }
+            try db.execute(sql: "UPDATE outbox SET acked_seq = NULL, clashed = 0")
+            try startResync(db)
+        }
+    }
+
+    /// Whether `rejoin` hasn't finished. Nothing should be pushed until then: what the server lost has to go first.
+    public func isRejoining() throws -> Bool { try db.read { try isRejoining($0) } }
+
+    private func isRejoining(_ db: Database) throws -> Bool { try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'rejoining'") != nil }
+
+    /// Whether the server may have lost images and files with the rest, until `filesChecked`.
+    public func needsFileCheck() throws -> Bool { try db.read { try String.fetchOne($0, sql: "SELECT value FROM meta WHERE key = 'check_files'") != nil } }
+    public func filesChecked() throws { try db.write { try $0.execute(sql: "DELETE FROM meta WHERE key = 'check_files'") } }
+
+    /// Queues what the server lost, ahead of the changes waiting here, which were made on top of it. Every value goes with
+    /// the clock it was written with, so whatever is newer on the server stays, a deletion wins over what it deleted, and it
+    /// makes no difference which device comes first or how many send the same.
+    private func sendBack(_ db: Database) throws -> Set<RecordRef> {
+        var held: [(was: RecordState, restore: Int64?)] = []
+        for row in try Row.fetchAll(db, sql: "SELECT state, restore FROM lost") { held.append((try JSON.decode(RecordState.self, row["state"]), row["restore"])) }
+        // Lists before what's in them.
+        let order = Dictionary(uniqueKeysWithValues: RecordType.allCases.enumerated().map { ($1, $0) })
+        held.sort { (order[$0.was.ref.type]!, $0.was.ref.id.uuidString) < (order[$1.was.ref.type]!, $1.was.ref.id.uuidString) }
+        let ops = try held.flatMap { try missing($0.was, restore: $0.restore, db) }
+        let first = min(try Int64.fetchOne(db, sql: "SELECT MIN(local) FROM outbox") ?? 0, 0) - Int64(ops.count)
+        for (i, op) in ops.enumerated() {
+            // Marked sent, so that typing doesn't merge into one: it goes with exactly the text and clock it had.
+            let isNoteEdit = if case .noteEdit = op.kind { true } else { false }
+            try db.execute(sql: "INSERT OR IGNORE INTO outbox (local, op_id, type, id, op, is_note_edit, sent) VALUES (?, ?, ?, ?, ?, ?, 1)",
+                           arguments: [first + Int64(i), op.id.uuidString, op.record.type.rawValue, op.record.id.uuidString, JSON.encode(op), isNoteEdit])
+        }
+        try db.execute(sql: "DELETE FROM lost")
+        try db.execute(sql: "DELETE FROM meta WHERE key = 'rejoining'")
+        return Set(held.map(\.was.ref))
+    }
+
+    /// The ops that make the server's record at least as new as `was`, in every field.
+    private func missing(_ was: RecordState, restore: Int64?, _ db: Database) throws -> [Op] {
+        // Its devices, agents and their sessions are the server's own to know.
+        guard ![.device, .agent, .session].contains(was.ref.type) else { return [] }
+        let now = try snapshot(was.ref, db)
+        if now?.purged == true { return [] }
+        func op(_ kind: Op.Kind, _ clock: HLC) -> Op { Op(actor: actor, record: was.ref, kind: kind, clock: clock) }
+        let deletedAt = was.clocks[Schema.deleted] ?? .zero
+
+        if let purgedAt = was.clocks[Schema.purged] {
+            // An attachment goes with what it belongs to.
+            guard Schema.purgeable.contains(was.ref.type), was.ref.type != .attachment else { return [] }
+            // Another device may still hold it and send it back, so the server has to know it's gone, even if it never knew it.
+            var ops: [Op] = []
+            if now == nil { ops.append(op(.create(try placeholder(was.ref.type, db)), HLC(millis: 1, counter: 0, node: ""))) }
+            if now?.deleted != true { ops.append(op(.delete, deletedAt)) }
+            // Whatever waits here for it, its own purge included, has nothing left to change.
+            try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [was.ref.type.rawValue, was.ref.id.uuidString])
+            return ops + [op(.purge, purgedAt)]
+        }
+
+        func isOurs(_ key: String) -> Bool { Schema.spec(was.ref.type, key).map { !$0.serverOnly } ?? false }
+        var ops: [Op] = []
+        var known = now?.clocks ?? [:]
+        if now == nil {
+            let made = was.clocks.values.min() ?? .zero
+            // A note's text follows, which says which of its texts that is.
+            var fields = was.fields.filter { isOurs($0.key) }
+            if was.ref.type == .note { fields[Schema.body] = "" }
+            ops.append(op(.create(fields), made))
+            // Another device may be first, with an older version, and this create refused: then the rest says what's newer.
+            known = [Schema.deleted: made]
+        }
+        if was.ref.type == .note {
+            let text = was.fields[Schema.body]?.string ?? "", shown = now?.fields[Schema.body]?.string ?? ""
+            if text != shown || now == nil {
+                ops.append(.recovered(text, seq: was.seq, over: shown, of: was.ref, restore: restore, clock: was.clocks[Schema.body] ?? deletedAt, actor: actor))
+            }
+        }
+        var writes: [HLC: Fields] = [:]
+        for (key, clock) in was.clocks where isOurs(key) && key != Schema.body && !(was.ref.type == .attachment && Schema.fixedAttachmentFields.contains(key)) {
+            if clock > known[key] ?? .zero { writes[clock, default: [:]][key] = was.fields[key] ?? .null }
+        }
+        ops += writes.sorted { $0.key < $1.key }.map { op(.set($0.value), $0.key) }
+        if deletedAt > known[Schema.deleted] ?? .zero { ops.append(op(was.deleted ? .delete : .restore, deletedAt)) }
+        return ops
+    }
+
+    /// The least a record can be made of, somewhere this device may put it.
+    private func placeholder(_ type: RecordType, _ db: Database) throws -> Fields {
+        let scope = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'scope'").map { try JSON.decode(Scope.self, $0) }
+        let project = scope?.projects.first, area = scope?.areas.first
+        let place: Fields = scope?.everything ?? true ? [:] : project.map { ["project": .ref($0)] } ?? area.map { ["area": .ref($0)] } ?? [:]
+        return switch type {
+        case .todo: place.merging(["title": "", "state": "canceled"]) { $1 }
+        case .note: place.merging(["kind": "note"]) { $1 }
+        case .heading: ["title": "", "project": .ref(project ?? .v7())]
+        case .project: place.filter { $0.key == "area" }.merging(["title": ""]) { $1 }
+        default: ["title": ""]
         }
     }
 
@@ -484,6 +658,7 @@ public final class ReplicaStore: @unchecked Sendable {
             let scope = try pull.scope.map { try JSON.encode($0) }
             let known = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'scope'")
             if let scope, scope != known { try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('scope', ?)", arguments: [scope]) }
+            let rejoining = try isRejoining(db)
             let resyncing = try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key = 'resync'") != nil
             for state in pull.records {
                 if resyncing {
@@ -509,14 +684,10 @@ public final class ReplicaStore: @unchecked Sendable {
                 try forgetRejected(ref, db)
             }
             for ref in pull.hidden {
-                try db.execute(sql: "DELETE FROM snapshot WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
-                // Changes made here that never reached the server are kept to show the person, not dropped.
-                try db.execute(sql: """
-                    INSERT OR REPLACE INTO rejected (op_id, type, id, op, code, reason)
-                    SELECT op_id, type, id, op, 'not_found', ? FROM outbox
-                    WHERE type = ? AND id = ? AND acked_seq IS NULL
-                    """, arguments: [Self.movedOutOfScope, ref.type.rawValue, ref.id.uuidString])
-                try db.execute(sql: "DELETE FROM outbox WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
+                for table in ["snapshot", "lost"] {
+                    try db.execute(sql: "DELETE FROM \(table) WHERE type = ? AND id = ?", arguments: [ref.type.rawValue, ref.id.uuidString])
+                }
+                try dropHidden(ref, db)
                 touched.insert(ref)
             }
             if resyncing && !pull.more {
@@ -531,6 +702,12 @@ public final class ReplicaStore: @unchecked Sendable {
                                    arguments: [type.rawValue, id.uuidString])
                     touched.insert(RecordRef(type, id))
                 }
+                if rejoining {
+                    for row in try Row.fetchAll(db, sql: "SELECT type, id FROM resync_seen") {
+                        if let type = RecordType(rawValue: row["type"]), let id = UUID(uuidString: row["id"]) { touched.insert(RecordRef(type, id)) }
+                    }
+                    try touched.formUnion(sendBack(db))
+                }
                 try db.execute(sql: "DELETE FROM resync_seen")
                 try db.execute(sql: "DELETE FROM meta WHERE key = 'resync'")
             }
@@ -539,7 +716,9 @@ public final class ReplicaStore: @unchecked Sendable {
             } else if let head = pull.head {
                 try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES ('started_at', ?)", arguments: [String(head)])
             }
-            for ref in touched { try rebuild(ref, db) }
+            // After a restore the server's records are older than what's shown until the last page, when what it lost is put
+            // back on top: notes on screen don't go back and forth.
+            if !rejoining || !pull.more { for ref in touched { try rebuild(ref, db) } }
             // It may be allowed now what it was refused before.
             if let scope, let known, scope != known {
                 // Ticking starts from the stored clock, so what was just seen has to be in it.

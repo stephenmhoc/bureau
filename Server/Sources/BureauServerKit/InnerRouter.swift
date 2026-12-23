@@ -111,16 +111,16 @@ public struct InnerRouter: Sendable {
             case Wire.Route.push:
                 let body = try JSONDecoder().decode(PushRequest.self, from: request.body)
                 let store = self.store
-                let (results, seq) = try await blocking {
-                    let results = try store.push(body.ops, as: principal)
-                    return (results, try store.currentSeq())
+                let (response, seq) = try await blocking {
+                    let response = try store.push(body, as: principal)
+                    return (response, try store.currentSeq())
                 }
                 await notifier.advance(to: seq)
-                let over = results.values.count { if case .rejected(OpError.limitReached("").code, _) = $0 { true } else { false } }
+                let over = response.results.values.count { if case .rejected(OpError.limitReached("").code, _) = $0 { true } else { false } }
                 if over > 0, case .agent(let policy, _) = principal {
                     logger.notice("agent refused: over its daily limit", metadata: ["agent": "\(policy.name)", "count": "\(over)"])
                 }
-                return try Self.json(PushResponse(results: results))
+                return try Self.json(response)
             case Wire.Route.pull:
                 let body = try JSONDecoder().decode(PullRequest.self, from: request.body)
                 let store = self.store

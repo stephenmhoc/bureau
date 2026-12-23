@@ -87,11 +87,15 @@ import Testing
             return try server.push([op], as: laptop)[op.id]
         }
         #expect(try server.revisions(RevisionsRequest(note: note.id), as: laptop).revisions.map(\.id) == [3, 2])
-        // The same answer as for one that was never there; and undoing 2 would bring back text from before it came.
+        // The same answer as for one that was never there.
         #expect(try review(1, .undo) == review(99, .undo) && review(1, .keep) == review(99, .undo))
-        #expect(try review(2, .undo)?.seq == nil)
-        #expect(try text(note) == "ONE\npublic\nTHREE\n")
-        #expect(try review(3, .undo)?.seq != nil && text(note) == "one\npublic\nTHREE\n")
+        // What it said when it came is known to the laptop, which was sent it then, though not who wrote that or when.
+        #expect(try server.revision(RevisionRequest(note: note.id, id: 2), as: laptop).previous == "one\npublic\nthree\n")
+        #expect(try review(2, .undo)?.seq != nil)
+        #expect(try text(note) == "ONE\npublic\nthree\n")
+        #expect(try review(3, .undo)?.seq != nil && text(note) == "one\npublic\nthree\n")
+        let seen = try server.revisions(RevisionsRequest(note: note.id), as: laptop).revisions.map { try server.revision(RevisionRequest(note: note.id, id: $0.id), as: laptop) }
+        #expect(!seen.contains { ($0.body + ($0.previous ?? "")).contains("private") })
     }
 
     @Test func undoingASessionTwiceUndoesOnce() throws {
@@ -254,7 +258,7 @@ import Testing
         // What it said while it was somewhere private stays there.
         #expect(try server.revisions(RevisionsRequest(note: note.id), as: nosy).revisions.map(\.id) == [3, 2])
         #expect(throws: OpError.outOfScope) { try server.revision(RevisionRequest(note: note.id, id: 0), as: nosy) }
-        #expect(try server.revision(RevisionRequest(note: note.id, id: 2), as: nosy).previous == nil)
+        #expect(try server.revision(RevisionRequest(note: note.id, id: 2), as: nosy).previous == "public\n")
         #expect(try server.revision(RevisionRequest(note: note.id, id: 3), as: nosy).previous == "public\nmore\n")
         // In pages.
         var ids: [Int64] = [], from: Int64?
@@ -263,6 +267,28 @@ import Testing
             ids += page.revisions.map(\.id); from = page.next
         } while from != nil
         #expect(ids == [3, 2, 1, 0])
+    }
+
+    /// The text just before what a scoped device can see may have been thinned out, and what's left before it is older.
+    @Test func thinnedOutHistoryShowsNothingOlder() throws {
+        let start = Date(timeIntervalSince1970: 1_790_000_000 - 1_790_000_000.truncatingRemainder(dividingBy: 86_400))
+        let home = UUID.v7(), work = UUID.v7(), note = RecordRef(.note, .v7())
+        func push(_ ref: RecordRef, _ kind: Op.Kind, _ seconds: Double) throws {
+            let at = start + seconds
+            let op = Op(actor: .user(device: "mac"), record: ref, kind: kind, clock: HLC(millis: UInt64(at.timeIntervalSince1970 * 1000), counter: 0, node: "mac"))
+            #expect(try server.push([op], as: me, now: at)[op.id]?.seq != nil)
+        }
+        for id in [home, work] { try push(RecordRef(.area, id), .create(["title": "A"]), 1) }
+        try push(note, .create(["kind": "note", "body": "private\n", "area": .ref(home)]), 2)
+        try push(note, .noteEdit(baseRevision: 0, body: "public\n", baseBody: "private\n"), 3)
+        try push(note, .set(["area": .ref(work)]), 4)
+        try push(note, .noteEdit(baseRevision: 1, body: "public\nmore\n", baseBody: "public\n"), 5)
+        try push(note, .noteEdit(baseRevision: 2, body: "public\nmore\nyet\n", baseBody: "public\nmore\n"), 6)
+        let laptop = Principal.device(name: "laptop", scope: Scope(areas: [work]))
+        #expect(try server.revision(RevisionRequest(note: note.id, id: 2), as: laptop).previous == "public\n")
+        try server.compactRevisions(now: start + 2 * 86_400)
+        #expect(try server.revisions(RevisionsRequest(note: note.id), as: me).revisions.map(\.id) == [3, 0])
+        #expect(try server.revision(RevisionRequest(note: note.id, id: 3), as: laptop).previous == nil)
     }
 
     @Test func myOldRevisionsAreThinnedOut() throws {

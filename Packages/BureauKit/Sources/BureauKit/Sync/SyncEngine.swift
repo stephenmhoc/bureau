@@ -270,8 +270,16 @@ public actor SyncEngine {
     private func pushAndPull() async throws {
         status.phase = .syncing
         publish()
-        try await pushAll()
-        try await pullAll()
+        // Stopped halfway through finding out what a restored server lost: that's sent back before anything else.
+        var lost = try store.isRejoining(), tries = 0
+        repeat {
+            guard tries < 3 else { throw SyncFailure.resyncLoop }
+            tries += 1
+            // Restored yet again meanwhile, it's from the start once more.
+            if lost, try await pullAll() { continue }
+            lost = try await pushAll()
+            if !lost { lost = try await pullAll() }
+        } while lost
         status.phase = .idle
         status.lastSynced = configuration.now()
         status.lastError = nil
@@ -284,14 +292,17 @@ public actor SyncEngine {
     ///
     /// A batch too big for the server, or with a change it can't read, goes again in halves, and a single change it still won't take is refused, so
     /// it can't hold up the rest. Changes refused for a clock that was ahead go again once with the time as it is now.
-    private func pushAll() async throws {
+    ///
+    /// Returns true when the server turned out to have been restored from a backup, and to have lost changes seen here: the
+    /// next pull starts from zero, and what it lost is then waiting to be pushed.
+    private func pushAll() async throws -> Bool {
         var batch = configuration.pushBatch, restamped = false
         while true {
-            let ops = try store.pending(limit: batch)
-            if ops.isEmpty { return }
+            let request = try store.nextPush(limit: batch), ops = request.ops
+            if ops.isEmpty { return false }
             let response: PushResponse
             do {
-                response = try await transport.push(PushRequest(ops: ops))
+                response = try await transport.push(request)
             } catch SealedClient.Failure.transport(status: 413) {
                 if ops.count > 1 { batch = ops.count / 2; continue }
                 response = PushResponse(results: [ops[0].id: .rejected(code: "too_large", reason: "too large")])
@@ -300,6 +311,7 @@ public actor SyncEngine {
                 if ops.count > 1 { batch = ops.count / 2; continue }
                 response = PushResponse(results: [ops[0].id: .rejected(code: "unsupported", reason: "the server can't read it")])
             }
+            if let lost = response.lost { return try rejoin(lost) }
             let clockAhead = try store.acknowledge(response.results)
             refreshCounts()
             publish()
@@ -311,12 +323,20 @@ public actor SyncEngine {
         }
     }
 
+    private func rejoin(_ lost: LostHistory) throws -> Bool {
+        log.notice("the server was restored from a backup; starting again and sending back what it lost")
+        try store.rejoin(lost)
+        return true
+    }
+
     /// Pulls every page after the cursor. A cursor older than the server's oldest tombstone starts again from zero.
-    private func pullAll() async throws {
+    /// Returns as `pushAll` does.
+    private func pullAll() async throws -> Bool {
         var restarted = false
         while true {
             let request = try store.nextPull(limit: configuration.pullPage), cursor = request.since
             let page = try await transport.pull(request)
+            if let lost = page.lost { return try rejoin(lost) }
             if page.resyncRequired {
                 guard cursor > 0, !restarted else { throw SyncFailure.resyncLoop }
                 log.notice("full resync required")
@@ -325,7 +345,7 @@ public actor SyncEngine {
                 continue
             }
             try store.apply(page)
-            if !page.more { return }
+            if !page.more { return false }
         }
     }
 

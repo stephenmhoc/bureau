@@ -208,6 +208,30 @@ struct WindowModelTests {
         #expect(other.lastError == nil)
     }
 
+    @Test func deletingAListAsksWhenThereIsSomethingInIt() throws {
+        let empty = try #require(library.addProject("Empty", area: nil)), p = try #require(library.addProject("P", area: nil))
+        _ = library.addNote("Ideas", in: NotePlace(project: p))
+        model.askToDeleteList(RecordRef(.project, empty))
+        #expect(model.deletingList == nil && library.snapshot.project(empty) == nil)
+        model.askToDeleteList(RecordRef(.project, p))
+        #expect(model.deletingList == RecordRef(.project, p) && library.snapshot.project(p) != nil)
+    }
+
+    /// The disk is full, say: what was typed in a card stays on screen rather than going with the list.
+    @Test func aListIsntLeftWhileItsTextCantBeSaved() throws {
+        let id = try #require(library.addTodo("a", at: .inbox))
+        model.go(to: .inbox)
+        model.expanded = id
+        let card = try #require(model.cardText)
+        card.shown.notes = "typed"
+        try library.store.db.write { try $0.execute(sql: "CREATE TEMP TRIGGER full BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'full'); END") }
+        model.go(to: .today)
+        #expect(model.list == .inbox && model.cardText?.shown.notes == "typed" && library.lastError != nil)
+        try library.store.db.write { try $0.execute(sql: "DROP TRIGGER full") }
+        model.go(to: .today)
+        #expect(model.list == .today && library.snapshot.todo(id)?.notes == "typed")
+    }
+
     @Test func deletingAProjectTakesItsToDosAndLeavesIt() throws {
         let p = try #require(library.addProject("P", area: nil))
         let a = try #require(library.addTodo("a", at: .project(p)))

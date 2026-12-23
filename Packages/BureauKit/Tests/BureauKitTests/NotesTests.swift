@@ -96,7 +96,7 @@ struct NotesTests {
             try library.store.acknowledge(Dictionary(uniqueKeysWithValues: ops.map { ($0.id, .merged(seq: 2, conflicts: 1)) }))
             library.reload()
         }
-        try arrive(id) { $0.fields["body"] = "one, theirs\ntwo\n"; $0.seq = 2 }
+        try arrive(id) { $0.fields["body"] = "one, theirs\ntwo\n"; $0.seq = 2; if sent { $0.fields["conflicts"] = 1 } }
         #expect(session.text == "one, theirs\ntwo\n")
         #expect(session.conflict == "one, mine\ntwo\n")
         session.edit(text: "one, theirs\ntwo\nthree\n")
@@ -117,6 +117,262 @@ struct NotesTests {
         try arrive(id) { $0.fields["body"] = "one, mine\ntwo\n" }
         try arrive(id) { $0.fields["body"] = "one, later\ntwo\n" }
         #expect(session.text == "one, later\ntwo\n" && session.conflict == nil)
+    }
+
+    // MARK: Against a real server
+
+    /// A server in this process, for `library` and another device.
+    @MainActor
+    final class Pair {
+        let server = try! ServerStore()
+        let library: Library, other = try! ReplicaStore(actor: .user(device: "phone"), node: "phone")
+
+        init(_ library: Library) { self.library = library }
+
+        func push(_ store: ReplicaStore) throws {
+            guard case .user(let name) = store.actor else { return }
+            try store.acknowledge(server.push(store.pending(), as: .device(name: name, scope: .all)))
+        }
+        func pull(_ store: ReplicaStore) throws {
+            guard case .user(let name) = store.actor else { return }
+            try store.apply(server.pull(store.nextPull(), as: .device(name: name, scope: .all)))
+        }
+        func sync() throws {
+            for _ in 0..<2 { for s in [library.store, other] { try push(s); try pull(s) } }
+            library.reload()
+        }
+        func theirs(_ id: UUID, _ change: (String) -> String) throws {
+            let ref = RecordRef(.note, id)
+            try other.editNote(ref, body: change(try #require(try other.record(ref)?.fields["body"]?.string)))
+        }
+    }
+
+    /// Typing on, on a line of mine that isn't delivered yet, while something arrives for another line.
+    @Test func whatArrivesElsewhereIsNoConflictWithMyOwnTyping() throws {
+        let id = try #require(library.addNote("Trip", body: "one\ntwo\nthree\n")), pair = Pair(library)
+        try pair.sync()
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "one\ntwo\nthree, mi\n")
+        session.save()
+        try pair.theirs(id) { $0.replacingOccurrences(of: "one", with: "one, theirs") }
+        try pair.push(pair.other)
+        session.edit(text: "one\ntwo\nthree, mine\n")
+        // Pulled, and not read by the library yet.
+        try pair.pull(library.store)
+        session.save()
+        #expect(session.text == "one, theirs\ntwo\nthree, mine\n" && session.conflict == nil)
+        // And again, on the line that arrived.
+        try pair.theirs(id) { $0.replacingOccurrences(of: "theirs", with: "theirs again") }
+        try pair.push(pair.other)
+        try pair.pull(library.store)
+        library.reload()
+        #expect(session.text == "one, theirs again\ntwo\nthree, mine\n" && session.conflict == nil)
+    }
+
+    /// A word that was being composed when the question came up, on the very line it's about, is mine too.
+    @Test func keepMineHasTheWordStillBeingComposed() throws {
+        let id = try #require(library.addNote("Trip", body: "one\ntwo\n")), pair = Pair(library)
+        try pair.sync()
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "one, mine\ntwo\n")
+        session.save()
+        try pair.theirs(id) { $0.replacingOccurrences(of: "one", with: "one, theirs") }
+        try pair.push(pair.other)
+        try pair.sync()
+        #expect(session.conflict == "one, mine\ntwo\n" && session.text == "one, theirs\ntwo\n")
+        // The editor couldn't take that in, and hands over what it has when the word is done.
+        session.edit(text: "one, mine 言葉\ntwo\n", from: "one, mine\ntwo\n")
+        #expect(session.text == "one, theirs\ntwo\n")
+        session.keepMine()
+        #expect(session.text == "one, mine 言葉\ntwo\n" && session.conflict == nil)
+        try pair.sync()
+        #expect(try pair.other.record(session.ref)?.fields["body"] == "one, mine 言葉\ntwo\n")
+    }
+
+    /// Swift calls both ways of writing an é equal, but they're different lengths to an editor, and a change from one to the other is a change.
+    @Test func anAccentWrittenAnotherWayIsStored() throws {
+        func bytes(_ s: String?) -> [UInt8] { Array((s ?? "").utf8) }
+        let whole = "caf\u{E9}\ntwo\n", parts = "cafe\u{301}\ntwo\n"
+        let id = try #require(library.addNote("Trip", body: whole)), pair = Pair(library)
+        try pair.sync()
+        let session = try #require(library.noteSession(id))
+        session.edit(text: parts)
+        #expect(bytes(session.text) == bytes(parts) && session.hasUnsavedChanges)
+        session.save()
+        #expect(bytes(session.text) == bytes(parts) && !session.hasUnsavedChanges)
+        #expect(bytes(library.snapshot.note(id)?.body) == bytes(parts))
+        try pair.sync()
+        for store in [library.store, pair.other] { #expect(bytes(try store.record(session.ref)?.fields["body"]?.string) == bytes(parts)) }
+        // Beside a change to another line from elsewhere, and arriving from there.
+        try pair.theirs(id) { _ in "caf\u{E9}\ntwo\n" }
+        try pair.sync()
+        #expect(bytes(session.text) == bytes(whole) && session.conflict == nil)
+        try pair.theirs(id) { $0 + "three\n" }
+        try pair.push(pair.other)
+        session.edit(text: parts)
+        session.save()
+        try pair.sync()
+        #expect(bytes(session.text) == bytes(parts + "three\n") && session.conflict == nil)
+    }
+
+    /// Mine reached the server cleanly, and someone went on from it before I heard: that's no disagreement.
+    @Test func goingOnFromMineIsNoConflict() throws {
+        let id = try #require(library.addNote("Trip", body: "one\ntwo\n")), pair = Pair(library)
+        try pair.sync()
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "one, mine\ntwo\n")
+        session.save()
+        try pair.push(library.store)
+        try pair.pull(pair.other)
+        try pair.theirs(id) { $0.replacingOccurrences(of: "one, mine", with: "one, mine and theirs") }
+        try pair.push(pair.other)
+        try pair.pull(library.store)
+        library.reload()
+        #expect(session.text == "one, mine and theirs\ntwo\n" && session.conflict == nil)
+    }
+
+    /// The title is written first, and reading it back brings what has arrived for the text.
+    @Test func whatArrivesDuringASaveIsTakenIn() throws {
+        let id = try #require(library.addNote("Trip", body: "one\n")), pair = Pair(library)
+        try pair.sync()
+        let session = try #require(library.noteSession(id))
+        try pair.theirs(id) { $0 + "two, theirs\n" }
+        try pair.push(pair.other)
+        try pair.pull(library.store)
+        session.edit(title: "Trip, mine")
+        session.save()
+        #expect(session.text == "one\ntwo, theirs\n" && session.title == "Trip, mine" && !session.hasUnsavedChanges)
+        // The other way round: a title while the text is saved.
+        try pair.sync()
+        try pair.other.perform(.set(["title": "Trip, theirs"]), on: session.ref)
+        try pair.push(pair.other)
+        try pair.pull(library.store)
+        session.edit(text: "one\ntwo, theirs\nthree\n")
+        session.save()
+        #expect(session.title == "Trip, theirs" && session.text.hasSuffix("three\n"))
+    }
+
+    /// Typing, saving, syncing and the other device's edits in any order. When the two write in different paragraphs there's
+    /// never a question; when they may write in the same ones, nothing typed is gone without one, or a copy beside the note.
+    @Test(arguments: [false, true]) func anyOrderOfTypingSavingAndArriving(clashing: Bool) async throws {
+        for seed in 1...150 as ClosedRange<UInt64> {
+            // Others need the main actor too, some within a time.
+            await Task.yield()
+            var rng = SplitMix(state: seed &* 0x9E37_79B9_7F4A_7C15)
+            let library = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac")), pair = Pair(library)
+            let id = try #require(library.addNote("N", body: "a0\n\nfixed\n\nb0\n"))
+            try pair.sync()
+            let session = try #require(library.noteSession(id))
+            var asked = false, choices: Set<String> = [], n = 0, mine: [String] = [], theirs: [String] = []
+            /// Writes at the end of the paragraph that begins with `head`, or in a new line after it.
+            func type(_ text: String, _ head: String, _ word: String) -> String {
+                var lines = text.components(separatedBy: "\n")
+                guard let i = lines.firstIndex(where: { $0.hasPrefix(head) }) else { return text + "\(head) \(word)\n" }
+                if Int.random(in: 0..<4, using: &rng) == 0 { lines.insert("\(head)+ \(word)", at: i + 1) } else { lines[i] += " \(word)" }
+                return lines.joined(separator: "\n")
+            }
+            for _ in 0..<40 {
+                n += 1
+                switch Int.random(in: 0..<10, using: &rng) {
+                case 0...2: mine.append("m\(n)."); session.edit(text: type(session.text, "a", "m\(n)."))
+                case 3: session.save()
+                case 4, 5:
+                    theirs.append("t\(n).")
+                    let head = clashing && Bool.random(using: &rng) ? "a" : "b"
+                    try pair.theirs(id) { type($0, head, "t\(n).") }
+                case 6: try pair.push(library.store)
+                case 7: try pair.pull(library.store); if Bool.random(using: &rng) { library.reload() }
+                case 8: try pair.push(pair.other); try pair.pull(pair.other)
+                default: library.reload()
+                }
+                if let c = session.conflict {
+                    asked = true
+                    if Bool.random(using: &rng) { choices.formUnion([c, session.text]); if Bool.random(using: &rng) { session.keepMine() } else { session.keepTheirs() } }
+                }
+            }
+            session.save()
+            try pair.sync(); try pair.sync()
+            #expect(session.text == library.snapshot.note(id)?.body && !session.hasUnsavedChanges, "seed \(seed)")
+            #expect(try pair.server.record(RecordRef(.note, id))?.fields["body"]?.string == session.text, "seed \(seed)")
+            if !clashing { #expect(!asked && session.conflict == nil, "seed \(seed): asked about nothing") }
+            let kept = ([session.text, session.conflict ?? ""] + (clashing ? try pair.server.conflictCopies(of: id) + Array(choices) : [])).joined()
+            for word in mine + theirs where !asked || mine.contains(word) { #expect(kept.contains(word), "seed \(seed): \(word) is gone from \(session.text)") }
+            #expect(session.text.components(separatedBy: "fixed").count == 2, "seed \(seed)")
+        }
+    }
+
+    struct SplitMix: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// The server's own copy of the version not kept, which every device would offer.
+    @Test(arguments: [true, false]) func theChoiceSettlesTheServersCopyToo(mine: Bool) async throws {
+        let id = try #require(library.addNote("Trip", body: "one\ntwo\n")), pair = Pair(library), ref = RecordRef(.note, id)
+        library.revisions = LocalRevisions(server: pair.server)
+        try pair.sync()
+        let session = try #require(library.noteSession(id))
+        try pair.theirs(id) { $0.replacingOccurrences(of: "one", with: "one, theirs") }
+        try pair.push(pair.other)
+        session.edit(text: "one, mine\ntwo\n")
+        session.save()
+        try pair.push(library.store)
+        #expect(try pair.server.record(ref)?.fields["conflicts"] == 1)
+        try pair.pull(library.store)
+        library.reload()
+        #expect(session.conflict == "one, mine\ntwo\n")
+        if mine { session.keepMine() } else { session.keepTheirs() }
+        for _ in 0..<200 where try pair.server.record(ref)?.fields["conflicts"] == 1 {
+            try pair.sync()
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(try pair.server.record(ref)?.fields["conflicts"] != 1)
+        #expect(session.text == (mine ? "one, mine\ntwo\n" : "one, theirs\ntwo\n") && library.chosen.isEmpty)
+    }
+
+    /// Choices in two notes, the second made while the first is being settled. Nothing else has to happen for it to be.
+    @Test func twoChoicesInARowAreBothSettled() async throws {
+        let pair = Pair(library)
+        library.revisions = LocalRevisions(server: pair.server)
+        let ids = try (0..<2).map { _ in try #require(library.addNote("Trip", body: "one\n")) }
+        try pair.sync()
+        let sessions = try ids.map { try #require(library.noteSession($0)) }
+        for (id, s) in zip(ids, sessions) { try pair.theirs(id) { _ in "theirs\n" }; s.edit(text: "mine\n") }
+        try pair.push(pair.other)
+        for s in sessions { s.save() }
+        try pair.push(library.store); try pair.pull(library.store)
+        library.reload()
+        for s in sessions { #expect(s.conflict == "mine\n"); s.keepTheirs() }
+        for _ in 0..<200 where !library.chosen.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(library.chosen.isEmpty)
+        try pair.sync()
+        for s in sessions { #expect(try pair.server.record(s.ref)?.fields["conflicts"] != 1) }
+    }
+
+    struct LocalRevisions: RevisionSource {
+        let server: ServerStore
+        func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { try server.revisions(request, as: .device(name: "mac", scope: .all)) }
+        func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try server.revision(request, as: .device(name: "mac", scope: .all)) }
+    }
+
+    /// Typed and not saved yet when it's deleted: writing it afterwards would bring the note back.
+    @Test(arguments: [true, false]) func deletingSavesWhatsTypedFirst(list: Bool) throws {
+        let area = UUID.v7()
+        try library.store.perform(.create(["title": "Home"]), on: RecordRef(.area, area))
+        library.reload()
+        let id = try #require(library.addNote("Trip", body: "one\n", in: NotePlace(area: area)))
+        let session = try #require(library.noteSession(id))
+        session.edit(text: "one\ntwo\n")
+        if list { library.deleteList(RecordRef(.area, area)) } else { library.delete(session.ref) }
+        session.save()
+        let s = try #require(try library.store.record(session.ref))
+        #expect(s.deleted && s.fields["body"] == "one\ntwo\n")
     }
 
     @Test func anEditFromAnOlderTextIsMergedIntoWhatArrived() throws {

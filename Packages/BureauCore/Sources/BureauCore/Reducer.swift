@@ -134,7 +134,7 @@ public enum Reducer {
             let current = state.fields[Schema.body]?.string ?? ""
             let merged: TextMerge.Result
             if let baseBody = sentBase ?? (base == state.revision ? current : bodyAt(base)) {
-                merged = baseBody == current
+                merged = baseBody.isExactly(current)
                     ? TextMerge.Result(text: incoming, conflicts: 0)
                     : TextMerge.merge(base: baseBody, current: current, incoming: incoming)
             } else {
@@ -144,21 +144,22 @@ public enum Reducer {
             }
             var before: Fields = [:]
             var restored = false
-            if state.deleted {
+            // Sending back what the server lost isn't writing in it: that says for itself whether it was deleted.
+            if state.deleted, !op.isRecovered {
                 // Writing in a note that was deleted elsewhere brings it back. Text never disappears.
                 before[Schema.deleted] = true
                 state.deleted = false
                 state.clocks[Schema.deleted] = max(op.clock, state.clocks[Schema.deleted] ?? .zero)
                 restored = true
             }
-            if merged.text != current {
+            if !merged.text.isExactly(current) {
                 before[Schema.body] = .string(current)
                 state.fields[Schema.body] = .string(merged.text)
             }
             state.clocks[Schema.body] = max(op.clock, state.clocks[Schema.body] ?? .zero)
             if !before.isEmpty || merged.conflicts > 0 { state.updatedBy = op.actor }
             var out = Outcome(state: state, before: before, conflicts: merged.conflicts, restored: restored)
-            bringBack(&out, op)
+            if !op.isRecovered { bringBack(&out, op) }
             return out
 
         case .review(let revision, let decision):

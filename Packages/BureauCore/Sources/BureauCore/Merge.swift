@@ -1,3 +1,9 @@
+public extension StringProtocol {
+    /// Whether it's written the same, byte for byte. `==` also holds for an accented letter written as one character or as two,
+    /// which are different lengths to an editor.
+    func isExactly(_ other: some StringProtocol) -> Bool { self == other && utf8.elementsEqual(other.utf8) }
+}
+
 /// Line-level three-way merge for note bodies.
 ///
 /// It works on whole lines, never words or characters: merging inside a line breaks Markdown tables, links
@@ -14,8 +20,8 @@ public enum TextMerge {
 
     /// Merges `incoming` into `current`, both edited from `base`.
     public static func merge(base: String, current: String, incoming: String) -> Result {
-        if current == incoming || incoming == base { return Result(text: current, conflicts: 0) }
-        if current == base { return Result(text: incoming, conflicts: 0) }
+        if current.isExactly(incoming) || incoming.isExactly(base) { return Result(text: current, conflicts: 0) }
+        if current.isExactly(base) { return Result(text: incoming, conflicts: 0) }
 
         // Give every last line a newline so a line added after it can't be glued on. Put the final newline back the way
         // whichever side changed it left it.
@@ -61,7 +67,7 @@ public enum TextMerge {
             } else {
                 let textA = apply(fromCurrent, to: o, start: regionStart, end: regionEnd, side: a)
                 let textB = apply(fromIncoming, to: o, start: regionStart, end: regionEnd, side: b)
-                if textA == textB {
+                if textA.elementsEqual(textB, by: { $0.isExactly($1) }) {
                     out.append(contentsOf: textA)
                 } else if regionStart == regionEnd {
                     // Both sides only inserted lines here. Keep both.
@@ -86,9 +92,9 @@ public enum TextMerge {
     /// Cells the diff table needs once the common prefix and suffix are trimmed.
     static func diffCost(_ o: [Substring], _ s: [Substring]) -> Int {
         var prefix = 0
-        while prefix < o.count, prefix < s.count, o[prefix] == s[prefix] { prefix += 1 }
+        while prefix < o.count, prefix < s.count, o[prefix].isExactly(s[prefix]) { prefix += 1 }
         var suffix = 0
-        while suffix < o.count - prefix, suffix < s.count - prefix, o[o.count - 1 - suffix] == s[s.count - 1 - suffix] { suffix += 1 }
+        while suffix < o.count - prefix, suffix < s.count - prefix, o[o.count - 1 - suffix].isExactly(s[s.count - 1 - suffix]) { suffix += 1 }
         return (o.count - prefix - suffix) * (s.count - prefix - suffix)
     }
 
@@ -162,9 +168,9 @@ public enum TextMerge {
     static func diff(_ o: [Substring], _ s: [Substring]) -> [Change] {
         // Trim the common prefix and suffix; most edits are small.
         var prefix = 0
-        while prefix < o.count, prefix < s.count, o[prefix] == s[prefix] { prefix += 1 }
+        while prefix < o.count, prefix < s.count, o[prefix].isExactly(s[prefix]) { prefix += 1 }
         var suffix = 0
-        while suffix < o.count - prefix, suffix < s.count - prefix, o[o.count - 1 - suffix] == s[s.count - 1 - suffix] { suffix += 1 }
+        while suffix < o.count - prefix, suffix < s.count - prefix, o[o.count - 1 - suffix].isExactly(s[s.count - 1 - suffix]) { suffix += 1 }
         let oMid = Array(o[prefix..<(o.count - suffix)])
         let sMid = Array(s[prefix..<(s.count - suffix)])
         if oMid.isEmpty && sMid.isEmpty { return [] }
@@ -175,7 +181,7 @@ public enum TextMerge {
         if n > 0 && m > 0 {
             for i in stride(from: n - 1, through: 0, by: -1) {
                 for j in stride(from: m - 1, through: 0, by: -1) {
-                    lcs[i][j] = oMid[i] == sMid[j] ? lcs[i + 1][j + 1] + 1 : max(lcs[i + 1][j], lcs[i][j + 1])
+                    lcs[i][j] = oMid[i].isExactly(sMid[j]) ? lcs[i + 1][j + 1] + 1 : max(lcs[i + 1][j], lcs[i][j + 1])
                 }
             }
         }
@@ -189,7 +195,7 @@ public enum TextMerge {
             }
         }
         while i < n || j < m {
-            if i < n, j < m, oMid[i] == sMid[j] {
+            if i < n, j < m, oMid[i].isExactly(sMid[j]) {
                 close()
                 i += 1; j += 1
             } else {

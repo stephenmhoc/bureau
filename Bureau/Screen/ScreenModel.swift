@@ -136,6 +136,23 @@ final class ScreenModel {
         shown = list
     }
 
+    // MARK: Deleting a list
+
+    /// An area or project to delete once the question about what's in it is answered.
+    var deletingList: RecordRef?
+
+    /// Something empty goes at once; it can be put back from the Trash.
+    func askToDeleteList(_ ref: RecordRef) {
+        // What's typed counts, and is saved before what it's in goes.
+        flushEdits()
+        if library.questionBeforeDeleting(ref) == nil { deleteList(ref) } else { deletingList = ref }
+    }
+
+    func deleteList(_ ref: RecordRef) {
+        flushEdits()
+        Self.animated { session.deleteList(ref) }
+    }
+
     // MARK: The open note
 
     /// Opens a note over the list shown, or beside it. A new one starts with the cursor in its title.

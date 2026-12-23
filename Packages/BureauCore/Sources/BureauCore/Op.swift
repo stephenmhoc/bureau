@@ -47,6 +47,33 @@ public struct Op: Codable, Sendable, Hashable, Identifiable {
 }
 
 public extension Op {
+    // After a server was restored from a backup, `baseRevision` holds the sequence number that what's sent back had in the
+    // history it lost, and the id is made from it: so the server can tell it apart, find what both sides started from, and take
+    // the same from several devices once. Any other op's id is version 7.
+
+    /// The text a note had, seen here, that the server lost.
+    static func recovered(_ body: String, seq: Int64, over shown: String, of note: RecordRef, restore: Int64?, clock: HLC, actor: Actor) -> Op {
+        Op(id: restore.map { recoveredID(note, restore: $0, seq: seq) } ?? .derived(from: .v7(), "recovered"), actor: actor, record: note,
+           kind: .noteEdit(baseRevision: seq, body: body, baseBody: shown), clock: clock)
+    }
+
+    static func recoveredID(_ note: RecordRef, restore: Int64, seq: Int64) -> UUID { .derived(from: note.id, "recovered/\(restore)/\(seq)") }
+
+    /// Whether it only sends back a text, whoever wrote it.
+    var isRecovered: Bool { if case .noteEdit = kind { !actor.isAgent && id.uuid.6 >> 4 == 5 } else { false } }
+
+    /// This edit of mine, which the server had taken as `seq` and lost, to be taken again unless it comes back in a `recovered` text.
+    func retaken(restore: Int64, seq: Int64) -> Op {
+        guard case .noteEdit(_, let body, let base) = kind else { return self }
+        return Op(id: Self.retakenID(record, restore: restore, seq: seq), actor: actor, record: record, kind: .noteEdit(baseRevision: seq, body: body, baseBody: base), clock: clock)
+    }
+
+    static func retakenID(_ note: RecordRef, restore: Int64, seq: Int64) -> UUID {
+        var id = UUID.derived(from: note.id, "retaken/\(restore)/\(seq)").uuid
+        id.6 = (id.6 & 0x0F) | 0x80   // version 8: made our own way
+        return UUID(uuid: id)
+    }
+
     /// The op with its content taken out: every value it writes becomes null and a note edit's text empty. What's left
     /// says who changed which fields of which record, and when. Kept in place of ops on a record that was purged.
     var redacted: Op {
@@ -87,8 +114,12 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
     case limitReached(String)
     /// An agent suggested the same thing again within minutes: a retry. The to-do is the first one.
     case duplicate(UUID)
+    /// A device made a record again that's there already, where it can't see it.
+    case elsewhere
     case notFound
     case unsupportedVersion
+
+    public static let elsewhereReason = "not found: it's no longer on this device's lists"
 
     public var description: String {
         switch self {
@@ -98,6 +129,7 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
         case .agentPaused: "agent paused"
         case .limitReached(let what): "limit reached: \(what)"
         case .duplicate(let first): "duplicate of \(first.uuidString.lowercased())"
+        case .elsewhere: OpError.elsewhereReason
         case .notFound: "not found"
         case .unsupportedVersion: "unsupported protocol version"
         }
@@ -108,6 +140,7 @@ public enum OpError: Error, Hashable, Sendable, CustomStringConvertible {
         switch self {
         case .invalid: "invalid"
         case .forbidden: "forbidden"
+        case .elsewhere: "not_found"
         case .outOfScope: "not_found"   // out of scope looks the same as missing
         case .agentPaused: "agent_paused"
         case .limitReached: "limit_reached"

@@ -91,11 +91,12 @@ import Testing
         let onNote = try attachment(to: note), onJournal = try attachment(to: journal), onTodo = try attachment(to: todo)
         let link = try make(.link, ["from": .string(note.description), "to": .string(journal.description)])
         try sync()
-        #expect(try seen(by: agent([.readNotes])) == [note, onNote])
+        let areas: Set = [RecordRef(.area, work), RecordRef(.area, home)]   // by name: see below
+        #expect(try seen(by: agent([.readNotes])) == areas.union([note, onNote]))
         #expect(try seen(by: agent([.readJournal])) == [journal, onJournal])
         #expect(try seen(by: agent([.readTodos])).isSuperset(of: [todo, onTodo]))
         #expect(try seen(by: agent([.readTodos])).isDisjoint(with: [onNote, onJournal, link]))
-        #expect(try seen(by: agent([.readNotes, .readJournal])) == [note, journal, onNote, onJournal, link])
+        #expect(try seen(by: agent([.readNotes, .readJournal])) == areas.union([note, journal, onNote, onJournal, link]))
         try purge(journal)
         #expect(try !seen(by: agent([.readNotes])).contains(journal), "not even that there was one")
     }
@@ -220,5 +221,54 @@ import Testing
                 #expect(try push(kind, there) == push(kind, RecordRef(type, .v7())))
             }
         }
+    }
+
+    /// To file a note, an agent has to know what there is to file it in, by name: nothing of what's to do there.
+    @Test func anAgentForNotesKnowsTheListsByName() throws {
+        let project = try make(.project, ["title": "P", "notes": "plan", "area": .ref(work), "status": "open"])
+        let elsewhere = try make(.project, ["title": "Q", "area": .ref(home)])
+        _ = try make(.heading, ["title": "H", "project": .ref(project.id)])
+        _ = try make(.todo, ["title": "T", "state": "open", "project": .ref(project.id)])
+        try sync()
+        for permission in [Permission.readNotes, .writeNotes, .editMyNotes] {
+            let scout = agent([permission], Scope(areas: [work]))
+            let records = try server.pull(PullRequest(since: 0), as: scout).records
+            #expect(Set(records.map(\.ref)) == [RecordRef(.area, work), project])
+            let named = try #require(records.first { $0.ref == project })
+            #expect(named.fields == ["title": "P", "area": .ref(work), "status": "open"] && named.clocks["notes"] == nil)
+        }
+        #expect(try seen(by: agent([.readJournal])).isEmpty)
+        #expect(try !seen(by: agent([.readNotes], Scope(areas: [work]))).contains(elsewhere))
+        // Knowing a name is no permission to change it.
+        let scout = agent([.readNotes, .writeNotes], Scope(areas: [work]))
+        let op = Op(actor: scout.actor, record: project, kind: .set(["title": "x"]), clock: HLC(millis: 1, counter: 0, node: "a"))
+        guard case .rejected = try server.push([op], as: scout)[op.id] else { Issue.record("changed"); return }
+    }
+
+    /// A caller that's up to date hears of a record it can't see only if it had it.
+    @Test func whatItNeverHadIsntNamed() throws {
+        let mine = try make(.note, ["title": "W", "kind": "note", "body": "", "area": .ref(work)])
+        let theirs = try make(.note, ["title": "H", "kind": "note", "body": "", "area": .ref(home)])
+        let old = try make(.note, ["kind": "journal", "body": "dear diary"])
+        try sync()
+        let device = Principal.device(name: "work", scope: Scope(areas: [work])), scout = agent([.readNotes], Scope(areas: [work]))
+        let since = try server.currentSeq()
+        func hidden(_ p: Principal) throws -> [RecordRef] { try server.pull(PullRequest(since: since, limit: 1000), as: p).hidden }
+        let journal = try make(.note, ["kind": "journal", "body": "dear diary"])
+        try owner.store.editNote(theirs, body: "more\n")
+        try sync()
+        for p in [device, scout] { #expect(try hidden(p).isEmpty) }
+        // Moved out of its sight, and one that came and went between two visits.
+        try owner.store.perform(.set(["area": .ref(home)]), on: mine)
+        try owner.store.perform(.set(["area": .ref(work)]), on: theirs); try sync()
+        try owner.store.perform(.set(["area": .ref(home)]), on: theirs); try sync()
+        for p in [device, scout] { #expect(try hidden(p) == [mine]) }
+        // One made and deleted for good since is nobody's business. Of one from before, an agent is only told to start again.
+        try purge(journal)
+        #expect(try hidden(scout) == [mine])
+        try purge(old)
+        let answer = try server.pull(PullRequest(since: since, limit: 1000), as: scout)
+        #expect(answer.resyncRequired && answer.hidden.isEmpty && answer.records.isEmpty)
+        #expect(try !server.pull(PullRequest(since: 0, limit: 1000), as: scout).resyncRequired)
     }
 }
