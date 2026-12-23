@@ -320,7 +320,7 @@ private struct VersionView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("More", systemImage: "ellipsis") {
-                    Button(HistoryWords.copy, systemImage: "document.on.document") { UIPasteboard.general.string = lines?.joined(separator: "\n") }
+                    Button(HistoryWords.copy, systemImage: "document.on.document") { if let lines { UIPasteboard.general.setMarkdown(lines.joined(separator: "\n")) } }
                     Button(HistoryWords.use, systemImage: "arrow.uturn.backward") {
                         guard let lines else { return }
                         editor.use(lines.joined(separator: "\n"))

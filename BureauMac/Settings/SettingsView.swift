@@ -295,8 +295,7 @@ struct RejectedChangesSection: View {
                         }
                         if !change.text.isEmpty {
                             Button("Copy") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(change.text, forType: .string)
+                                NSPasteboard.general.setMarkdown(change.text)
                             }
                         }
                         if change.kept {

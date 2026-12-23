@@ -66,6 +66,8 @@ public struct MarkdownTable: Hashable, Sendable {
     /// Without the last line's ending.
     public var contents: NSRange { NSRange(location: start, length: length - lastEnding.utf16.count) }
     public var rowCount: Int { rows.count }
+    /// Whether a row has the same cells as in another table.
+    public func isSameRow(_ row: Int, as other: MarkdownTable, _ its: Int) -> Bool { rows[row].spans == other.rows[its].spans }
     private var lastEnding: String { rows.count > 1 ? rows[rows.count - 1].ending : divider.ending }
 
     // MARK: Finding
@@ -116,41 +118,49 @@ public struct MarkdownTable: Hashable, Sendable {
         }
     }
 
-    /// The fenced code blocks, where pipes are only text. Any fence closes the one before it, as in `NoteStyler`.
-    public static func codeBlocks(_ s: NSString) -> [NSRange] {
-        guard ["```", "~~~"].contains(where: { s.range(of: $0, options: .literal).location != NSNotFound }) else { return [] }
-        var text = [unichar](repeating: 0, count: s.length)
-        s.getCharacters(&text, range: NSRange(location: 0, length: s.length))
-        var out: [NSRange] = [], open: Int?, i = 0
-        while i < text.count {
-            let start = i
-            while i < text.count, text[i] == 32 || text[i] == 9 { i += 1 }
-            let isFence = i + 2 < text.count && (text[i] == 96 || text[i] == 126) && text[i + 1] == text[i] && text[i + 2] == text[i]
-            // `\r\n` is two of these, and the empty line between them does no harm.
-            while i < text.count, ![10, 13, 0x85, 0x2028, 0x2029].contains(text[i]) { i += 1 }
-            i = min(i + 1, text.count)
-            guard isFence else { continue }
-            if let from = open { out.append(NSRange(location: from, length: i - from)); open = nil } else { open = start }
-        }
-        if let from = open { out.append(NSRange(location: from, length: text.count - from)) }
-        return out
+    /// Whether a line is the one of dashes that makes the one above it a table's header.
+    static func isDashes(_ line: String) -> Bool {
+        guard line.utf16.first(where: { $0 != 32 && $0 != 9 }) == 124, line.utf16.contains(45) else { return false }
+        return MarkdownTable("| |\n" + line, at: 0)?.length == line.utf16.count + 4
     }
+
+    /// The fenced code blocks, where pipes are only text.
+    public static func codeBlocks(_ s: NSString) -> [NSRange] { MarkdownFence.blocks(s).map(\.range) }
 
     // MARK: Cells
 
-    /// How a cell's words are written in Markdown: a pipe is `\|`, and a line break `<br>`.
+    /// How a cell's words are written in Markdown: a pipe is `\|`, and a line break `<br>`. Backslashes right before a pipe are
+    /// doubled, so that they're still there when it's read again.
     public static func encoded(_ text: String) -> String {
-        var out = "", backslashes = 0
-        for c in trimmed(text) {
-            if c.isNewline { out += "<br>" } else if c == "|" { out += backslashes.isMultiple(of: 2) ? "\\|" : "|" } else { out.append(c) }
+        var out = "", backslashes = 0, last: Unicode.Scalar?
+        // By scalar, as a pipe with an accent on it ends a cell too.
+        for c in trimmed(text).unicodeScalars {
+            if CharacterSet.newlines.contains(c) { if c != "\n" || last != "\r" { out += "<br>" } } else {
+                if c == "|" { out += String(repeating: "\\", count: backslashes + 1) }
+                out.unicodeScalars.append(c)
+            }
             backslashes = c == "\\" ? backslashes + 1 : 0
+            last = c
         }
         return out
     }
 
     public static func decoded(_ raw: String) -> String {
-        guard raw.contains("|") || raw.contains("<") else { return raw }
-        return raw.replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive]).replacingOccurrences(of: "\\|", with: "|")
+        guard raw.utf8.contains(where: { $0 == 124 || $0 == 60 }) else { return raw }
+        var out = String.UnicodeScalarView(), backslashes = 0
+        for c in raw.replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive]).unicodeScalars {
+            if c == "|" { out.removeLast(backslashes - backslashes / 2) }
+            out.append(c)
+            backslashes = c == "\\" ? backslashes + 1 : 0
+        }
+        return String(out)
+    }
+
+    /// Whether the backslashes a place in some text is after, or among, are a pipe's.
+    private static func isBeforePipe(_ s: NSString, _ at: Int) -> Bool {
+        var i = at
+        while i < s.length, s.character(at: i) == 92 { i += 1 }
+        return i < s.length && s.character(at: i) == 124
     }
 
     private static func isBlank(_ c: Character) -> Bool { c == " " || c == "\t" }
@@ -193,13 +203,16 @@ public struct MarkdownTable: Hashable, Sendable {
         let count = max(1, rows[row].spans.count)
         let column = (0..<count).first { location <= NSMaxRange(range(row, $0)) } ?? count - 1
         let r = range(row, column), into = min(max(0, location - r.location), r.length)
-        return (Place(row, column), Self.decoded((raw(row, column) as NSString).substring(to: into)).utf16.count)
+        // Read with the pipe that's coming, or its backslashes would count twice.
+        let raw = raw(row, column) as NSString, isPipe = Self.isBeforePipe(raw, into)
+        return (Place(row, column), Self.decoded(raw.substring(to: into) + (isPipe ? "|" : "")).utf16.count - (isPipe ? 1 : 0))
     }
 
     /// Where a place among a cell's words is in the text.
     public func location(_ p: Place, offset: Int) -> Int {
         let r = range(p.row, p.column), words = text(p) as NSString
-        let raw = Self.encoded("." + words.substring(to: min(max(0, offset), words.length)) + ".").utf16.count - 2
+        let offset = min(max(0, offset), words.length), isPipe = Self.isBeforePipe(words, offset)
+        let raw = Self.encoded("." + words.substring(to: offset) + (isPipe ? "|" : ".")).utf16.count - (isPipe ? 3 : 2)
         return r.location + min(raw, r.length)
     }
 
@@ -264,10 +277,7 @@ public struct MarkdownTable: Hashable, Sendable {
             line.spans[column] = "  "
         } else {
             let lead = old.prefix(while: isBlank)
-            var end = String(old.dropFirst(lead.count).dropFirst(words.count))
-            // The pipe after it mustn't be taken for one of its characters.
-            if end.isEmpty, !raw.reversed().prefix(while: { $0 == "\\" }).count.isMultiple(of: 2) { end = " " }
-            line.spans[column] = lead + raw + end
+            line.spans[column] = lead + raw + old.dropFirst(lead.count).dropFirst(words.count)
         }
     }
 
@@ -373,6 +383,10 @@ public struct MarkdownTable: Hashable, Sendable {
         var old = rows, new = new
         old.insert(divider, at: 1)
         new.insert(dashes, at: 1)
+        // A backslash that ended a row without its last pipe mustn't take the one that comes after it now.
+        for i in new.indices {
+            for j in new[i].spans.indices where (new[i].isClosed || j < new[i].spans.count - 1) && !new[i].spans[j].utf16.reversed().prefix(while: { $0 == 92 }).count.isMultiple(of: 2) { new[i].spans[j] += " " }
+        }
         // Whichever line is last now ends as the last one did.
         for i in new.indices.dropLast() where new[i].ending.isEmpty { new[i].ending = ending }
         new[new.count - 1].ending = lastEnding

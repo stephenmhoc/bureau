@@ -341,6 +341,14 @@ struct NoteEditorTests {
         // The cursor never stops inside the mark, where nothing shows.
         e.view.selectedRange = NSRange(location: 2, length: 0)
         #expect(e.view.selectedRange.location == 6)
+        // An item under another goes out a level first.
+        let nested = try open("- a\n  - b")
+        nested.view.becomeFirstResponder()
+        nested.view.selectedRange = NSRange(location: 8, length: 0)
+        nested.view.deleteBackward()
+        #expect(nested.view.text == "- a\n- b")
+        nested.view.deleteBackward()
+        #expect(nested.view.text == "- a\nb")
     }
 
     @Test func numbersFollowTheirItemsInOneStep() throws {
@@ -439,6 +447,79 @@ struct NoteEditorTests {
         e.view.selectedRange = NSRange(location: 8, length: 5)
         e.view.cut(nil)
         #expect(e.view.text.hasPrefix("- [ ] a") && !e.view.text.hasPrefix("- [ ] a **") && UIPasteboard.general.string == "**b**")
+    }
+
+    /// Bureau's own addresses, one of which can hold a key, are only for Bureau.
+    @Test func whatsCopiedHasNoAddressOfBureausForOtherApps() throws {
+        let plan = try #require(library.addNote("Plan", body: "x")), image = "bureau://attachment/\(UUID.v7().uuidString.lowercased())"
+        let text = "**See [Plan](\(RecordLink.url(plan)))** and bureau://connect?token=abc\n- [ ] ![Hills](\(image)) `bureau://connect?token=abc`", e = try open(text), board = UIPasteboard.general
+        defer { board.items = [] }
+        func copied(_ view: UITextView, _ range: NSRange) -> [String] {
+            view.selectedRange = range
+            view.copy(nil)
+            return [board.string ?? "", board.data(forPasteboardType: "public.html").map { String(decoding: $0, as: UTF8.self) } ?? ""]
+        }
+        e.view.becomeFirstResponder()
+        let all = copied(e.view, NSRange(location: 0, length: text.utf16.count))
+        #expect(all[0].hasPrefix("**See Plan** and") && all[0].contains("- [ ] Hills") && !all.contains { $0.lowercased().contains("bureau:") || $0.contains("abc") }, "\(all)")
+        // In Bureau it's all there, either way it's pasted.
+        for paste in [#selector(UIResponderStandardEditActions.paste(_:)), #selector(UIResponderStandardEditActions.pasteAndMatchStyle(_:))] {
+            let other = try open("")
+            other.view.becomeFirstResponder()
+            other.view.perform(paste, with: nil)
+            #expect(other.view.text == text)
+        }
+        // Only an address is nothing at all elsewhere, and still a link here. Nor is it left there while it's cut.
+        let one = try open(RecordLink.url(plan) + " the words\n")
+        one.view.becomeFirstResponder()
+        one.view.selectedRange = NSRange(location: 0, length: RecordLink.url(plan).utf16.count)
+        one.view.cut(nil)
+        #expect(one.view.text == "the words\n" && !board.hasStrings && board.words == RecordLink.url(plan))
+        one.undo()
+        #expect(one.view.text == RecordLink.url(plan) + " the words\n")
+        one.view.selectedRange = (one.view.text as NSString).range(of: "words")
+        #expect(one.view.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil))
+        one.view.paste(nil)
+        #expect(one.view.text == RecordLink.url(plan) + " the [words](\(RecordLink.url(plan)))\n")
+        // A title, too.
+        one.view.title.text = "Key bureau://connect?token=abc"
+        one.view.title.becomeFirstResponder()
+        one.view.title.selectedRange = NSRange(location: 0, length: one.view.title.text.utf16.count)
+        one.view.title.copy(nil)
+        #expect(board.string?.hasPrefix("Key") == true && board.string?.contains("abc") == false && board.copied?.raw == one.view.title.text)
+        // The line's end goes with something bold.
+        let bold = try open("**bold**\nhello world")
+        bold.view.becomeFirstResponder()
+        bold.view.selectedRange = NSRange(location: 0, length: 9)
+        bold.view.copy(nil)
+        bold.view.selectedRange = NSRange(location: 15, length: 0)
+        bold.view.paste(nil)
+        #expect(bold.view.text == "**bold**\nhello **bold**\nworld")
+        // Out of a cell, into a cell.
+        let t = try open("| a | b |\n|---|---|\n| see [Plan](\(RecordLink.url(plan))) |  |\n")
+        t.tables.open(.init(1, 0), at: 0, .all)
+        #expect(!copied(t.view.cell, NSRange(location: 0, length: t.view.cell.text.utf16.count)).contains { $0.contains("bureau:") } && board.string == "see Plan")
+        t.tables.open(.init(1, 1), at: 0, .end)
+        t.view.cell.paste(nil)
+        #expect(t.tables.grid?.table.text(1, 1) == "see [Plan](\(RecordLink.url(plan)))")
+    }
+
+    /// Copy Link on a note, then pasted over some words, in the text or in a cell.
+    @Test func aCopiedLinkPastedOverWordsLinksThem() throws {
+        let plan = try #require(library.addNote("Plan", body: "x")), e = try open("the words\n\n| a |\n|---|\n| cell |\n")
+        defer { UIPasteboard.general.items = [] }
+        NoteLinker.copy(plan, in: library.snapshot)
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 4, length: 5)
+        e.view.paste(nil)
+        e.tables.open(.init(1, 0), at: (e.view.text as NSString).range(of: "| a").location, .all)
+        e.view.cell.paste(nil)
+        #expect(e.view.text == "the [words](\(RecordLink.url(plan)))\n\n| a |\n|---|\n| [cell](\(RecordLink.url(plan))) |\n")
+    }
+
+    @Test func aNoteIsReadOutWithoutItsMarkup() throws {
+        let e = try open("- [ ] Milk\n  - [x] Eggs, see [Plan](\(RecordLink.url(.v7())))\n[Costs](bureau://attachment/\(UUID.v7().uuidString))\n")
+        #expect(e.view.accessibilityValue == "Unchecked, Milk\n  Checked, Eggs, see Plan\nFile: Costs\n")
     }
 
     /// An input method, dictation or autocorrect that holds on to a place finds the word it meant there, or is refused.

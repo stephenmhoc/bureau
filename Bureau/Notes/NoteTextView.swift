@@ -364,14 +364,14 @@ final class NoteTextView: UITextView {
         set {}
     }
 
-    /// Read out, an image is what it shows rather than its address. While I'm typing it's the text as it is, which the cursor is in.
+    /// Read out, an image is what it shows rather than its address, a link its words, and a box whether it's checked. While I'm typing it's the text as it is, which the cursor is in.
     override var accessibilityValue: String? {
         get {
             guard !isFirstResponder, let text else { return super.accessibilityValue }
-            return withoutTables(text).replacing(/(!?)\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) {
+            return RecordLink.outside(withoutTables(text)).replacing(/(!?)\[([^\]\n]*)\]\(bureau:\/\/attachment\/[0-9a-fA-F-]{36}\)/) {
                 let kind = $0.1.isEmpty ? "File" : "Image"
                 return $0.2.isEmpty ? kind : "\(kind): \($0.2)"
-            }
+            }.replacing(#/^([ \t>]*)[-*+] \[([ xX])\] /#.anchorsMatchLineEndings()) { "\($0.1)\($0.2 == " " ? "Unchecked" : "Checked"), " }
         }
         set { super.accessibilityValue = newValue }
     }
@@ -421,13 +421,13 @@ final class NoteTextView: UITextView {
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(toggleBoldface(_:)) || action == #selector(toggleItalics(_:)) { return isEditable && isFirstResponder }
-        if action == #selector(paste(_:)), isEditable, isFirstResponder, UIPasteboard.general.hasImages { return true }
-        if action == #selector(pasteAndMatchStyle(_:)) { return isEditable && isFirstResponder && UIPasteboard.general.hasStrings }
+        if action == #selector(paste(_:)), isEditable, isFirstResponder, UIPasteboard.general.hasImages || UIPasteboard.general.hasWords { return true }
+        if action == #selector(pasteAndMatchStyle(_:)) { return isEditable && isFirstResponder && UIPasteboard.general.hasWords }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
-        if isEditable, selectedRange.length > 0, UIPasteboard.general.hasURLs, let url = UIPasteboard.general.url?.absoluteString, onPasteLink(url) { return }
+        if isEditable, selectedRange.length > 0, let url = NoteEditor.address(on: .general), onPasteLink(url) { return }
         if isEditable, onPasteFiles() || onPaste(false) { return }
         super.paste(sender)
     }
@@ -436,20 +436,20 @@ final class NoteTextView: UITextView {
 
     override func copy(_ sender: Any?) {
         guard let items = copied() else { return super.copy(sender) }
-        UIPasteboard.general.setItems([items])
+        UIPasteboard.general.set(items)
     }
 
     override func cut(_ sender: Any?) {
-        let items = copied()
-        super.cut(sender)
-        if let items { UIPasteboard.general.setItems([items]) }
+        guard isEditable, markedTextRange == nil, let items = copied() else { return super.cut(sender) }
+        // UIKit would put the words there as they are first.
+        UIPasteboard.general.set(items)
+        super.deleteBackward()
     }
 
     /// The selection's Markdown as it's written, and the same formatted for other apps.
-    private func copied() -> [String: Any]? {
+    private func copied() -> [(type: String, text: String)]? {
         guard selectedRange.length > 0, let text else { return nil }
-        let range = MarkdownEditing.copied(text, selectedRange)
-        return [UTType.utf8PlainText.identifier: (text as NSString).substring(with: range), UTType.html.identifier: Data(MarkdownEditing.formatted(text, range).utf8)]
+        return NoteCopy.items(text, MarkdownEditing.copied(text, selectedRange))
     }
 
     let undo = NoteUndo()
@@ -490,6 +490,14 @@ final class NoteTitleView: UITextView {
     }
 
     @objc private func tab() { onTab() }
+
+    override func copy(_ sender: Any?) { if let selectedTextRange, let words = text(in: selectedTextRange), !words.isEmpty { UIPasteboard.general.set(NoteCopy.title(words)) } }
+
+    override func cut(_ sender: Any?) {
+        guard isEditable, markedTextRange == nil, selectedRange.length > 0 else { return super.cut(sender) }
+        copy(sender)
+        super.deleteBackward()
+    }
 
     override func unmarkText() {
         super.unmarkText()

@@ -250,8 +250,7 @@ private struct VersionItems: View {
                 guard let text = await review.text(of: item) else { return }
                 // Unless something else has been copied while it loaded.
                 guard pasteboard.changeCount == was else { return }
-                pasteboard.clearContents()
-                pasteboard.setString(text, forType: .string)
+                pasteboard.setMarkdown(text)
             }
         }
     }

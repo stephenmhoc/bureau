@@ -53,14 +53,17 @@ final class NoteGrid {
     func layOut() {
         let em = styler.size, count = table.columns, pad = padding
         var natural = [CGFloat](repeating: 0, count: count), least = natural
-        let cells = (0..<table.rowCount).map { row in (0..<count).map { cell(Place(row, $0)) } }
-        for (r, row) in cells.enumerated() {
-            for (i, shown) in row.enumerated() {
-                // The Markdown that shows while a cell is written in doesn't push its column about.
-                let c = open?.place == Place(r, i) ? closed(Place(r, i), open!.words.string) : shown
-                (natural[i], least[i]) = (max(natural[i], c.natural), max(least[i], c.least))
-            }
+        measure()
+        var cells = measured?.cells ?? []
+        // The Markdown that shows while a cell is written in doesn't push its column about.
+        let shown = open.map { open in
+            cells[open.place.row][open.place.column] = closed(open.place, open.words.string)
+            return Cell(open.words)
         }
+        for row in cells {
+            for (i, c) in row.enumerated() { (natural[i], least[i]) = (max(natural[i], c.natural), max(least[i], c.least)) }
+        }
+        if let open, let shown { cells[open.place.row][open.place.column] = shown }
         // Wide enough for its longest word, within reason, and not a sliver if there's more than a word in it.
         least = zip(natural, least).map { max(em * 2, min($1, em * 14), min($0, em * 5.5)) }
         natural = zip(natural, least).map(max)
@@ -130,11 +133,14 @@ final class NoteGrid {
     private final class Cell {
         let text: NSAttributedString
         let natural: CGFloat, least: CGFloat
+        /// With all the room it wants.
+        private let whole: CGFloat
         private var last: (width: CGFloat, height: CGFloat)?
 
         init(_ text: NSAttributedString) {
             self.text = text
-            natural = ceil(text.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude), options: NoteGrid.options, context: nil).width) + 1
+            let size = text.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude), options: NoteGrid.options, context: nil).size
+            (natural, whole) = (ceil(size.width) + 1, ceil(size.height))
             // The widest word is one of the longest.
             var words: [NSRange] = []
             let s = text.string as NSString
@@ -147,7 +153,8 @@ final class NoteGrid {
 
         func height(_ width: CGFloat) -> CGFloat {
             if let last, last.width == width { return last.height }
-            var h = ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: NoteGrid.options, context: nil).height)
+            // Nearly every cell, whose column may be a point wider or narrower at each key.
+            var h = width >= natural ? whole : ceil(text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: NoteGrid.options, context: nil).height)
             // A line break at the end starts a line that nothing is on yet.
             if text.string.last?.isNewline == true { h += ceil(NSAttributedString(string: " ", attributes: text.attributes(at: text.length - 1, effectiveRange: nil)).size().height) }
             last = (width, h)
@@ -156,7 +163,27 @@ final class NoteGrid {
     }
 
     private struct Key: Hashable { var text: String, heading: Bool, alignment: NSTextAlignment, size: CGFloat, isNight: Bool }
-    private static var cells: [Key: Cell] = [:]
+    /// The last few thousand that were measured, and those before them, which go when there are as many again.
+    private static var cells: [Key: Cell] = [:], older: [Key: Cell] = [:]
+    /// Nothing of a note's stays here once it's been disconnected.
+    static func forget() { (cells, older) = ([:], [:]) }
+    static var isEmpty: Bool { cells.isEmpty && older.isEmpty }
+
+    /// Every cell as it is when it isn't written in, and what that was for. A key changes one row, and the others are only taken over.
+    private var measured: (cells: [[Cell]], table: MarkdownTable, size: CGFloat, isNight: Bool)?
+
+    private func measure() {
+        let was = measured.flatMap { m in m.size == styler.size && m.isNight == isNight && m.table.columns == table.columns && (0..<table.columns).allSatisfy { m.table.alignment($0) == table.alignment($0) } ? m : nil }
+        let moved = table.rowCount - (was?.table.rowCount ?? 0)
+        measured = ((0..<table.rowCount).map { row in
+            if let was {
+                // One that comes after rows put in or taken out is that much further on. The header's type is its own.
+                for old in moved == 0 ? [row] : [row, row - moved] where was.cells.indices.contains(old) && (old == 0) == (row == 0) && table.isSameRow(row, as: was.table, old) { return was.cells[old] }
+            }
+            return (0..<table.columns).map { closed(Place(row, $0), table.text(row, $0)) }
+        }, table, styler.size, isNight)
+    }
+
     #if os(macOS)
     nonisolated static let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
     #else
@@ -165,6 +192,7 @@ final class NoteGrid {
 
     private func cell(_ p: Place) -> Cell {
         if let open, open.place == p { return Cell(open.words) }
+        if let measured, measured.cells.indices.contains(p.row) { return measured.cells[p.row][p.column] }
         return closed(p, table.text(p))
     }
 
@@ -173,8 +201,8 @@ final class NoteGrid {
         let text = words.replacingOccurrences(of: "![](" + AttachmentLink.prefix, with: "![Image](" + AttachmentLink.prefix)
         let key = Key(text: text, heading: p.row == 0, alignment: alignment(p.column), size: styler.size, isNight: isNight)
         if let known = Self.cells[key] { return known }
-        if Self.cells.count > 8000 { Self.cells = [:] }
-        let made = Cell(styled(text, p))
+        if Self.cells.count > 8000 { (Self.older, Self.cells) = (Self.cells, [:]) }
+        let made = Self.older[key] ?? Cell(styled(text, p))
         Self.cells[key] = made
         return made
     }

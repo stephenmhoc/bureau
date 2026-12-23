@@ -112,16 +112,23 @@ extension NoteEditor {
             for a in additions {
                 do {
                     let loaded = try await a.load()
-                    let markdown = if loaded.type.conforms(to: .image) { try await files.addImage(loaded.data, to: id).markdown } else {
-                        try await files.addFile(loaded.data, name: loaded.name, mime: loaded.type.preferredMIMEType ?? "application/octet-stream", to: id).markdown
+                    if isHere {
+                        let markdown = if loaded.type.conforms(to: .image) { try await files.addImage(loaded.data, to: id).markdown } else {
+                            try await files.addFile(loaded.data, name: loaded.name, mime: loaded.type.preferredMIMEType ?? "application/octet-stream", to: id).markdown
+                        }
+                        // An input method's text isn't disturbed.
+                        while view.markedTextRange != nil || view.title.markedTextRange != nil || tables.isComposing { try await Task.sleep(for: .milliseconds(100)) }
+                        if isHere { insert(markdown, at: spot) }
                     }
-                    insert(markdown, at: spot)
                 } catch { (failures, last) = (failures + 1, error) }
                 finishedAdding()
             }
             if let last { report(failures, of: additions.count, last) }
         }
     }
+
+    /// Whether the note is still there to be added to: it may have been deleted while something was on its way.
+    private var isHere: Bool { library.snapshot.note(id) != nil }
 
     private func report(_ failures: Int, of count: Int, _ error: any Error) {
         let title = count == 1 ? "Couldn’t add it" : failures == count ? "Couldn’t add them" : "Couldn’t add \(failures) of \(count)"

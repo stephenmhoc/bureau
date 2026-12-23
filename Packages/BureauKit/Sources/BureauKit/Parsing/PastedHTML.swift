@@ -331,10 +331,13 @@ private struct HTMLReader {
     private mutating func endTable() {
         flush()
         endCell()
-        guard let t = tables.popLast() else { return }
-        // What's between the cells, such as a caption, goes before them.
+        guard var t = tables.popLast() else { return }
+        // What's between the cells, such as a caption, goes before them. Added on, not copied: a page can have thousands of tables.
         let loose = blocks
-        (blocks, lists, heading, item) = (t.outside + loose, t.lists, t.heading, t.item)
+        blocks = []
+        swap(&blocks, &t.outside)
+        blocks += loose
+        (lists, heading, item) = (t.lists, t.heading, t.item)
         let rows = t.rows.filter { !$0.isEmpty }, columns = rows.map(\.count).max() ?? 0
         let isTable = !t.isLayout && rows.count > 1 && columns > 1 && rows.count * columns <= 20_000 && rows.allSatisfy { $0.allSatisfy { $0.count <= 8 && $0.allSatisfy { $0.kind == .text } } }
         guard isTable else {

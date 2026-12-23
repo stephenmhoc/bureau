@@ -16,6 +16,8 @@ final class NoteLinker {
     /// Where the `>>` is, and what the sheet is about, as the text changes around them.
     @ObservationIgnored private var mark: NoteSpot?
     @ObservationIgnored private var place: NoteSpot?
+    /// The column of the cell it's for, whose words it's about rather than the text's.
+    @ObservationIgnored private var column: Int?
 
     init(_ editor: NoteEditor, _ library: Library, undo: @escaping () -> UndoManager?) { (self.editor, self.library, self.undo) = (editor, library, undo) }
 
@@ -87,8 +89,10 @@ final class NoteLinker {
         guard !editor.isReadOnly, draft == nil else { return }
         closeCompletion()
         editor.finishComposing()
-        guard let new = LinkDraft(view.text, at: editor.tables.selection ?? view.selectedRange, note: editor.id, in: library) else { return UINotificationFeedbackGenerator().notificationOccurred(.warning) }
-        place = editor.spot(new.range.location, isStart: new.range.length > 0)
+        let cell = editor.tables.place, field: UITextView = cell == nil ? view : view.cell
+        guard let new = LinkDraft(field.text, at: field.selectedRange, note: editor.id, in: library) else { return UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+        column = cell?.column
+        place = cell == nil ? editor.spot(new.range.location, isStart: new.range.length > 0) : editor.spot(editor.tables.location)
         draft = new
     }
 
@@ -97,6 +101,11 @@ final class NoteLinker {
         self.draft = nil
         self.place = nil
         editor.finishComposing()
+        if let column {
+            self.column = nil
+            if editor.tables.reopen(column: column, at: place.location) { editor.tables.finish(draft, removing: removing) }
+            return
+        }
         let s = view.text as NSString, was = NSRange(location: min(place.location, s.length), length: draft.original.utf16.count)
         // Written over from elsewhere since, it isn't there to replace.
         let isThere = NSMaxRange(was) <= s.length && s.substring(with: was) == draft.original, at = isThere ? was : NSRange(location: was.location, length: 0)
@@ -107,8 +116,8 @@ final class NoteLinker {
 
     /// Back to writing, once the sheet has gone.
     func sheetClosed() {
-        place = nil
-        editor.page.focus(view)
+        (place, column) = (nil, nil)
+        editor.tables.isOpen ? editor.focusCell() : editor.page.focus(view)
     }
 
     // MARK: The edit menu

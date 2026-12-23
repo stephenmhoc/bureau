@@ -24,9 +24,6 @@ public enum MarkdownInline {
     // An address may have brackets in it, as Wikipedia's do, if they're in pairs.
     private static let words = pattern(#"(!?)\[((?:[^\[\]\\\n]|\\.){0,1000})\]\(((?:[^()\s]|\([^()\s]{0,1000}\)){1,3000})\)"#)
     private static let address = pattern(#"(?<![\w/])https?://(?:[^\s<>()\[\]`]|\([^\s<>()]{0,1000}\)){1,3000}"#)
-    private static let strong = pattern(#"(\*\*|__)(?=\S)(.{1,2000}?)(?<=\S)\1(?!(?<=\*)\*|(?<=_)_)"#)
-    private static let emphasis = pattern(#"(?<![*_\w])([*_])(?=[^\s*_])(.{1,2000}?)(?<=[^\s*_])\1(?![*_\w])"#)
-    private static let strike = pattern(#"(~~)(?=\S)(.{1,2000}?)(?<=\S)\1"#)
 
     private static let marks = Set("*_`~[:\\".utf16)
 
@@ -80,11 +77,97 @@ public enum MarkdownInline {
             out.append(Span(kind: .address(url), outer: r, inner: r))
             cover(r, letter)
         }
-        for (p, kind) in [(strong, Kind.strong), (emphasis, .emphasis), (strike, .strike)] {
-            each(p) { m in
-                add(kind, m, m.range(at: 2))
-                for r in ends(m.range, m.range(at: 2)) { cover(r, other) }
+        let styles = styles(line as NSString, text, from: from, links: out.compactMap { if case .link = $0.kind { $0.inner } else { nil } })
+        // Each kind in the order it's in the line, the outer of two first.
+        return out + [Kind.strong, .emphasis, .strike].flatMap { kind in styles.filter { $0.kind == kind }.sorted { $0.outer.location < $1.outer.location } }
+    }
+
+    /// A row of one mark, such as `***`, less what's been paired.
+    private struct Row { var mark: unichar, start: Int, end: Int, count: Int, opens: Bool, closes: Bool, scope = -1 }
+
+    /// Bold, italic and strikethrough, whose marks pair up as CommonMark says, so that a post looks the same and one's marks are
+    /// never taken for another's. What that leaves alone though it's written against its words, as in `**Note:**this`, pairs
+    /// up after.
+    /// - Parameters:
+    ///   - text: the line with what isn't to be read written over.
+    ///   - links: their words, which marks don't go in or out of.
+    private static func styles(_ line: NSString, _ text: NSString, from: Int, links: [NSRange]) -> [Span] {
+        var rows: [Row] = [], i = from
+        while i < text.length {
+            let c = text.character(at: i), start = i
+            i += 1
+            guard c == 42 || c == 95 || c == 126 else { continue }
+            while i < text.length, text.character(at: i) == c { i += 1 }
+            guard c != 126 || i - start == 2 else { continue }
+            let before = scalar(line, before: start), after = scalar(line, at: i)
+            // A sum, as `2*3*4` is.
+            if c == 42, i - start == 1, let before, let after, before.properties.numericType != nil, after.properties.numericType != nil { continue }
+            let opens = !isSpace(after) && (!isPunctuation(after) || isSpace(before) || isPunctuation(before)), closes = !isSpace(before) && (!isPunctuation(before) || isSpace(after) || isPunctuation(after))
+            rows.append(Row(mark: c, start: start, end: i, count: i - start, opens: opens && (c != 95 || !closes || isPunctuation(before)), closes: closes && (c != 95 || !opens || isPunctuation(after))))
+        }
+        guard rows.count > 1 else { return [] }
+        place(&rows, in: links)
+        let paired = pair(&rows)
+        rows.removeAll { $0.start == $0.end || $0.mark == 95 }
+        guard rows.count > 1 else { return paired }
+        for i in rows.indices { (rows[i].opens, rows[i].closes) = (!isSpace(scalar(line, at: rows[i].end)), !isSpace(scalar(line, before: rows[i].start))) }
+        place(&rows, in: links + paired.map(\.inner))
+        return paired + pair(&rows)
+    }
+
+    private static func isSpace(_ c: Unicode.Scalar?) -> Bool { c?.properties.isWhitespace ?? true }
+
+    private static func isPunctuation(_ c: Unicode.Scalar?) -> Bool {
+        guard let c else { return false }
+        if c.isASCII { return c.value > 32 && c.value < 127 && !(48...57).contains(c.value) && !(65...90).contains(c.value) && !(97...122).contains(c.value) }
+        return switch c.properties.generalCategory { case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation, .finalPunctuation, .otherPunctuation: true; default: false }
+    }
+
+    private static func scalar(_ s: NSString, at i: Int) -> Unicode.Scalar? {
+        guard i < s.length else { return nil }
+        let c = s.character(at: i)
+        if UTF16.isLeadSurrogate(c), i + 1 < s.length, UTF16.isTrailSurrogate(s.character(at: i + 1)) { return UTF16.decode(UTF16.EncodedScalar([c, s.character(at: i + 1)])) }
+        return Unicode.Scalar(c) ?? "x"
+    }
+
+    private static func scalar(_ s: NSString, before i: Int) -> Unicode.Scalar? {
+        guard i > 0 else { return nil }
+        return scalar(s, at: i > 1 && UTF16.isTrailSurrogate(s.character(at: i - 1)) ? i - 2 : i - 1)
+    }
+
+    /// Says which of some ranges, none of which cross, each row is right inside.
+    private static func place(_ rows: inout [Row], in ranges: [NSRange]) {
+        let ranges = ranges.sorted { ($0.location, -$0.length) < ($1.location, -$1.length) }
+        var open: [Int] = [], next = 0
+        for i in rows.indices {
+            while next < ranges.count, ranges[next].location <= rows[i].start { open.append(next); next += 1 }
+            while let last = open.last, NSMaxRange(ranges[last]) <= rows[i].start { open.removeLast() }
+            rows[i].scope = open.last ?? -1
+        }
+    }
+
+    private static func pair(_ rows: inout [Row]) -> [Span] {
+        struct Key: Hashable { var mark: unichar, scope: Int, opens: Bool, count: Int }
+        // Those that may still be opened with, and how far down it's known that there's none for one like it.
+        var out: [Span] = [], open: [Int] = [], bottoms: [Key: Int] = [:]
+        for i in rows.indices {
+            while rows[i].closes, rows[i].start < rows[i].end {
+                let r = rows[i], key = Key(mark: r.mark, scope: r.scope, opens: r.opens, count: r.count % 3), bottom = bottoms[key] ?? -1
+                var at = open.count - 1
+                while at >= 0, open[at] > bottom {
+                    let o = rows[open[at]]
+                    if o.mark == r.mark, o.scope == r.scope, !((o.closes || r.opens) && r.mark != 126 && (o.count + r.count).isMultiple(of: 3) && !(o.count.isMultiple(of: 3) && r.count.isMultiple(of: 3))) { break }
+                    at -= 1
+                }
+                guard at >= 0, open[at] > bottom else { bottoms[key] = i - 1; break }
+                let o = open[at], some = min(rows[o].end - rows[o].start, r.end - r.start), use = some == 2 || some > 3 ? 2 : 1
+                let inner = NSRange(location: rows[o].end, length: r.start - rows[o].end)
+                out.append(Span(kind: r.mark == 126 ? .strike : use == 2 ? .strong : .emphasis, outer: NSRange(location: inner.location - use, length: inner.length + 2 * use), inner: inner))
+                rows[o].end -= use
+                rows[i].start += use
+                open.removeSubrange((rows[o].start == rows[o].end ? at : at + 1)...)
             }
+            if rows[i].opens, rows[i].start < rows[i].end { open.append(i) }
         }
         return out
     }
@@ -106,28 +189,46 @@ public enum MarkdownInline {
     /// nothing else does.
     public static func literal(_ words: String) -> String {
         guard words.utf16.contains(where: { marks.contains($0) || $0 == 60 }) else { return words }
+        // What comes after isn't known here, and a `<` or a backslash at the end could make something of it.
+        let end = words.utf16.last == 60 ? 1 : words.utf16.reversed().prefix { $0 == 92 }.count % 2
         var at = Set<Int>()
         let s = words as NSString
-        for span in spans(words) {
+        // With more marks than are read, there's no telling which of them would be some.
+        let isMany = words.utf16.count(where: marks.contains) > 1000
+        if isMany { for i in 0..<s.length where s.character(at: i) != 58 && marks.contains(s.character(at: i)) { at.insert(i) } } else { at = keeping(spans(words)) }
+        // Those in code as well, which it won't be once its backticks have one.
+        for m in escape.matches(in: words, range: NSRange(location: 0, length: s.length)) {
+            at.insert(m.range.location)
+            // The backslash no longer keeps the mark after it from being one.
+            if marks.contains(s.character(at: m.range.location + 1)) { at.insert(m.range.location + 1) }
+        }
+        // A tag would be one again in a post.
+        for i in 0..<max(0, s.length - 1) where s.character(at: i) == 60 {
+            if let c = Unicode.Scalar(s.character(at: i + 1)), CharacterSet.letters.contains(c) || "/!?".unicodeScalars.contains(c) { at.insert(i) }
+        }
+        if end == 1 { at.insert(s.length - 1) }
+        guard !at.isEmpty else { return words }
+        let out = NSMutableString(string: words)
+        for i in at.sorted(by: >) { out.insert("\\", at: i) }
+        // Marks that were among those, or in what was code, may be some now.
+        while !isMany, case let left = keeping(spans(out as String)), !left.isEmpty {
+            for i in left.sorted(by: >) { out.insert("\\", at: i) }
+        }
+        return out as String
+    }
+
+    /// Where backslashes go for none of these to be a mark.
+    private static func keeping(_ spans: [Span]) -> Set<Int> {
+        var at = Set<Int>()
+        for span in spans {
             switch span.kind {
-            case .address: break
-            case .escape:
-                at.insert(span.outer.location)
-                // The backslash no longer keeps the mark after it from being one.
-                if marks.contains(s.character(at: span.inner.location)) { at.insert(span.inner.location) }
+            case .address, .escape: break
             case .link, .image: at.insert(span.inner.location - 1)
             default:
                 at.formUnion(span.outer.location..<span.inner.location)
                 at.formUnion(NSMaxRange(span.inner)..<NSMaxRange(span.outer))
             }
         }
-        // A tag would be one again in a post.
-        for i in 0..<max(0, s.length - 1) where s.character(at: i) == 60 {
-            if let c = Unicode.Scalar(s.character(at: i + 1)), CharacterSet.letters.contains(c) || "/!?".unicodeScalars.contains(c) { at.insert(i) }
-        }
-        guard !at.isEmpty else { return words }
-        let out = NSMutableString(string: words)
-        for i in at.sorted(by: >) { out.insert("\\", at: i) }
-        return out as String
+        return at
     }
 }

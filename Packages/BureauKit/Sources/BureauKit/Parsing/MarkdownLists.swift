@@ -86,13 +86,13 @@ extension MarkdownEditing {
     }
 
     /// - Parameter goesOn: whether an item after a blank line belongs to the list before it, whose last number is given.
-    private static func numbered(_ lines: [ListLine], isInCode: Bool, goesOn: (ListLine, Int) -> Bool) -> [Numbered] {
-        var out: [Numbered] = [], open: [(line: ListLine, list: Int?)] = [], lists = 0, code = isInCode, afterBlank = false
+    private static func numbered(_ lines: [ListLine], in s: NSString, goesOn: (ListLine, Int) -> Bool) -> [Numbered] {
+        var out: [Numbered] = [], open: [(line: ListLine, list: Int?)] = [], lists = 0, code = lines.first.flatMap { MarkdownFence.open(s, at: $0.start) }, afterBlank = false
         for l in lines {
-            if l.kind == .fence { code.toggle() }
+            if l.kind == .fence { code = MarkdownFence(s.substring(with: NSRange(location: l.start, length: l.contents - l.start)))?.after(code) ?? code }
             if l.isBlank { afterBlank = true; continue }
             defer { afterBlank = false }
-            if code || !l.isItem {
+            if code != nil || !l.isItem {
                 while let last = open.last, last.line.width + 2 > l.width { open.removeLast() }
                 continue
             }
@@ -141,19 +141,26 @@ extension MarkdownEditing {
         // What changed no marks, such as Bold, isn't about lists.
         if touched.count == replaced.count, zip(touched, replaced).allSatisfy({ $0.kind == $1.kind && $0.width == $1.width && $0.digits?.length == $1.digits?.length && $0.number == $1.number }) { return [] }
 
-        let was = numbered(before, isInCode: isInCode(old, at: before[0].start)) { $0.number == $1 + 1 }
+        let was = numbered(before, in: a) { $0.number == $1 + 1 }
         let known = Dictionary(uniqueKeysWithValues: was.map { ($0.line.start, $0) })
         /// The same line before the change, if it's one that was left alone.
         func earlier(_ l: ListLine) -> Numbered? { l.start < from ? known[l.start] : l.start >= newEnd ? known[l.start - delta] : nil }
         // Which items went on from the one before, though a blank line is between.
         var wentOn = Set<Int>()
         for n in was where !n.isFirst { wentOn.insert(n.line.start) }
-        let now = numbered(lines, isInCode: isInCode(new, at: lines[0].start)) { l, last in
+        let now = numbered(lines, in: b) { l, last in
             l.start < from ? wentOn.contains(l.start) : l.start >= newEnd ? wentOn.contains(l.start - delta) : l.number == last + 1
         }
 
+        // A list that has just the items it had is as whoever wrote it wants it, `1. 1. 1.` and all.
+        let sizes = Dictionary(grouping: was, by: \.list).mapValues(\.count)
+        let same = Set(Dictionary(grouping: now, by: \.list).filter { _, items in
+            let old = items.map { earlier($0.line)?.list }
+            return old[0].map { list in old.allSatisfy { $0 == list } && sizes[list] == old.count } ?? false
+        }.keys)
+
         var next: [Int: Int] = [:], wrong: [Int: Int] = [:], pasted = Set<Int>()
-        for (i, n) in now.enumerated() {
+        for (i, n) in now.enumerated() where !same.contains(n.list) {
             let number: Int
             if isPaste, n.isFirst, isTouched(n.line, newEnd) { pasted.insert(n.list) }
             if pasted.contains(n.list), isTouched(n.line, newEnd) { number = n.line.number }
@@ -314,7 +321,7 @@ extension MarkdownEditing {
         guard s.length > 0 else { return nil }
         let touched = lines(s, in: selection)
         guard let top = touched.first, let bottom = touched.last else { return nil }
-        let code = codeBlocks(text)
+        let blocks = MarkdownFence.blocks(s), code = blocks.map(\.range)
         /// Everything that goes with a line, looking up from it or down.
         func piece(_ at: Int, up: Bool, beside: ListLine?) -> NSRange {
             if let c = code.first(where: { NSLocationInRange(at, $0) }) { return c }
@@ -332,13 +339,13 @@ extension MarkdownEditing {
             return NSRange(location: from.start, length: to.end - from.start)
         }
         // Lines inside a code block move within it.
-        let inside = code.first { top.range.location > $0.location && NSLocationInRange(bottom.range.location, $0) && bottom.line.kind != .fence }
+        let inside = blocks.first { top.range.location > $0.range.location && NSLocationInRange(bottom.range.location, $0.range) && !($0.isClosed && NSMaxRange(s.lineRange(for: bottom.range)) == NSMaxRange($0.range)) }
         var mine: NSRange, other: NSRange
         if let inside {
             mine = s.lineRange(for: NSUnionRange(top.range, bottom.range))
-            guard up ? mine.location > inside.location : NSMaxRange(mine) < NSMaxRange(inside) else { return nil }
+            guard up ? mine.location > inside.range.location : NSMaxRange(mine) < NSMaxRange(inside.range) else { return nil }
             other = s.lineRange(for: NSRange(location: up ? mine.location - 1 : NSMaxRange(mine), length: 0))
-            guard ListLine(s, at: other.location).kind != .fence else { return nil }
+            guard other.location != inside.range.location, !(inside.isClosed && NSMaxRange(other) == NSMaxRange(inside.range)) else { return nil }
         } else {
             mine = NSUnionRange(piece(top.range.location, up: false, beside: nil), piece(bottom.range.location, up: false, beside: nil))
             let first = ListLine(s, at: mine.location)

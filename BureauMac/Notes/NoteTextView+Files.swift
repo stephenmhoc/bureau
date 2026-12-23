@@ -240,18 +240,14 @@ extension NoteTextView {
     /// The picture for other apps, and its Markdown for notes.
     func copyFile(_ spot: NoteFileSpot, to pasteboard: NSPasteboard = .general) {
         let markdown = AttachmentLink.markdown(spot.id, alt: spot.words, isImage: spot.isImage)
-        pasteboard.clearContents()
-        pasteboard.setString(markdown, forType: .string)
+        pasteboard.setMarkdown(markdown)
         let mine = pasteboard.changeCount
         guard spot.isImage, let files = editor?.files, let type = files.record(spot.id).flatMap({ UTType(mimeType: $0.mime) }) else { return }
         Task {
             // Unless something else has been copied while it loaded.
             guard let data = try? await files.store?.data(for: spot.id), pasteboard.changeCount == mine else { return }
-            let item = NSPasteboardItem()
-            item.setData(data, forType: .init(type.identifier))
-            item.setString(markdown, forType: .string)
-            pasteboard.clearContents()
-            pasteboard.writeObjects([item])
+            pasteboard.setMarkdown(markdown)
+            pasteboard.setData(data, forType: .init(type.identifier))
         }
     }
 
@@ -294,7 +290,7 @@ extension NoteTextView {
     /// Pastes an image, files, or text that has images of other notes in it. False when it's only text.
     func pasteFiles(from pasteboard: NSPasteboard) -> Bool {
         guard isEditable, !hasMarkedText(), let editor else { return false }
-        if let text = pasteboard.string(forType: .string), text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil {
+        if let text = pasteboard.words, text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil {
             editor.insert(text: text, at: selectedRange())
             return true
         }
@@ -307,9 +303,9 @@ extension NoteTextView {
     private static let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
 
     /// Images from the iPhone's camera come in this way too.
-    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { isEditable ? super.readablePasteboardTypes + NoteFileItem.types : super.readablePasteboardTypes }
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { isEditable ? super.readablePasteboardTypes + [.init(NoteCopy.raw)] + NoteFileItem.types : super.readablePasteboardTypes }
     override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
-        isEditable ? [.noteImage] + NoteFileItem.types + Self.promises + super.acceptableDragTypes : super.acceptableDragTypes
+        isEditable ? [.noteImage] + NoteFileItem.types + Self.promises + super.acceptableDragTypes + [.init(NoteCopy.raw)] : super.acceptableDragTypes
     }
 
     override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
@@ -317,6 +313,13 @@ extension NoteTextView {
             if pasteFiles(from: pasteboard) { return true }
             // A picture of the text that comes with it, such as a spreadsheet's cells.
             return pasteboard.availableType(from: [.string]) != nil && super.readSelection(from: pasteboard, type: .string)
+        }
+        // Dropped from a note, with the addresses that other apps don't get.
+        if let copied = pasteboard.copied, copied.hasAddresses || type.rawValue == NoteCopy.raw {
+            let own = NSPasteboard.withUniqueName()
+            defer { own.releaseGlobally() }
+            own.setString(copied.raw, forType: .string)
+            return super.readSelection(from: own, type: .string)
         }
         return super.readSelection(from: pasteboard, type: type)
     }
@@ -331,12 +334,12 @@ extension NoteTextView {
     }
 
     override func performDragOperation(_ info: any NSDraggingInfo) -> Bool {
-        let pasteboard = info.draggingPasteboard, to = NSRange(location: characterIndexForInsertion(at: convert(info.draggingLocation, from: nil)), length: 0)
+        let pasteboard = info.draggingPasteboard
         guard isEditable, let editor else { return super.performDragOperation(info) }
-        commitComposing()
+        let to = NSRange(location: editor.settled(characterIndexForInsertion(at: convert(info.draggingLocation, from: nil))), length: 0)
         if let markdown = pasteboard.string(forType: .noteImage) {
             if info.draggingSource as? NSView === self { AttachmentLink.ids(in: markdown).first.map { editor.move($0, to: to.location) } } else { editor.insert(text: markdown, at: to) }
-        } else if info.draggingSource as? NSView !== self, let text = pasteboard.string(forType: .string), text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil {
+        } else if info.draggingSource as? NSView !== self, let text = pasteboard.words, text.range(of: AttachmentLink.prefix, options: .caseInsensitive) != nil {
             editor.insert(text: text, at: to)
         } else if holdsFiles(pasteboard) {
             let items = NoteFileItem.items(in: pasteboard)

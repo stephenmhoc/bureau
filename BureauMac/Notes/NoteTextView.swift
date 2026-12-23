@@ -537,11 +537,12 @@ final class NoteTextView: NSTextView {
     /// A web address pasted over some words links them to it.
     override func paste(_ sender: Any?) {
         let selected = selectedRange()
-        if pasteFiles(from: .general) { return }
-        if isEditable, !hasMarkedText(), selected.length > 0, selectedImage == nil, let editor, let pasted = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        let board = editor?.linking.pasteboard ?? .general
+        if pasteFiles(from: board) { return }
+        if isEditable, !hasMarkedText(), selected.length > 0, selectedImage == nil, let editor, let pasted = board.words?.trimmingCharacters(in: .whitespacesAndNewlines),
            NoteLinks.isAddress(pasted) || RecordLink.id(pasted) != nil, let edit = MarkdownEditing.link(string, pasting: pasted, over: selected) {
             editor.apply(edit, name: "Add Link")
-        } else if let editor, !hasMarkedText(), selectedImage == nil, editor.pasteRich(from: .general) {
+        } else if let editor, !hasMarkedText(), selectedImage == nil, editor.pasteRich(from: board) {
         } else {
             pasteAsPlainText(sender)
         }
@@ -549,7 +550,7 @@ final class NoteTextView: NSTextView {
 
     /// Paste and Match Style: the words exactly as they came. A note's images still become this one's.
     override func pasteAsPlainText(_ sender: Any?) {
-        if let editor, isEditable, !hasMarkedText(), let text = NSPasteboard.general.string(forType: .string) {
+        if let editor, isEditable, !hasMarkedText(), let text = editor.linking.pasteboard.words {
             editor.insert(text: text, at: selectedRange())
             scrollRangeToVisible(selectedRange())
         } else {
@@ -559,18 +560,13 @@ final class NoteTextView: NSTextView {
 
     override func copy(_ sender: Any?) { if let image = selectedImage { copyFile(image) } else { super.copy(sender) } }
 
-    /// A copy, a drag or a service gets the Markdown as it's written, and the same formatted.
-    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { super.writablePasteboardTypes + [.html] }
+    /// A copy, a drag or a service gets the Markdown as it's written, and the same formatted. Only Bureau gets its own addresses.
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.init(NoteCopy.raw), .init(NoteCopy.note)] + super.writablePasteboardTypes + [.html] }
 
     override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         // What's dragged is taken from where it was, so it's only what was selected.
         let range = pasteboard.name == .drag ? selectedRange() : MarkdownEditing.copied(string, selectedRange())
-        switch type {
-        // The text view offers the old name of the same type.
-        case .string, NSPasteboard.PasteboardType("NSStringPboardType"): return range.length > 0 && pasteboard.setString((string as NSString).substring(with: range), forType: .string)
-        case .html: return range.length > 0 && pasteboard.setString(MarkdownEditing.formatted(string, range), forType: .html)
-        default: return super.writeSelection(to: pasteboard, type: type)
-        }
+        return pasteboard.write(NoteCopy.items(string, range), as: type) ?? super.writeSelection(to: pasteboard, type: type)
     }
 
     override func cut(_ sender: Any?) {
@@ -713,6 +709,12 @@ final class NoteTitleView: NSTextView, NSTextViewDelegate {
 
     override init(frame: NSRect, textContainer: NSTextContainer?) { super.init(frame: frame, textContainer: textContainer) }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { [.init(NoteCopy.raw)] + super.writablePasteboardTypes }
+
+    override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        pasteboard.write(NoteCopy.title((string as NSString).substring(with: selectedRange())), as: type) ?? super.writeSelection(to: pasteboard, type: type)
+    }
 
     /// The title's type: the note's serif, larger; italic at night.
     func setFont(size: CGFloat, italic: Bool, color: NSColor) {

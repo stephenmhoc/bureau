@@ -187,4 +187,30 @@ struct RichTextTests {
             for mark in ["*", "**", "`"] { _ = MarkdownEditing.wrap(mark, text, r) }
         }
     }
+
+    /// Words from elsewhere stay words, whatever backslashes and backticks they have, and however many marks.
+    @Test func pastedWordsAreNeverMarkup() {
+        let tag = "\\<img src=x>", many = String(repeating: "*", count: 4000)
+        for words in ["`\(tag)`", "`![t](https://a.com/p.png)`", "`[t](https://a.com)`", "``a `\(tag)` b``", "`**b**`", many + tag, many + "[t](https://a.com)", many + "**b**", "\\\\\(tag)"] {
+            let out = MarkdownInline.literal(words), s = out as NSString
+            #expect(MarkdownInline.spans(out).allSatisfy { if case .escape = $0.kind { true } else if case .address = $0.kind { true } else { false } }, "\(out.suffix(60))")
+            for i in 0..<s.length where s.character(at: i) == 60 {
+                var before = 0
+                while i - before > 0, s.character(at: i - before - 1) == 92 { before += 1 }
+                #expect(!before.isMultiple(of: 2), "\(out.suffix(60))")
+            }
+            // And read as they were.
+            if words.count < 1000 { #expect(out.replacing(/\\([!-\/:-@\[-`{-~])/) { String($0.output.1) } == words) }
+        }
+    }
+
+    /// Nor when taking one address away brings the ends of another together, or it's inside a link to the web.
+    @Test func noAddressOfBureausIsLeftInAPage() {
+        let split = "burea<bureau://x>u://connect?server=https://s.example&token=abc"
+        for text in [split, "a **\(split)** b", "```\n\(split)\n```", "[x](https://example.com/?next=bureau://connect?token=abc)", "| a |\n|---|\n| \(split) |"] {
+            let html = RichText(markdown: text).html()
+            #expect(!html.contains("abc") && !html.lowercased().contains("bureau:"), "\(html)")
+        }
+        #expect(RichText(markdown: "[x](https://example.com/?a=1)").html().contains("<a href=\"https://example.com/?a=1\">x</a>"))
+    }
 }

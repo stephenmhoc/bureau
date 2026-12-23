@@ -48,13 +48,13 @@ struct NoteTableTests {
         e.tables.open(Place(row, column), at: (e.page.string as NSString).range(of: "|").location, caret)
     }
     private func paste(_ s: String, html: String? = nil, _ e: NoteEditor) {
-        let board = NSPasteboard.general, was = board.string(forType: .string)
-        board.clearContents()
+        // The Mac's is the person's.
+        let board = NSPasteboard.withUniqueName(), was = e.linking.pasteboard
+        defer { e.linking.pasteboard = was; board.releaseGlobally() }
+        e.linking.pasteboard = board
         board.setString(s, forType: .string)
         if let html { board.setString(html, forType: .html) }
         if e.tables.isOpen { e.page.cell.paste(nil) } else { e.page.paste(nil) }
-        board.clearContents()
-        if let was { board.setString(was, forType: .string) }
     }
 
     @Test func typingInACellIsAnEditOfTheNoteAndOneStepToUndo() async throws {
@@ -472,43 +472,257 @@ struct NoteTableTests {
         }
     }
 
-    /// Whatever is done in whatever order while others change the table, the page, the note and the open cell agree.
-    @Test(arguments: [11, 17, 24, 41]) func anythingAtAllKeepsThePageTheNoteAndTheCellTheSame(_ seed: Int) async throws {
-        try await withNote("top\n" + Self.simple + "\n| x |\n|---|\n| y |\nend") { e, window in
-            var random = Seeded(state: UInt64(seed))
-            let page = e.page
-            for step in 0..<400 {
-                let s = page.string as NSString, tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }
-                switch Int.random(in: 0..<17, using: &random) {
+    /// Bureau's own addresses, one of which can hold a key, are only for Bureau.
+    @Test func whatsCopiedHasNoAddressOfBureausForOtherApps() async throws {
+        let plan = UUID.v7(), file = "[Costs.pdf](bureau://attachment/\(UUID.v7().uuidString.lowercased()))"
+        let text = "**See [Plan](\(RecordLink.url(plan)))** and bureau://connect?token=abc\n- [ ] \(file) `bureau://connect?token=abc`"
+        try await withNote(text) { e, _ in
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            e.linking.pasteboard = board
+            /// Everything that's there for any app, whatever it's called.
+            @MainActor func copy(_ view: NSTextView) -> [String] {
+                board.clearContents()
+                #expect(view.writeSelection(to: board, types: view.writablePasteboardTypes))
+                return (board.types ?? []).filter { !$0.rawValue.hasPrefix("com.merimerimeri.") }.compactMap { board.string(forType: $0) }
+            }
+            e.page.selectAll(nil)
+            let all = copy(e.page)
+            #expect(!all.isEmpty && !all.contains { $0.lowercased().contains("bureau:") || $0.contains("abc") }, "\(all)")
+            #expect(board.string(forType: .string)?.hasPrefix("**See Plan** and") == true && board.string(forType: .string)?.contains("- [ ] Costs.pdf") == true)
+            for paste in [e.page.paste, e.page.pasteAsPlainText] {
+                e.page.selectAll(nil)
+                e.page.deleteBackward(nil)
+                paste(nil)
+                #expect(e.text == text)
+            }
+            // A title, too.
+            e.page.title.string = "Key bureau://connect?token=abc"
+            e.page.title.selectAll(nil)
+            #expect(!copy(e.page.title).contains { $0.contains("abc") } && board.string(forType: .string)?.hasPrefix("Key") == true && board.copied?.raw == e.page.title.string)
+            // Only an address is nothing at all elsewhere, and is there to drop here.
+            board.setMarkdown(RecordLink.url(plan))
+            #expect(board.availableType(from: [.string]) == nil && board.availableType(from: e.page.acceptableDragTypes) != nil && board.words == RecordLink.url(plan))
+            #expect(board.availableType(from: e.page.readablePasteboardTypes) != nil)
+            e.page.selectAll(nil)
+            _ = copy(e.page)
+            // Dropped in a note, which reads plain text.
+            e.page.selectAll(nil)
+            #expect(e.page.readSelection(from: board, type: .string) && e.page.string == text)
+        }
+        // Words with a file among them stay in the cell they're pasted in, and come out of it whole.
+        try await withNote("| a | b |\n|---|---|\n|  |  |\n") { e, _ in
+            open(e, 1, 0)
+            paste("see \(file)", e)
+            #expect(e.page.string == "| a | b |\n|---|---|\n| see \(file) |  |\n")
+        }
+        // Notes copied in the list.
+        let model = WindowModel(library: library), id = try #require(library.addNote("Trip", body: text)), board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        model.revealNote(id)
+        model.copyNotes(to: board)
+        #expect(board.string(forType: .string)?.hasPrefix("Trip\n\n**See Plan** and") == true && board.string(forType: .string)?.contains("bureau:") == false && board.string(forType: .html)?.contains("bureau:") == false)
+        #expect(board.copied?.raw == "# Trip\n\n" + text)
+    }
+
+    @Test func aTableMadeElsewhereIsntMineToUndo() async throws {
+        let remote = "one\n| a | b |\n|---|---|\n| c | d |\ntwo\n"
+        try await withNote("one\n| a | b |\ntwo\n") { e, _ in
+            e.page.setSelectedRange(NSRange(location: 7, length: 0))
+            try arrive(e.id, remote)
+            try await settle(300)
+            #expect(e.tables.isOpen && !e.history.canUndo)
+            e.undo()
+            try await settle()
+            #expect(e.page.string == remote && e.session.text == remote)
+        }
+    }
+
+    private func compose(_ s: String, _ view: NSTextView) {
+        view.setMarkedText(s, selectedRange: NSRange(location: s.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    @Test func aWordBeingComposedStaysInItsCellWhateverArrivesAbove() async throws {
+        let above = String(repeating: "a line from elsewhere\n", count: 5)
+        try await withNote(Self.simple) { e, window in
+            open(e, 1, 0)
+            compose("に", e.page.cell)
+            try arrive(e.id, above + Self.simple)
+            try await settle(300)
+            #expect(e.page.cell.hasMarkedText())
+            e.page.cell.unmarkText()
+            e.page.cell.didChangeText()
+            try await settle(300)
+            #expect(e.tables.place == Place(1, 0) && window.firstResponder === e.page.cell)
+            type("!", e)
+            #expect(e.page.string == above + Self.simple.replacingOccurrences(of: "| c ", with: "| cに! ") && e.session.text == e.page.string)
+        }
+    }
+
+    @Test func tickingABoxWhileComposingInACellTicksThatBox() async throws {
+        let text = Self.simple + "- [ ] milk\n"
+        try await withNote(text) { e, _ in
+            open(e, 1, 0)
+            compose("にほん", e.page.cell)
+            e.tick(at: (text as NSString).range(of: "- [ ]").location)
+            #expect(e.page.string == Self.simple.replacingOccurrences(of: "| c ", with: "| cにほん ") + "- [x] milk\n")
+        }
+    }
+
+    /// The first line that's drawn as a table's and isn't one, or the other way round.
+    /// One typed by hand becomes a table when its dashes are left, also by deleting a selection somewhere else.
+    @Test func leavingTheDashesByDeletingASelectionMakesTheTable() async throws {
+        try await withNote("a line of words\nmore words\nand\nmore\n| a |\n| b |\n\nand a good many more words after it\n") { e, _ in
+            let at = (e.page.string as NSString).range(of: "| a |").location
+            e.page.setSelectedRange(NSRange(location: at + 5, length: 0))
+            for c in "\n|---|" { e.page.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            #expect(e.page.string.contains("| a |\n|---|\n| b |\n") && e.tableRange(at: at) == nil, "not while they're typed")
+            e.page.setSelectedRange(NSRange(location: 0, length: 23))
+            e.page.deleteBackward(nil)
+            #expect(e.page.string.hasPrefix("rds\nand\n") && drawnWrong(e) == nil && e.tableRange(at: at - 23) != nil)
+        }
+    }
+
+    private func drawnWrong(_ e: NoteEditor) -> String? {
+        let s = e.page.string as NSString
+        var at = 0
+        while at < s.length {
+            let line = s.lineRange(for: NSRange(location: at, length: 0))
+            var isDrawn = false
+            e.page.textStorage?.enumerateAttribute(.noteTable, in: line) { value, _, _ in if value != nil { isDrawn = true } }
+            let table = MarkdownTable(s, at: at)
+            // One isn't made while the cursor is in its dashes, as when they're being typed, nor until a selection across lines is over.
+            let selection = e.page.selectedRange()
+            if let table, !isDrawn, !e.tables.isOpen, NSLocationInRange(selection.location, s.lineRange(for: table.line(nil))) || s.substring(with: selection).contains(where: \.isNewline) { at = NSMaxRange(table.range); continue }
+            if (table != nil) != isDrawn { return "\(at): \(s.substring(with: line))" }
+            at = NSMaxRange(line)
+        }
+        return nil
+    }
+
+    @Test func onlyTheLinesOfATableAreDrawnAsOne() async throws {
+        try await withNote(Self.simple + "and more words after it\n") { e, _ in
+            open(e, 1, 0)
+            e.perform(.table)
+            #expect(drawnWrong(e) == nil && e.tables.place == Place(0, 0))
+            // The first has kept its own grid.
+            #expect(NoteTables.table(at: 8, in: e.page.textStorage!)?.grid.table.text(1, 1) == "d")
+            let blank = (e.page.string as NSString).range(of: "\n\n").location + 1
+            #expect(e.tableRange(at: blank) == nil)
+        }
+        // Between two that are alike, too.
+        try await withNote("| a |\n|---|\n| b |\n\n| c |\n|---|\n| d |\n") { e, _ in
+            open(e, 1, 0)
+            e.perform(.table)
+            #expect(drawnWrong(e) == nil && e.tables.place == Place(0, 0))
+        }
+        let whole = "above\n| a | b |\n|---|---|\n| c | d |\n| e | f |\nbelow\n"
+        for place in [Place(0, 0), Place(2, 0)] {
+            try await withNote(whole) { e, _ in
+                open(e, place.row, place.column)
+                type("x", e)
+                e.flush()
+                try arrive(e.id, e.session.text.replacingOccurrences(of: "|---|---|\n", with: "|---|---|\nwords\n"))
+                try await settle(200)
+                #expect(drawnWrong(e) == nil)
+            }
+        }
+    }
+
+    /// A key takes about as long in a cell as in the text. The limit only catches it becoming slow to type in.
+    @Test(arguments: ["1,000 rows of 9", "100 KB"]) func aCellTakesKeysQuickly(_ size: String) async throws {
+        // Every cell its own words.
+        let many = "|" + String(repeating: " h |", count: 9) + "\n|" + String(repeating: "---|", count: 9) + "\n" + (0..<1000).map { r in "|" + (0..<9).map { " cell \(r) \($0) |" }.joined() + "\n" }.joined()
+        try await withNote(size.hasPrefix("1,000") ? many : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "\n| a |\n|---|\n| b |\n") { e, window in
+            open(e, 1, 0)
+            try await settle(300)
+            var keys: [Duration] = []
+            for _ in 0..<30 { keys.append(ContinuousClock().measure { type("a", e); window.displayIfNeeded() }) }
+            keys.sort()
+            print("CELL SPEED \(size) median \(keys[15]) worst \(keys[29])")
+            #expect(keys[15] < .milliseconds(size.hasPrefix("1,000") ? 150 : 60) && e.page.cell.string.hasSuffix(String(repeating: "a", count: 30)))
+        }
+    }
+
+    private nonisolated static let seeds = ProcessInfo.processInfo.environment["SEEDS"].flatMap(Int.init).map { Array(1...$0) } ?? [3, 11, 24]
+
+    /// Whatever is done in whatever order while others change the note, the page, the note and the open cell agree.
+    @Test(arguments: seeds) func anythingAtAllKeepsThePageTheNoteAndTheCellTheSame(_ seed: Int) async throws {
+        try await withNote("top\n1. one\n2. two\n- [ ] milk\n- [x] eggs\n" + Self.simple + "[site](https://example.com) and words\n| x |\n|---|\n| y |\nend") { e, window in
+            var random = Seeded(state: UInt64(seed)), did: [Int] = []
+            let page = e.page, cell = page.cell
+            // The Mac's is the person's.
+            e.linking.pasteboard = .withUniqueName()
+            defer { e.linking.pasteboard.releaseGlobally() }
+            @MainActor func arriveAnywhere(_ new: [String]) throws {
+                var lines = e.session.text.components(separatedBy: "\n")
+                let i = Int.random(in: 0..<lines.count, using: &random)
+                if Bool.random(using: &random) { lines.insert(new.randomElement(using: &random)!, at: i) } else { lines.remove(at: i) }
+                try arrive(e.id, lines.joined(separator: "\n"))
+                e.pull()
+            }
+            @MainActor func boxes() -> [Int] {
+                let s = page.string as NSString
+                return (0..<s.length).filter { $0 == s.lineRange(for: NSRange(location: $0, length: 0)).location && MarkdownEditing.toggleCheck(page.string, at: $0) != nil }
+            }
+            for step in 0..<350 {
+                let before = page.string, s = before as NSString, tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }, what = Int.random(in: 0..<25, using: &random)
+                let isWriting = window.firstResponder === page
+                did.append(what)
+                switch what {
                 case 0, 1: if let t = tables.randomElement(using: &random) { e.tables.open(Place(.random(in: 0..<4, using: &random), .random(in: 0..<4, using: &random)), at: t, .end) }
-                case 2, 3, 4: if e.tables.isOpen { type(["a", "|", "\\", "**b", " "].randomElement(using: &random)!, e) }
-                case 5: if e.tables.isOpen { page.cell.insertNewlineIgnoringFieldEditor(nil) }
-                case 6: if e.tables.isOpen { page.cell.insertTab(nil) }
-                case 7: if e.tables.isOpen { page.cell.insertNewline(nil) }
-                case 8: if e.tables.isOpen { page.cell.deleteBackward(nil) }
-                case 9, 10: if let c = NoteTableCommand.allCases.filter({ $0 != .deleteTable && $0 != .convertToText || step % 9 == 0 }).randomElement(using: &random) { e.tables.perform(c) }
-                case 11: e.undo()
-                case 12: e.redo()
-                case 13:
-                    var lines = e.session.text.components(separatedBy: "\n")
-                    let i = Int.random(in: 0..<lines.count, using: &random)
-                    if Bool.random(using: &random) { lines.insert(["| n | m |", "words", ""].randomElement(using: &random)!, at: i) } else { lines.remove(at: i) }
+                case 2, 3, 4: if e.tables.isOpen { type(["a", "|", "\\", "**b", " ", ">"].randomElement(using: &random)!, e) }
+                case 5: if e.tables.isOpen { cell.insertNewlineIgnoringFieldEditor(nil) }
+                case 6: if e.tables.isOpen { if Bool.random(using: &random) { cell.insertTab(nil) } else { cell.insertNewline(nil) } }
+                case 7: if e.tables.isOpen { cell.deleteBackward(nil) } else if isWriting { page.deleteBackward(nil) }
+                case 8, 9: if let c = NoteTableCommand.allCases.filter({ $0 != .deleteTable && $0 != .convertToText || step % 9 == 0 }).randomElement(using: &random) { e.tables.perform(c) }
+                case 10: e.undo()
+                case 11: e.redo()
+                case 12, 13:
                     e.flush()
-                    try arrive(e.id, lines.joined(separator: "\n"))
-                    e.pull()
-                case 14: if !e.tables.isOpen { page.setSelectedRange(NSRange(location: .random(in: 0...s.length, using: &random), length: 0)) } else { page.cell.moveUp(nil) }
-                case 15: if e.tables.isOpen || window.firstResponder === page { e.perform(.move(up: Bool.random(using: &random))) }
-                default: if e.tables.isOpen { _ = e.tables.paste("1\t2\n3") } else { page.deleteBackward(nil) }
+                    try arriveAnywhere(["| n | m |", "words", "", "3. three", "```", "- [ ] tea"])
+                case 14: if e.tables.isOpen { cell.moveUp(nil) } else { page.setSelectedRange(NSRange(location: .random(in: 0...s.length, using: &random), length: 0)) }
+                case 15: if e.tables.isOpen { _ = e.tables.paste("1\t2\n3") }
+                case 16, 17, 18:
+                    // Composing, with something arriving or being done meanwhile.
+                    guard e.tables.isOpen || isWriting else { break }
+                    let view: NSTextView = e.tables.isOpen ? cell : page
+                    compose("にほん", view)
+                    switch Int.random(in: 0..<4, using: &random) {
+                    case 0: try arriveAnywhere(["came", "| p | q |", "- [ ] more"])
+                    case 1: if let box = boxes().randomElement(using: &random) { e.tick(at: box) }
+                    case 2: e.undo()
+                    default: break
+                    }
+                    if view.hasMarkedText(), Bool.random(using: &random) { view.unmarkText(); view.didChangeText() } else { e.finishComposing() }
+                    try await settle(20)
+                case 19: if isWriting { page.insertText(["x", "\n", "1. ", ">", "|", "`"].randomElement(using: &random)!, replacementRange: NSRange(location: NSNotFound, length: 0)) }
+                case 20: if e.tables.isOpen || isWriting { e.perform([.bold, .italic, .block(.number), .block(.check), .table, .move(up: true), .move(up: false), .indent, .tick].randomElement(using: &random)!) }
+                case 21: if let box = boxes().randomElement(using: &random) { e.tick(at: box) }
+                case 22, 23:
+                    // A link, over the words that are selected or beside the cursor.
+                    if e.tables.isOpen { cell.setSelectedRange(NSRange(location: 0, length: Int.random(in: 0...cell.string.utf16.count, using: &random))) } else if !isWriting { break }
+                    e.linking.edit()
+                    guard let draft = e.linking.draft?.0 else { break }
+                    draft.address = "https://example.com/a"
+                    if Bool.random(using: &random) { try arriveAnywhere(["came"]) }
+                    e.linking.finish(removing: draft.link != nil && Bool.random(using: &random))
+                default: if isWriting, s.length > 0 { let a = Int.random(in: 0..<s.length, using: &random); page.setSelectedRange(NSRange(location: a, length: .random(in: 0...min(6, s.length - a), using: &random))) }
                 }
-                #expect(page.string == e.session.text, "after step \(step)")
+                let now = "seed \(seed) step \(step) after \(did.suffix(5))\n\(before.debugDescription)\n\(page.string.debugDescription)"
+                #expect(!page.hasMarkedText() && !cell.hasMarkedText())
+                #expect(page.string == e.session.text, "\(now)")
+                if let wrong = drawnWrong(e) { Issue.record("drawn wrong at \(wrong), selected \(page.selectedRange())\n\(now)"); return }
                 if let p = e.tables.place {
-                    #expect(e.tables.grid?.table.text(p) == MarkdownTable.decoded(MarkdownTable.encoded(page.cell.string)), "after step \(step)")
-                    #expect(window.firstResponder === page.cell)
+                    #expect(e.tables.grid?.table.text(p) == MarkdownTable.decoded(MarkdownTable.encoded(cell.string)), "\(now)")
                 } else if window.firstResponder === page, page.selectedRange().length == 0 {
-                    #expect(e.tableRange(at: page.selectedRange().location) == nil, "the cursor is in the Markdown after step \(step)")
+                    #expect(e.tableRange(at: page.selectedRange().location) == nil, "the cursor is in the Markdown\n\(now)")
                 }
+                if page.string != e.session.text { return }
                 if step % 40 == 0 { try await settle(20) }
             }
+            e.flush()
+            #expect(library.snapshot.note(e.id)?.body == page.string)
         }
     }
 

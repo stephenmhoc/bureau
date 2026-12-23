@@ -236,6 +236,38 @@ final class NoteTableEditor {
         return isOpen
     }
 
+    /// Goes back to a cell after something else has had the keyboard, at where its words start now. False if it isn't there.
+    func reopen(column: Int, at location: Int) -> Bool {
+        guard let t = table(at: location), column < t.columns else { return false }
+        let p = Place(t.cell(at: location).place.row, column)
+        if p != place || t.start != range?.location { open(p, at: location, .end) }
+        return place == p
+    }
+
+    /// Puts a link in the open cell, or changes or removes one. It's about the cell's words: a cell that isn't written in its row
+    /// has no place in the text, and a line break in one is written another way.
+    func finish(_ link: LinkDraft, removing: Bool) {
+        settle()
+        guard let p = place, let t = table(at: mark), t.has(p) else { return }
+        let words = host.cellField.words
+        var at = link.range
+        // Written over from elsewhere since: where those words are now, or after what's there.
+        if !link.isThere(in: words, at: at) {
+            let found = (words as NSString).range(of: link.original)
+            at = found.length > 0 ? found : NSRange(location: words.utf16.count, length: 0)
+        }
+        let edit: TextEdit
+        if removing {
+            guard let old = link.link, link.isThere(in: words, at: at) else { return }
+            edit = link.edit(old.words, in: words, at: at)
+        } else {
+            guard let new = link.markdown, new != link.original else { return }
+            // Its pipes are escaped for a table already, which the cell does itself.
+            edit = link.edit(MarkdownTable.decoded(new), in: words, at: at)
+        }
+        change(t.setting(p, to: (words as NSString).replacingCharacters(in: edit.range, with: edit.text)), removing ? "Remove Link" : link.link == nil ? "Add Link" : "Edit Link", to: p, edit.selection.map { .at($0) } ?? .end)
+    }
+
     private func load(_ text: String, _ selection: NSRange) {
         guard let place, let grid else { return }
         isBusy = true

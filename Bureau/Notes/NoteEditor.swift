@@ -178,12 +178,13 @@ final class NoteEditor: NSObject {
         // Typed since, in this same moment, such as a word that was just composed: that goes in first, merged.
         guard view.text.utf16.elementsEqual(synced.utf16) else { return typed() }
         let new = session.text
-        defer { synced = new }
         // Not `!=`, to which two ways to write an accent are the same.
         guard !view.text.utf16.elementsEqual(new.utf16) else { return }
         let edits = TextEdit.edits(from: view.text, to: new), selection = view.selectedRange, anchor = anchor()
         func moved(_ p: Int) -> Int { edits.reduce(p) { Self.moved($0, by: $1) } }
         for change in put(edits) { steps.rebase(over: change) }
+        // Before a cell is opened or settled, which takes any difference for my typing.
+        synced = new
         view.undo.changed()
         // Whatever the text's selection is by now, the cell's is what counts.
         defer {
@@ -247,12 +248,15 @@ final class NoteEditor: NSObject {
         }
     }
 
+    /// The text in a string of Swift's own. Comparing UIKit's takes several times as long, which is felt when typing in a long note.
+    private var words: String { String(decoding: Array(view.text.utf16), as: UTF16.self) }
+
     /// The text changed, by typing or by an edit here. Half a word being composed isn't handed over: it would be saved and sent.
     /// - Parameter known: what changed, if that needn't be looked for.
     private func typed(_ name: String = NoteHistory.typing, _ known: NoteHistory.Change? = nil) {
         view.placeholder.isHidden = !view.text.isEmpty
         guard view.markedTextRange == nil else { return }
-        var new: String = view.text
+        var new = words
         let base = synced
         // Composing that was given up changes nothing, and what arrived meanwhile can go in.
         guard let change = known ?? NoteHistory.Change(from: base, to: new) else {
@@ -268,7 +272,7 @@ final class NoteEditor: NSObject {
             changes += put(numbers)
             selectApplied(selection)
             lastCaret = selection.location
-            new = view.text
+            new = words
         }
         styleEdited()
         if name != NoteHistory.typing || Date().timeIntervalSince(lastTyped) > 4 { steps.close() }
@@ -277,7 +281,7 @@ final class NoteEditor: NSObject {
         if name != NoteHistory.typing { steps.close() }
         (synced, settled) = (new, view.selectedRange)
         view.undo.changed()
-        if !isCellEdit { tables.follow() }
+        if known == nil { tables.follow() }
         session.edit(text: new, from: base)
         if session.text != new { pull() }
         linker?.typed(name == NoteHistory.typing && change.removed.isEmpty ? change.inserted : nil)
@@ -326,7 +330,7 @@ final class NoteEditor: NSObject {
         view.placeholder.isHidden = length > 0
         styleEdited()
         let base = synced, after = view.selectedRange
-        synced = view.text
+        synced = words
         (settled, lastCaret) = (view.selectedRange, view.selectedRange.location)
         session.edit(text: synced, from: base)
         tables.follow()
@@ -354,7 +358,7 @@ final class NoteEditor: NSObject {
         styleEdited()
         tables.follow()
         view.placeholder.isHidden = !text.isEmpty
-        (synced, settled) = (view.text, view.selectedRange)
+        (synced, settled) = (words, view.selectedRange)
         view.undo.changed()
     }
 
@@ -502,13 +506,15 @@ final class NoteEditor: NSObject {
 
     private func styleEdited() {
         let new = activeLines, storage = view.textStorage
+        // The rest of the line it ended in, which may be a line of its own now.
+        let edited = edited.map { NSRange(location: $0.location, length: min($0.length + 1, storage.length - $0.location)) }
         if let edited, isInRow { setTables(around: edited, isGrid: true) } else if let edited {
             style(edited)
             // The line that was active too, unless that did it. Not what's between them, which can be most of a long note.
             let done = storage.mutableString.lineRange(for: NSIntersectionRange(edited, NSRange(location: 0, length: storage.length)))
             if let old = active, !NSLocationInRange(old.location, done) { style(NSRange(location: old.location, length: 0)) }
         }
-        edited = nil
+        (self.edited, isInRow) = (nil, false)
         active = new
         view.typingAttributes = styler.base
         showKind()
@@ -589,7 +595,7 @@ final class NoteEditor: NSObject {
         return true
     }
 
-    /// Backspace just after a list's mark takes the whole mark away.
+    /// Backspace just after a list's mark goes out a level, and on the first takes the whole mark away.
     private func deleteMark(_ caret: Int) -> Bool {
         let l = line(at: caret)
         // On the line under a table, it's selected first. An empty line just goes.
@@ -599,6 +605,7 @@ final class NoteEditor: NSObject {
         }
         if deletePicture(caret, l.range) { return true }
         guard !isApplying, l.line.isList, caret == l.range.location + l.line.prefix, !MarkdownEditing.isInCode(view.text, at: caret) else { return false }
+        if l.line.indent > 0, let edit = MarkdownEditing.indent(view.text, NSRange(location: caret, length: 0), by: -1) { apply(edit, name: "Outdent"); return true }
         apply(TextEdit(NSRange(location: l.range.location, length: l.line.prefix), "", selection: NSRange(location: l.range.location, length: 0)), name: "Remove List")
         return true
     }
@@ -676,6 +683,7 @@ final class NoteEditor: NSObject {
     }
 
     private func describe(_ id: UUID, near location: Int, _ words: String) {
+        finishComposing()
         guard let l = line(of: id, near: location) else { return }
         var edit = TextEdit(l.range, AttachmentLink.markdown(id, alt: words))
         edit.selection = Self.moved(view.selectedRange, by: edit)
@@ -683,6 +691,7 @@ final class NoteEditor: NSObject {
     }
 
     private func remove(_ id: UUID, near location: Int) {
+        finishComposing()
         guard let l = line(of: id, near: location) else { return }
         // Its line goes too, but for the last, which has no end to take.
         let whole = view.textStorage.mutableString.lineRange(for: l.range), was = view.selectedRange
@@ -737,6 +746,13 @@ final class NoteEditor: NSObject {
 
     static func isLink(_ s: String) -> Bool { URL(string: s)?.scheme.map { schemes.contains($0.lowercased()) } ?? false && url(s) != nil }
 
+    /// One address on the pasteboard, or what Copy Link gives, whose own the pasteboard doesn't count as one.
+    static func address(on board: UIPasteboard) -> String? {
+        if board.hasURLs, let url = board.url?.absoluteString, isLink(url) { return url }
+        guard board.hasWords, let words = board.words?.trimmingCharacters(in: .whitespacesAndNewlines), RecordLink.id(words) != nil else { return nil }
+        return words
+    }
+
     private func pasteLink(_ url: String) -> Bool {
         guard Self.isLink(url), let edit = MarkdownEditing.link(view.text, pasting: url, over: view.selectedRange) else { return false }
         apply(edit, name: "Add Link")
@@ -750,12 +766,13 @@ final class NoteEditor: NSObject {
     private func paste(isPlain: Bool) -> Bool {
         guard !isReadOnly, view.markedTextRange == nil else { return false }
         let board = UIPasteboard.general, at = view.selectedRange, text: String = view.text
-        if !isPlain, !MarkdownEditing.isLiteral(text, at: at.location),
-           let rich = RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) {
+        let copied = board.copied, formatted = copied?.rich, isFormatted = !isPlain && !MarkdownEditing.isLiteral(text, at: at.location)
+        if isFormatted, copied == nil || formatted != nil,
+           let rich = formatted ?? RichPaste.read(html: board.data(forPasteboardType: UTType.html.identifier), rtf: board.data(forPasteboardType: UTType.rtf.identifier)) {
             apply(besideTables(rich.insertion(into: text, at: at)), name: Self.paste)
             return true
         }
-        guard let words = board.string, !words.isEmpty else { return false }
+        guard let words = isFormatted ? copied?.markdown ?? board.string : board.words, !words.isEmpty else { return false }
         // Text from another note may show its images, which this one then needs for itself.
         let own = files?.adopt(words, into: id) ?? words
         if !typeBeside(at, own) { apply(besideTables(TextEdit(at, own, selection: NSRange(location: at.location + own.utf16.count, length: 0))), name: Self.paste) }
@@ -786,7 +803,12 @@ final class NoteEditor: NSObject {
 
     /// Ticks or unticks the item on a line, leaving the cursor and the keyboard as they are.
     func toggleCheck(at location: Int) {
-        guard !isReadOnly, view.markedTextRange == nil, let e = MarkdownEditing.toggleCheck(view.text, at: location) else { return }
+        guard !isReadOnly else { return }
+        // A word being composed goes in first, which can move the line.
+        let spot = spot(location)
+        finishComposing()
+        let location = spot.location
+        guard let e = MarkdownEditing.toggleCheck(view.text, at: location) else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         view.ticked = location
         var edit = e
@@ -838,9 +860,11 @@ extension NoteEditor: NoteTableHost {
 
     func applyFromTable(_ edit: TextEdit, name: String, selecting location: Int) {
         guard !isReadOnly else { return }
+        // Only this change: what's merged with it moves the cell like anything from elsewhere.
         isCellEdit = true
-        defer { (isCellEdit, isInRow) = (false, false) }
-        guard let change = put([edit]).first else { return }
+        let change = put([edit]).first
+        isCellEdit = false
+        guard let change else { return }
         isInRow = tables.isOpen && !(change.removed + change.inserted).contains(where: \.isNewline)
         selectApplied(NSRange(location: min(location, view.textStorage.length), length: 0))
         lastCaret = view.selectedRange.location
@@ -942,7 +966,11 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         if textView === view.title {
             titleChanged()
             titleTyped()
-        } else if !isApplying { typed() }
+        } else if !isApplying {
+            typed()
+            // Deleting can join the cursor's line to a table.
+            if view.markedTextRange == nil { keepOutOfTables() }
+        }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {

@@ -203,7 +203,11 @@ struct AppLinkTests {
         #expect(kept.saved?.token == "bud_one")
         try app.connect(setupLink: link(9, "bud_three"))
         #expect(kept.saved?.token == "bud_three" && kept.saved?.keyConfig == key(9))
+        // Nor is what a table's cells were measured with left in memory.
+        NoteGrid().layOut()
+        #expect(!NoteGrid.isEmpty)
         app.disconnect(eraseLocalData: true)
+        #expect(NoteGrid.isEmpty)
     }
 
     /// A library that won't open can still be disconnected from, erasing the copy, and an unreadable Keychain never claims it did.

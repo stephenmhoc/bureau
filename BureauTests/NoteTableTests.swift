@@ -183,6 +183,175 @@ struct NoteTableTests {
         #expect(library.snapshot.note(e.id)?.body.contains("| cに日 |") == true)
     }
 
+    @Test func aTableMadeElsewhereIsntMineToUndo() async throws {
+        let e = try open("one\n| a | b |\ntwo\n"), remote = "one\n| a | b |\n|---|---|\n| c | d |\ntwo\n"
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: 7, length: 0)
+        try arrive(e.id, remote)
+        try await settle(300)
+        #expect(e.tables.isOpen && !e.steps.canUndo)
+        e.undo()
+        try await settle()
+        #expect(e.view.text == remote && e.session.text == remote)
+    }
+
+    @Test func aWordBeingComposedStaysInItsCellWhateverArrivesAbove() async throws {
+        let e = try open(Self.simple), above = String(repeating: "a line from elsewhere\n", count: 5)
+        enter(e, 1, 0)
+        e.view.cell.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+        try arrive(e.id, above + Self.simple)
+        try await settle(300)
+        e.view.cell.unmarkText()
+        try await settle(300)
+        #expect(e.tables.place == Place(1, 0) && e.view.cell.isFirstResponder)
+        type("!", e)
+        #expect(e.view.text == above + Self.simple.replacingOccurrences(of: "| c ", with: "| cに! ") && e.session.text == e.view.text)
+    }
+
+    @Test func tickingABoxWhileComposingInACellTicksThatBox() async throws {
+        let text = Self.simple + "- [ ] milk\n", e = try open(text)
+        enter(e, 1, 0)
+        e.view.cell.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
+        e.toggleCheck(at: (text as NSString).range(of: "- [ ]").location)
+        #expect(e.view.text == Self.simple.replacingOccurrences(of: "| c ", with: "| cにほん ") + "- [x] milk\n")
+    }
+
+    /// The first line that's drawn as a table's and isn't one, or the other way round.
+    private func drawnWrong(_ e: NoteEditor) -> String? {
+        let s = e.view.text as NSString
+        var at = 0
+        while at < s.length {
+            let line = s.lineRange(for: NSRange(location: at, length: 0))
+            var isDrawn = false
+            e.view.textStorage.enumerateAttribute(.noteTable, in: line) { value, _, _ in if value != nil { isDrawn = true } }
+            let table = MarkdownTable(s, at: at)
+            // One isn't made while the cursor is in its dashes, as when they're being typed.
+            if let table, !isDrawn, !e.tables.isOpen, NSLocationInRange(e.view.selectedRange.location, s.lineRange(for: table.line(nil))) { at = NSMaxRange(table.range); continue }
+            if (table != nil) != isDrawn { return "\(at): \(s.substring(with: line))" }
+            at = NSMaxRange(line)
+        }
+        return nil
+    }
+
+    @Test func onlyTheLinesOfATableAreDrawnAsOne() async throws {
+        let e = try open(Self.simple + "and more words after it\n")
+        enter(e, 1, 0)
+        e.format(.table)
+        #expect(drawnWrong(e) == nil && e.tables.place == Place(0, 0))
+        // The empty line between the two is for writing on.
+        let blank = (e.view.text as NSString).range(of: "\n\n").location + 1
+        #expect(e.tableRange(at: blank) == nil)
+        e.tables.close()
+        e.view.becomeFirstResponder()
+        e.view.selectedRange = NSRange(location: blank, length: 0)
+        e.view.insertText("here")
+        #expect(e.view.text.contains("| c | d |\nhere\n") && e.session.text == e.view.text)
+        // Its rows are only text once a line from elsewhere has cut them off, wherever I'm writing.
+        let split = "above\n| a | b |\n|---|---|\nwords\n| c | d |\n| e | f |\nbelow\n"
+        for place in [Place(0, 0), Place(2, 0)] {
+            let e = try open(split.replacingOccurrences(of: "words\n", with: ""))
+            enter(e, place.row, place.column)
+            type("x", e)
+            e.finishComposing()
+            e.session.save()
+            try arrive(e.id, e.session.text.replacingOccurrences(of: "|---|---|\n", with: "|---|---|\nwords\n"))
+            try await settle(200)
+            #expect(drawnWrong(e) == nil)
+        }
+    }
+
+    private nonisolated static let seeds = ProcessInfo.processInfo.environment["SEEDS"].flatMap(Int.init).map { Array(1...$0) } ?? [3, 11, 24]
+
+    /// Whatever is done in whatever order while others change the note, the page, the note and the open cell agree.
+    @Test(arguments: seeds) func anythingAtAllKeepsThePageTheNoteAndTheCellTheSame(_ seed: Int) async throws {
+        let e = try open("top\n1. one\n2. two\n- [ ] milk\n- [x] eggs\n" + Self.simple + "[site](https://example.com) and words\n| x |\n|---|\n| y |\nend"), cell = e.view.cell
+        e.linker = NoteLinker(e, library) { nil }
+        e.view.becomeFirstResponder()
+        var random = Seeded(state: UInt64(seed)), did: [Int] = []
+        func arriveAnywhere(_ new: [String]) throws {
+            var lines = e.session.text.components(separatedBy: "\n")
+            let i = Int.random(in: 0..<lines.count, using: &random)
+            if Bool.random(using: &random) { lines.insert(new.randomElement(using: &random)!, at: i) } else { lines.remove(at: i) }
+            try arrive(e.id, lines.joined(separator: "\n"))
+            e.pull()
+        }
+        for step in 0..<300 {
+            let s = e.view.text as NSString, tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }, what = Int.random(in: 0..<25, using: &random), before = e.view.text!
+            did.append(what)
+            switch what {
+            case 0, 1: if let t = tables.randomElement(using: &random) { e.tables.open(Place(.random(in: 0..<4, using: &random), .random(in: 0..<4, using: &random)), at: t, .end) }
+            case 2, 3, 4: if e.tables.isOpen { cell.insertText(["a", "|", "\\", "**b", " ", ">", "\n"].randomElement(using: &random)!) }
+            case 5: if e.tables.isOpen { cell.breakLine() }
+            case 6: if e.tables.isOpen { e.tables.tab(back: Bool.random(using: &random)) }
+            case 7: if e.tables.isOpen { cell.deleteBackward() } else if e.view.isFirstResponder { e.view.deleteBackward() }
+            case 8, 9: if let c = NoteTableCommand.allCases.filter({ $0 != .deleteTable && $0 != .convertToText || step % 9 == 0 }).randomElement(using: &random) { e.tables.perform(c) }
+            case 10: e.undo()
+            case 11: e.redo()
+            case 12, 13:
+                e.finishComposing()
+                e.session.save()
+                try arriveAnywhere(["| n | m |", "words", "", "3. three", "```", "- [ ] tea"])
+            case 14: if e.tables.isOpen { e.tables.move([.up, .down, .left, .right].randomElement(using: &random)!) } else { e.view.becomeFirstResponder(); e.view.selectedRange = NSRange(location: .random(in: 0...s.length, using: &random), length: 0) }
+            case 15: if e.tables.isOpen { _ = e.tables.paste("1\t2\n3") }
+            case 16, 17, 18:
+                // Composing, with something arriving or being done meanwhile.
+                guard e.tables.isOpen || e.view.isFirstResponder else { break }
+                let view: UITextView = e.tables.isOpen ? cell : e.view
+                view.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
+                switch Int.random(in: 0..<4, using: &random) {
+                case 0: try arriveAnywhere(["came", "| p | q |", "- [ ] more"])
+                case 1: if let box = boxes(before).randomElement(using: &random) { e.toggleCheck(at: box) }
+                case 2: e.undo()
+                default: break
+                }
+                if view.markedTextRange != nil { if Bool.random(using: &random) { view.unmarkText() } else { e.finishComposing() } }
+                try await settle(20)
+            case 19: if !e.tables.isOpen, e.view.isFirstResponder { e.view.insertText(["x", "\n", "1. ", ">", "|", "`"].randomElement(using: &random)!) }
+            case 20: e.format([NoteFormat.wrap("**"), .wrap("*"), .block(.number), .block(.check), .table, .move(up: true), .move(up: false), .indent(1), .tick].randomElement(using: &random)!)
+            case 21: if let box = boxes(before).randomElement(using: &random) { e.toggleCheck(at: box) }
+            case 22, 23:
+                // A link, over the words that are selected or beside the cursor.
+                if e.tables.isOpen { cell.selectedRange = NSRange(location: 0, length: Int.random(in: 0...cell.text.utf16.count, using: &random)) }
+                e.linker?.edit()
+                guard let draft = e.linker?.draft else { break }
+                draft.address = "https://example.com/a"
+                if Bool.random(using: &random) { try arriveAnywhere(["came"]) }
+                e.linker?.finish(removing: draft.link != nil && Bool.random(using: &random))
+            default: if !e.tables.isOpen, e.view.isFirstResponder, s.length > 0 { let a = Int.random(in: 0..<s.length, using: &random); e.view.selectedRange = NSRange(location: a, length: .random(in: 0...min(6, s.length - a), using: &random)) }
+            }
+            let now = "seed \(seed) step \(step) after \(did.suffix(5))\n\(before.debugDescription)\n\(e.view.text.debugDescription)"
+            #expect(e.view.markedTextRange == nil && cell.markedTextRange == nil)
+            #expect(e.view.text == e.session.text, "\(now)")
+            if let wrong = drawnWrong(e) { Issue.record("drawn wrong at \(wrong)\n\(now)"); return }
+            if let p = e.tables.place {
+                #expect(e.tables.grid?.table.text(p) == MarkdownTable.decoded(MarkdownTable.encoded(cell.text)), "\(now)")
+            } else if e.view.isFirstResponder, e.view.selectedRange.length == 0 {
+                #expect(e.tableRange(at: e.view.selectedRange.location) == nil, "the cursor is in the Markdown\n\(now)")
+            }
+            if e.view.text != e.session.text { return }
+            if step % 40 == 0 { try await settle(20) }
+        }
+        e.finishComposing()
+        e.session.save()
+        #expect(library.snapshot.note(e.id)?.body == e.view.text)
+    }
+
+    private func boxes(_ text: String) -> [Int] {
+        let s = text as NSString
+        return (0..<s.length).filter { $0 == s.lineRange(for: NSRange(location: $0, length: 0)).location && MarkdownEditing.toggleCheck(text, at: $0) != nil }
+    }
+
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
     @Test func insertingATableStartsInItsFirstCell() async throws {
         let e = try open("words\nmore")
         e.view.becomeFirstResponder()
@@ -345,9 +514,11 @@ struct NoteTableTests {
     }
 
     /// A key takes about as long in a cell as in the text. The limit only catches it becoming slow to type in.
-    @Test(arguments: ["300 rows", "100 KB"]) func aCellTakesKeysQuickly(_ size: String) async throws {
+    @Test(arguments: ["300 rows", "1,000 rows of 9", "100 KB"]) func aCellTakesKeysQuickly(_ size: String) async throws {
         let row = "| some words here | and more of them, which wrap when it's narrow | 12 | the end |\n", table = "| a | b | c | d |\n|---|---|---|---|\n"
-        let e = try open(size == "300 rows" ? table + String(repeating: row, count: 300) : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "```\nlet code\n```\n" + table + String(repeating: row, count: 10))
+        // Every cell its own words.
+        let many = "|" + String(repeating: " h |", count: 9) + "\n|" + String(repeating: "---|", count: 9) + "\n" + (0..<1000).map { r in "|" + (0..<9).map { " cell \(r) \($0) |" }.joined() + "\n" }.joined()
+        let e = try open(size == "300 rows" ? table + String(repeating: row, count: 300) : size.hasPrefix("1,000") ? many : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "```\nlet code\n```\n" + table + String(repeating: row, count: 10))
         enter(e, 5, 1)
         try await settle(300)
         let clock = ContinuousClock()
@@ -355,6 +526,6 @@ struct NoteTableTests {
         for _ in 0..<30 { keys.append(clock.measure { e.view.cell.insertText("a"); e.view.layoutIfNeeded() }) }
         keys.sort()
         print("CELL SPEED \(size) median \(keys[15]) worst \(keys[29])")
-        #expect(keys[15] < .milliseconds(60) && e.view.text.contains(String(repeating: "a", count: 30)))
+        #expect(keys[15] < .milliseconds(size.hasPrefix("1,000") ? 150 : 60) && e.view.text.contains(String(repeating: "a", count: 30)))
     }
 }

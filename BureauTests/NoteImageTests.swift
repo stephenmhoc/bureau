@@ -96,6 +96,35 @@ struct NoteImageTests {
         #expect(!FileManager.default.fileExists(atPath: url.path), "the picker's copy is still there")
     }
 
+    @Test func anImageWaitsForAWordBeingComposedAndIsntPutInADeletedNote() async throws {
+        let e = try open("words\n")
+        e.view.becomeFirstResponder()
+        e.view.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
+        e.add([.file(try jpeg())], at: NoteSpot(0))
+        try await Task.sleep(for: .seconds(1))
+        #expect(e.view.markedTextRange != nil && !e.view.text.contains("bureau:"))
+        e.view.unmarkText()
+        for _ in 0..<60 where e.adding > 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(e.view.text.contains("にほん") && AttachmentLink.ids(in: e.session.text).count == 1)
+
+        // Nor one in the title.
+        let titled = try open("words\n")
+        titled.view.title.becomeFirstResponder()
+        titled.view.title.setMarkedText("にほん", selectedRange: NSRange(location: 3, length: 0))
+        titled.add([.file(try jpeg())], at: NoteSpot(0))
+        try await Task.sleep(for: .seconds(1))
+        #expect(titled.view.title.markedTextRange != nil && !titled.view.text.contains("bureau:"))
+        titled.view.title.unmarkText()
+        for _ in 0..<60 where titled.adding > 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(AttachmentLink.ids(in: titled.session.text).count == 1)
+
+        let gone = try open("words\n")
+        gone.add([.file(try jpeg())], at: NoteSpot(0))
+        library.deleteNotes([gone.id])
+        for _ in 0..<60 where gone.adding > 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(gone.adding == 0 && gone.view.text == "words\n" && gone.session.text == "words\n")
+    }
+
     @Test func anImageThatComesLateIsShown() async throws {
         let e = try open("words\n"), id = UUID.v7()
         e.session.edit(text: AttachmentLink.markdown(id) + "\nwords\n")

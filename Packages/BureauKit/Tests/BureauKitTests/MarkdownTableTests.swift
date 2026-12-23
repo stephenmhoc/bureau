@@ -76,6 +76,22 @@ struct MarkdownTableTests {
         #expect(t.cell(at: 0).place == .init(0, 0) && t.cell(at: NSMaxRange(t.contents)).place == .init(1, 1))
     }
 
+    /// What's typed in a cell comes back, backslashes too, and its row keeps its cells.
+    @Test func aBackslashBeforeAPipeIsKept() throws {
+        let s = "| h | i |\n|---|---|\n| a | z |\n", t = try table(s), p = MarkdownTable.Place(1, 0)
+        func check(_ words: String) throws {
+            let out = apply(t.setting(p, to: words), to: s), now = try table(out)
+            #expect(now.text(p) == words, "\(words)")
+            #expect(now.columns == 2 && now.text(1, 1) == "z", "\(words)")
+            for offset in 0...words.utf16.count { #expect(now.cell(at: now.location(p, offset: offset)).offset == offset, "\(words) at \(offset)") }
+        }
+        #expect(apply(t.setting(p, to: "grep a\\|b"), to: s).contains("| grep a\\\\\\|b | z |"))
+        // Also a pipe with an accent on it.
+        for words in ["\\|", "\\\\|", "a\\\\\\|b", "`a\\|b`", "|\u{301}", "\\|\\|", "a|\\b", "x\\"] { try check(words) }
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<500 { try check("a" + String((0..<Int.random(in: 1...8, using: &random)).map { _ in "\\|\\|b\n".randomElement(using: &random)! }) + "c") }
+    }
+
     @Test func rows() throws {
         let s = "x\n| a | b |\n|---|---|\n| c | d |\n| e | f |", t = try table(s, at: 3)
         #expect(apply(t.insertingRow(at: 1), to: s) == "x\n| a | b |\n|---|---|\n|  |  |\n| c | d |\n| e | f |")
@@ -221,6 +237,59 @@ struct MarkdownTableTests {
         #expect(table.tableCells == [["a | b", "c\nd"], ["", "**e**"]])
         let words = try #require(RichText(html: Data("<h2>One</h2><p>two <i>three</i></p><ul><li>four</li></ul>".utf8)))
         #expect(words.tableCells == nil && words.cellWords() == "One\ntwo *three*\n• four")
+    }
+
+    @Test func aRowThatEndsInABackslashKeepsItsCells() throws {
+        let s = "| a | b |\n|---|---|\n| c\\\n| d | e\\\n", t = try table(s)
+        #expect(try cells(table(apply(t.setting(.init(1, 1), to: "x"), to: s)))[1] == ["c\\", "x"])
+        #expect(try cells(table(apply(t.insertingColumn(at: 2), to: s)))[2] == ["d", "e\\", ""])
+        #expect(try cells(table(apply(t.movingColumn(1, to: 0), to: s)))[2] == ["e\\", "d"])
+    }
+
+    /// Any table at all, however it's written: typing changes only its cell, and a command only what it says.
+    @Test func whateverTheTable() {
+        let bits = ["a", "b", " ", "\\", "\\|", "\\\\", "*", "`", "<br>", "<BR/>", "😀", "e\u{301}", "\u{A0}x", "x y", "-", ":", "", "\t"]
+        let typed = ["a", "b", " ", "\\", "|", "\n", "*", "`", "<br>", "😀", "\u{A0}x", "x y", "-", "\\|", "\t", "\r\n"]
+        func random(_ n: Int) -> Int { Int.random(in: 0..<max(1, n)) }
+        for _ in 0..<3000 {
+            let eol = random(4) == 0 ? "\r\n" : "\n", columns = 1 + random(4), indent = random(5) == 0 ? "  " : ""
+            func line(_ cells: [String]) -> String { indent + "|" + cells.map { random(3) == 0 ? $0 : " \($0) " }.joined(separator: "|") + (random(5) == 0 ? "" : "|") }
+            var lines = (0..<(1 + random(4))).map { i in line((0..<(i == 0 || random(4) > 0 ? columns : 1 + random(columns))).map { _ in (0..<random(4)).map { _ in bits.randomElement()! }.joined() }) }
+            lines.insert(line((0..<columns).map { _ in ["---", ":--", "--:", ":-:"].randomElement()! }), at: 1)
+            let before = random(2) == 0 ? "" : "text" + eol + eol, after = ["", eol, eol + eol + "after"].randomElement()!
+            var text = before + lines.joined(separator: eol) + after
+            guard var t = MarkdownTable(text, at: before.utf16.count) else { continue }
+            let p = MarkdownTable.Place(random(t.rowCount), random(t.columns))
+            let field = NSMutableString(string: t.text(p))
+            for _ in 0..<(1 + random(5)) {
+                let at = random(field.length + 1)
+                field.insert(typed.randomElement()!, at: at < field.length ? field.rangeOfComposedCharacterSequence(at: at).location : at)
+                guard let e = t.setting(p, to: field as String) else { continue }
+                var expected = cells(t)
+                expected[p.row][p.column] = MarkdownTable.decoded(MarkdownTable.encoded(field as String))
+                let was = text
+                text = apply(e, to: text)
+                guard let now = MarkdownTable(text, at: before.utf16.count), cells(now) == expected, text.hasPrefix(before), text.hasSuffix(after) else {
+                    Issue.record("\((field as String).debugDescription) at \(p) in \(was.debugDescription) gave \(text.debugDescription)")
+                    break
+                }
+                t = now
+            }
+            let grid = cells(t), row = random(t.rowCount), to = random(t.rowCount), column = random(t.columns), across = random(t.columns)
+            func check(_ what: String, _ e: TextEdit?, _ change: (inout [[String]]) -> Void) {
+                var expected = grid
+                change(&expected)
+                guard let e else { return }
+                let now = MarkdownTable(apply(e, to: text), at: before.utf16.count).map(cells)
+                #expect(now == expected.map { Array($0.prefix(now?[0].count ?? 0)) }, "\(what) in \(text.debugDescription), row \(row) to \(to), column \(column) to \(across)")
+            }
+            check("adding a row", t.insertingRow(at: row)) { $0.insert(Array(repeating: "", count: t.columns), at: row) }
+            if t.rowCount > 1 { check("deleting a row", t.deletingRow(row)) { $0.remove(at: row) } }
+            check("moving a row", t.movingRow(row, to: to)) { $0.insert($0.remove(at: row), at: to) }
+            check("adding a column", t.insertingColumn(at: column)) { for i in $0.indices { $0[i].insert("", at: column) } }
+            if t.columns > 1 { check("deleting a column", t.deletingColumn(column)) { for i in $0.indices { $0[i].remove(at: column) } } }
+            check("moving a column", t.movingColumn(column, to: across)) { for i in $0.indices { $0[i].insert($0[i].remove(at: column), at: across) } }
+        }
     }
 
     /// Longer than anyone's, and still nothing to wait for.

@@ -68,6 +68,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     /// The command making the change under way, and where it leaves the selection.
     @ObservationIgnored private var editName: String?
     @ObservationIgnored private var editSelection: NSRange?
+    @ObservationIgnored private var edited: NSRange?
     @ObservationIgnored private var selectionBefore = NSRange()
     @ObservationIgnored private var lastTyped = Date.distantPast
     /// When text last came in from elsewhere.
@@ -172,6 +173,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         if cellEdit == nil { tables.moved(over: change) }
         let base = text, name = editName ?? NoteHistory.typing
         var changes = [change], styled = NSRange(location: change.location, length: change.inserted.utf16.count)
+        // Among lines that are alike, what changed can be found further on than where it was put.
+        if let edited { styled = NSUnionRange(styled, edited) }
         // A list's numbers follow its items, as part of the same step.
         let numbers = cellEdit != nil ? [] : MarkdownEditing.renumbering(from: base, to: now, change: change.removedRange, length: change.inserted.utf16.count, isCommand: ![NoteHistory.typing, Self.paste].contains(name), isPaste: name == Self.paste)
         if !numbers.isEmpty {
@@ -197,7 +200,12 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         if let cellEdit, tables.isOpen, !(cellEdit.removed + cellEdit.inserted).contains(where: \.isNewline), let storage = page.textStorage {
             styleTables(storage, around: styled, isGrid: true)
             styleFiles(around: styled)
-        } else { style(around: styled) }
+        } else {
+            // The line the cursor was on when it isn't there now, as after deleting a selection that went on from it.
+            let left = activeLines.map { changes.reduce($0.location) { $1.moved($0) } }
+            style(around: styled)
+            if let left, left <= page.string.utf16.count, activeLines.map({ NSLocationInRange(left, $0) || left == NSMaxRange($0) }) != true { style(around: NSRange(location: left, length: 0)) }
+        }
         if cellEdit == nil { tables.follow() }
         session.edit(text: text, from: base)
         if session.text != text { pull() }
@@ -445,6 +453,14 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         catchUp()
     }
 
+    /// The same, and where a place in the text is after it.
+    func settled(_ location: Int) -> Int {
+        let key = keepPlace(NSRange(location: location, length: 0))
+        defer { forgetPlace(key) }
+        finishComposing()
+        return place(key).location
+    }
+
     /// Where some of the text is on the screen, in the page or in a cell.
     func screenRect(_ range: NSRange) -> NSRect {
         guard let from = tables.offset(of: range.location) else { return page.firstRect(forCharacterRange: range, actualRange: nil) }
@@ -461,7 +477,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     private func showMarks() {
         guard let storage = page.textStorage else { return }
         let s = storage.string as NSString, selection = page.selectedRange()
-        guard NSMaxRange(selection) <= s.length else { return }
+        // The cursor is said to have moved before the text is said to have changed, and `typed` sees to the line it left.
+        guard NSMaxRange(selection) <= s.length, page.hasMarkedText() || s.length == text.utf16.count else { return }
         var new: NSRange?
         if hasKeyboard, isEditable {
             var end = 0, contents = 0, start = 0
@@ -605,8 +622,8 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         guard isEditable, !page.hasMarkedText() else { return }
         let wasInTable = tables.isOpen
         if name != NoteHistory.typing { history.close() }
-        (editName, editSelection) = (name, edit.selection)
-        defer { (editName, editSelection) = (nil, nil) }
+        (editName, editSelection, edited) = (name, edit.selection, NSRange(location: edit.range.location, length: edit.text.utf16.count))
+        defer { (editName, editSelection, edited) = (nil, nil, nil) }
         guard page.shouldChangeText(in: edit.range, replacementString: edit.text) else { return }
         page.textStorage?.replaceCharacters(in: edit.range, with: edit.text)
         page.didChangeText()
@@ -764,8 +781,14 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
     func pasteRich(from pasteboard: NSPasteboard) -> Bool {
         catchUp()
         let at = page.selectedRange()
-        guard isEditable, !MarkdownEditing.isLiteral(text, at: at.location),
-              let rich = RichPaste.read(html: pasteboard.data(forType: .html), rtf: pasteboard.data(forType: .rtf)) else { return false }
+        guard isEditable, !MarkdownEditing.isLiteral(text, at: at.location) else { return false }
+        let copied = pasteboard.copied, own = copied?.rich
+        if let copied, own == nil {
+            insert(text: copied.markdown, at: at)
+            page.scrollRangeToVisible(page.selectedRange())
+            return true
+        }
+        guard let rich = own ?? RichPaste.read(html: pasteboard.data(forType: .html), rtf: pasteboard.data(forType: .rtf)) else { return false }
         apply(besideTables(rich.insertion(into: text, at: at)), name: Self.paste)
         page.scrollRangeToVisible(page.selectedRange())
         return true
@@ -809,6 +832,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Takes the selected image and its line away.
     func deleteSelectedImage() {
+        finishComposing()
         guard let image = page.selectedImage else { return }
         apply(removing(image.range), name: "Delete Image")
     }
@@ -905,7 +929,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
 
     /// Ticks or unticks a box, leaving the cursor where it was.
     func tick(at character: Int) {
-        catchUp()
+        let character = settled(character)
         guard let edit = MarkdownEditing.toggleCheck(text, at: character) else { return }
         let selection = page.selectedRange()
         let done = edit.text == "x"
