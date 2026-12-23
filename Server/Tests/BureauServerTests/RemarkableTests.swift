@@ -1,5 +1,5 @@
 import BureauCore
-import BureauEngine
+@testable import BureauEngine
 @testable import BureauServerKit
 import Crypto
 import Foundation
@@ -250,6 +250,24 @@ final class Tablet {
         try tablet.save()
         let done = await importer.run(logger: logger)
         #expect(try done.made == 2 && notes(parts).count == 2 && parts.store.blobBytes() <= 300)
+        // What takes no room still comes.
+        for i in 0..<4 { tablet.notebooks[0].pages[i].text = "Read again\n" }
+        try tablet.save()
+        #expect(await importer.run(logger: logger).texts == 2)
+    }
+
+    @Test func oneBadPageDoesntKeepOutTheRest() async throws {
+        let parts = try parts(), importer = try #require(parts.remarkable), now = Date()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        tablet.notebooks = [.init(path: "A", pages: Self.pages(["a"])), .init(path: "Bad", pages: Self.pages(["b"])), .init(path: "C", pages: Self.pages(["c"]))]
+        try tablet.save()
+        try await parts.store.db.write { try $0.execute(sql: "CREATE TRIGGER bad BEFORE INSERT ON scan_page WHEN NEW.title = 'Bad' BEGIN SELECT RAISE(ABORT, 'no'); END") }
+        #expect(await importer.run(logger: logger, now: now).made == 2)
+        let bytes = try parts.store.blobBytes()
+        await importer.run(logger: logger, now: now + 300)
+        #expect(try parts.store.blobBytes() == bytes, "not a picture every few minutes")
+        try await parts.store.db.write { try $0.execute(sql: "DROP TRIGGER bad") }
+        #expect(await importer.run(logger: logger, now: now + 90_000).made == 1)
     }
 
     @Test func aRunThatBeganMeanwhileIsNoticed() throws {
