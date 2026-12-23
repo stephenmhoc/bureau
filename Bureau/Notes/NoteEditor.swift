@@ -178,12 +178,13 @@ final class NoteEditor: NSObject {
         // Typed since, in this same moment, such as a word that was just composed: that goes in first, merged.
         guard view.text.utf16.elementsEqual(synced.utf16) else { return typed() }
         let new = session.text
-        defer { synced = new }
         // Not `!=`, to which two ways to write an accent are the same.
         guard !view.text.utf16.elementsEqual(new.utf16) else { return }
         let edits = TextEdit.edits(from: view.text, to: new), selection = view.selectedRange, anchor = anchor()
         func moved(_ p: Int) -> Int { edits.reduce(p) { Self.moved($0, by: $1) } }
         for change in put(edits) { steps.rebase(over: change) }
+        // Before a cell is opened or settled, which takes any difference for my typing.
+        synced = new
         view.undo.changed()
         // Whatever the text's selection is by now, the cell's is what counts.
         defer {
@@ -277,7 +278,7 @@ final class NoteEditor: NSObject {
         if name != NoteHistory.typing { steps.close() }
         (synced, settled) = (new, view.selectedRange)
         view.undo.changed()
-        if !isCellEdit { tables.follow() }
+        if known == nil { tables.follow() }
         session.edit(text: new, from: base)
         if session.text != new { pull() }
         linker?.typed(name == NoteHistory.typing && change.removed.isEmpty ? change.inserted : nil)
@@ -502,13 +503,15 @@ final class NoteEditor: NSObject {
 
     private func styleEdited() {
         let new = activeLines, storage = view.textStorage
+        // The rest of the line it ended in, which may be a line of its own now.
+        let edited = edited.map { NSRange(location: $0.location, length: min($0.length + 1, storage.length - $0.location)) }
         if let edited, isInRow { setTables(around: edited, isGrid: true) } else if let edited {
             style(edited)
             // The line that was active too, unless that did it. Not what's between them, which can be most of a long note.
             let done = storage.mutableString.lineRange(for: NSIntersectionRange(edited, NSRange(location: 0, length: storage.length)))
             if let old = active, !NSLocationInRange(old.location, done) { style(NSRange(location: old.location, length: 0)) }
         }
-        edited = nil
+        (self.edited, isInRow) = (nil, false)
         active = new
         view.typingAttributes = styler.base
         showKind()
@@ -676,6 +679,7 @@ final class NoteEditor: NSObject {
     }
 
     private func describe(_ id: UUID, near location: Int, _ words: String) {
+        finishComposing()
         guard let l = line(of: id, near: location) else { return }
         var edit = TextEdit(l.range, AttachmentLink.markdown(id, alt: words))
         edit.selection = Self.moved(view.selectedRange, by: edit)
@@ -683,6 +687,7 @@ final class NoteEditor: NSObject {
     }
 
     private func remove(_ id: UUID, near location: Int) {
+        finishComposing()
         guard let l = line(of: id, near: location) else { return }
         // Its line goes too, but for the last, which has no end to take.
         let whole = view.textStorage.mutableString.lineRange(for: l.range), was = view.selectedRange
@@ -786,7 +791,12 @@ final class NoteEditor: NSObject {
 
     /// Ticks or unticks the item on a line, leaving the cursor and the keyboard as they are.
     func toggleCheck(at location: Int) {
-        guard !isReadOnly, view.markedTextRange == nil, let e = MarkdownEditing.toggleCheck(view.text, at: location) else { return }
+        guard !isReadOnly else { return }
+        // A word being composed goes in first, which can move the line.
+        let spot = spot(location)
+        finishComposing()
+        let location = spot.location
+        guard let e = MarkdownEditing.toggleCheck(view.text, at: location) else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         view.ticked = location
         var edit = e
@@ -838,9 +848,11 @@ extension NoteEditor: NoteTableHost {
 
     func applyFromTable(_ edit: TextEdit, name: String, selecting location: Int) {
         guard !isReadOnly else { return }
+        // Only this change: what's merged with it moves the cell like anything from elsewhere.
         isCellEdit = true
-        defer { (isCellEdit, isInRow) = (false, false) }
-        guard let change = put([edit]).first else { return }
+        let change = put([edit]).first
+        isCellEdit = false
+        guard let change else { return }
         isInRow = tables.isOpen && !(change.removed + change.inserted).contains(where: \.isNewline)
         selectApplied(NSRange(location: min(location, view.textStorage.length), length: 0))
         lastCaret = view.selectedRange.location
@@ -942,7 +954,11 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         if textView === view.title {
             titleChanged()
             titleTyped()
-        } else if !isApplying { typed() }
+        } else if !isApplying {
+            typed()
+            // Deleting can join the cursor's line to a table.
+            if view.markedTextRange == nil { keepOutOfTables() }
+        }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {

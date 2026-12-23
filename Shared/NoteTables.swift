@@ -30,7 +30,7 @@ enum NoteTables {
         var at = s.lineRange(for: NSRange(location: min(range.location, s.length), length: 0)).location
         let end = min(s.length, NSMaxRange(range) + 1)
         // Finding the code blocks reads the whole note, so only if there's a table to ask about.
-        var code: [NSRange]? = isGrid ? [] : nil, used = Set<ObjectIdentifier>(), began = false
+        var code: [NSRange]? = isGrid ? [] : nil, used = Set<ObjectIdentifier>(), rows: [ObjectIdentifier: [Int]]?, began = false
         defer { if began { storage.endEditing() } }
         while at < end {
             var line = s.lineRange(for: NSRange(location: at, length: 0))
@@ -48,9 +48,11 @@ enum NoteTables {
                 at = NSMaxRange(line)
                 continue
             }
+            if rows == nil { rows = isGrid ? [:] : Self.rows(storage) }
             var grid: NoteGrid?
             storage.enumerateAttribute(.noteTable, in: table.range) { value, _, stop in
-                if let g = (value as? NoteTableRow)?.grid, !used.contains(ObjectIdentifier(g)) { grid = g; stop.pointee = true }
+                // Text put in beside a table, or a part cut off from it, still has its grid, which is the other's.
+                if let g = (value as? NoteTableRow)?.grid, !used.contains(ObjectIdentifier(g)), rows?[ObjectIdentifier(g)]?.contains(where: { !NSLocationInRange($0, table.range) }) != true { grid = g; stop.pointee = true }
             }
             let shown = grid ?? NoteGrid()
             used.insert(ObjectIdentifier(shown))
@@ -58,6 +60,15 @@ enum NoteTables {
             for row in [nil] + Array(0..<table.rowCount) { set(storage, s, table, shown, row) }
             at = NSMaxRange(table.range)
         }
+    }
+
+    /// Where each grid's lines are.
+    private static func rows(_ storage: NSTextStorage) -> [ObjectIdentifier: [Int]] {
+        var out: [ObjectIdentifier: [Int]] = [:]
+        storage.enumerateAttribute(.noteTable, in: NSRange(location: 0, length: storage.length)) { value, r, _ in
+            if let grid = (value as? NoteTableRow)?.grid { out[ObjectIdentifier(grid), default: []].append(r.location) }
+        }
+        return out
     }
 
     /// Only a line that's new or a different height, since the text view lays every one out again.
