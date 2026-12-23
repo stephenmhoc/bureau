@@ -116,7 +116,7 @@ enum SampleData {
         for (title, tags) in [("Offsite", ["work", "travel"]), ("Reading list", ["home"]), ("Bread", ["home"])] {
             if let id = lib.snapshot.notes.first(where: { $0.title == title })?.id { lib.setTags(id, tags) }
         }
-        let post = lib.addNote("Why I switched tools", body: "Every tool I loved was an island. My to-dos lived in one app, my notes in another, my posts in a third. None of them came with me to my work laptop, and my agents couldn't reach any of them.\n\n| App | Work Mac | Agents |\n|---|---|---|\n| To-dos | No | URL scheme only |\n| Notes | No | This Mac only |\n\nSo I'm building one place for all three.\n", in: NotePlace(project: blog))
+        let post = lib.addNote("Why I switched tools", body: "Every tool I loved was an island. My to-dos lived in one app, my notes in another, my posts in a third. None of them came with me to my work laptop, and my agents couldn't reach any of them.\n\n| App | Work Mac | Agents |\n|---|---|---|\n| To-dos | No | URL scheme only |\n| Notes | No | This Mac only |\n\nSo I'm building one place for all three, with a sync server of my own.\n", in: NotePlace(project: blog))
         if let post {
             lib.setPinned([post], true)
             if let todo = lib.snapshot.todos.first(where: { $0.title.hasPrefix("Finish the post") }) { lib.link(todo.ref, to: RecordRef(.note, post)) }
@@ -142,7 +142,7 @@ enum SampleData {
             ("Claude Code", ["kind": "note", "title": "Page speed: what I tried", "unreviewed": 1, "conflicts": 1, "project": .ref(website),
                              "body": "The home page went from 2.8 s to 1.1 s.\n\n- Images are now sized for the screen\n- The font loads after the text\n\nThe footer script is still slow. It needs a decision from you.\n"]),
             ("Nightly", ["kind": "journal", "title": "Sunday night",
-                         "body": "A quiet weekend, a busy Monday ahead. Two threads.\n\n## Your Monday is front-loaded\n\nRoadmap at 10:30, offsite at 1. Muse suggested an agenda; it's waiting in From agents.\n\n## Still following\n\nThe staging token, which expires this week.\n"]),
+                         "body": "A quiet weekend, a busy Monday ahead. Two threads.\n\n## Your Monday is front-loaded\n\nRoadmap at 10:30, offsite at 1. Muse suggested an agenda; it's waiting in From agents. Priya hasn't said whether IT allows your sync server.\n\n## Still following\n\nThe staging token, which expires this week.\n"]),
         ]
         let pulled = states + written.enumerated().map { i, w in
             RecordState(ref: RecordRef(.note, .v7()), fields: w.1, clocks: [:], deleted: false, createdBy: .agent(agent: w.0, session: "sample-n\(i)"),

@@ -199,7 +199,7 @@ public extension LibrarySnapshot {
             let evening = items.filter(\.evening)
             var sections = groupsToday ? todayGroups(day) : [ListSection(kind: .plain, title: nil, todos: day)]
             if !evening.isEmpty { sections.append(ListSection(kind: .evening, title: "This Evening", todos: evening)) }
-            return ListContent(sections: sections, suggested: suggested, projects: [])
+            return ListContent(sections: sections, suggested: suggested.filter { isForToday($0, today, calendar) }, projects: [])
 
         case .upcoming:
             // A to-do shows on its When day; one with no future When but a deadline ahead shows on its deadline day,

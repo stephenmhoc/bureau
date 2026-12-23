@@ -135,6 +135,17 @@ public final class AttachmentStore {
         return (added, AttachmentLink.markdown(added.id, alt: name, isImage: false))
     }
 
+    #if DEBUG
+    /// Sample data's images, which are here as if they had come from the server.
+    /// - Parameter isAway: as if they hadn't come yet.
+    /// - Returns: what their record names them by.
+    public func keepSample(_ data: Data, isAway: Bool = false) throws -> (blob: String, key: String) {
+        let sealed = try Blob.seal(data)
+        if !isAway { try files.keep(sealed.ciphertext, as: sealed.id) }
+        return (sealed.id, sealed.key)
+    }
+    #endif
+
     private func add(_ data: Data, mime: String, size: (Int, Int)?, to note: UUID) async throws -> Attachment {
         guard data.count <= Blob.maxPlainBytes else { throw Failure.tooLarge }
         let sealed = try await Self.offMain { try Blob.seal(data) }

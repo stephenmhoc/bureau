@@ -40,6 +40,7 @@
 		17FA3F5F7D20D13A68310FB8 /* AppLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3773524C35FF2908CFE99421 /* AppLink.swift */; };
 		198B4CBE4866E33AC0A1568C /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3861D9C9EC47C6AE77CDE70 /* Palette.swift */; };
 		19A5410C9EF255C04E78ABC2 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 966E130CB793F1CA5C6A41A8 /* AppModel.swift */; };
+		1A219D4512639E6436CFF1B8 /* SampleHandwriting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AFC34706E297B5D28DBE101 /* SampleHandwriting.swift */; };
 		1AB8C1E44F408EFC03B4ABAB /* BureauKit in Frameworks */ = {isa = PBXBuildFile; productRef = BA79CB43BAF191BBF18BAC0D /* BureauKit */; };
 		1ABF48370CAE1B35DEAAB975 /* CardSpot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 770AF3C44B4A820546A8F2DD /* CardSpot.swift */; };
 		1C43F45897E12B868DA87AA9 /* NoteRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E76DA287EC36F62B2361F5D /* NoteRows.swift */; };
@@ -206,6 +207,7 @@
 		A93D000A712B01E3A00F9C5A /* Gestures.swift in Sources */ = {isa = PBXBuildFile; fileRef = E049377C3CB713E491610329 /* Gestures.swift */; };
 		A9C868193D5BD2B7F16CFFC4 /* Replica.swift in Sources */ = {isa = PBXBuildFile; fileRef = 725965BA7AD3739D30E6A2FA /* Replica.swift */; };
 		A9CD1EEDA93CD8B089883310 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 68CAB6D2541D4FA7088C6121 /* Assets.xcassets */; };
+		AB087F61A9E9EC1426C75A61 /* SampleHandwriting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AFC34706E297B5D28DBE101 /* SampleHandwriting.swift */; };
 		AC3CBCF65EEEB1E7606E8961 /* ConnectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B351AA285BAAB54A4D2F30 /* ConnectTests.swift */; };
 		ACAC07B07172181EBAE671A4 /* SystemIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3387C96A065A57B8204A4238 /* SystemIntegration.swift */; };
 		ADAF1372312A5A20EF54975F /* WindowModel+Notes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA316CB458F2F80647531A2 /* WindowModel+Notes.swift */; };
@@ -506,6 +508,7 @@
 		9876951796D038CA379EC18B /* DatePickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatePickers.swift; sourceTree = "<group>"; };
 		98F9C61EC914F871C9992EF0 /* NewNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewNote.swift; sourceTree = "<group>"; };
 		9A2EBC7A6FC6BC614C883530 /* NoteMarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteMarks.swift; sourceTree = "<group>"; };
+		9AFC34706E297B5D28DBE101 /* SampleHandwriting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandwriting.swift; sourceTree = "<group>"; };
 		9BCD1709A7BBF4AE302ACFD2 /* TodoCheckbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoCheckbox.swift; sourceTree = "<group>"; };
 		9DDC926934CF3B7692412835 /* BureauKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BureauKit; path = Packages/BureauKit; sourceTree = SOURCE_ROOT; };
 		9F6E27A6D1DF9D5159C5B1BF /* WindowModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowModel.swift; sourceTree = "<group>"; };
@@ -1082,6 +1085,7 @@
 				4A99C62522D2DD7D8DB47672 /* Reminders.swift */,
 				4D4BFF392C444404EC6A7CF2 /* RichPaste.swift */,
 				6595F5146798C36C1FBACDED /* SampleData.swift */,
+				9AFC34706E297B5D28DBE101 /* SampleHandwriting.swift */,
 				B29590FA295D9B4E44598685 /* SampleHistory.swift */,
 				B8F5B5920A8F0B369FC5C5A8 /* SamplePublishing.swift */,
 				8051D73F61F6CBF2BC868FFD /* SidebarOutline.swift */,
@@ -1577,6 +1581,7 @@
 				BE09A77E5E77336AB262ECFC /* RouteHandler.swift in Sources */,
 				60C2608F820A4210C4639241 /* RowDrag.swift in Sources */,
 				2BBDD10FF6D187676A231850 /* SampleData.swift in Sources */,
+				1A219D4512639E6436CFF1B8 /* SampleHandwriting.swift in Sources */,
 				D949011944CD9082E75DFE56 /* SampleHistory.swift in Sources */,
 				2EEBB9D2C7BD48E72A8A7C33 /* SampleKeyboard.swift in Sources */,
 				95FDC4DD8BFBA82FACD4B056 /* SampleLaunchOptions.swift in Sources */,
@@ -1681,6 +1686,7 @@
 				02317B2D4064A772789F3EB0 /* Reminders.swift in Sources */,
 				9EFC4FE1ACD380DEB55AE1F2 /* RichPaste.swift in Sources */,
 				85CE30B9ABDFFF33692B9C1D /* SampleData.swift in Sources */,
+				AB087F61A9E9EC1426C75A61 /* SampleHandwriting.swift in Sources */,
 				F52C31C94F14350BCD76B9C0 /* SampleHistory.swift in Sources */,
 				281D4C9345C9F6AB1B0CA874 /* SampleLaunchOptions.swift in Sources */,
 				C624698F71592E0C46913E5A /* SamplePublishing.swift in Sources */,
