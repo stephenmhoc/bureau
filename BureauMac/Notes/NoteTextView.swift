@@ -235,7 +235,7 @@ final class NoteTextView: NSTextView {
         // Centred whenever there's room, with a margin that never goes below the minimum.
         let measure = Self.measure(editor.styler.size)
         // A handwritten note can have its page beside the text, and then is as wide as the two.
-        let mode = paper == nil ? .text : PageMode.saved, room = bounds.width - Self.margin * 2, isBeside = mode == .both && room >= Self.roomForBoth
+        let mode = paper == nil ? .text : editor.shows, room = bounds.width - Self.margin * 2, isBeside = mode == .both && room >= Self.roomForBoth
         let shape = paper?.shape ?? .zero, tall = shape.height / max(shape.width, 1)
         let widest = isBeside ? measure + Self.gutter + 440 : mode == .page ? (measure * 1.25).rounded() : measure
         let side = max(Self.margin, ((bounds.width - widest) / 2).rounded()), whole = min(widest, bounds.width - side * 2)
@@ -274,8 +274,9 @@ final class NoteTextView: NSTextView {
 
     /// With no room in its container only a line of the text is laid out, and that isn't drawn, clicked or typed in.
     private func hideText(_ hides: Bool) {
+        let hadKeyboard = window?.firstResponder === self || window?.firstResponder === cell
         if hides {
-            if window?.firstResponder === self || window?.firstResponder === cell { window?.makeFirstResponder(nil) }
+            if hadKeyboard { window?.makeFirstResponder(nil) }
             // Nothing is done to a selection that can't be seen.
             editor?.tables.settle()
             setSelectedRange(NSRange(location: NSMaxRange(selectedRange()), length: 0))
@@ -284,6 +285,8 @@ final class NoteTextView: NSTextView {
         textContainer?.size.height = hides ? 0.5 : .greatestFiniteMagnitude
         isEditable = !hides && editor?.isEditable == true
         isSelectable = !hides
+        // ⌘Z still finds what I wrote, and shows it.
+        if hides, hadKeyboard { window?.makeFirstResponder(self) }
     }
 
     override func draw(_ dirtyRect: NSRect) {

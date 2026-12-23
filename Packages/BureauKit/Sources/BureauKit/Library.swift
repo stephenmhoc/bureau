@@ -582,7 +582,8 @@ public final class Library {
         let inTrash = refs.filter { ref in (try? store.record(ref)).map { $0.deleted && !$0.purged } ?? false }
         guard !inTrash.isEmpty else { return }
         _ = run { for ref in inTrash { try store.perform(.purge, on: ref) } }
-        if inTrash.contains(where: { $0.type == .note }) { forgetPurgedPlaces() }
+        let notes = Set(inTrash.filter { $0.type == .note }.map(\.id))
+        if !notes.isEmpty { forgetPurgedPlaces(); dropSuggestions(of: notes) }
     }
 
     /// Takes back something just made here, or a repeat's unused next copy, without it reaching the Trash. If someone else
@@ -631,6 +632,8 @@ public final class Library {
         }) else { return }
         undo?.registerUndo(withTarget: self) { lib in lib.undiscard(ref, undo: undo) }
     }
+
+    func takeAway(_ ref: RecordRef) { discard(ref) }
 
     private func undiscard(_ ref: RecordRef, undo: UndoManager?) {
         guard run({
@@ -881,6 +884,8 @@ extension RecordState {
     var isInTrash: Bool {
         guard deleted, !purged else { return false }
         guard fields[Schema.discarded] == true else { return true }
+        // Nobody had added it.
+        if fields["state"]?.string == TodoState.suggested.rawValue { return false }
         if ref.type == .note, ["title", Schema.body].contains(where: { !(fields[$0]?.string ?? "").allSatisfy(\.isWhitespace) }) { return true }
         let node = clocks[Schema.discarded]?.node
         return writers.count > 1 && writers.contains { $0.node != node }

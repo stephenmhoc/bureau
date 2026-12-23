@@ -87,7 +87,7 @@ struct PageTodosBox: View {
 
     private func rows(_ todos: [PageTodo], _ note: Note) -> some View {
         ForEach(todos) { t in
-            PageTodoRow(item: t, note: note, model: model)
+            PageTodoRow(item: t, note: note, model: model) { ScreenModel.animated { remove(t, note) } }
                 .contextMenu {
                     if t.isSuggested { Button("Add", systemImage: "plus") { ScreenModel.animated { library.accept(t.id, undo: model.undo) } } }
                     Button(t.isSame ? "Remove Link" : t.isSuggested ? "Not Now" : "Remove Link", systemImage: "xmark") { ScreenModel.animated { remove(t, note) } }
@@ -105,6 +105,7 @@ private struct PageTodoRow: View {
     let item: PageTodo
     let note: Note
     let model: ScreenModel
+    let remove: () -> Void
     @Environment(Library.self) private var library
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -132,12 +133,23 @@ private struct PageTodoRow: View {
                 }
             }
             if item.isSuggested {
-                Button { ScreenModel.animated { library.accept(t.id, undo: model.undo) } } label: {
-                    Text("Add").type(15, .semibold).foregroundStyle(Palette.ink).padding(.horizontal, 14).padding(.vertical, 6)
-                        .background(Capsule().fill(Palette.pill)).contentShape(Capsule().inset(by: -6))
+                HStack(spacing: 2) {
+                    Button(action: remove) {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.muted)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("Not Now, \(title)")
+                    Button { ScreenModel.animated { library.accept(t.id, undo: model.undo) } } label: {
+                        Text("Add").type(15, .semibold).foregroundStyle(Palette.ink).padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(Capsule().fill(Palette.pill)).contentShape(Capsule().inset(by: -6))
+                    }
+                    .buttonStyle(ChipStyle())
+                    .accessibilityLabel("Add \(title)")
                 }
-                .buttonStyle(ChipStyle())
-                .accessibilityLabel("Add \(title)")
+                // As tall as a finger, in a row no taller for it.
+                .padding(.vertical, -7)
             }
         }
         .type(16)

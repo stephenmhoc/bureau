@@ -28,7 +28,7 @@ struct NoteWindow: View {
                             ToolbarSpacer(.fixed)
                         }
                         if library.snapshot.note(editor.id)?.page != nil {
-                            ToolbarItem(placement: .primaryAction) { NotePageModePicker(room: width) }
+                            ToolbarItem(placement: .primaryAction) { NotePageModePicker(editor: editor, room: width) }
                             ToolbarSpacer(.fixed)
                         }
                         ToolbarItemGroup(placement: .primaryAction) { if let model { NoteHistoryButton(host: model) } }

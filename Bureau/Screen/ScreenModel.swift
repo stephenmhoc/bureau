@@ -98,7 +98,7 @@ final class ScreenModel {
 
     var undo: UndoManager? {
         get { session.undo }
-        set { session.undo = newValue }
+        set { session.undo = newValue; UndoTimes.follow(newValue) }
     }
 
     init(library: Library, list: ListID? = .today) {

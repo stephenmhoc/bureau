@@ -163,19 +163,29 @@ struct HandwrittenTests {
         #expect(try corner(kept)[0] == 0xFF)
     }
 
-    @Test func undoLeavesHiddenTextAlone() throws {
+    @Test func undoShowsTheTextItChanges() throws {
         let e = try open(), was = e.session.text
         e.view.selectedRange = NSRange(location: 0, length: 0)
         if e.textView(e.view, shouldChangeTextIn: e.view.selectedRange, replacementText: "x") { e.view.insertText("x") }
         let written = e.session.text
         #expect(written != was)
         e.show(.page)
-        #expect(!e.view.undo.canUndo)
-        e.undo()
-        #expect(e.session.text == written)
-        e.show(.both)
-        e.undo()
-        #expect(e.session.text == was)
+        // Nothing is typed in, and ⌘Z, a shake and three fingers still find it.
+        #expect(e.page.isFirstResponder)
+        let undo = try #require(e.page.undoManager)
+        #expect(undo.canUndo)
+        undo.undo()
+        #expect(e.session.text == was && e.shows == .both && e.view.isEditable && PageMode.saved == .page)
+        e.show(.page)
+        try #require(e.page.undoManager).redo()
+        #expect(e.session.text == written && e.shows == .both)
+        // What was done last goes first: here, adding what's on the page.
+        e.show(.page)
+        let window = try #require(window.undoManager), t = try #require(library.snapshot.pageTodos(of: try note("Offsite — sync and agents")).first { $0.isSuggested })
+        model.undo = window
+        library.accept(t.id, undo: window)
+        try #require(e.page.undoManager).undo()
+        #expect(library.snapshot.todo(t.id)?.state == .suggested && e.session.text == written && e.view.hidesText)
     }
 
     /// As Nightly sends it, once it has read the page.

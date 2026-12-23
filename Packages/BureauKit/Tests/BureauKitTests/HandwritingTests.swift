@@ -77,6 +77,28 @@ struct HandwritingTests {
         #expect(on().filter(\.isSuggested).map(\.id) == [found[1]])
     }
 
+    /// What was found on a page goes and comes back with it, however it's deleted, and what I've added stays.
+    @Test func aDeletedPagesSuggestionsGoWithIt() throws {
+        let note = try page(), ids = [1, 2].map { UUID.v7(now: .now.addingTimeInterval($0)) }
+        try pull(ids.map { (RecordRef(.todo, $0), ["title": "Ask", "state": "suggested", "sortKey": "U", "source": .string("scan:\(note.id.uuidString.lowercased())#\($0)")]) }
+            + ids.map { (RecordRef(.link, .v7()), ["from": .string(RecordRef(.todo, $0).description), "to": .string(note.ref.description)]) })
+        func suggested() -> [UUID] { library.list(.today).suggested.map(\.id) }
+        library.accept(ids[0])
+        step { library.deleteNotes([note.id], undo: undo) }
+        #expect(suggested().isEmpty && library.list(.inbox).allTodos.map(\.id) == [ids[0]])
+        #expect(library.trash().allTodos.isEmpty && library.trashCount == 1, "only the note is in the Trash")
+        undo.undo()
+        #expect(suggested() == [ids[1]] && library.snapshot.pageTodos(of: note).map(\.id) == ids)
+        library.deleteNotes([note.id])
+        library.putBack([note.id])
+        #expect(suggested() == [ids[1]])
+        // For good, there's nothing they could come back with.
+        library.deleteNotes([note.id])
+        library.emptyTrash()
+        #expect(library.snapshot.todo(ids[1]) == nil && library.snapshot.todo(ids[0])?.isOpen == true)
+        #expect(library.trash().allTodos.isEmpty && library.trashCount == 0)
+    }
+
     /// A notebook brought in whole would bury what agents suggest for today.
     @Test func todayOffersOnlyRecentPagesToDos() throws {
         for (ago, title) in [(2, "New"), (30, "Old")] {

@@ -24,6 +24,23 @@ final class NotePaperView: NSView, NSDraggingSource {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    /// Something that was searched for is written on it. Where on it nobody knows.
+    func light() {
+        guard !isHidden else { return }
+        let glow = NSHostingView(rootView: RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.star, lineWidth: 3))
+        glow.sizingOptions = []
+        glow.safeAreaRegions = []
+        glow.frame = bounds
+        glow.autoresizingMask = [.width, .height]
+        glow.setAccessibilityIdentifier("pageMatch")
+        addSubview(glow)
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            await NSAnimationContext.runAnimationGroup { $0.duration = 0.6; glow.animator().alphaValue = 0 }
+            glow.removeFromSuperview()
+        }
+    }
+
     func show(_ id: UUID) {
         guard id != self.id, let files = page?.editor?.files, let app = files.app else { return }
         self.id = id
@@ -216,15 +233,15 @@ struct NotePageTodos: View {
 /// View's items for a handwritten note.
 struct NotePageItems: View {
     let editor: NoteEditor?
-    /// Read so the tick follows it.
-    @AppStorage(PageMode.key) private var mode = PageMode.both
 
     var body: some View {
         let hasPage = editor?.note?.page != nil
-        Picker("Handwritten Notes", selection: Binding(get: { mode }, set: { NoteEditor.setPageMode($0) })) {
-            ForEach(PageMode.allCases) { Text($0 == .both ? "Page and Text" : $0 == .page ? "Page Only" : "Text Only").tag($0) }
+        Menu("Handwritten Notes") {
+            ForEach(Array(PageMode.allCases.enumerated()), id: \.element) { i, shows in
+                Toggle(shows.command, isOn: Binding(get: { editor?.shows == shows }, set: { _ in NoteEditor.setPageMode(shows) }))
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: [.command, .option])
+            }
         }
-        .pickerStyle(.menu)
         .disabled(!hasPage)
         Button("Quick Look Page") { editor?.page.paper?.open() }.keyboardShortcut("y").disabled(!hasPage)
     }
@@ -232,17 +249,17 @@ struct NotePageItems: View {
 
 /// The toolbar's choice of the page, its text or both.
 struct NotePageModePicker: View {
+    let editor: NoteEditor
     /// How wide the window's page is: a narrow one has room for a menu, or Search would have to make way.
     let room: CGFloat
-    @AppStorage(PageMode.key) private var mode = PageMode.both
 
     var body: some View {
-        let choice = Picker("Show", selection: Binding(get: { mode }, set: { NoteEditor.setPageMode($0) })) {
+        let choice = Picker("Show", selection: Binding(get: { editor.shows }, set: { NoteEditor.setPageMode($0) })) {
             ForEach(PageMode.allCases) { Text($0.title).tag($0) }
         }
         Group {
             if room < 760 {
-                Menu("Show", systemImage: mode.symbol) { choice.pickerStyle(.inline).labelsHidden() }.menuIndicator(.hidden)
+                Menu("Show", systemImage: editor.shows.symbol) { choice.pickerStyle(.inline).labelsHidden() }.menuIndicator(.hidden)
             } else { choice.pickerStyle(.segmented) }
         }
         .help("Show the Page, Its Text or Both")

@@ -11,17 +11,24 @@ final class NoteUndo: UndoManager {
         disableUndoRegistration()
     }
 
-    /// Nothing changes out of sight, while only a handwritten note's page shows.
-    override var canUndo: Bool { editor.map { $0.steps.canUndo && !$0.view.hidesText } ?? false }
-    override var canRedo: Bool { editor.map { $0.steps.canRedo && !$0.view.hidesText } ?? false }
-    override var undoActionName: String { editor?.steps.undos.last?.name ?? "" }
-    override var redoActionName: String { editor?.steps.redos.last?.name ?? "" }
+    /// The window's, when only a handwritten note's page shows and what was done last was there, such as adding a to-do on it.
+    private func window(_ can: (UndoManager) -> Bool, _ time: (UndoManager) -> UInt64, _ mine: UInt64?) -> UndoManager? {
+        guard let editor, editor.view.hidesText, let window = editor.page.next?.undoManager, can(window) else { return nil }
+        return mine.map { time(window) > $0 } ?? true ? window : nil
+    }
+    private var windowUndo: UndoManager? { window(\.canUndo, UndoTimes.undo, editor?.steps.undos.last?.at) }
+    private var windowRedo: UndoManager? { window(\.canRedo, UndoTimes.undone, editor?.steps.redos.last?.undone) }
+
+    override var canUndo: Bool { editor?.steps.canUndo ?? false || windowUndo != nil }
+    override var canRedo: Bool { editor?.steps.canRedo ?? false || windowRedo != nil }
+    override var undoActionName: String { windowUndo?.undoActionName ?? editor?.steps.undos.last?.name ?? "" }
+    override var redoActionName: String { windowRedo?.redoActionName ?? editor?.steps.redos.last?.name ?? "" }
     override var undoMenuItemTitle: String { undoMenuTitle(forUndoActionName: undoActionName) }
     override var redoMenuItemTitle: String { redoMenuTitle(forUndoActionName: redoActionName) }
 
     override func undo() {
         guard canUndo else { return }
-        editor?.undo()
+        if let window = windowUndo { window.undo() } else { editor?.undo() }
         NotificationCenter.default.post(name: .NSUndoManagerDidUndoChange, object: self)
     }
 
@@ -29,7 +36,7 @@ final class NoteUndo: UndoManager {
 
     override func redo() {
         guard canRedo else { return }
-        editor?.redo()
+        if let window = windowRedo { window.redo() } else { editor?.redo() }
         NotificationCenter.default.post(name: .NSUndoManagerDidRedoChange, object: self)
     }
 
