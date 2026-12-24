@@ -6,6 +6,20 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.4.0</title>
+      <pubDate>Thu, 24 Dec 2026 04:49:35 GMT</pubDate>
+      <sparkle:version>338</sparkle:version>
+      <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;&lt;b&gt;Handwritten pages.&lt;/b&gt; Pages from a reMarkable show up as notes, with the page beside its text. Correct the text and it stays corrected. Switch between Both, Page and Text with ⌥⌘1–3.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;To-dos on a page&lt;/b&gt; can be added to your lists with a click.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Search&lt;/b&gt; covers to-dos, notes, handwriting and the journal together, and opens what it finds beside the results.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Dark Mode&lt;/b&gt; shows pages as dark paper. Copies and prints use the original.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.4.0-mac/Bureau-0.4.0.dmg" length="20693317" type="application/octet-stream" sparkle:edSignature="lP+NJ478narP14vuT7mAMHFwSvJPPv75h3NnJYPKZRDAc8OOahIcZd4zn2Zorq/jYVlHM85yJNQqo5+MRUDEDA==" />
+    </item>
+    <item>
       <title>Version 0.3.0</title>
       <pubDate>Wed, 23 Dec 2026 18:48:31 GMT</pubDate>
       <sparkle:version>297</sparkle:version>
