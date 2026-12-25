@@ -22,6 +22,7 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink("Devices") { DevicesView() }.disabled(!app.hasDevices)
+                    NavigationLink("Agents") { AgentsView() }.disabled(!app.hasDevices)
                     NavigationLink("Publishing") {
                         Form { PublishingSettings() }.navigationTitle("Publishing").navigationBarTitleDisplayMode(.inline)
                     }
@@ -52,6 +53,7 @@ struct SettingsView: View {
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .environment(\.showFromSettings, ShowFromSettings(leave: dismiss))
         .task { await app.reminders.readPermission() }
         // The badge needs the same permission as reminders, so choosing one asks.
         .onChange(of: badge) { _, new in

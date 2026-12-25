@@ -63,6 +63,7 @@ struct TextBox: UIViewRepresentable {
     var accessory: UIView?
     /// Return, if it doesn't make a new line. The text is then one line.
     var onReturn: (() -> Void)?
+    var returnKey: UIReturnKeyType?
     var onDeleteEmpty: (() -> Void)?
     /// Several lines pasted into a one-line text; otherwise they're joined.
     var onPasteLines: (([String]) -> Void)?
@@ -86,7 +87,7 @@ struct TextBox: UIViewRepresentable {
         view.keys = keys
         view.accessibilityLabel = label
         view.onReturn = onReturn
-        view.returnKeyType = onReturn == nil ? .default : onPasteLines == nil ? .done : .next
+        view.returnKeyType = returnKey ?? (onReturn == nil ? .default : onPasteLines == nil ? .done : .next)
         view.placeholder.text = placeholder
         view.show(text: text, style: style, highlights: highlights)
         view.wantsFocus = isFocused

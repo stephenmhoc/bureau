@@ -1,0 +1,149 @@
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// What an agent did, a session at a time, and undoing one.
+struct AgentSessionsView: View {
+    let agent: String
+    let library: Library
+    @Environment(AppModel.self) private var app
+    @State private var work: [AgentSessionWork]?
+    /// Those the server hasn't undone yet.
+    @State private var undoing: Set<UUID> = []
+
+    var body: some View {
+        List {
+            ForEach(work ?? []) { session in SessionSection(work: session, isUndoing: undoing.contains(session.id), library: library) { undo(session.id) } }
+        }
+        .overlay {
+            if work?.isEmpty == true {
+                ContentUnavailableView("Nothing yet", systemImage: "sparkles", description: Text("What \(AgentTitle.of(agent)) adds and changes will be listed here."))
+            }
+        }
+        .navigationTitle("What It Did").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: library.snapshot, initial: true) { read() }
+        .onChange(of: app.syncStatus) { read() }
+        .refreshable { app.syncNow() }
+    }
+
+    private func read() {
+        let new = library.agentWork(of: agent).filter { !$0.made.isEmpty || !$0.changed.isEmpty || $0.session.undoneAt != nil }
+        let waiting = Set(((try? library.store.pending(limit: .max)) ?? []).compactMap { op in if case .undoSession = op.kind { op.record.id } else { nil } })
+        withAnimation(work == nil ? nil : Motion.rows(reduce: UIAccessibility.isReduceMotionEnabled)) { (work, undoing) = (new, waiting) }
+    }
+
+    private func undo(_ id: UUID) { library.undoSession(id); read() }
+}
+
+private struct SessionSection: View {
+    let work: AgentSessionWork
+    let isUndoing: Bool
+    let library: Library
+    let undo: () -> Void
+    @State private var isAsking = false
+    @State private var showsAll = false
+
+    /// More than this are behind Show All.
+    private static let few = 6
+
+    var body: some View {
+        let session = work.session, all = work.made.map { ($0, false) } + work.changed.map { ($0, true) }
+        let shown = showsAll || all.count <= Self.few + 1 ? all : Array(all.prefix(Self.few))
+        Section {
+            ForEach(shown, id: \.0) { ref, isChange in ItemRow(ref: ref, isChange: isChange, library: library) }
+            if shown.count < all.count { Button("Show All \(all.count)") { withAnimation { showsAll = true } } }
+            if let undone = session.undoneAt, !isUndoing { undoneRow(undone) }
+            if isUndoing {
+                HStack(spacing: 10) { ProgressView(); Text("Undone once this syncs").foregroundStyle(Palette.muted) }
+            } else if !all.isEmpty || session.skipped.contains(where: { $0.reason.hasPrefix("built on") }) {
+                Button("Undo Session…") { isAsking = true }
+                    .confirmationDialog("Undo this session?", isPresented: $isAsking, titleVisibility: .visible) {
+                        Button("Undo Session", role: .destructive, action: undo)
+                    } message: { Text("What it made is deleted and what it changed goes back. Anything you’ve changed or kept since stays as it is.") }
+            }
+        } header: {
+            if let at = session.startedAt { Text(Self.when(at, library)) }
+        }
+    }
+
+    private func undoneRow(_ at: Date) -> some View {
+        let session = work.session
+        return VStack(alignment: .leading, spacing: 6) {
+            Label("You undid \(session.undone == 1 ? "1 change" : "\(session.undone ?? 0) changes")", systemImage: "arrow.uturn.backward").foregroundStyle(Palette.ink)
+            if !session.skipped.isEmpty {
+                Text("Left as they are:").font(.subheadline).foregroundStyle(Palette.muted)
+                ForEach(session.skipped.prefix(20), id: \.self) { s in
+                    Text("\(SessionItem(s.record, library)?.title ?? "Something deleted"): \(SessionWords.why(s.reason))").font(.subheadline).foregroundStyle(Palette.muted)
+                }
+                if session.skipped.count > 20 { Text("and \(session.skipped.count - 20) more").font(.subheadline).foregroundStyle(Palette.muted) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func when(_ at: Date, _ library: Library) -> String {
+        DayText.logbook(Day(at, calendar: library.calendar), today: library.today, calendar: library.calendar) + ", " + DayText.time(at)
+    }
+}
+
+enum SessionWords {
+    /// Why the server left something of a session alone.
+    static func why(_ reason: String) -> String {
+        switch reason {
+        case "kept": "you kept it"
+        case "changed since": "changed since"
+        case "conflicts with later changes": "the same lines changed later"
+        case _ where reason.hasPrefix("built on"): "a later session went on from it. Undo that one first."
+        default: reason
+        }
+    }
+}
+
+/// A to-do, note or project as it is now.
+struct SessionItem {
+    var title: String
+    var symbol: String
+    var tint: Color
+    var isDone = false
+
+    init?(_ ref: RecordRef, _ library: Library) {
+        let s = library.snapshot
+        switch ref.type {
+        case .todo:
+            guard let t = s.todo(ref.id) else { return nil }
+            (title, symbol, tint, isDone) = (t.title.isEmpty ? "New To-Do" : t.title, t.isDone ? "checkmark.circle.fill" : "circle", t.isDone ? Palette.blue : Palette.checkBorder, t.isDone)
+        case .note:
+            guard let n = s.note(ref.id) else { return nil }
+            (title, symbol, tint) = (n.displayTitle, "note.text", Palette.note)
+        case .project:
+            guard let p = s.project(ref.id) else { return nil }
+            (title, symbol, tint) = (p.title.isEmpty ? "New Project" : p.title, "circle.circle", Palette.blue)
+        default: return nil
+        }
+    }
+}
+
+private struct ItemRow: View {
+    let ref: RecordRef
+    let isChange: Bool
+    let library: Library
+    @Environment(\.showFromSettings) private var show
+
+    var body: some View {
+        if let item = SessionItem(ref, library) {
+            Button { show(ref.id) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: item.symbol).foregroundStyle(item.tint).frame(width: 24).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title).foregroundStyle(Palette.ink).lineLimit(3)
+                        Text((isChange ? "Changed" : "Added") + (item.isDone ? ", now done" : "")).font(.subheadline).foregroundStyle(Palette.muted)
+                    }
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}

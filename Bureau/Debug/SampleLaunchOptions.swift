@@ -27,6 +27,7 @@ enum SampleLaunchOptions {
                 }
             }
         }
+        SampleAgents.fill(model.library)
         let s = model.library.snapshot
         if let name = d.string(forKey: "BureauSampleList") {
             if name == "lists" { model.shown = nil }

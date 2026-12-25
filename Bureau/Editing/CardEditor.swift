@@ -2,6 +2,7 @@ import BureauCore
 import BureauKit
 import Foundation
 import Observation
+import SwiftUI
 
 /// What's being typed in the open to-do. The window's model owns it, not the card, so scrolling the card away,
 /// commands, leaving the list and the app going to the background can all save it, whatever SwiftUI is doing.
@@ -14,6 +15,10 @@ final class CardEditor: CardEditing {
     var title: String { didSet { if title != oldValue { saveSoon() } } }
     var notes: String { didSet { if notes != oldValue { saveSoon() } } }
     var checklist: [ChecklistItem] { didSet { if checklist != oldValue { saveSoon() } } }
+    /// What I'm answering the agent that has it. Not part of the to-do until it's sent.
+    var reply: String { didSet { if reply != oldValue { AgentReplies[id] = reply } } }
+    /// Whether there's a field for it when the agent isn't asking: to change an answer, or to say what's still to do.
+    private(set) var isReplying = false
     var focus: CardField?
     @ObservationIgnored var focusAfterPicker: CardField?
 
@@ -26,10 +31,18 @@ final class CardEditor: CardEditing {
 
     init(_ todo: Todo, session: ListSession) {
         id = todo.id
-        (title, notes, checklist) = (todo.title, todo.notes, todo.checklist)
+        (title, notes, checklist, reply) = (todo.title, todo.notes, todo.checklist, AgentReplies[todo.id])
         base = todo
         self.session = session
     }
+
+    /// - Parameter text: what to start from, unless something was already being typed.
+    func startReply(_ text: String = "") {
+        if reply.isEmpty { reply = text }
+        withAnimation(EditMotion.rows) { isReplying = true; focus = .reply }
+    }
+
+    func sentReply() { withAnimation(EditMotion.rows) { (reply, isReplying, focus) = ("", false, nil) } }
 
     private static func line(_ s: String) -> String {
         s.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
