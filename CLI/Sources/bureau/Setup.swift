@@ -12,7 +12,7 @@ private let thisTool = (Bundle.main.executableURL ?? URL(filePath: CommandLine.a
 
 private func skillFiles(_ agent: String) -> SkillFiles { SkillFiles(folder: ClaudeCode().skills, tool: thisTool, agent: agent) }
 
-/// Brings this agent's installed skills up to this version, and says whether it has the main one.
+/// Brings this agent's installed skills up to this version, and says whether it has them all.
 @discardableResult
 func refreshSkills(_ c: Connection) -> Bool {
     let home = ClaudeCode().home
@@ -21,7 +21,7 @@ func refreshSkills(_ c: Connection) -> Bool {
     for folder in [files.folder] + [".agents/skills", ".codex/skills", ".cursor/skills", ".gemini/skills"].map({ home.appending(path: $0) }) {
         SkillFiles(folder: folder, tool: files.tool, agent: files.agent).refresh()
     }
-    return files.hasCore
+    return files.hasAll
 }
 
 /// What became of each skill, in words.

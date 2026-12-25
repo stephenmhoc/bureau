@@ -36,7 +36,7 @@ struct CatchUp: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(commandName: "catch-up", abstract: "What's waiting for you, the owner's rules, their Today and what changed. Start here.")
     @OptionGroup var common: Common
 
-    @Option(help: "At a later check-in, the `now` of your last one: shows only what's new. Or 24h, 7d or a day.")
+    @Option(help: "At a later check-in, the `next_since` of your last one: shows only what's new. Or 24h, 7d or a day.")
     var since: String?
 
     @MainActor func execute() async throws {

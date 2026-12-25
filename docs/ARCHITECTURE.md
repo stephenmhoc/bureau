@@ -462,11 +462,11 @@ A local stdio MCP server in the CLI.
 - **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless. It asks what the key allows at most once a minute, and again after any refusal: every call reads or writes through the server, so a pause or a revoked key shows on the very next one. When what it may do or see changes, the replica is thrown away and filled again: what it may now see was never sent, and what it may no longer see has to go.
 - **Rules.** The owner's rules for agents are in the server's instructions, cut at 1,200 characters, and in `catch_up`, cut at 8,000.
 - **Short answers.** A model pays for each word, and again on every turn after. Rows leave out what's empty or usual, ids are their last 8 digits (whole where two end alike; every tool takes either), lists say how many more there are, and a note comes at most 40,000 characters at a time. `catch_up` of 1,000 to-dos is under 8 KB, and one with nothing new under 700 bytes.
-- **Adding is safe to repeat.** What's open already with the same title in the same place isn't added again, whoever added it. A project goes in one push, its ids strictly rising so that it keeps its order without sort keys. It's checked against the day's limits first, and adds nothing if it doesn't fit.
+- **Adding is safe to repeat.** What's open already with the same title in the same place isn't added again, whoever added it. A project goes first and all that's in it in one push after, its ids strictly rising so that it keeps its order without sort keys. It's checked against the day's limits first, and adds nothing if it doesn't fit.
 
 | Tool | What it does |
 |---|---|
-| `catch_up` | The first call: what's waiting for the agent, who it is and may be, the owner's rules, to-dos given to it with the owner's replies, its open questions, Today, what's due within a week, and what others changed. With `since`, only what's new. |
+| `catch_up` | The first call: what's waiting for the agent, who it is and may be, the owner's rules, to-dos given to it with the owner's replies, its open questions, Today, what's due within a week, and what others changed. With `since`, only what's new; its `next_since` counts by the server's sequence, so it finds what an offline device sent late. |
 | `skill` | One of Bureau's skills (`AgentSkill.all`), for agents with no files to install them in. Left out where they're installed. |
 | `today` | Today, This Evening and the tray, in full |
 | `list` | Any list: Inbox, Upcoming, Anytime, Someday, Logbook, Deadlines, notes, a project or an area |
@@ -479,11 +479,11 @@ A local stdio MCP server in the CLI.
 | `add_project` | A whole project: headings, to-dos and notes |
 | `suggest_todo` | Adds a suggestion to the tray, with no notification. Only for an agent that may not add to-dos. |
 | `flag_for_me` | Adds a Needs you to-do, which notifies |
-| `start_todo` | Says it's at work on a to-do it was given, and how it's going. Gives the to-do in full with the owner's reply, which it then clears. |
+| `start_todo` | Says it's at work on a to-do it was given, and how it's going. Gives the to-do in full with the owner's reply, which stays until the agent's next question. |
 | `ask` | Asks the owner about a to-do, which notifies. One question at a time: another isn't sent while it waits. |
 | `finish_todo` | Completes a to-do the agent made or was given, with a note as its result, written in the same call. Not a repeating one: my device makes the next one when I complete it. |
 | `update_todo` | Changes a to-do the agent made or was given. It can't move the to-do in my list. |
-| `tidy` | Dates, tags and files any open to-dos, several at once, all or none. Not the day of one with a reminder, which only my devices can move along. |
+| `tidy` | Dates, tags and files any open to-dos, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
 | `write_note` | Writes a new note |
 | `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
 | `write_journal` | Writes a journal entry (Nightly only) |

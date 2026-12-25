@@ -107,8 +107,8 @@ public final class AgentTools: ToolHost {
         let a = Arguments(arguments)
         try a.check(entry.tool.input, name)
         if link.me == nil { try await link.identify() }
-        // A note looks nothing up, unless it's to go in a list. Sending it is what finds out about a pause.
-        if name == "skill" || Self.blind.contains(name), !a.has("list"), let scope = link.me?.scope, scope.everything || scope.unfiled {
+        // A note looks nothing up, unless it's to go in a list or links to something. Sending it is what finds out about a pause.
+        if name == "skill" || Self.blind.contains(name), !a.has("list"), a.fields["body"]?.string?.contains(RecordLink.prefix) != true, let scope = link.me?.scope, scope.everything || scope.unfiled {
             library.refreshDay()
         } else { try await link.refresh() }
         return try await entry.run(self, a)
@@ -169,7 +169,7 @@ public final class AgentTools: ToolHost {
         // Reading
         Entry(tool("catch_up", "Catch up", .reads, "Call this first, on its own: it answers \"what's on my plate?\" and \"what have you got to do?\" in one call. What's waiting for you, who you are and what you may do, the owner's rules, the to-dos they gave you with their answers, "
                     + "your questions still open, their Today, what's due within a week, and what others changed lately. Each part is cut short and says how much more there is.",
-                   ["since": text("At a later check-in, the now of your last one: then Today and the changes show only what's new. Or a day, 24h or 7d.")]), { _ in true }) { t, a in try t.catchUp(a) },
+                   ["since": text("At a later check-in, the next_since of your last one: then Today and the changes show only what's new. Or a day, 24h or 7d.")]), { _ in true }) { t, a in try t.catchUp(a) },
         skill,
         Entry(tool("today", "Today", .reads, "The owner's Today list in full, with this evening and agents' suggestions. catch_up has Today already: use this only if it said more_today."),
               Can.todos) { t, _ in t.list(.builtin(.today), limit: 500) },
@@ -217,7 +217,7 @@ public final class AgentTools: ToolHost {
 
         // Working
         Entry(tool("start_todo", "Start, or say how it's going", .sets, "Say you're working on a to-do the owner gave you, before you begin, and again when there's something new to say. "
-                    + "Gives you the to-do in full, with their reply to your question: that's its last showing, as going on clears it.",
+                    + "Gives you the to-do in full, with their reply to your question.",
                    ["id": id, "progress": text("One short line on what you're doing, for the owner, such as: Two of three checked.")], required: ["id", "progress"]),
               Can.work) { t, a in try await t.startTodo(a) },
         Entry(tool("ask", "Ask the owner", .adds, "Ask the owner something you need to know to go on with a to-do they gave you. It notifies them. Put everything in one question they can answer in a line, "
@@ -233,7 +233,7 @@ public final class AgentTools: ToolHost {
                                        "checklist": many(object(["title": text("The step."), "done": .object(["type": "boolean"])], required: ["title"]), "The whole checklist, in place of the one it has.")]) { $1 },
                    required: ["id"]),
               { Can.todos($0) && !$0.isDisjoint(with: Permission.workOnTodos) }) { t, a in try await t.updateTodo(a) },
-        Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, tag and file any open to-dos, the owner's own too, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes.",
+        Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, tag and file any open to-dos, the owner's own too, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
                    ["changes": many(object(["id": id, "when": text("Day to do it, someday or anytime. \"\" clears it."), "deadline": text("Day it's due. \"\" clears it."),
                                             "tags": strings("All its tags, in place of those it has."), "list": text("Project or area to move it to, by name or id, or inbox."),
                                             "heading": text("A heading there is in its project. \"\" takes it out of one.")], required: ["id"]), "One for each to-do.", least: 1)], required: ["changes"]),

@@ -75,6 +75,9 @@ public struct SkillFiles: Sendable {
         }
     }
 
+    /// Whether a model finds them all as files, so needn't be told of them again.
+    public var hasAll: Bool { hasCore && AgentSkill.all.allSatisfy { [.current, .edited].contains(state($0)) } }
+
     public var hasCore: Bool {
         guard let now = try? String(contentsOf: file(AgentSkill.all[0].id), encoding: .utf8) else { return false }
         return Self.read(now)?.agent == agent

@@ -137,7 +137,17 @@ extension AgentTools {
         try checkRoom(me, .suggestions, counted.count - notes)
         try checkRoom(me, .notes, notes)
 
-        let results = changes.isEmpty ? [] : try await link.send(changes)
+        // The project goes first: refused, it would leave everything else in no place at all.
+        var results: [OpResult] = []
+        if changes.first?.ref.type == .project {
+            results = try await link.send([changes[0]])
+            switch results[0] {
+            case .rejected("duplicate", _): throw ToolFailure("You added this project a few minutes ago, and it has been finished or deleted since. Nothing was added. Ask the owner before you add it again.")
+            case .rejected(let code, let reason): throw await refused(code, reason)
+            default: break
+            }
+        }
+        if results.count < changes.count { results += try await link.send(Array(changes.dropFirst(results.count))) }
         var added: [RecordType: Int] = [:], missing: [Value] = [], first: [UUID: UUID] = [:]
         for (change, result) in zip(changes, results) {
             guard case .rejected(let code, let reason) = result else {
@@ -150,11 +160,8 @@ extension AgentTools {
                 continue
             }
             let failure = await refused(code, reason)
-            // Without the project nothing else has anywhere to go, and its reason is the one that says why.
-            if change.ref.type == .project { throw failure }
             if case .create(let f) = change.kind { missing.append(.object(["title": f["title"] ?? "", "why": .string(failure.message)])) }
         }
-        if let project, new != nil, let was = first[project] { return .object(["id": short(was), "done": true, "message": "You added this project a moment ago; nothing was added again."]) }
         try? await link.refresh()
 
         var out: Fields = ["done": .bool(missing.isEmpty)]

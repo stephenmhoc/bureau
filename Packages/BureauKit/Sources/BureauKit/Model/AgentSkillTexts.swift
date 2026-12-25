@@ -27,7 +27,7 @@ public extension AgentSkill {
 
             ## Habits
 
-            - **Start with catch_up.** One call answers "what's on my plate?": answer in the owner's own words, today's things first, in a few lines. At a later check-in pass its last `now` as `since`.
+            - **Start with catch_up.** One call answers "what's on my plate?": answer in the owner's own words, today's things first, in a few lines. At a later check-in pass its last `next_since` as `since`.
             - **"Remind me to…"** in the middle of something else: one add_todo, with a day only if they gave one and a list only if it's plain which. Say so in a line and go on with the work. Bureau doesn't add what's there already.
             - **Several steps** make a project, in one add_project call, not many to-dos.
             - **Look before you ask or add.** find takes one or two telling words.
@@ -53,7 +53,7 @@ public extension AgentSkill {
             description: Work through the to-dos the owner gave this agent in Bureau. Use it when they say "do what I've given you" or "do my to-do", and at a scheduled check-in.
             ---
 
-            1. **catch_up.** At a check-in, pass the `now` of your last one as `since`. If `attention` says nothing is waiting, stop there. At a check-in, say nothing and add nothing.
+            1. **catch_up.** At a check-in, pass the `next_since` of your last one as `since`. If `attention` says nothing is waiting, stop there. At a check-in, say nothing and add nothing.
             2. **Choose the order**: answered first, since the owner is waiting on you; then what's due soonest; then new; then what you started before.
             3. **For each one**, start_todo with one line for the owner. It gives you the whole to-do and any reply. If it says another conversation of yours is on it, skip it.
             4. **Do the work.** Read the notes it links to. Look in Bureau with find for what's known already. Settle small things yourself.
@@ -139,7 +139,7 @@ public extension AgentSkill {
                - **Tags**: only ones in use.
             3. If two say the same, name the pair: the owner decides which goes. If one is really a project, say so.
             4. Show it as a short list by destination, with what you're unsure of on its own at the end. Ask once: "File these?"
-            5. Then one tidy call with all they agreed to. If one change is refused, nothing in the call was made: fix that one and send it again.
+            5. Then one tidy call with all they agreed to. If it says "Nothing was changed", fix the one it names and send them all again; if it lists some under not_changed, look at only those.
             6. End with what's left in the Inbox and why.
 
             If they said to just do it, file what you're sure of and leave the rest. Without tidy, give the list for the owner to file.

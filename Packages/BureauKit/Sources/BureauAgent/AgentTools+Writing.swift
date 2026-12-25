@@ -176,6 +176,7 @@ extension AgentTools {
             })
         }
         guard !f.isEmpty else { throw ToolFailure("Give at least one field to change.") }
+        if f["when"] == .null, !t.inInbox, t.area == nil, library.snapshot.projectID(of: t) == nil { f["when"] = "anytime" }   // it doesn't go back to the Inbox
         try checkReminder(t, f)
         try await set(f, on: t.ref)
         return try await after(t.ref)
@@ -184,17 +185,14 @@ extension AgentTools {
     func startTodo(_ a: Arguments) async throws -> Value {
         let t = try own(a), progress = try a.required("progress").split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard progress.utf8.count <= AccessCheck.maxProgressBytes else { throw ToolFailure("progress is one short line, at most \(AccessCheck.maxProgressBytes) characters. Longer findings go in finish_todo's note.") }
-        var f: Fields = ["progress": .string(progress)]
-        // Going on after an answer. A question still open stays: there may be something else to do meanwhile.
-        if t.reply != nil { (f["reply"], f["question"]) = (.null, .null) }
-        try await set(f, on: t.ref)
+        let last = try link.store.record(t.ref)?.updatedBy
+        // The reply stays: whoever goes on with this in another conversation needs it as much. The next question replaces it.
+        try await set(["progress": .string(progress)], on: t.ref)
         var said: Fields = [:]
-        said["your_question"] = t.reply == nil ? nil : t.question.map(Value.string)
-        said["owner_reply"] = t.reply.map(Value.string)
-        // The same agent may be at it in two conversations.
-        if t.reply == nil, let before = t.progress, let at = progressDate(t) {
+        // The same agent may be at it in two conversations. A command without one of its own has a session to itself, which says nothing.
+        if let before = t.progress, let at = progressDate(t) {
             said["started_before"] = .object(["progress": .string(before), "at": .string(local(at))])
-            if link.library.now().timeIntervalSince(at) < 1800, try link.store.record(t.ref)?.updatedBy != .agent(agent: link.me?.name ?? "", session: link.session) {
+            if link.library.now().timeIntervalSince(at) < 1800, case .agent(let name, let session)? = last, name == link.me?.name, session != link.session, ![session, link.session].contains(where: { $0.hasPrefix("cli-") }) {
                 said["message"] = "Another conversation of yours said how this was going less than half an hour ago. If that may still be at work, leave it alone."
             }
         }
@@ -223,7 +221,7 @@ extension AgentTools {
         guard t.isOpen || t.state == .completed || t.state == .suggested else { throw ToolFailure("That to-do was \(t.state.rawValue) by the owner. Leave it.") }
         if t.state == .completed, t.result != nil || written == nil && !a.has("note_id") { return .object(["id": short(t.id), "done": true, "message": "It was already done."]) }
         // The owner's device makes the next one when they complete it; done here, there'd be no next one.
-        if t.isRepeating { throw ToolFailure("This to-do repeats, so only the owner can complete it. Say it's ready with start_todo.") }
+        if t.isRepeating { throw ToolFailure("This to-do repeats, so only the owner can complete it. Say it's ready with start_todo, and leave it: it then waits for them.") }
 
         var result = a.has("note_id") ? try note(a, "note_id").id : nil
         if let written {
@@ -263,7 +261,7 @@ extension AgentTools {
         }
         try? await link.refresh()
         var out: Fields = ["done": .bool(failed.isEmpty), "changed": .int(Int64(changes.count - failed.count))]
-        if !failed.isEmpty { out["not_changed"] = .array(failed) }
+        if !failed.isEmpty { (out["not_changed"], out["message"]) = (.array(failed), "The rest was changed. Send only these again, if at all.") }
         return .object(out)
     }
 

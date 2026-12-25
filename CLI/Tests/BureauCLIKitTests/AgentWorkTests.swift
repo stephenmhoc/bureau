@@ -50,7 +50,8 @@ struct AgentWorkTests {
         #expect(try await t.call("catch_up")["given_to_you"]?[0]?["owner_reply"] == "The centre")
         let on = try await t.call("start_todo", ["id": short, "progress": "Looking in the centre"])
         #expect(on["owner_reply"] == "The centre" && on["your_question"] == "Near the station?")
-        #expect(try await t.call("read_todo", ["id": short])["owner_reply"] == nil)
+        let later = try await t.call("catch_up")
+        #expect(later["given_to_you"]?[0]?["status"] == "started" && later["given_to_you"]?[0]?["owner_reply"] == "The centre", "another conversation can still read it")
 
         let done = try await t.call("finish_todo", ["id": short, "note": .object(["title": "Three hotels", "body": .string("For [this](bureau://show?id=\(short.string!)).")])])
         #expect(done["state"] == "completed")
@@ -63,16 +64,17 @@ struct AgentWorkTests {
     @Test func aCheckInWithNothingNewCostsAlmostNothing() async throws {
         for i in 0..<8 { try t.mac.perform(.create(["title": .string("Mine \(i)"), "state": "open", "when": "2026-01-01"]), on: RecordRef(.todo, .v7())) }
         try t.syncMac()
-        let now = try #require(try await t.call("catch_up")["now"])
-        try await Task.sleep(for: .milliseconds(5))
+        let now = try #require(try await t.call("catch_up")["next_since"])
         let later = try await t.call("catch_up", ["since": now])
         #expect(later["today"] == nil && later["new_in_today"] == nil && later["today_count"] == 8 && later["changed"] == nil)
         #expect(MCPServer.json(later).utf8.count < 700)
-        let id = try give("New one", ["when": "2026-01-01"])
+        // Changed on a device that was offline, before the last check-in.
+        let late = RecordRef(.todo, .v7()), op = Op(actor: .user(device: "phone"), record: late, kind: .create(["title": "New one", "state": "open", "when": "2026-01-01", "assignee": "scout"]),
+                                                  clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000) - 7_200_000, counter: 0, node: "phone"))
+        _ = try t.store.push([op], as: .device(name: "phone", scope: .all))
         let new = try await t.call("catch_up", ["since": now])
         #expect(new["new_in_today"]?[0]?["title"] == "New one" && new["new_in_today"]?[1] == nil)
         #expect(MCPServer.json(new).hasPrefix(#"{"attention":"To-dos for you: 1 new"#), "read first")
-        _ = id
     }
 
     @Test func catchingUpStaysShortInALargeLibrary() async throws {
@@ -144,7 +146,7 @@ struct AgentWorkTests {
         t.server.requests = []
         let made = try await t.call("add_project", args)
         #expect(made["done"] == true && made["added"] == .object(["projects": 1, "headings": 3, "todos": 30, "notes": 1]))
-        #expect(t.server.requests.count { $0 == "push" } == 1)
+        #expect(t.server.requests.count { $0 == "push" } == 2)
         try t.syncMac()
         let mac = Library(store: t.mac), s = mac.snapshot
         let project = try #require(s.projects.first { $0.title == "Move house" })
@@ -157,6 +159,7 @@ struct AgentWorkTests {
         let again = try await t.call("add_project", args)
         #expect(again["done"] == true && again["there_already"] == 32 && again["added"] == .object([:]) && again["id"] == made["id"])
         #expect(try t.store.usage(of: "scout").suggestions == 31)
+        #expect(try await t.call("start_todo", ["id": again["todos"]![0]!, "progress": "On it"])["done"] == true)
         // More of it, some there already.
         let more = try await t.call("add_todos", ["list": "Move house", "todos": .array([.object(["title": "Step 3", "heading": "before"]), .object(["title": "New", "heading": "Later"])])])
         #expect(more["there_already"] == 1 && more["added"] == .object(["headings": 1, "todos": 1]))

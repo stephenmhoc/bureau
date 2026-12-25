@@ -51,10 +51,10 @@ public final class AgentLink {
     /// One session to a process, which is one conversation in Claude Code.
     public static func newSession() -> String { "mcp-" + Connection.newNodeID() }
 
-    /// For one command of many: `BUREAU_SESSION`, or the conversation Claude Code runs it in, so that what a run did can
+    /// For one command of many: `BUREAU_SESSION`, or the conversation Claude Code or Codex runs it in, so that what a run did can
     /// be undone together. Otherwise a session of its own.
     public static func commandSession(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        for name in ["BUREAU_SESSION", "CLAUDE_CODE_SESSION_ID"] {
+        for name in ["BUREAU_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"] {
             guard let id = environment[name], (1...64).contains(id.utf8.count),
                   id.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0)) }) else { continue }
             return id

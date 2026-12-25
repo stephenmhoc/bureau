@@ -112,9 +112,9 @@ extension AgentTools {
     }
 
     /// In the owner's time, with its offset.
-    func local(_ date: Date, exact: Bool = false) -> String {
+    func local(_ date: Date) -> String {
         date.formatted(Date.ISO8601FormatStyle(dateSeparator: .dash, dateTimeSeparator: .standard, timeSeparator: .colon, timeZoneSeparator: .colon,
-                                               includingFractionalSeconds: exact, timeZone: library.calendar.timeZone))
+                                               includingFractionalSeconds: false, timeZone: library.calendar.timeZone))
     }
 
     static func cut(_ s: String, _ length: Int) -> String { s.count <= length ? s : s.prefix(length - 1) + "…" }
@@ -240,10 +240,23 @@ extension AgentTools {
 
     // MARK: What changed
 
+    /// Since when: by the clock, or after what the server had when `next_since` was given. That one misses nothing that was
+    /// changed before it on a device that was offline, and doesn't depend on whose clock is right.
+    private struct Since { var date: Date, seq: Int64? }
+
     private struct Change { var at: UInt64, ref: RecordRef, title: String, by: Actor, what: String, fields: [String] }
 
-    private func since(_ a: Arguments) throws -> Date {
-        let text = try a.string("since")?.trimmingCharacters(in: .whitespaces) ?? "24h"
+    private func since(_ a: Arguments) throws -> Since {
+        var text = try a.string("since")?.trimmingCharacters(in: .whitespaces) ?? "24h", seq: Int64?
+        if let mark = text.lastIndex(of: "#"), let n = Int64(text[text.index(after: mark)...]) {
+            // A server put back from a backup counts again from there.
+            if n >= 0, try n <= link.store.cursor() { seq = n }
+            text = String(text[..<mark])
+        }
+        return Since(date: try date(text), seq: seq)
+    }
+
+    private func date(_ text: String) throws -> Date {
         for (unit, seconds) in ["h": 3600.0, "d": 86_400] where text.lowercased().hasSuffix(unit) {
             if let n = Double(text.dropLast()), n > 0, n < 100_000 { return library.now().addingTimeInterval(-n * seconds) }
         }
@@ -252,11 +265,13 @@ extension AgentTools {
         throw ToolFailure("since must be a time like 2026-12-21T18:00:00Z, a day like 2026-12-21, or how far back, like 24h or 7d.")
     }
 
-    private func changes(since: Date) throws -> [Change] {
-        let from = UInt64(max(0, since.timeIntervalSince1970) * 1000)
-        return try link.store.records(of: [.todo, .note, .project, .area, .heading], changedSince: from).filter { !$0.purged }.compactMap { s -> Change? in
-            let recent = s.clocks.filter { $0.value.millis >= from }
-            guard let at = recent.values.map(\.millis).max() else { return nil }
+    private func changes(since: Since) throws -> [Change] {
+        let from = UInt64(max(0, since.date.timeIntervalSince1970) * 1000)
+        // Going back a month finds what a device had been keeping, without reading the whole library.
+        let read = since.seq == nil ? from : from - min(from, 30 * 86_400_000)
+        return try link.store.records(of: [.todo, .note, .project, .area, .heading], changedSince: read).filter { s in !s.purged && since.seq.map { s.seq > $0 } ?? true }.compactMap { s -> Change? in
+            guard let at = s.clocks.values.map(\.millis).max() else { return nil }
+            let recent = s.clocks.filter { $0.value.millis >= min(from, at) }
             let made = s.clocks.values.map(\.millis).min() == at || recent.count == s.clocks.count
             return Change(at: at, ref: s.ref, title: (s.ref.type == .note ? Note(s)?.displayTitle : s.fields["title"]?.string) ?? "", by: s.updatedBy,
                           what: s.deleted ? "deleted" : made ? "created" : s.fields["state"] == "completed" && recent["state"] != nil ? "completed" : "changed",
@@ -291,12 +306,14 @@ extension AgentTools {
         let day = Date.FormatStyle(locale: Locale(identifier: "en_US_POSIX"), calendar: library.calendar, timeZone: library.calendar.timeZone).weekday(.wide)
         // Later in the day a model has seen Today, and pays for it again only where it changed.
         let isLater = a.has("since"), changes = try changes(since: since)
-        var out: Fields = ["you": you(me), "now": .string(local(library.now(), exact: true)), "weekday": .string(library.now().formatted(day))]
+        var out: Fields = ["you": you(me, briefly: isLater), "now": .string(local(library.now())),
+                           "next_since": .string("\(local(library.now()))#\(try link.store.cursor())"), "weekday": .string(library.now().formatted(day))]
         out["owner_rules"] = rules.map(Value.string)
         if p.contains(.readTodos) {
             let mine = library.snapshot.todos.filter { $0.isOpen && $0.worker == me.name }
-            func order(_ t: Todo) -> Int { switch t.work { case .answered?: 0; case .given?: 1; default: 2 } }
-            let waiting = mine.filter { if case .asking? = $0.work { true } else { false } }, waitingIDs = Set(waiting.map(\.id))
+            func order(_ t: Todo) -> Int { isAnswered(t) ? 0 : t.work == .given ? 1 : 2 }
+            // One that repeats is the owner's to complete, once this agent has said how it stands.
+            let waiting = mine.filter { t in if case .asking? = t.work { true } else { t.isRepeating && t.progress != nil && !isAnswered(t) } }, waitingIDs = Set(waiting.map(\.id))
             let given = mine.filter { !waitingIDs.contains($0.id) }.sorted { (order($0), $0.deadline?.description ?? "9") < (order($1), $1.deadline?.description ?? "9") }
             part("given_to_you", given.map(work), Most.given, &out)
             part("waiting_for_owner", waiting.map(work), Most.waiting, &out)
@@ -318,7 +335,7 @@ extension AgentTools {
                                        : "To-dos for you: \(kinds.joined(separator: ", ")). Do these first.")
             if !today.suggested.isEmpty { out["suggestions_waiting"] = .int(Int64(today.suggested.count)) }
         }
-        if p.contains(.readTodos) || p.contains(.readNotes) || p.contains(.readJournal) { out["changed"] = changed(changes, since: since, me.name) }
+        if p.contains(.readTodos) || p.contains(.readNotes) || p.contains(.readJournal) { out["changed"] = changed(changes, since: since.date, me.name) }
         return .object(out)
     }
 
@@ -336,11 +353,14 @@ extension AgentTools {
         if !t.notes.isEmpty { f["notes"] = .string(Self.cut(t.notes, 300)) }
         switch t.work {
         case .answered(let reply)?:
-            f["status"] = "answered"
+            f["status"] = isAnswered(t) ? "answered" : "started"
+            if !isAnswered(t) { f["progress"] = t.progress.map(Value.string) }
             f["your_question"] = t.question.map { .string(Self.cut($0, 300)) }
             f["owner_reply"] = .string(Self.cut(reply, 1000))
         case .asking(let question)?:
             f["your_question"] = .string(Self.cut(question, 300))
+        case .working(let progress)? where t.isRepeating:
+            (f["progress"], f["repeats"]) = (.string(progress), true)
         case .working(let progress)?:
             (f["status"], f["progress"]) = ("started", .string(progress))
             f["progress_at"] = progressDate(t).map { .string(local($0)) }
@@ -349,20 +369,27 @@ extension AgentTools {
         return .object(f)
     }
 
+    /// The owner has replied, and the agent hasn't said that it's gone on since.
+    func isAnswered(_ t: Todo) -> Bool {
+        guard t.reply != nil, let clocks = (try? link.store.record(t.ref))?.clocks, let reply = clocks["reply"] else { return false }
+        return clocks["progress"].map { $0 < reply } ?? true
+    }
+
     /// When it last said how a to-do is going.
     func progressDate(_ t: Todo) -> Date? {
         (try? link.store.record(t.ref))?.clocks["progress"].map { Date(timeIntervalSince1970: Double($0.millis) / 1000) }
     }
 
-    private func you(_ me: AgentSelf) -> Value {
+    private func you(_ me: AgentSelf, briefly: Bool) -> Value {
         let p = me.permissions, s = library.snapshot
         let words: [(Permission, String)] = [
             (.readTodos, "read to-dos"), (.readNotes, "read notes"), (.readJournal, "read the journal"), (.addTodos, "add to-dos and projects"),
             (p.contains(.addTodos) ? .publish : .suggestTodos, "suggest to-dos"), (.flagNeedsYou, "ask and flag things for the owner"), (.completeTodos, "do to-dos given to you"),
             (.tidyLists, "date, tag and file the owner's to-dos"), (.writeNotes, "write notes"), (.editMyNotes, "edit the owner's notes"), (.writeJournal, "write the journal"),
         ]
-        var f: Fields = ["name": .string(me.name), "may": .string(words.filter { p.contains($0.0) && ($0.0 != .publish) }.map(\.1).joined(separator: ", "))]
-        if !me.scope.everything {
+        var f: Fields = ["name": .string(me.name)]
+        if !briefly { f["may"] = .string(words.filter { p.contains($0.0) && ($0.0 != .publish) }.map(\.1).joined(separator: ", ")) }
+        if !me.scope.everything, !briefly {
             let lists = s.areas.filter { me.scope.areas.contains($0.id) }.map(\.title) + s.projects.filter { me.scope.projects.contains($0.id) }.map(\.title)
                 + (me.scope.unfiled ? ["what's in no list"] : [])
             f["only_in"] = .array((lists.prefix(Most.lists) + (lists.count > Most.lists ? ["and \(lists.count - Most.lists) more"] : [])).map(Value.string))
