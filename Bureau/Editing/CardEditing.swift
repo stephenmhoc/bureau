@@ -4,6 +4,8 @@ import SwiftUI
 /// Where the cursor is in a card.
 enum CardField: Hashable {
     case title, notes, item(UUID)
+    /// What I'm answering an agent.
+    case reply
 }
 
 /// What an open to-do and a new one have in common: a checklist, and a cursor that commands can move.

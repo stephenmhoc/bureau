@@ -17,6 +17,7 @@ final class SystemIntegration: ReplicaHost {
 
     private let app: AppModel
     private let spotlight = SpotlightIndex()
+    private let notices: AgentNotices
     private var observers: [any NSObjectProtocol] = []
     private var settling: Task<Void, Never>?
     /// Pieces of work under way that need the replica and keep the app from being suspended.
@@ -30,6 +31,7 @@ final class SystemIntegration: ReplicaHost {
     /// Called from the app's init, which also runs when iOS launches it in the background, before launching ends.
     init(app: AppModel) {
         self.app = app
+        notices = AgentNotices(app: app)
         Replica.host = self
         Replica.isLocked = { !UIApplication.shared.isProtectedDataAvailable }
         CrossProcess.observe { [weak self] in self?.changedElsewhere() }
@@ -113,6 +115,7 @@ final class SystemIntegration: ReplicaHost {
         if !isNow { spotlight.updateSoon { [weak self] in self?.app.library?.snapshot } }
         await app.reminders.flush()
         await Badge.update(snapshot)
+        await notices.update(app.library, onScreen: onScreen)
         if isNow { await spotlight.update(snapshot) }
     }
 
@@ -215,6 +218,8 @@ final class SystemIntegration: ReplicaHost {
     /// Sends what's waiting, brings the widgets up to date and stops, rather than be cut off mid-way.
     private func enterBackground() {
         onScreen = false
+        // Seen, or could have been.
+        if let s = app.library?.snapshot { _ = notices.new(in: s) }
         // Before this returns, since iOS may suspend the app straight after.
         let release = hold("leaving")
         // What's typed in an open note is written within half a second, which may not come.

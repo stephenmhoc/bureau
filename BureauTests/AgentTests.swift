@@ -1,0 +1,206 @@
+import BureauClient
+import BureauCore
+import BureauEngine
+import BureauKit
+import Foundation
+import Testing
+import UIKit
+import UserNotifications
+@testable import Bureau
+
+/// Agents on the iPhone: giving to-dos and answering, what's said about them outside the app, and what they may do.
+@Suite(.serialized) @MainActor
+struct AgentTests {
+    let library: Library
+    let model: ScreenModel
+    let undo = UndoManager()
+
+    init() throws {
+        library = Library(store: try ReplicaStore(actor: .user(device: "test"), node: "test"))
+        model = ScreenModel(library: library)
+        model.undo = undo
+        AgentReplies.store = UserDefaults(suiteName: "AgentTests")
+        AgentReplies.forget()
+    }
+
+    private func defaults() -> UserDefaults {
+        let name = "AgentTests-\(UUID().uuidString)"
+        return UserDefaults(suiteName: name)!
+    }
+
+    private func add(_ title: String = "Compare venues", _ fields: Fields = [:]) -> UUID { library.addTodo(title, at: .today(evening: false), fields: fields)! }
+    private func todo(_ id: UUID) throws -> Todo { try #require(library.snapshot.todo(id)) }
+
+    /// As an agent's changes arrive from the server.
+    private func pull(_ records: [(RecordRef, Fields)], by: Actor) throws {
+        try library.store.apply(PullResponse(records: records.enumerated().map { i, r in
+            RecordState(ref: r.0, fields: r.1, clocks: [:], deleted: false, createdBy: by, updatedBy: by, seq: Int64(i + 1))
+        }, cursor: Int64(records.count), more: false))
+        library.reload()
+    }
+
+    @Test func givingSeveralIsOneUndoStep() throws {
+        let ids = [add("One"), add("Two")]
+        model.startSelecting()
+        model.give(ids, to: "claude-code")
+        #expect(try ids.map { try todo($0).assignee } == ["claude-code", "claude-code"])
+        #expect(!model.isSelecting)
+        model.undoLast()
+        #expect(try ids.map { try todo($0).assignee } == [nil, nil])
+        model.give([ids[0]], to: "muse")
+        model.give(ids, to: nil)
+        #expect(try todo(ids[0]).work == nil)
+    }
+
+    @Test func aQuestionOpensReadyToAnswer() throws {
+        let id = add("Compare venues", ["assignee": "claude-code", "question": "May or June?", "needsYou": true])
+        model.open(id)
+        let card = try #require(model.card)
+        #expect(card.focus == .reply)
+        card.reply = "Ju"
+        // Half an answer isn't sent by leaving, and isn't lost.
+        model.close()
+        #expect(try todo(id).isAsking)
+        model.open(id)
+        #expect(model.card?.reply == "Ju")
+        model.card?.reply = "June"
+        model.sendReply()
+        #expect(try todo(id).work == .answered("June"))
+        #expect(try !todo(id).needsYou)
+        #expect(model.card?.reply == "" && AgentReplies[id] == "")
+        model.undoLast()
+        #expect(try todo(id).work == .asking("May or June?"))
+    }
+
+    @Test func anAnswerImChangingIsNoDraftUntilItDiffers() throws {
+        let id = add("Compare venues", ["assignee": "claude-code", "question": "May or June?", "reply": "June"])
+        model.open(id)
+        model.card?.startReply("June")
+        #expect(AgentReplies[id] == "")
+        model.card?.reply = "Jun"
+        #expect(AgentReplies[id] == "Jun")
+        // Left half typed, it's there to see when the to-do is opened again.
+        model.close()
+        model.open(id)
+        #expect(model.card?.isReplying == true && model.card?.reply == "Jun")
+    }
+
+    @Test func whatCameBackCanBeSentBack() throws {
+        let id = add("Compare venues", ["assignee": "claude-code"])
+        library.set(RecordRef(.todo, id), ["state": "completed", "completedAt": .string(Date.now.ISO8601Format()), "completedBy": .string(Actor.agent(agent: "claude-code", session: "s1").description)])
+        model.go(to: .logbook)
+        model.startSendingBack(id)
+        #expect(model.card?.isReplying == true)
+        model.card?.reply = "Only with parking"
+        model.sendReply()
+        #expect(try todo(id).isOpen)
+        #expect(try todo(id).work == .answered("Only with parking"))
+    }
+
+    @Test func theirToDosDragAmongMine() throws {
+        let mine = ["One", "Two"].map { library.addTodo($0, at: .inbox)! }
+        let theirs = [UUID.v7(), .v7()]
+        try pull(theirs.map { (RecordRef(.todo, $0), ["title": "Theirs", "state": "open"]) }, by: .agent(agent: "claude-code", session: "s"))
+        model.go(to: .inbox)
+        func order() -> [UUID] { model.content.allTodos.map(\.id) }
+        #expect(Set(order()) == Set(mine + theirs))
+        model.drop([theirs[0]], into: .plain, at: 4)
+        #expect(order().last == theirs[0])
+        model.drop([mine[1]], into: .plain, at: 0)
+        #expect(order().first == mine[1])
+        model.drop([theirs[1]], into: .plain, at: 3)
+        #expect(order() == [mine[1], mine[0], theirs[1], theirs[0]])
+    }
+
+    @Test func whomToGiveToIsRememberedWithoutKeysOrThoseWhoCant() throws {
+        func agent(_ name: String, _ p: Set<Permission>, paused: Bool = false, keys: Int = 1) -> AgentInfo {
+            AgentInfo(name: name, scope: .all, permissions: Array(p), paused: paused, createdAt: .now, lastUsed: nil, keys: keys, expiresAt: nil)
+        }
+        let work = AgentAccess.work.permissions(journal: false), store = defaults()
+        let list = DeviceListResponse(devices: [], agents: [agent("muse", work), agent("claude-code", work), agent("looks", AgentAccess.look.permissions(journal: true)),
+                                                            agent("paused", work, paused: true), agent("expired", work, keys: 0)], pending: [], you: UUID())
+        AgentRoster(store: store).learn(list)
+        #expect(AgentRoster(store: store).names(in: library.snapshot) == ["claude-code", "muse"])
+        // A device that may not ask goes by whom to-dos were given to.
+        _ = add("x", ["assignee": "scout"])
+        #expect(AgentRoster(store: defaults()).names(in: library.snapshot) == ["scout"])
+    }
+
+    @Test func iAmToldOnceOfEachQuestion() throws {
+        let notices = AgentNotices(app: AppModel(library: library), store: defaults())
+        let id = add("Compare venues", ["assignee": "claude-code", "question": "May or June?", "needsYou": true])
+        #expect(notices.new(in: library.snapshot).isEmpty, "those there before it could tell aren't news")
+        library.answer(id, "June")
+        #expect(notices.new(in: library.snapshot).isEmpty)
+        library.set(RecordRef(.todo, id), ["question": "One night?", "reply": .null, "needsYou": true])
+        let new = notices.new(in: library.snapshot)
+        #expect(new.map(\.question) == ["One night?"])
+        #expect(notices.new(in: library.snapshot).isEmpty)
+
+        let request = AgentNotices.request(for: new[0], hasReminder: false)
+        #expect((request.identifier, request.content.title) == (id.uuidString, "Claude Code asks"))
+        #expect(AgentNotices.request(for: new[0], hasReminder: true).identifier != id.uuidString, "it would replace the reminder")
+        notices.reply("Two", to: id)
+        #expect(try todo(id).work == .answered("Two"))
+    }
+
+    @Test func aKeyStaysOnThisDeviceAndNotForLong() throws {
+        let board = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: board.name) }
+        AgentKeyClipboard.copy("bureau-key", to: board)
+        #expect(board.string == "bureau-key")
+    }
+
+    @Test func aSkillReadsAsTextNotMarkdown() {
+        let text = "---\nname: x\n---\n\n# Plan\n\nStart with\ncatch_up.\n\n1. Look\n   closely\n- Ask\n\n```\na\n  b\n```\n"
+        #expect(SkillText.blocks(text) == [.heading("Plan", level: 1), .paragraph("Start with catch_up."), .item("Look closely", marker: "1.", depth: 0),
+                                           .item("Ask", marker: "•", depth: 0), .code("a\n  b")])
+    }
+
+    // MARK: What it may do
+
+    private func info(_ p: Set<Permission>, _ scope: Scope = .all) -> AgentInfo {
+        AgentInfo(name: "claude-code", scope: scope, permissions: Array(p), paused: false, createdAt: .now, lastUsed: nil, keys: 1, expiresAt: nil)
+    }
+
+    @Test func aMixOfItsOwnIsKept() async throws {
+        let mix: Set<Permission> = [.readTodos, .writeJournal], area = try #require(library.addArea("Work"))
+        var sent: [(Set<Permission>, Scope)] = []
+        let editor = AgentAccessEditor()
+        editor.send = { sent.append(($0, $1)) }
+        editor.follow(info(mix))
+        #expect(editor.step == nil)
+        editor.setJournal(true)
+        editor.choose(Scope(areas: [area]))
+        await editor.settle()
+        #expect(sent.count == 1, "quick changes go together")
+        #expect(sent.last?.0 == mix.union([.readJournal]))
+        #expect(sent.last?.1 == Scope(areas: [area], journal: true))
+    }
+
+    @Test func choosingListsDoesntShutItOut() async throws {
+        var sent: [Scope] = []
+        let editor = AgentAccessEditor()
+        editor.send = { sent.append($1) }
+        editor.follow(info(AgentAccess.work.permissions(journal: true)))
+        editor.choose(Scope())
+        await editor.settle()
+        #expect(sent.isEmpty && editor.isMissingLists)
+        // The list is read again every few seconds.
+        editor.follow(info(AgentAccess.work.permissions(journal: true)))
+        #expect(editor.isMissingLists)
+        editor.leaveLists()
+        #expect(editor.scope == .all && editor.readsJournal)
+    }
+
+    @Test func aRefusedChangeGoesBack() async {
+        struct Refused: Error {}
+        let editor = AgentAccessEditor()
+        editor.send = { _, _ in throw Refused() }
+        editor.follow(info(AgentAccess.work.permissions(journal: false)))
+        editor.choose(.look)
+        await editor.settle()
+        #expect(editor.step == .work, "it can still do all it could")
+        #expect(editor.error != nil)
+    }
+}

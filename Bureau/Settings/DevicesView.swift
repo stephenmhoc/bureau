@@ -2,27 +2,14 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// Settings › Devices: what can reach the server, what's waiting for approval, and adding a device.
+/// Settings › Devices: what can reach the server, what's waiting for approval, and adding a device. Agents have a page of their own.
 struct DevicesView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
     @State private var admin = DeviceAdmin()
     @State private var isAdding = false
     @State private var approving: PendingDeviceInfo?
-    @State private var revoking: Revocable?
-    @State private var limiting: AgentInfo?
-
-    private enum Revocable {
-        case device(DeviceInfo), agent(AgentInfo)
-
-        var name: String { switch self { case .device(let d): d.name; case .agent(let a): a.name } }
-        var consequence: String {
-            switch self {
-            case .device: "It stops syncing at once. Its own copy stays on it until it’s erased there; to use it again, add it again."
-            case .agent: "Its keys are deleted and it can’t read or change anything. What it did stays in History."
-            }
-        }
-    }
+    @State private var revoking: DeviceInfo?
 
     var body: some View {
         Form {
@@ -45,24 +32,10 @@ struct DevicesView: View {
                         let isThis = d.id == list.you
                         row(d.name, "\(DeviceAdmin.scopeText(d.scope, in: app.library)), \(DeviceAdmin.lastSeen(isThis ? .now : d.lastSeen).lowercasedFirst)",
                             DeviceAdmin.symbol(d.platform)) {
-                            if isThis { Text(thisDevice.capitalizedFirst).foregroundStyle(.secondary) } else { more(d.name) { EmptyView() } revoke: { revoking = .device(d) } }
+                            if isThis { Text(thisDevice.capitalizedFirst).foregroundStyle(.secondary) } else { more(d.name) { revoking = d } }
                         }
                     }
                 } header: { Text("Devices") }
-                if !list.agents.isEmpty {
-                    Section("Agents") {
-                        ForEach(list.agents) { a in
-                            row(a.name + (a.paused ? " (paused)" : ""),
-                                "\(DeviceAdmin.scopeText(a.scope, in: app.library)), \(DeviceAdmin.lastSeen(a.lastUsed, prefix: "Last used").lowercasedFirst)", "sparkles") {
-                                more(a.name) {
-                                    // A server from before limits has none to set.
-                                    if a.limits != nil { Button("Daily Limits…", systemImage: "gauge.with.dots.needle.33percent") { limiting = a } }
-                                } revoke: { revoking = .agent(a) }
-                            }
-                        }
-                    }
-                }
-                if let library = app.library { AgentTimeZoneSection(library: library) }
             } else if admin.error == nil {
                 HStack(spacing: 10) { ProgressView(); Text("Loading…").foregroundStyle(.secondary) }
             }
@@ -78,26 +51,20 @@ struct DevicesView: View {
         .refreshable { await admin.reload(app) }
         .onChange(of: isAdding) { admin.isAdding = isAdding }
         .sheet(isPresented: $isAdding) { AddDeviceView(admin: admin) }
-        .sheet(item: $limiting) { AgentLimitsSheet(agent: $0, admin: admin) }
         .sheet(item: $approving) { p in 
             NavigationStack {
                 ApproveView(pending: p, admin: admin) { approving = nil }
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { approving = nil } } }
             }
         }
-        .alert("Revoke \(revoking?.name ?? "")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), presenting: revoking) { r in
-            Button("Revoke", role: .destructive) {
-                switch r {
-                case .device(let d): admin.revoke(d, app)
-                case .agent(let a): admin.revoke(a, app)
-                }
-            }
+        .alert("Revoke \(revoking?.name ?? "")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), presenting: revoking) { d in
+            Button("Revoke", role: .destructive) { admin.revoke(d, app) }
             Button("Cancel", role: .cancel) {}
-        } message: { Text($0.consequence) }
+        } message: { _ in Text("It stops syncing at once. Its own copy stays on it until it’s erased there; to use it again, add it again.") }
     }
 
-    private func more(_ name: String, @ViewBuilder _ items: () -> some View, revoke: @escaping () -> Void) -> some View {
-        Menu { items(); Button("Revoke…", systemImage: "xmark.circle", role: .destructive, action: revoke) } label: {
+    private func more(_ name: String, revoke: @escaping () -> Void) -> some View {
+        Menu { Button("Revoke…", systemImage: "xmark.circle", role: .destructive, action: revoke) } label: {
             Image(systemName: "ellipsis").foregroundStyle(Palette.metaIcon).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("More for \(name)")

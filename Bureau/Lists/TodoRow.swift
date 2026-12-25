@@ -39,7 +39,11 @@ struct TodoRow: View {
                         .lineHeight(.multiple(factor: 22 / 17))
                 }
                 if textSize.isAccessibilitySize, let deadline { DeadlineText(deadline: deadline) }
+                if case .asking(let question) = todo.work {
+                    Text(question).type(15).foregroundStyle(Palette.ink).lineLimit(textSize.isAccessibilitySize ? 5 : 2)
+                }
                 TodoMeta(todo: todo, list: list, isGrouped: list == .today && model.session.groupsToday && !todo.evening)
+                if let note = result { ResultChip(note: note) { open(note) }.padding(.top, 4) }
             }
             Spacer(minLength: 0)
             // Beside the title, unless the text is so large that they'd squeeze each other.
@@ -57,6 +61,7 @@ struct TodoRow: View {
         .accessibilityValue(todo.state == .completed ? "Completed" : todo.state == .canceled ? "Canceled" : "")
         .accessibilityActions {
             if list != .trash { Button(todo.isDone ? "Mark as Open" : "Complete") { model.toggleDone(todo.id) } }
+            if let note = result { Button("Open \(note.displayTitle)") { open(note) } }
         }
     }
 
@@ -69,6 +74,14 @@ struct TodoRow: View {
     private var isMuted: Bool {
         todo.title.isEmpty || todo.state == .canceled || (todo.isDone && model.session.list != .logbook)
     }
+
+    /// What the agent that finished it made.
+    private var result: Note? {
+        guard model.session.list != .trash, case .done(let id?) = todo.work else { return nil }
+        return library.snapshot.note(id)
+    }
+
+    private func open(_ note: Note) { if model.isSelecting || model.isEditing { tap() } else { model.openNote(note.id) } }
 
     private func tap() {
         if model.isSelecting { model.select(todo.id) }
@@ -117,8 +130,12 @@ struct TodoMeta: View {
     var body: some View {
         let s = library.snapshot
         FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
-            if todo.needsYou { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
-            if let agent = todo.agentName { AgentBadge(name: agent) }
+            if todo.needsYou, !todo.isAsking { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
+            if let agent = todo.worker, let work = todo.work {
+                AgentBadge(name: AgentTitle.of(agent), label: work.label(AgentTitle.of(agent)))
+                if let detail = work.detail { Text(detail) }
+            }
+            if todo.showsMaker, let agent = todo.agentName { AgentBadge(name: AgentTitle.of(agent)) }
             if let r = todo.reminder { MetaItem(text: DayText.time(r), symbol: "clock") }
             if !list.usesTodayOrder, list != .logbook, let w = todo.when, w > library.today {
                 MetaItem(text: DayText.when(w, evening: todo.evening, today: library.today, calendar: library.calendar), symbol: "calendar")
@@ -219,6 +236,7 @@ struct TodoMenu: View {
             let done = ids.compactMap(library.snapshot.todo).allSatisfy(\.isDone)
             Button(done ? "Mark as Open" : "Complete", systemImage: "checkmark") { model.complete(ids) }
             Button("Cancel To-Do", systemImage: "xmark") { model.complete(ids, canceled: true) }
+            AgentMenuItems(ids: ids, model: model)
             Divider()
             Button("Today", systemImage: "star") { model.setWhen(ids, .day(library.today)) }
             Button("When…", systemImage: "calendar") { model.edit(.when, ids) }

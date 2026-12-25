@@ -248,7 +248,8 @@ final class ScreenModel {
             guard let spot = CardSpot(of: id, in: session.content) else { return }
             cardSpot = spot
             card = CardEditor(todo, session: session)
-            if typing { card?.focus = .title }
+            // A question is what it was opened for: all that's left is to type.
+            if todo.isAsking { card?.focus = .reply } else if typing { card?.focus = .title }
         }
     }
 

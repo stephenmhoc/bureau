@@ -25,7 +25,8 @@ private struct OpenCard: View {
                         isFocused: card.focus == .title, movesOn: card.focus != nil, focusChanged: { card.fieldFocused(.title, $0) },
                         onReturn: { model.close() }, keys: [.escape, .tab, .commandEnter], onKey: key)
             }
-            if todo.agentName != nil || todo.needsYou { attribution }
+            if todo.showsMaker || todo.needsYou && !todo.isAsking { attribution }
+            if todo.work != nil { AgentPanel(todo: todo, card: card, model: model).transition(EditMotion.arrival) }
             TextBox(text: $card.notes, placeholder: "Notes", label: "Notes", style: .notes,
                     isFocused: card.focus == .notes, movesOn: card.focus != nil, focusChanged: { card.fieldFocused(.notes, $0) },
                     keys: [.escape, .backTab, .commandEnter], onKey: key)
@@ -37,6 +38,7 @@ private struct OpenCard: View {
             }
             CardChips(todo: todo, card: card, model: model).padding(.top, 12)
         }
+        .animation(EditMotion.rows, value: todo.work)
         .background { KeepsInView(isActive: card.focus != nil).accessibilityHidden(true) }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { model.close() }
@@ -53,8 +55,8 @@ private struct OpenCard: View {
 
     private var attribution: some View {
         FlowLayout(spacing: 12, lineSpacing: 3) {
-            if todo.needsYou { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
-            if let agent = todo.agentName { AgentBadge(name: agent).accessibilityLabel("Added by \(agent)") }
+            if todo.needsYou, !todo.isAsking { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
+            if todo.showsMaker, let agent = todo.agentName.map(AgentTitle.of) { AgentBadge(name: agent).accessibilityLabel("Added by \(agent)") }
         }
         .font(.footnote)
         .padding(.top, 2)
@@ -122,6 +124,8 @@ private struct CardChips: View {
         chip(.tags, value: todo.tags.isEmpty ? nil : todo.tags.joined(separator: ", "), name: "Tags", "tag") {
             model.setTags(todo.id, [])
         }
+        // Near enough to the front to be seen without scrolling.
+        GiveChip(todo: todo, model: model)
         let due = todo.deadline.map { $0 <= today } ?? false
         chip(.deadline, value: todo.deadline.map { DayText.when($0, today: today, calendar: cal) }, name: "Deadline", "flag.fill",
              due ? Palette.due : Palette.ink) {

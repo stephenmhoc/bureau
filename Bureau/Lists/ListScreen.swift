@@ -27,6 +27,7 @@ struct ListScreen: View {
         let content = dated.content
         let trashed = model.session.list == .trash ? library.trashedLists() : []
         let notes = model.session.list == .today ? library.snapshot.pinnedNotes : library.snapshot.notes(in: model.session.list)
+        let finished = model.finishedByAgents(besides: content)
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -52,16 +53,17 @@ struct ListScreen: View {
                     if model.session.list == .today, !content.suggested.isEmpty {
                         SuggestionsTray(todos: content.suggested, model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
+                    if !finished.isEmpty { FinishedByAgents(todos: finished, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
                     if !notes.isEmpty {
                         Group {
                             if model.session.list == .today { PinnedNotes(notes: notes, model: model) } else { ListNotes(notes: notes, model: model) }
                         }
                         .modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
-                    if isEmpty(content), dated.projects.isEmpty, trashed.isEmpty, notes.isEmpty { EmptyList(list: model.session.list).transition(.opacity) }
+                    if isEmpty(content), dated.projects.isEmpty, trashed.isEmpty, notes.isEmpty, finished.isEmpty { EmptyList(list: model.session.list).transition(.opacity) }
                 }
                 .animation(Motion.rows(reduce: reduceMotion), value: ListLayoutKey(content))
-                .animation(Motion.rows(reduce: reduceMotion), value: trashed.map(\.id) + notes.map(\.id))
+                .animation(Motion.rows(reduce: reduceMotion), value: trashed.map(\.id) + notes.map(\.id) + finished.map(\.id))
                 .background { RowDrag(model: model) }
                 .gesture(CirclesPan(isEnabled: model.isSelecting, width: 46) { model.slideSelection(to: $0, began: $1) })
                 .frame(maxWidth: 640)

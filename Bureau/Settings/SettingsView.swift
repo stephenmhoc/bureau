@@ -22,6 +22,7 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink("Devices") { DevicesView() }.disabled(!app.hasDevices)
+                    NavigationLink("Agents") { AgentsView() }.disabled(!app.hasDevices)
                     NavigationLink("Publishing") {
                         Form { PublishingSettings() }.navigationTitle("Publishing").navigationBarTitleDisplayMode(.inline)
                     }
@@ -52,6 +53,7 @@ struct SettingsView: View {
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .environment(\.showFromSettings, ShowFromSettings(leave: dismiss))
         .task { await app.reminders.readPermission() }
         // The badge needs the same permission as reminders, so choosing one asks.
         .onChange(of: badge) { _, new in
@@ -165,7 +167,11 @@ private struct SyncSettings: View {
         do { try app.publishing.removeAllSites(); return true } catch { problem = AppModel.blogsProblem; return false }
     }
 
-    private func disconnect(erase: Bool) { if !app.disconnect(eraseLocalData: erase) { problem = app.disconnectProblem } }
+    private func disconnect(erase: Bool) { 
+        guard app.disconnect(eraseLocalData: erase) else { problem = app.disconnectProblem; return }
+        AgentRoster.shared.forget()
+        if erase { AgentReplies.forget(); HouseRulesDraft.kept = nil }
+    }
 
     /// A new token for this same device.
     private func renew(_ link: String) {

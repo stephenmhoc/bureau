@@ -6,6 +6,7 @@ struct RootView: View {
     let opening: ListID?
     @Environment(AppModel.self) private var app
     @AppStorage(PreferenceKeys.appearance) private var appearance: AppAppearance = .automatic
+    @Environment(\.scenePhase) private var phase
     @State private var showsSettings = false
 
     var body: some View {
@@ -28,9 +29,13 @@ struct RootView: View {
             }
         }
         .onChange(of: app.failure == nil) { showsSettings = false }
+        // Whom to-dos can be given to, for the menus.
+        .task(id: AgentRosterMoment(isActive: phase == .active, isConnected: app.connection != nil)) { if phase == .active { await AgentRoster.shared.refresh(app) } }
         .preferredColorScheme(appearance.colorScheme)
     }
 }
+
+private struct AgentRosterMoment: Equatable { var isActive: Bool, isConnected: Bool }
 
 /// Lists and the list shown. The iPhone and small windows push one onto the other; the iPad has the lists in a panel
 /// beside the list, or over it when it's held upright.
