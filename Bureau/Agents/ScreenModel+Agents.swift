@@ -30,9 +30,10 @@ extension ScreenModel {
 
     /// Opens a to-do an agent finished, ready for what's still to do.
     func startSendingBack(_ id: UUID) {
-        if openTodo != id { if content.allTodos.contains(where: { $0.id == id }) { open(id) } else { reveal(id) } }
-        guard let card, card.id == id else { return }
-        card.startReply()
+        let start = { [self] in if let card, card.id == id { card.startReply() } }
+        if openTodo != id, !content.allTodos.contains(where: { $0.id == id }) { return reveal(id, then: start) }
+        open(id)
+        start()
     }
 
     /// False if it couldn't be saved.

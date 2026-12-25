@@ -228,10 +228,18 @@ final class ScreenModel {
     }
 
     /// Shows a to-do in its own list, open.
-    func reveal(_ id: UUID) {
+    func reveal(_ id: UUID, then opened: @escaping () -> Void = {}) {
         guard let home = session.home(of: id) else { return }
+        let isThere = shown == home
         go(to: home)
-        open(id)
+        if isThere { open(id); return opened() }
+        // Once the list is up: rows drawn in the same turn as their card opens can miss that it did, and stay closed.
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard shown == home else { return }
+            open(id)
+            opened()
+        }
     }
 
     // MARK: Opening a to-do
