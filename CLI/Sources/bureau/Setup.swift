@@ -67,7 +67,7 @@ struct Setup: ParsableCommand, Runnable {
         guard let kind else { return }
 
         let me = try await save(kind, saved)
-        if !common.json { out("Saved the key of \(me) in your Keychain.") }
+        if !common.json { out("The key of \(me) works and is in your Keychain.") }
         switch kind {
         case .claudeCode: try claudeCode(me)
         case .other: other(me)
@@ -125,12 +125,12 @@ struct Setup: ParsableCommand, Runnable {
             out(JSONOutput.string(Value.object(["agent": .string(agent), "claude_code": .bool(isAdded), "command": .string(byHand),
                                                 "skills": .object(Dictionary(uniqueKeysWithValues: skills.map { ($0.id, .string($0.state.rawValue)) }))])))
         } else {
-            out((lines + installed.enumerated().map { $0.offset == 0 ? "Skills. " + $0.element : $0.element }).joined(separator: "\n"))
+            out((lines + installed.enumerated().map { $0.offset == 0 ? "Skills: " + $0.element.prefix(1).lowercased() + $0.element.dropFirst() : $0.element }).joined(separator: "\n"))
             if isAdded {
                 out("""
 
                     Done. Start a new Claude Code conversation and ask: What's on my plate?
-                    Claude Code asks before it first uses each tool. To allow them all, type /permissions there and allow mcp__bureau.
+                    Claude Code asks before it first uses each tool. To allow them all, type /permissions there and allow mcp__bureau__*.
                     """)
             }
         }

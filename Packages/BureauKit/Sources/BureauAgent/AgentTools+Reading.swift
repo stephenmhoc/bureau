@@ -283,7 +283,7 @@ extension AgentTools {
 
     // MARK: Catching up
 
-    private enum Most { static let given = 10, waiting = 5, today = 20, changes = 24, changesOfAKind = 8, lists = 12 }
+    private enum Most { static let given = 10, due = 8, waiting = 5, today = 20, changes = 24, changesOfAKind = 8, lists = 12 }
 
     func catchUp(_ a: Arguments) throws -> Value {
         guard let me = link.me else { throw ToolFailure("Can't tell who this agent is right now. Try again.") }
@@ -303,6 +303,11 @@ extension AgentTools {
             let today = library.list(.today), new = Set(changes.map(\.ref.id))
             let shown = isLater ? today.allTodos.filter { new.contains($0.id) } : today.allTodos
             part(isLater ? "new_in_today" : "today", shown.prefix(Most.today).map { row($0, in: .builtin(.today)) }, Most.today, &out, of: shown.count)
+            if !isLater {
+                let ids = Set(today.allTodos.map(\.id)), week = library.today.adding(days: 7, calendar: library.calendar)
+                let due = library.list(.deadlines).allTodos.filter { !ids.contains($0.id) && ($0.deadline.map { $0 <= week } ?? false) }
+                part("due_within_a_week", due.map { row($0) }, Most.due, &out)
+            }
             if isLater { out["today_count"] = .int(Int64(today.count)) }
             // The keys come out in the order of the alphabet, so this is read first.
             let kinds = [("answered", 0), ("new", 1), ("started", 2)].compactMap { name, n in

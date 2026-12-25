@@ -79,7 +79,11 @@ public final class AgentTools: ToolHost {
     private var entries: [Entry] { givesSkills ? Self.entries : Self.entries.filter { $0.tool.name != "skill" } }
 
     public func tools() async throws -> [Tool] {
-        let me = try await link.identify()
+        // A client asks once, as a conversation starts. With nothing to show for a server that's out of reach just then, it
+        // would go without Bureau to the end, and never say why: each tool does, and works once the server is back.
+        let me: AgentSelf?
+        do { me = try await link.identify() } catch is ToolFailure { me = link.me }
+        guard let me else { return entries.map(\.tool) }
         return entries.filter { $0.allowed(me.permissions) }.map { entry in
             var tool = entry.tool
             if let limits = me.limits {
@@ -163,11 +167,11 @@ public final class AgentTools: ToolHost {
 
     private static let entries: [Entry] = [
         // Reading
-        Entry(tool("catch_up", "Catch up", .reads, "Call this first. What's waiting for you, who you are and what you may do, the owner's rules, the to-dos they gave you with their answers, "
-                    + "your questions still open, their Today, and what others changed lately. Each part is cut short and says how much more there is.",
+        Entry(tool("catch_up", "Catch up", .reads, "Call this first, on its own: it answers \"what's on my plate?\" and \"what have you got to do?\" in one call. What's waiting for you, who you are and what you may do, the owner's rules, the to-dos they gave you with their answers, "
+                    + "your questions still open, their Today, what's due within a week, and what others changed lately. Each part is cut short and says how much more there is.",
                    ["since": text("At a later check-in, the now of your last one: then Today and the changes show only what's new. Or a day, 24h or 7d.")]), { _ in true }) { t, a in try t.catchUp(a) },
         skill,
-        Entry(tool("today", "Today", .reads, "The owner's Today list in full, with this evening and agents' suggestions waiting for an answer. catch_up has the start of it."),
+        Entry(tool("today", "Today", .reads, "The owner's Today list in full, with this evening and agents' suggestions. catch_up has Today already: use this only if it said more_today."),
               Can.todos) { t, _ in t.list(.builtin(.today), limit: 500) },
         Entry(tool("list", "Show a list", .reads, "The to-dos in a list, and the notes filed in it.",
                    ["list": text("inbox, today, upcoming, anytime, someday, logbook, deadlines, notes, handwritten, journal, or a project or area by name or id."),

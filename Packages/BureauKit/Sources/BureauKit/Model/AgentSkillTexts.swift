@@ -16,7 +16,14 @@ public extension AgentSkill {
 
                 \(tool) catch-up --agent \(agent)
 
-            Every tool is there: `… tool --agent \(agent)` lists them, and `… tool add_todo '{"title": "Call the bank"}' --agent \(agent)` uses one. `--help` shows the shorter commands. Keep `--agent`: it's your name. If your key is missing or refused, say so and stop. Never act as the owner, by clearing the environment or any other way.
+            With the same path and `--agent \(agent)` each time:
+
+            - `add "Call the bank" --when fri --list "House repairs"`; `find boiler`; `list inbox`; `note show <id>`
+            - `start <id> "Comparing three"`; `ask <id> "The 9:10 or the 11:30?"`; `done <id> --note "Three hotels" < hotels.md`
+            - `add-project < plan.md`, in the form `add-project --help` shows; `images <id> --to <folder>`
+            - Any other tool: `tool` lists them, `tool <name> --help-tool` shows what one takes, `tool <name> '<JSON>'` uses it.
+
+            Keep `--agent`: it's your name. If your key is missing or refused, say so and stop. Never act as the owner, by clearing the environment or any other way.
 
             ## Habits
 

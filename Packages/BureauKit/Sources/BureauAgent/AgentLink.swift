@@ -165,7 +165,7 @@ public final class AgentLink {
     static func failure(_ error: any Error) -> any Error {
         switch error {
         case is ToolFailure, is CancellationError: error
-        case SealedClient.Failure.server(401, _): ToolFailure("Bureau refused this agent's key: it may have expired or been revoked. The owner has to give it a new one.")
+        case SealedClient.Failure.server(401, _): ToolFailure("Bureau has no key for this agent, or no longer takes the one it has. The owner has to set it up again in Bureau's Settings › Agents. Tell them, and don't retry until they have.")
         case SealedClient.Failure.server(403, _): ToolFailure("This agent may not do that, or the owner has revoked it.")
         case SealedClient.Failure.server(423, _): ToolFailure("The owner has paused this agent. Stop, and don't retry.")
         case SealedClient.Failure.server(404, _): ToolFailure("Not found.")

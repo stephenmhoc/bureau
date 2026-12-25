@@ -292,17 +292,22 @@ struct MCPServe: ParsableCommand, Runnable {
         let env = common.environment
         let session = AgentLink.newSession()
         let name = common.agent
-        var connection = try AgentKey.load(env, agent: name)
-        let link = try AgentLink(transport: Self.client(connection, session: session), session: session)
+        var connection: Connection?
+        do { connection = try AgentKey.load(env, agent: name) } catch let e as CLIError {
+            // Ending here, a client would only say that it couldn't connect.
+            warn(e.message)
+            if e.code == .usage { throw e }
+        }
+        let link = try AgentLink(transport: connection.map { try Self.client($0, session: session) } ?? NoKey(), session: session)
         // A new key for this agent, saved while it was running.
         link.renew = {
-            guard let new = try? AgentKey.load(env, agent: name), new.token != connection.token else { return nil }
+            guard let new = try? AgentKey.load(env, agent: name), new.token != connection?.token else { return nil }
             connection = new
             return try? Self.client(new, session: session)
         }
         var hasSkills = false
         #if canImport(CryptoKit)
-        hasSkills = refreshSkills(connection)
+        hasSkills = connection.map(refreshSkills) ?? false
         #endif
         // Writing to a client that's gone ends the process quietly.
         signal(SIGPIPE, SIG_DFL)
@@ -322,6 +327,17 @@ struct MCPServe: ParsableCommand, Runnable {
         guard let key = try? c.pinnedKeyConfig() else { throw CLIError.failure("The saved server key isn't valid.") }
         return SealedClient(baseURL: c.serverURL, keyConfig: key, token: c.token, agentSession: session, session: connections)
     }
+}
+
+/// In place of a connection until there's a key: every tool says so, and the first call after one is saved finds it.
+private struct NoKey: AgentTransport {
+    private var refused: SealedClient.Failure { .server(status: 401, error: "no key") }
+    func push(_ request: PushRequest) async throws -> PushResponse { throw refused }
+    func pull(_ request: PullRequest) async throws -> PullResponse { throw refused }
+    func wait(since: Int64) async throws -> WaitResponse { throw refused }
+    func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { throw refused }
+    func revision(_ request: RevisionRequest) async throws -> RevisionResponse { throw refused }
+    func agentSelf() async throws -> AgentSelf { throw refused }
 }
 
 #if canImport(Security)
