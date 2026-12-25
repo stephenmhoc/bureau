@@ -89,7 +89,7 @@ import Testing
         #expect(library.list(.inbox).allTodos.map(\.title) == ["Mine", "From an agent", "Mine again"])
         #expect(inbox.allTodos.first { $0.title == "From an agent" }?.agentName == "claude-code")
         #expect(library.list(.project(project.id)).allTodos.map(\.title) == titles, "in the order it made them")
-        #expect(try server.usage(of: "claude-code").suggestions == 5)
+        #expect(try server.usage(of: "claude-code").suggestions == 6)
     }
 
     @Test func rulesReachEveryAgent() throws {

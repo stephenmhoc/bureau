@@ -108,7 +108,7 @@ import Testing
         }
         let same = "duplicate \(first.id.uuidString.lowercased())"
         #expect(try add(["title": "Buy milk"], on: first, as: "muse", at: 0) == nil)
-        #expect(try add(["title": " buy Milk", "notes": "two"], as: "duet") == same)
+        #expect(try add(["title": " buy Milk", "notes": ""], as: "duet") == same)
         #expect(try server.usage(of: "duet", now: now).suggestions == 0, "what wasn't added isn't counted")
         // Another list, another title, a flag nobody raised, or later: that's something else.
         #expect(try add(["title": "Buy milk", "area": .ref(list.id)], as: "duet") == nil)

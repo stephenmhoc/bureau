@@ -87,13 +87,17 @@ public struct Scope: Codable, Sendable, Hashable {
 
 /// How many times in one of my days an agent may ask for my attention. The server counts, whatever key or session it used.
 public struct AgentLimits: Codable, Sendable, Hashable {
-    public enum Kind: String, Codable, Sendable, CaseIterable { case suggestions, needsYou = "needs_you", notes }
+    public enum Kind: String, Codable, Sendable, CaseIterable { case suggestions, needsYou = "needs_you", notes, changes }
 
     public var suggestions: Int
     public var needsYou: Int
     /// New notes and journal entries together. Edits aren't counted: each can be undone.
     public var notes: Int
-    public init(suggestions: Int, needsYou: Int, notes: Int = 20) { (self.suggestions, self.needsYou, self.notes) = (suggestions, needsYou, notes) }
+    /// Times it dates, tags or files a to-do that's neither its own nor given to it.
+    public var changes: Int
+    public init(suggestions: Int, needsYou: Int, notes: Int = 20, changes: Int = 200) {
+        (self.suggestions, self.needsYou, self.notes, self.changes) = (suggestions, needsYou, notes, changes)
+    }
 
     /// For an agent I set none for. Needs you is lower because it interrupts.
     public static let standard = AgentLimits(suggestions: 20, needsYou: 5)
@@ -107,20 +111,25 @@ public struct AgentLimits: Codable, Sendable, Hashable {
         case .suggestions: suggestions
         case .needsYou: needsYou
         case .notes: notes
+        case .changes: changes
         }
     }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(suggestions: try c.decode(Int.self, forKey: .suggestions), needsYou: try c.decode(Int.self, forKey: .needsYou),
-                  notes: try c.decodeIfPresent(Int.self, forKey: .notes) ?? Self.standard.notes)
+                  notes: try c.decodeIfPresent(Int.self, forKey: .notes) ?? Self.standard.notes,
+                  changes: try c.decodeIfPresent(Int.self, forKey: .changes) ?? Self.standard.changes)
     }
 
-    /// What an op by an agent counts as: a new to-do or project, suggested or not, or a to-do that starts to need me.
-    public static func kind(of op: Op, existing: Fields?) -> Kind? {
+    /// What an op by an agent counts as: a new to-do, project or heading, suggested or not, a to-do that starts to need me, or a
+    /// change to one of mine.
+    /// - Parameter isTidying: see `AccessCheck.isTidying`.
+    public static func kind(of op: Op, existing: Fields?, isTidying: Bool = false) -> Kind? {
+        if isTidying { return .changes }
         guard op.actor.isAgent else { return nil }
         if op.record.type == .note { return op.kind.isCreate ? .notes : nil }
-        if op.record.type == .project { return op.kind.isCreate ? .suggestions : nil }
+        if [.project, .heading].contains(op.record.type) { return op.kind.isCreate ? .suggestions : nil }
         guard op.record.type == .todo else { return nil }
         switch op.kind {
         case .create(let f): return f["needsYou"]?.bool == true ? .needsYou : .suggestions
@@ -140,7 +149,11 @@ public struct AgentUsage: Codable, Sendable, Hashable {
     public var blockedNeedsYou: Int
     public var notes: Int
     public var blockedNotes: Int
-    public init(day: String, suggestions: Int = 0, needsYou: Int = 0, blockedSuggestions: Int = 0, blockedNeedsYou: Int = 0, notes: Int = 0, blockedNotes: Int = 0) {
+    public var changes: Int
+    public var blockedChanges: Int
+    public init(day: String, suggestions: Int = 0, needsYou: Int = 0, blockedSuggestions: Int = 0, blockedNeedsYou: Int = 0, notes: Int = 0, blockedNotes: Int = 0,
+                changes: Int = 0, blockedChanges: Int = 0) {
+        (self.changes, self.blockedChanges) = (changes, blockedChanges)
         self.day = day
         (self.suggestions, self.needsYou, self.notes) = (suggestions, needsYou, notes)
         (self.blockedSuggestions, self.blockedNeedsYou, self.blockedNotes) = (blockedSuggestions, blockedNeedsYou, blockedNotes)
@@ -151,6 +164,7 @@ public struct AgentUsage: Codable, Sendable, Hashable {
         case .suggestions: suggestions
         case .needsYou: needsYou
         case .notes: notes
+        case .changes: changes
         }
     }
 
@@ -159,7 +173,7 @@ public struct AgentUsage: Codable, Sendable, Hashable {
         func count(_ key: CodingKeys) throws -> Int { try c.decodeIfPresent(Int.self, forKey: key) ?? 0 }
         self.init(day: try c.decode(String.self, forKey: .day), suggestions: try count(.suggestions), needsYou: try count(.needsYou),
                   blockedSuggestions: try count(.blockedSuggestions), blockedNeedsYou: try count(.blockedNeedsYou),
-                  notes: try count(.notes), blockedNotes: try count(.blockedNotes))
+                  notes: try count(.notes), blockedNotes: try count(.blockedNotes), changes: try count(.changes), blockedChanges: try count(.blockedChanges))
     }
 }
 
@@ -249,6 +263,13 @@ public enum AccessCheck {
         if body.utf8.count > max(AgentLimits.maxTextBytes, was.utf8.count) { throw tooLong(Schema.body) }
     }
 
+    /// Whether an op dates, tags or files a to-do that's neither the agent's own nor given to it, which `tidyLists` is for.
+    public static func isTidying(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?) -> Bool {
+        guard op.record.type == .todo, case .set(let f) = op.kind, let existing, agent.permissions.contains(.tidyLists), f.keys.allSatisfy(tidyFields.contains) else { return false }
+        if existing.fields["assignee"]?.string == agent.name, f.keys.allSatisfy(agentTodoFields.contains) { return false }
+        return existing.createdBy.agentName != agent.name || existing.changedByOthers || !f.keys.allSatisfy(agentTodoFields.contains)
+    }
+
     private static func checkWork(_ f: Fields, _ p: Set<Permission>) throws(OpError) {
         if let question = f["question"]?.string {
             guard p.contains(.flagNeedsYou) else { throw .forbidden("can't ask the owner") }
@@ -297,7 +318,12 @@ public enum AccessCheck {
         case (.todo, .set(let f)):
             guard let existing, !existing.deleted else { throw .notFound }
             let assigned = existing.fields["assignee"]?.string == agent.name
-            if p.contains(.tidyLists), f.keys.allSatisfy(tidyFields.contains) { return }
+            if isTidying(op, agent: agent, existing: existing) {
+                guard existing.fields["state"] == "open" else { throw .forbidden("only open to-dos can be tidied") }
+                // A reminder is at a time on that day, which an agent can't move along with it.
+                if f["when"] != nil, !(existing.fields["reminder"] ?? .null).isNull { throw .forbidden("it has a reminder, so only the owner can change its day") }
+                return
+            }
             guard madeIt || assigned else { throw .forbidden("only to-dos it made or was assigned") }
             // Its key may have been replaced by one that only reads.
             guard !p.isDisjoint(with: Permission.workOnTodos) else { throw .forbidden("can't change to-dos") }
@@ -369,6 +395,21 @@ public enum AccessCheck {
 
         default:
             throw .forbidden("agents can't do that")
+        }
+    }
+}
+
+/// Two to-dos called the same in the same list.
+public enum SameTodo {
+    /// What a new one says that the one that's there doesn't. Nothing: it's the same to-do again.
+    public static func adds(_ new: Fields, to there: Fields) -> [String] {
+        func titles(_ v: Value?) -> [String] {
+            if case .array(let items)? = v { items.compactMap { if case .object(let o) = $0 { o["title"]?.string } else { $0.string } } } else { [] }
+        }
+        return ["notes", "when", "deadline", "checklist", "tags"].filter { key in
+            guard let v = new[key], !v.isNull, v != "", !(key == "when" && v == "anytime") else { return false }
+            if key == "checklist" || key == "tags" { return !Set(titles(v)).isSubset(of: titles(there[key])) }
+            return v != there[key]
         }
     }
 }

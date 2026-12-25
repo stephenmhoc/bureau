@@ -411,6 +411,7 @@ extension AgentTools {
             if !p.isDisjoint(with: [.addTodos, .suggestTodos]) { l["todos"] = left(.suggestions) }
             if p.contains(.flagNeedsYou) { l["questions_and_flags"] = left(.needsYou) }
             if !p.isDisjoint(with: [.writeNotes, .writeJournal]) { l["notes"] = left(.notes) }
+            if p.contains(.tidyLists) { l["tidying"] = left(.changes) }
             if !l.isEmpty { f["left_today"] = .object(l) }
         }
         return .object(f)

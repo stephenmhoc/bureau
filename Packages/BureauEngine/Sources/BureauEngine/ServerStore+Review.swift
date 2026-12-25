@@ -376,6 +376,8 @@ extension ServerStore {
         for id in recent.compactMap(UUID.init(uuidString:)) {
             guard let there = try load(RecordRef(.todo, id), db), let other = there.createdBy.agentName, other != policy.name, !there.deleted,
                   ["open", "suggested"].contains(there.fields["state"]?.string), Self.plain(there.fields["title"]) == title,
+                  // One that says more is another, or would lose what it says.
+                  SameTodo.adds(f, to: there.fields).isEmpty,
                   // By a heading or not, it's the project that counts. `f` has been found to be in scope, and so is this then.
                   Set(Placing.placements(of: there.ref, fields: there.fields, lookup: lookup)) == places,
                   // Flagging it still tells me, unless the other did.

@@ -14,6 +14,8 @@ struct AgentLimitsSheet: View {
     /// Straight to my lists, rather than as suggestions.
     private var adds: Bool { agent.permissions.contains(.addTodos) }
 
+    private var tidies: Bool { agent.permissions.contains(.tidyLists) }
+
     init(agent: AgentInfo, admin: DeviceAdmin) {
         (self.agent, self.admin) = (agent, admin)
         _limits = State(initialValue: agent.limits ?? .standard)
@@ -26,9 +28,10 @@ struct AgentLimitsSheet: View {
                     row(adds ? "To-dos" : "Suggestions", $limits.suggestions, .suggestions)
                     row("Needs you", $limits.needsYou, .needsYou)
                     if agent.limitsNotes { row("Notes", $limits.notes, .notes) }
+                    if tidies { row("Tidying", $limits.changes, .changes) }
                 } footer: {
                     Text("How many to-dos \(AgentStyle.name(agent.name)) may \(adds ? "add" : "suggest"), and how many it may say need you, in a day. "
-                         + (adds ? "A new project counts as one. " : "") + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + "With 0 it can’t at all.")
+                         + (adds ? "A new project or heading counts as one. " : "") + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + (tidies ? "Tidying counts changes to the dates, tags and lists of to-dos that aren’t its own. " : "") + "With 0 it can’t at all.")
                 }
                 if let error { Text(error).foregroundStyle(Palette.due) }
             }
@@ -45,7 +48,7 @@ struct AgentLimitsSheet: View {
             }
         }
         #if os(macOS)
-        .frame(width: 440, height: agent.limitsNotes ? 335 : 270)
+        .frame(width: 440, height: (agent.limitsNotes ? 335 : 270) + (tidies ? 90 : 0))
         #else
         .presentationDetents([.medium, .large])
         #endif
@@ -71,6 +74,7 @@ struct AgentLimitsSheet: View {
         case .suggestions: today.blockedSuggestions
         case .needsYou: today.blockedNeedsYou
         case .notes: today.blockedNotes
+        case .changes: today.blockedChanges
         }
         return "\(today[kind]) today" + (refused > 0 ? ", \(refused) refused" : "")
     }
