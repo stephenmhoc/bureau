@@ -79,15 +79,20 @@ public struct AgentNewsLedger {
     }
 
     /// What in the library I haven't been told of. From here on I have.
-    public func new(in all: [AgentNews], now: Date = .now) -> [AgentNews] {
+    /// - Parameter synced: the library has all the server had at that time.
+    public func new(in all: [AgentNews], synced: Date? = nil, now: Date = .now) -> [AgentNews] {
         let was = state, keys = Set(all.map(\.key))
         // One the extension told me of may not have been synced yet. Once it has, and is gone again, the same question can
         // be news another time.
-        var s = State(began: true, told: was.told.filter { !keys.contains($0.key) && $0.value > now.timeIntervalSince1970 - 86_400 })
+        var s = State(began: true, told: was.told.filter { !keys.contains($0.key) && $0.value > max(now.addingTimeInterval(-86_400), synced ?? .distantPast).timeIntervalSince1970 })
         for key in keys { s.told[key] = 0 }
         if !was.began || s.told != was.told { state = s }
         return was.began ? all.filter { was.told[$0.key] == nil } : []
     }
+
+    /// The keys of what the library had when it was last looked at. One that's gone from it since is over; one it never had
+    /// may only be on its way.
+    public var seen: Set<String> { Set(state.told.filter { $0.value == 0 }.keys) }
 
     public func forget() { store.removeObject(forKey: Self.key) }
 }

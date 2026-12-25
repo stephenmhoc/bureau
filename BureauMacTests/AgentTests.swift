@@ -76,6 +76,18 @@ struct AgentTests {
     }
 
     /// The server doesn't let agents place things, so theirs have no sort key.
+    @Test func aNotificationsReplyAnswersOnlyItsOwnQuestion() throws {
+        let notices = AgentNotices(app: AppModel(library: library), store: try #require(UserDefaults(suiteName: "news-\(UUID().uuidString)")))
+        let id = UUID.v7(), ref = RecordRef(.todo, id)
+        try pull([(ref, ["title": "Compare venues", "state": "open", "assignee": "claude-code", "question": "May or June?", "needsYou": true])])
+        let old = try #require(library.snapshot.todo(id).flatMap(AgentNews.init)).key
+        library.set(ref, ["question": "Shall I delete the rest?"])
+        #expect(!notices.reply("Yes", to: id, key: old))
+        #expect(library.snapshot.todo(id)?.work == .asking("Shall I delete the rest?"))
+        #expect(notices.reply("No", to: id, key: library.snapshot.todo(id).flatMap(AgentNews.init)?.key))
+        #expect(library.snapshot.todo(id)?.work == .answered("No"))
+    }
+
     @Test(arguments: [ListID.inbox, .today]) func severalWithoutASortKeyReorder(_ list: ListID) throws {
         let refs = (0..<4).map { _ in RecordRef(.todo, .v7()) }.sorted { $0.id.uuidString < $1.id.uuidString }
         let when: Value = list == .today ? .string(library.today.description) : .null

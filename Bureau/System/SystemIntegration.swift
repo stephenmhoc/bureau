@@ -18,12 +18,15 @@ final class SystemIntegration: ReplicaHost {
     private let app: AppModel
     private let spotlight = SpotlightIndex()
     private let notices: AgentNotices
+    private let push: PushRegistration
     private var observers: [any NSObjectProtocol] = []
     private var settling: Task<Void, Never>?
     /// Pieces of work under way that need the replica and keep the app from being suspended.
     private var working = 0
     /// Not `applicationState`, which still says background while the app is on its way to the screen.
     private var onScreen = false
+    /// When it last came on screen, or began a sync in the background: one done since has all the server had then.
+    private var lookedAt = Date.distantFuture
     /// Something changed since `settle`.
     private var isDirty = true
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "system")
@@ -31,7 +34,8 @@ final class SystemIntegration: ReplicaHost {
     /// Called from the app's init, which also runs when iOS launches it in the background, before launching ends.
     init(app: AppModel) {
         self.app = app
-        notices = AgentNotices(app: app)
+        notices = AgentNotices(app: app, store: AppGroup.defaults)
+        push = PushRegistration(app: app)
         Replica.host = self
         Replica.isLocked = { !UIApplication.shared.isProtectedDataAvailable }
         CrossProcess.observe { [weak self] in self?.changedElsewhere() }
@@ -40,6 +44,16 @@ final class SystemIntegration: ReplicaHost {
             let release = self.hold("reminder")
             _ = self.currentLibrary()
             respond()
+            await self.catchUp()
+            release()
+        }
+        notices.whileAnswering = { [weak self] isHere, answer in
+            guard let self else { return }
+            let release = self.hold("answer")
+            _ = self.currentLibrary()
+            // The push came before the sync that brings the question.
+            if !isHere() { await self.syncAway(.seconds(12)) }
+            answer()
             await self.catchUp()
             release()
         }
@@ -115,7 +129,10 @@ final class SystemIntegration: ReplicaHost {
         if !isNow { spotlight.updateSoon { [weak self] in self?.app.library?.snapshot } }
         await app.reminders.flush()
         await Badge.update(snapshot)
-        await notices.update(app.library, onScreen: onScreen)
+        let synced = app.syncStatus.lastSynced.flatMap { $0 >= lookedAt ? lookedAt : nil }
+        // What was waiting when I opened Bureau is there to see. What comes while I'm in it is news.
+        await notices.update(app.library, synced: synced, says: onScreen ? lookedAt.timeIntervalSinceNow < -10 : UIApplication.shared.applicationState == .background)
+        await push.refresh()
         if isNow { await spotlight.update(snapshot) }
     }
 
@@ -130,6 +147,7 @@ final class SystemIntegration: ReplicaHost {
     private var badgeChoice = BadgeCount.chosen
 
     private func badgeChoiceChanged() {
+        Task { await push.refresh() }
         guard badgeChoice != .chosen else { return }
         badgeChoice = .chosen
         isDirty = true
@@ -175,11 +193,45 @@ final class SystemIntegration: ReplicaHost {
     private func catchUp() async {
         if isDirty || spotlight.isWaiting { await settle() }
         guard !onScreen else { return }
-        await app.sync(within: .seconds(20))
+        await syncAway(.seconds(20))
         if isDirty { await settle() }
-        if !onScreen { await app.pauseSync() }
+        await pauseIfLast()
         // Again, now that it's known whether images are left.
         if !onScreen, app.hasFilesToSend { scheduleTasks() }
+    }
+
+    /// Syncs once off screen, and notes when it began.
+    @discardableResult
+    private func syncAway(_ limit: Duration) async -> Bool {
+        if !onScreen { lookedAt = .now }
+        return await app.sync(within: limit)
+    }
+
+    /// Stops sync before iOS suspends the app, unless something else under way still needs it.
+    private func pauseIfLast() async {
+        if !onScreen, working <= 1 { await app.pauseSync() }
+    }
+
+    // MARK: Pushes
+
+    func registeredForPush(_ token: Data?) {
+        guard let token else { return push.failed() }
+        let release = hold("push token")
+        Task { await push.registered(token); release() }
+    }
+
+    /// The server says there's something to sync. Returns whether it came.
+    func hinted() async -> Bool {
+        let release = hold("push")
+        defer { release() }
+        guard currentLibrary() != nil else { return false }
+        if onScreen { app.syncNow(); return true }
+        // iOS gives it thirty seconds.
+        let synced = await syncAway(.seconds(20))
+        // Whether or not anything changed: what's on the lock screen may be about something settled.
+        await settle()
+        await pauseIfLast()
+        return synced
     }
 
     // MARK: Foreground and background
@@ -210,16 +262,17 @@ final class SystemIntegration: ReplicaHost {
     private func enterForeground() {
         guard !onScreen else { return }
         onScreen = true
+        lookedAt = .now
         ReplicaStore.resumeAll()
         app.resumeSync()
         spotlight.updateWaitingPhrases()
+        // Whatever couldn't reach the server, or Apple, before.
+        Task { await push.refresh() }
     }
 
     /// Sends what's waiting, brings the widgets up to date and stops, rather than be cut off mid-way.
     private func enterBackground() {
         onScreen = false
-        // Seen, or could have been.
-        if let s = app.library?.snapshot { _ = notices.new(in: s) }
         // Before this returns, since iOS may suspend the app straight after.
         let release = hold("leaving")
         // What's typed in an open note is written within half a second, which may not come.
@@ -266,9 +319,9 @@ final class SystemIntegration: ReplicaHost {
         let limit: Duration = task is BGProcessingTask ? .seconds(120) : .seconds(20)
         let work = Task {
             let release = hold("background sync")
-            let synced = await app.sync(within: limit)
+            let synced = await syncAway(limit)
             if isDirty { await settle() }
-            if !onScreen { await app.pauseSync() }
+            await pauseIfLast()
             if !onScreen, app.hasFilesToSend { scheduleTasks() }
             release()
             task.setTaskCompleted(success: synced)

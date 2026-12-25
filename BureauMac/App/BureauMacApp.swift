@@ -9,10 +9,14 @@ struct BureauMacApp: App {
     @State private var model: AppModel
     @State private var quickEntry: QuickEntryController
     @State private var quickNote: QuickNoteController
+    /// Made here, so an answer given in a notification that launches Bureau still arrives.
+    private let notices: AgentNotices
 
     init() {
         let model = AppModel(library: Self.sampleLibrary())
         _model = State(initialValue: model)
+        notices = AgentNotices(app: model, store: .standard)
+        notices.follow()
         let quickNote = QuickNoteController(app: model)
         _quickNote = State(initialValue: quickNote)
         let quickEntry = QuickEntryController(onQuickNote: { quickNote.toggle() }) { model.library }

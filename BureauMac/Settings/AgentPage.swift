@@ -33,9 +33,16 @@ struct AgentPage: View {
     private var isOff: Bool { entry.kind.isRemote && admin.list?.agentAddress == nil }
     private var canChange: Bool { admin.canMakeAgents }
 
+    private var isConnected: Bool { if case .connected = standing { true } else { false } }
+
+    /// From now on it could need me.
+    private func connected(_ was: Bool, _ now: Bool) {
+        if !was, now { Task { await AgentNotices.allow(app) } }
+    }
+
     var body: some View {
         Form {
-            Section { header }
+            Section { header.onChange(of: isConnected, connected) }
             if let error = error ?? admin.error { Section { Text(error).foregroundStyle(.red) } }
             if !canChange { Section { Label(Self.oldServer, systemImage: "arrow.down.circle") } }
             accessSection.disabled(!canChange || isMakingKey)

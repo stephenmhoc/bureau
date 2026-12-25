@@ -19,7 +19,7 @@ Revision 2. It includes the fixes from the first architecture review, by Fable a
 - **Just for me, never in the App Store.**
   - The iPhone app ships through TestFlight internal testing.
   - The Mac app ships as a Developer ID-signed, notarized DMG that updates itself with Sparkle, like Quill.
-  - So there's no App Review to satisfy. Entitlements (push, App Groups, the Keychain group) still need provisioning profiles, including the Mac's Developer ID profile for APNs.
+  - So there's no App Review to satisfy. Entitlements (push, App Groups, the Keychain group) still need provisioning profiles, on the iPhone made by Xcode.
 
 ## The pieces
 
@@ -441,8 +441,8 @@ The session's record then says when it was undone, how many changes that undid (
 ### Needs you
 
 - An agent with the Flag Needs you permission creates the to-do as `open` with `needs_you`.
-- That's the only kind of agent change that sends a visible notification.
-- View filters never hide a Needs you item. Device scopes still apply: a Personal Needs you never reaches the work Mac.
+- That, a question about a to-do it has, and finishing one I gave it are the only agent changes that notify: see [Notifications](#notifications-widgets-and-system-integration).
+- View filters never hide a Needs you item: until it's answered it's in Today and its badge, with or without a date, even in a project set for later. Device scopes still apply: a Personal Needs you never reaches the work Mac.
 
 ## Agent interfaces
 
@@ -551,15 +551,21 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 
 ## Notifications, widgets and system integration
 
-- **Visible pushes (Needs you).**
-  - The push carries only an item id and placeholder text.
-  - The `BureauNotify` Notification Service Extension fetches the item through a sealed request and fills in the text, so Apple never sees it.
-  - `BureauNotify` reads a small snapshot the app keeps in the App Group, never the live database.
-  - If the fetch fails, the notification says "Something needs you".
-- **Silent pushes.** These are only a hint that there's new data, since iOS throttles them and doesn't deliver them to a force-quit app.
-  - The server sends at most one per device per 15 minutes, and none while that device is in a live wait.
+- **What notifies.** An agent asks something or flags a to-do, or changes its question; and, quietly (passive, no sound), it finishes a to-do I gave it. One notification per to-do: another takes its place. Nothing else an agent does.
+- **On the server** (`Notices`, `PushDevices`, `APNs` in `Server/`). What to send is read from the op log after each commit and written to a queue in the same transaction as how far it got, so a restart neither misses nor repeats one (one cut off between Apple's answer and noting it goes again, and the phone keeps it silent). Before each is sent it's checked again: answered meanwhile, it isn't.
+  - Only to devices whose scope includes the to-do. A device registers its token at each launch (`/v1/notices/token`, sealed). The token goes when the device is revoked, replaced or disconnected, and when Apple says it has lapsed (410, `BadDeviceToken`).
+  - The push has the to-do's id and fixed words, never the agent's name or anything of mine. Apple keeps a question for a phone that's off for a day; the rest it tries once, since it holds only one notification per app.
+  - A question put another way before it's answered is said again after ten minutes at the earliest. 429 and 5xx wait and back off; a refused key holds that environment for half an hour and says so in the log. Tokens and content are never logged.
+  - Without `BUREAU_APNS_KEY_FILE` it's all off, and devices tell me themselves when they next sync.
+- **On the iPhone and iPad.** `BureauNotify` asks the server for the to-do (`/v1/notices/todo`, sealed) and fills in the words, with the connection from the Keychain, which the App Group shares. If that fails, the notification says "Something needs you". It never opens the database.
+  - A question has Reply. The answer goes through `Library` in the app, launched in the background, and is sent at once; it only answers the question that was shown. It asks for Face ID on a locked phone, since an agent acts on it.
+  - The app says the same itself when a sync brings news that no push did. `AgentNewsLedger`, in the App Group, keeps the two from saying a thing twice.
+  - iOS lets only the app take a notification away, so when a question is answered elsewhere a silent push wakes it.
+- **On the Mac** local notifications only, with Reply, when a question arrives through sync. No push: it would need a profile with the APNs entitlement, and Bureau is usually open there.
+- **Permission** is asked when I give a to-do to an agent or one first connects, not at launch. Settings has one switch.
+- **Silent pushes.** Otherwise these are only a hint that there's new data, since iOS throttles them and doesn't deliver them to a force-quit app.
+  - The server sends at most one per device per 15 minutes, and none while that device is in a live wait or for its own changes. One that clears a notification goes at once.
   - The app also schedules `BGAppRefreshTask`.
-  - The server tracks each device's APNs environment (sandbox or production) and removes tokens that return 410.
 - **Data protection.** The replica and the App Group use `NSFileProtectionCompleteUntilFirstUserAuthentication`, not Quill's `Complete`. That lets sync, Lock Screen actions and widgets work while the phone is locked after its first unlock.
 - **Lock Screen actions** run in the app process, launched in the background.
 - **Widgets, the share extension and App Intents** open the replica itself, which lives in the App Group on iOS.
@@ -580,7 +586,6 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 - **Menu bar extra.** An `NSStatusItem` with an `NSPanel`, as in MenuMines.
 - **Sandbox.**
   - The export folder is chosen once and kept as a security-scoped bookmark.
-  - Push on the Developer ID Mac build needs a provisioning profile with the APNs entitlement.
 
 ## reMarkable
 

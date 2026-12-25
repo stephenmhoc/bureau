@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage(BadgeCount.key) private var badge: BadgeCount = .today
     @AppStorage(PreferenceKeys.appearance) private var appearance: AppAppearance = .automatic
     @AppStorage(PreferenceKeys.groupToday) private var groupToday = false
+    @AppStorage(PreferenceKeys.agentNotices) private var agentNotices = true
 
     var body: some View {
         NavigationStack {
@@ -39,11 +40,19 @@ struct SettingsView: View {
                     Picker("Badge count", selection: $badge) { ForEach(BadgeCount.allCases, id: \.self) { Text($0.title) } }
                     Picker("Appearance", selection: $appearance) { ForEach(AppAppearance.allCases, id: \.self) { Text($0.title) } }
                 }
+                Section {
+                    Toggle("Agents can notify you", isOn: Binding { agentNotices && app.reminders.permission != .denied } set: { on in
+                        agentNotices = on
+                        if on { Task { await AgentNotices.turnOn(app) } }
+                    })
+                } footer: {
+                    Text("When one asks you something or finishes what you gave it. You can answer from the notification.")
+                }
                 if app.reminders.permission == .denied {
                     Section {
                         Button("Open Notification Settings", action: app.reminders.openNotificationSettings)
                     } footer: {
-                        Text("Notifications are turned off for Bureau, so reminders and the badge won’t appear.")
+                        Text("Notifications are turned off for Bureau, so reminders, agents’ questions and the badge won’t appear.")
                     }
                 }
                 Section {} footer: {

@@ -109,13 +109,18 @@ struct MainView: View {
 
     private var stack: some View {
         NavigationStack(path: Binding(get: { path }, set: { go(back: $0) })) {
-            ListsView(model: model, fillsWindow: true)
+            ListsView(model: model, fillsWindow: true).environment(app).environment(model.library)
                 .navigationDestination(for: Place.self) { place in
-                    switch place {
-                    case .list(let list) where list.isNotes: NoteListScreen(model: model, list: list, fillsWindow: true).id(list)
-                    case .list(let list): ListScreen(model: model, list: list, fillsWindow: true).id(list)
-                    case .note(let id, let depth): NoteDestination(model: model, id: id, depth: depth).id(id)
+                    Group {
+                        switch place {
+                        case .list(let list) where list.isNotes: NoteListScreen(model: model, list: list, fillsWindow: true).id(list)
+                        case .list(let list): ListScreen(model: model, list: list, fillsWindow: true).id(list)
+                        case .note(let id, let depth): NoteDestination(model: model, id: id, depth: depth).id(id)
+                        }
                     }
+                    // Said again here: launched in the background for a notification's Reply, SwiftUI can draw a pushed screen
+                    // before what's around the stack reaches it, and stops the app for want of the library.
+                    .environment(app).environment(model.library)
                 }
         }
     }

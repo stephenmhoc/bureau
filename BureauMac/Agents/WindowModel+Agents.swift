@@ -17,6 +17,8 @@ extension WindowModel {
         groupUndo(agent.map { "Give to \(AgentStyle.name($0))" } ?? "Take Back") {
             session.perform { for id in ids { library.give(id, to: agent, undo: undo) } }
         }
+        // It may ask something.
+        if agent != nil, let app { Task { await AgentNotices.allow(app) } }
     }
 
     /// The one finished to-do an agent did, for Open Result and Send Back.

@@ -201,7 +201,8 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         if failed > 0 { Self.log.error("Couldn't schedule \(failed, privacy: .public) reminders") }
 
         // A reminder already shown for a to-do since completed, deleted or snoozed goes away, as in Things.
-        let shown = await center.deliveredNotifications().map(\.request.identifier)
+        // What agents say is `AgentNotices`' to clear.
+        let shown = await center.deliveredNotifications().map(\.request).filter { AgentNotices.todo($0) == nil }.map(\.identifier)
         let snapshot = library.snapshot
         let done = shown.filter { id in
             guard let uuid = UUID(uuidString: id), let t = snapshot.todo(uuid) else { return true }

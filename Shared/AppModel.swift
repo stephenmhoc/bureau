@@ -484,6 +484,8 @@ final class AppModel {
         if !isLate, visit == visits { await files?.flush() }
         timeout.cancel()
         library?.reload()
+        // Rather than when the stream of them gets to it.
+        syncStatus = engine.currentStatus
         return engine.currentStatus.lastSynced != last && !hasFilesToSend
     }
 

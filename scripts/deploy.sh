@@ -84,7 +84,7 @@ print("TUNNEL_TOKEN=" + v)' | ssh "$HOST" "umask 077; cat > '$DIR/secrets/tunnel
   fi
   # The server's own files are its user's; the tunnel's and the backups' settings are root's, read only by compose.
   ssh "$HOST" "cd '$DIR' && chown -R 10001:10001 data && chown 0:0 secrets && chmod 711 secrets && chmod 600 secrets/* &&
-    for f in secrets/*; do case \$f in */server.key|*/devices.json) chown 10001:10001 \$f ;; *) chown 0:0 \$f ;; esac || exit 1; done"
+    for f in secrets/*; do case \$f in */server.key|*/devices.json|*/apns.p8) chown 10001:10001 \$f ;; *) chown 0:0 \$f ;; esac || exit 1; done"
 }
 
 # A backup of the database as it is, before anything touches it. Nothing to do on a host without backups.

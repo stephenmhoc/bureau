@@ -57,8 +57,8 @@ import Testing
         // The push came before the sync.
         let pushed = try #require(news.first)
         #expect(ledger.tell(pushed) && !ledger.tell(pushed))
-        #expect(ledger.new(in: []).isEmpty)
-        #expect(ledger.new(in: news).isEmpty)
+        #expect(ledger.new(in: []).isEmpty && ledger.seen.isEmpty)
+        #expect(ledger.new(in: news).isEmpty && ledger.seen == [pushed.key])
         // The sync came before the push.
         ask("July?", id)
         #expect(ledger.new(in: news).map(\.key) == news.map(\.key) && ledger.new(in: news).isEmpty)
@@ -68,5 +68,18 @@ import Testing
         _ = ledger.new(in: news)
         ask("July?", id)
         #expect(ledger.new(in: news).count == 1)
+    }
+
+    /// Answered on the Mac before this phone ever synced the question.
+    @Test func aPushThatsOverIsForgottenAtTheNextSync() throws {
+        let id = try #require(library.addTodo("Plan the offsite", at: .inbox))
+        ask("May or June?", id)
+        let pushed = try #require(news.first), then = Date.now
+        _ = ledger.new(in: [])
+        #expect(ledger.tell(pushed, now: then))
+        _ = ledger.new(in: [], synced: then - 1)
+        #expect(!ledger.tell(pushed))
+        _ = ledger.new(in: [], synced: then + 1)
+        #expect(ledger.tell(pushed), "asked again, it's news")
     }
 }

@@ -55,6 +55,7 @@ targets:
       - path: BureauShare/ShareForm.swift
       - path: BureauShare/SharedItem.swift
       - path: BureauShare/SharedInput.swift
+      - path: BureauNotify/NotificationService.swift
     dependencies:
       - package: BureauCore
       - package: BureauEngine
@@ -70,6 +71,8 @@ targets:
         # Not Quill's Complete: sync, Lock Screen actions and widgets must work while the phone
         # is locked after its first unlock. See ARCHITECTURE.md, "Data protection".
         com.apple.developer.default-data-protection: NSFileProtectionCompleteUntilFirstUserAuthentication
+        # Exporting for TestFlight makes it production.
+        aps-environment: development
         com.apple.security.application-groups:
           - $(BUREAU_APP_GROUP)
     info:
@@ -97,6 +100,7 @@ targets:
         UIBackgroundModes:
           - fetch
           - processing
+          - remote-notification
         BGTaskSchedulerPermittedIdentifiers:
           - com.merimerimeri.bureau.refresh
           - com.merimerimeri.bureau.sync
@@ -215,8 +219,11 @@ targets:
     platform: iOS
     sources:
       - BureauNotify
+      - path: BureauSystem/AppGroup.swift
+      - path: Shared/AgentNoticeContent.swift
     dependencies:
       - package: BureauCore
+      - package: BureauKit
     entitlements:
       path: BureauNotify/BureauNotify.entitlements
       properties:

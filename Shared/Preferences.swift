@@ -5,6 +5,7 @@ import Foundation
 nonisolated enum PreferenceKeys {
     static let logMode = "moveCompletedToLogbook"
     static let appearance = "appearance"
+    static let agentNotices = "agentsCanNotify"
     static let groupToday = "groupTodayByProjectOrArea"
 }
 

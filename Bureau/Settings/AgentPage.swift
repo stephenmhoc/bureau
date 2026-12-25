@@ -71,6 +71,8 @@ struct AgentPage: View {
         .onAppear { unsaved = nil; access.failed = { unsaved = "What you last changed for \(title) wasn’t saved, so nothing about it has changed. \($0)" } }
         .onChange(of: admin.list) { _, list in if let list { AgentRoster.shared.learn(list) } }
         .onChange(of: phase) { if phase != .active { access.flush() } }
+        // From now on it could need me.
+        .onChange(of: standing.isConnected) { was, now in if !was, now { Task { await AgentNotices.allow(app) } } }
         .sensoryFeedback(.success, trigger: standing.isConnected) { was, now in !was && now && agent?.createdAt.timeIntervalSinceNow ?? -.infinity > -3600 }
         .sheet(item: $limiting) { AgentLimitsSheet(agent: $0, admin: admin) }
     }

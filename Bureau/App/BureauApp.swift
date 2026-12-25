@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct BureauApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var app: AppModel
     /// Made here, not in a view: iOS also launches the app with no window, for a reminder's action or an intent.
     private let system: SystemIntegration
@@ -12,6 +13,7 @@ struct BureauApp: App {
         let app = Self.model()
         _app = State(initialValue: app)
         system = SystemIntegration(app: app)
+        AppDelegate.system = system
     }
 
     private static func model() -> AppModel {
