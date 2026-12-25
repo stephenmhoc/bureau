@@ -119,15 +119,19 @@ public final class AuthStore: Sendable {
         public var rateKey: String
         /// A device with the whole library: may add, approve and revoke devices and agents.
         public var isOwner: Bool
+        /// An agent that may use the address for agents on the web.
+        public var isRemote = false
     }
 
     /// Finds the device or agent key for a bearer token. Agents act under `session`; for one that names none
     /// the store chooses. nil means the token is wrong; throwing, that the database couldn't be read. Failing to note when it was last seen is neither.
-    public func caller(forToken token: String, session: String? = nil, now: Date = Date()) throws -> Caller? {
+    /// - Parameter web: from the address for agents on the web, which only takes the keys of agents that may use it. Another
+    ///   key isn't noted as seen either, or its agent would look connected.
+    public func caller(forToken token: String, session: String? = nil, web: Bool = false, now: Date = Date()) throws -> Caller? {
         guard !token.isEmpty, token.utf8.count <= 512 else { return nil }
         let hash = Self.hash(token)
         let t = now.timeIntervalSince1970
-        if let row = try db.read({ try Row.fetchOne($0, sql: """
+        if !web, let row = try db.read({ try Row.fetchOne($0, sql: """
             SELECT id, name, scope, last_seen FROM device WHERE token_hash = ? AND revoked_at IS NULL
             """, arguments: [hash]) }) {
             let id: String = row["id"]
@@ -139,21 +143,49 @@ public final class AuthStore: Sendable {
                           rateKey: "device/\(id)", isOwner: scope.everything)
         }
         if let row = try db.read({ try Row.fetchOne($0, sql: """
-            SELECT k.id, k.last_used, a.name, a.scope, a.permissions, a.limits, a.paused FROM agent_key k JOIN agent a ON a.name = k.agent
-            WHERE k.key_hash = ? AND a.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?)
-            """, arguments: [hash, t]) }) {
+            SELECT k.id, k.last_used, a.name, a.scope, a.permissions, a.limits, a.paused, a.remote FROM agent_key k JOIN agent a ON a.name = k.agent
+            WHERE k.key_hash = ? AND a.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?) AND (a.remote OR NOT ?)
+            """, arguments: [hash, t, web]) }) {
             let keyID: String = row["id"]
             if (row["last_used"] as Double?).map({ t - $0 > Self.touchInterval }) ?? true {
                 try? db.write { try $0.execute(sql: "UPDATE agent_key SET last_used = ? WHERE id = ?", arguments: [t, keyID]) }
             }
-            let name: String = row["name"]
-            let permissions = Set(try Self.decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)))
-            let policy = AgentPolicy(name: name, permissions: permissions, scope: try Self.decode(Scope.self, row["scope"]),
-                                     limits: try Self.limits(row), paused: row["paused"])
-            return Caller(principal: .agent(policy, session: session ?? ServerStore.noSession), deviceID: nil, rateKey: "agent/\(name)",
-                          isOwner: false)
+            let policy = try Self.policy(row)
+            return Caller(principal: .agent(policy, session: session ?? ServerStore.noSession), deviceID: nil, rateKey: "agent/\(policy.name)",
+                          isOwner: false, isRemote: row["remote"])
         }
         return nil
+    }
+
+    /// What the agents on the web may do that were here since then, the last one first.
+    func remotePolicies(usedSince: Date) throws -> [AgentPolicy] {
+        try db.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT a.name, a.scope, a.permissions, a.limits, a.paused FROM agent a JOIN agent_key k ON k.agent = a.name
+                WHERE a.remote AND NOT a.paused AND a.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?) GROUP BY a.name HAVING MAX(k.last_used) > ? ORDER BY MAX(k.last_used) DESC
+                """, arguments: [Date().timeIntervalSince1970, usedSince.timeIntervalSince1970]).map(Self.policy)
+        }
+    }
+
+    private static func policy(_ row: Row) throws -> AgentPolicy {
+        let permissions = Set(try decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)))
+        return AgentPolicy(name: row["name"], permissions: permissions, scope: try decode(Scope.self, row["scope"]), limits: try limits(row), paused: row["paused"])
+    }
+
+    enum KeyTrouble: String, Sendable { case notForTheWeb, expired }
+
+    /// Why the address for agents on the web doesn't take a key that's an agent's all the same. Only for whoever sent that
+    /// key; nil for any other.
+    func trouble(withKey key: String) throws -> (agent: String, trouble: KeyTrouble)? {
+        try db.read { db in
+            try Row.fetchOne(db, sql: "SELECT a.name, a.remote FROM agent_key k JOIN agent a ON a.name = k.agent WHERE k.key_hash = ? AND a.revoked_at IS NULL", arguments: [Self.hash(key)])
+                .map { ($0["name"], $0["remote"] ? .expired : .notForTheWeb) }
+        }
+    }
+
+    /// The hashes of every key of the agents that may connect from the web.
+    func remoteKeyHashes() throws -> Set<String> {
+        try db.read { try String.fetchSet($0, sql: "SELECT k.key_hash FROM agent_key k JOIN agent a ON a.name = k.agent WHERE a.remote AND a.revoked_at IS NULL") }
     }
 
     // MARK: Setup codes and registration

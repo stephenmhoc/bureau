@@ -1,0 +1,17 @@
+# Lets agents on the web, which can only call a plain MCP server, reach bureau-server. Off unless the .env file beside
+# docker-compose.yml on the host has all three of these (docs/ARCHITECTURE.md, "Plain /mcp"):
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.agents.yml
+#   BUREAU_MCP_PORT=8790                                       # a free port on the host
+#   BUREAU_MCP_URL=https://<machine>.<tailnet>.ts.net/mcp       # what leads to it, for Settings to show
+#
+# A file of its own, so that without them nothing about the server changes: Compose can't leave a port out by a
+# variable, and an empty one would publish a random port.
+services:
+  server:
+    environment:
+      BUREAU_MCP_PORT: "8081"
+      BUREAU_MCP_URL: ${BUREAU_MCP_URL:?set it in .env}
+    ports:
+      # This host only. What makes it public is a separate step of mine, and never the Cloudflare tunnel: this port isn't sealed.
+      - "127.0.0.1:${BUREAU_MCP_PORT:?set it in .env}:8081"

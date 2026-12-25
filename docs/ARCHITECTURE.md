@@ -76,7 +76,7 @@ The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every requ
 **Third parties that do see content** (also stated in VISION):
 
 - **Anthropic:** whatever Nightly and other agents read. The server itself sends nothing there: handwriting is read by the job that fills its folder, with whatever reader that job uses.
-- **Agents I connect through the plain endpoint:** what's in their scope. Cloudflare sees that traffic too.
+- **Agents I connect through the plain endpoint:** whoever runs them sees what's in their scope. Cloudflare doesn't: that endpoint has an address of its own.
 
 Apple's APNs servers see only an opaque item id; see [Notifications](#notifications-widgets-and-system-integration).
 
@@ -491,13 +491,34 @@ There are no MCP resources, because few clients support them; everything goes th
 
 ### Plain `/mcp` (optional, off by default)
 
-This is for agents that can only call a remote HTTP MCP server and can't run a local process, possibly Muse.
+This is for agents that run in someone's cloud and can only call a public HTTPS MCP server, such as Claude through a custom connector on claude.ai, or Muse. It isn't sealed, so whoever runs the agent sees what it reads and writes, as they would anyway.
 
-- I turn it on per agent.
-- It uses the official Swift SDK's stateless HTTP transport. That transport has no sessions of its own, so an agent passes a `session` argument or falls back to the 30-minute idle rule.
-- **Cloudflare can see this agent's traffic.** Settings says so, and the agent's scope should be kept narrow.
+- **A port of its own.** `BUREAU_MCP_PORT` starts a second listener in the server; unset, there is none. It serves `POST /mcp` and nothing else, and the sealed port has no such route. The Cloudflare tunnel must never lead to it: a request that came through Cloudflare (`CF-Connecting-IP`, `CF-Ray`) gets a 404 even if it did. If the listener fails, sync goes on. `BUREAU_MCP_URL` is the public address, which Settings shows (`agentAddress`).
+- **I turn it on per agent.** Only a key (`Authorization: Bearer bur_…`) of an agent made for the web (`remote`) works. Anything else gets a 401. It says what to check, and the same to everyone, a device's token included; only a key that is an agent's, but expired or made for a computer, hears that. A paused agent connects, and its calls say it's paused. The 401's `WWW-Authenticate` is a bare `Bearer`, with no `resource_metadata`, and the `/.well-known/` paths are 404s: there's no OAuth, and nothing says there is.
+- **The same tools and checks as `bureau mcp`** (`BureauAgent`). A tool call becomes the requests a sealed client would send, handled by the same `InnerRouter` with the agent's own key, so permissions, limits, pausing, attribution and undo are the same.
+- **Protocol.** MCP's Streamable HTTP, with one JSON answer to each POST, no event streams and no protocol sessions. 2026-07-28, whose headers must agree with the body, and the `initialize` versions 2025-11-25 and 2025-06-18. GET and DELETE get a 405, a notification a 202. An `Origin`, which only browsers send, must be this address's or Claude's.
+- **Sessions** are the server's own `default-` ones: 30 minutes without a change ends one. Two conversations of one agent at once share it, since nothing tells them apart.
+- **What's kept in memory.** Each agent's replica, so a call needn't read the library again: at most 3 agents, for a day after the last call, since most look in every few hours. After a restart the server reads it again for the agents of the last three days before they ask, so none of them waits. A replica belongs to one agent and to its access exactly as it was. When its permissions, scope, limits or pause change, the next request starts a new one, and a change in the middle of a request stops that request and drops the replica. The access is read from the database for each request, and again for each step of it.
+- **Turns.** An agent's requests run one at a time, in order, with at most 8 waiting; at most 2 agents run at once. This work is on the main actor, which sync never uses.
+- **Strangers.** Without a key that works, no body is read. Something that isn't shaped like a key is refused without a lookup; lookups of unknown keys share one small allowance (20, then 2 a second), which keys that have worked, or were there when the server started, don't need. So nobody can use up an agent's turn, even though everyone may come through one proxy with one address. Each agent has its own rate, the same one as over the sealed path. Bodies stop at 2 MB and 20 seconds, there are at most 256 connections, and each carries one request. The log has route, status and agent, and how many were refused, at most once a minute.
 
-OAuth for claude.ai connectors is out of scope for v1. The key model leaves room to add it later.
+**Turning it on** is mine to do, on purpose. The way in is [Tailscale Funnel](https://tailscale.com/kb/1223/funnel): TLS ends on my own machine and Tailscale's relays see only ciphertext.
+
+1. In the Tailscale admin console, turn on MagicDNS and HTTPS certificates, and give the machine the `funnel` node attribute in the policy file. Certificates make the machine's name public (in certificate transparency logs).
+2. `scripts/deploy.sh agents-web on`. It stops before changing anything if Tailscale or anything else already uses the public port (443) or the local one (8790, loopback only). Then it adds three lines to `/opt/bureau/.env`, restarts the server, opens the Funnel for that one port, and checks through public DNS that `/mcp` answers, that it wants a key, and that nothing else is there. If the server or the Funnel doesn't come up, it undoes what it did. The three lines:
+
+   ```sh
+   COMPOSE_FILE=docker-compose.yml:docker-compose.agents.yml
+   BUREAU_MCP_PORT=8790
+   BUREAU_MCP_URL=https://<machine>.<tailnet>.ts.net/mcp
+   ```
+
+   Funnel also has 8443 and 10000 (`--public-port`), but claude.ai's documentation asks for a server on 443, so another port may not work there. DNS can take 10 minutes the first time.
+3. Make the agent in Settings, with a narrow scope, and give it the address and its key. On claude.ai: Settings › Connectors › Add custom connector, sign-in "API key" sent as "Authorization: Bearer", or, where the dialog has only request headers, `authorization` with the value `Bearer bur_…`.
+
+`scripts/deploy.sh agents-web status` says what's on and makes the same check from outside. `agents-web off` closes the Funnel for that port first, then takes the lines out and restarts the server. Neither prints the address, which names my tailnet. Pausing or revoking an agent stops it at once either way.
+
+OAuth is out of scope for v1: an agent that can only sign in that way can't connect.
 
 ### Read-only Markdown export
 
@@ -708,7 +729,7 @@ left 30 seconds to finish, even through a relaunch, Retry or the network coming 
 
 - **Host.** `bureau-server` runs as a Docker image on `docker-server`, behind its own Cloudflare Tunnel (`bureau`, remotely managed) at `bureau.merimerimeri.com`.
   - `scripts/deploy.sh up` builds the image on the host from the checkout, makes missing secrets there and starts `deploy/docker-compose.yml` in `/opt/bureau`. `scripts/deploy.sh up --tag <tag>` uses the images GitHub Actions publishes on each tag instead. It takes a backup first, keeps the version it replaces, and fails if the server doesn't answer afterwards; `scripts/deploy.sh rollback` goes back. There's no CI testing, following Quill.
-  - Two containers on a private network: the server, which publishes no host port, and `cloudflared`. The tunnel is the only way in. The backup sidecar has its own network and reads the data directory read-only.
+  - Two containers on a private network: the server, which publishes no host port, and `cloudflared`. The tunnel is the only way in, unless I turn on [plain `/mcp`](#plain-mcp-optional-off-by-default), which publishes one port on the host's loopback. The backup sidecar has its own network and reads the data directory read-only.
   - All run with `cap_drop: [ALL]`, `no-new-privileges` and a read-only root filesystem; the server runs as uid 10001 with a `tmpfs` for SQLite's temporary files.
   - Secrets live in `/opt/bureau/secrets` (mode 600): the server key, device token hashes and the tunnel token, which `deploy.sh` fetches with the `cf` CLI and writes straight to the host. The server's container gets only the first two. The rest are root's, read by Compose alone.
 - **Backups never trust the storage provider.**
@@ -752,7 +773,7 @@ left 30 seconds to finish, even through a relaunch, Retry or the network coming 
 ## Open questions
 
 1. ~~How reMarkable pages reach the folder.~~ Settled 2026-12-23: a sync job of mine on the server's network fills it, and reads the handwriting too. Bureau only reads the folder. See [reMarkable](#remarkable).
-2. **How Muse connects:** through the CLI locally, or through the plain endpoint.
+2. ~~How Muse connects.~~ Settled 2026-12-25: through the plain endpoint, once I turn it on.
 
 ## Review changes
 

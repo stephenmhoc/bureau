@@ -16,6 +16,8 @@
 #                                 the clipboard (--print leaves that alone). A name in use gets a number, so
 #                                 every device keeps working; --replace gives that device a new token instead
 #   scripts/deploy.sh setup-code  print a one-time bureau://connect setup link (first device, or recovery)
+#   scripts/deploy.sh agents-web on|off|status   the address for agents in someone's cloud, through Tailscale Funnel
+#                                 (scripts/agents-web.sh; docs/ARCHITECTURE.md, "Plain /mcp")
 #   scripts/deploy.sh key-config  the server's key config (base64) and fingerprint, read over SSH, for pinning
 #
 # The tunnel token is read once from the Cloudflare API with the `cf` CLI and written straight to the host
@@ -212,6 +214,8 @@ case "${1:-}" in
     if (( backup )); then backup_first; fi
     if [[ -n $tag ]]; then pull_tag "$tag"; else build; fi
     secrets
+    # The second does nothing unless the host's .env names it. It's sent first: Compose reads both.
+    scp -q deploy/docker-compose.agents.yml "$HOST:$DIR/docker-compose.agents.yml"
     scp -q deploy/docker-compose.yml "$HOST:$DIR/docker-compose.yml.new"
     keep_previous; deploy
     if wait_healthy; then status; else
@@ -235,5 +239,6 @@ See \"Going back to an older server\" in docs/RELEASING.md." >&2
   new-token) shift; new_token "$@" ;;
   setup-code) ssh "$HOST" "docker exec bureau-server BureauServer admin issue-setup-code" ;;
   key-config) key_config ;;
-  *) sed -n '2,23p' "$0"; exit 1 ;;
+  agents-web) shift; exec scripts/agents-web.sh "$@" ;;
+  *) sed -n '2,25p' "$0"; exit 1 ;;
 esac
