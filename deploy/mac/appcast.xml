@@ -6,6 +6,23 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.5.0</title>
+      <pubDate>Fri, 25 Dec 2026 13:41:29 GMT</pubDate>
+      <sparkle:version>384</sparkle:version>
+      <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;p&gt;&lt;b&gt;Bureau for you and your agents&lt;/b&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;b&gt;Give a to-do to an agent.&lt;/b&gt; You see how it’s going, answer what it asks, and get the result back as a note. If it isn’t right, send it back.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Set agents up in Settings › Agents.&lt;/b&gt; A page each for Claude Code, Claude Duet, Muse and anything else, with what it may do, what it sees and how to connect it.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Skills, built in.&lt;/b&gt; Do my to-dos, plan my day, weekly review, make a project, clear my Inbox. One command installs them in Claude Code.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;What an agent adds goes straight in your lists&lt;/b&gt;, with its name on it. What It Did shows each session, and undoes it.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;House rules:&lt;/b&gt; tell every agent how you like things done, once.&lt;/li&gt;
+&lt;li&gt;An agent that runs the &lt;code&gt;bureau&lt;/code&gt; command needs a key of its own now. It can no longer act as you by mistake.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.5.0-mac/Bureau-0.5.0.dmg" length="22072754" type="application/octet-stream" sparkle:edSignature="QOlaSE6TKkHxGMrXaMFUZgbWaPTcJfCvUpTuE+EIUuuI7vCGP+6mS2V4P1k0f/XjBtJpV150DaDOGSIj3VE9Bg==" />
+    </item>
+    <item>
       <title>Version 0.4.0</title>
       <pubDate>Thu, 24 Dec 2026 04:49:35 GMT</pubDate>
       <sparkle:version>338</sparkle:version>
