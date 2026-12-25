@@ -22,6 +22,8 @@ public actor Notices {
     nonisolated let presence = Presence()
     /// Environments the key or its settings don't work for, until when.
     private var held: [PushEnvironment: Date] = [:]
+    /// Devices Apple asked to leave alone for a while, or couldn't be reached for.
+    private var resting: [String: Date] = [:]
 
     public init(store: ServerStore, sender: APNsSender?, logger: Logger) throws {
         (self.store, self.sender, self.logger) = (store, sender, logger)
@@ -123,7 +125,7 @@ public actor Notices {
             })
         } }
         for device in devices {
-            if let until = held[device.environment], until > now { next = min(next, until.timeIntervalSince(now)); continue }
+            if let until = [held[device.environment], resting[device.id]].compactMap({ $0 }).max(), until > now { next = min(next, until.timeIntervalSince(now)); continue }
             var isReachable = true
             for item in waiting where item.device == device.id && isReachable {
                 guard item.due <= t else { next = min(next, item.due - t); continue }
@@ -195,7 +197,10 @@ public actor Notices {
             try await blocking { try store.db.write { try $0.execute(sql: "DELETE FROM push_device WHERE device = ? AND token = ?", arguments: [device.id, device.token]) } }
             logger.info("a device's push token has lapsed", metadata: ["device": "\(device.name)"])
             return 60
-        case .later(let wait): return wait * pow(2, Double(min(tries, 6)))
+        case .later(let wait):
+            let long = wait * pow(2, Double(min(tries, 6)))
+            resting[device.id] = now.addingTimeInterval(long)
+            return long
         case .dropped(let reason):
             logger.error("apple won't take a push", metadata: ["reason": "\(Self.word(reason))"])
             return nil
