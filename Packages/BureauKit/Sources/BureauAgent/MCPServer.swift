@@ -5,14 +5,31 @@ import Foundation
 @MainActor
 public protocol ToolHost: AnyObject {
     var instructions: String { get }
+    /// Called before `instructions` are given, to find out what they depend on.
+    func prepare() async
     func tools() async throws -> [Tool]
     /// Whether there's a tool by that name now. Asked before every call, so it needn't be asked of the server.
     func offers(_ name: String) async throws -> Bool
     /// Throws `ToolFailure` for anything the model should read and act on.
     func call(_ name: String, _ arguments: Fields) async throws -> Value
+    /// The same, with any pictures.
+    func answer(_ name: String, _ arguments: Fields) async throws -> ToolAnswer
+}
+
+/// What a tool found, and pictures to go with it.
+public struct ToolAnswer: Sendable {
+    public struct Picture: Sendable {
+        public var data: Data, mime: String
+        public init(data: Data, mime: String) { (self.data, self.mime) = (data, mime) }
+    }
+    public var value: Value
+    public var pictures: [Picture]
+    public init(_ value: Value, pictures: [Picture] = []) { (self.value, self.pictures) = (value, pictures) }
 }
 
 public extension ToolHost {
+    func prepare() async {}
+    func answer(_ name: String, _ arguments: Fields) async throws -> ToolAnswer { ToolAnswer(try await call(name, arguments)) }
     func offers(_ name: String) async throws -> Bool { try await tools().contains { $0.name == name } }
 }
 
@@ -21,6 +38,19 @@ public struct Tool: Sendable {
     public var description: String
     public var input: Value
     public var readOnly: Bool
+    /// For people, in a client's list of tools.
+    public var title: String = ""
+    /// Whether it can replace something that was there, rather than only add.
+    public var destructive = false
+    /// Whether doing it again changes nothing more.
+    public var idempotent = false
+
+    var json: Value {
+        .object(["name": .string(name), "title": .string(title), "description": .string(description), "inputSchema": input,
+                 // Nothing here reaches further than the owner's own Bureau.
+                 "annotations": .object(["title": .string(title), "readOnlyHint": .bool(readOnly), "destructiveHint": .bool(destructive),
+                                         "idempotentHint": .bool(idempotent || readOnly), "openWorldHint": false])])
+    }
 }
 
 /// A tool call that didn't work, in words for the model.
@@ -106,6 +136,7 @@ public final class MCPServer {
     private func respond(_ method: String, _ params: Fields) async throws -> Fields {
         if method == "initialize" {
             isLegacy = true
+            await host.prepare()
             let asked = params["protocolVersion"]?.string ?? ""
             return ["protocolVersion": .string(Self.legacy.contains(asked) ? asked : Self.legacy[0]), "capabilities": .object(["tools": .object([:])]),
                     "serverInfo": Self.info, "instructions": .string(host.instructions)]
@@ -115,13 +146,11 @@ public final class MCPServer {
         case "ping" where isLegacy:
             return [:]
         case "server/discover" where !isLegacy:
+            await host.prepare()
             return ["supportedVersions": .array([.string(Self.modern)] + Self.legacy.map(Value.string)), "capabilities": .object(["tools": .object([:])]),
-                    "instructions": .string(host.instructions), "ttlMs": 3_600_000, "cacheScope": "private"]
+                    "instructions": .string(host.instructions), "ttlMs": 300_000, "cacheScope": "private"]
         case "tools/list":
-            let tools = try await host.tools().map { t -> Value in
-                .object(["name": .string(t.name), "description": .string(t.description), "inputSchema": t.input,
-                         "annotations": .object(["readOnlyHint": .bool(t.readOnly), "destructiveHint": false, "openWorldHint": false])])
-            }
+            let tools = try await host.tools().map(\.json)
             var result: Fields = ["tools": .array(tools)]
             // Private and short: it depends on what the key may do, which I can change at any time.
             if !isLegacy { result["ttlMs"] = 60_000; result["cacheScope"] = "private" }
@@ -137,8 +166,13 @@ public final class MCPServer {
             // A tool the key's permissions don't allow is as unknown as one that was never there.
             do {
                 guard try await host.offers(name) else { throw RPCError(code: -32602, message: "Unknown tool") }
-                let value = try await host.call(name, arguments)
-                return ["content": .array([.object(["type": "text", "text": .string(Self.json(value))])]), "structuredContent": value, "isError": false]
+                let answer = try await host.answer(name, arguments)
+                let text = Value.object(["type": "text", "text": .string(Self.json(answer.value))])
+                guard !answer.pictures.isEmpty else { return ["content": .array([text]), "structuredContent": answer.value, "isError": false] }
+                // Some clients give the model only the structured part when there is one, and the pictures would be lost.
+                return ["content": .array([text] + answer.pictures.map {
+                    .object(["type": "image", "data": .string($0.data.base64EncodedString()), "mimeType": .string($0.mime)])
+                }), "isError": false]
             } catch let e as ToolFailure {
                 return ["content": .array([.object(["type": "text", "text": .string(e.message)])]), "isError": true]
             }

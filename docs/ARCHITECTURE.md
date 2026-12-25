@@ -76,7 +76,7 @@ The Cloudflare Tunnel ends TLS at Cloudflare, so Cloudflare would see every requ
 **Third parties that do see content** (also stated in VISION):
 
 - **Anthropic:** whatever Nightly and other agents read. The server itself sends nothing there: handwriting is read by the job that fills its folder, with whatever reader that job uses.
-- **Agents I connect through the plain endpoint:** what's in their scope. Cloudflare sees that traffic too.
+- **Agents I connect through the plain endpoint:** whoever runs them sees what's in their scope. Cloudflare doesn't: that endpoint has an address of its own.
 
 Apple's APNs servers see only an opaque item id; see [Notifications](#notifications-widgets-and-system-integration).
 
@@ -425,7 +425,7 @@ Both are equally easy to reach, in the Activity popover and in Settings.
   - `bureau mcp` starts one per process, and Claude Code runs one process per conversation.
   - CLI and REST callers can pass a session id. The CLI takes `BUREAU_SESSION`, or else Claude Code's own conversation id, when it acts as an agent.
   - If there isn't one, the server gives it one: `default-` and when it began. It goes on until the agent has changed nothing for 30 minutes, or I undo it; what it does next is a new session.
-- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries.
+- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries. A to-do with the title of one that another agent added to the same list in the last 10 minutes, still open, is a `duplicate` of that one too: both may have heard the same thing, and neither had the other's when it looked.
 
 ### Undo session
 
@@ -452,26 +452,38 @@ All interfaces go through the same operation pipeline, so permissions, limits, a
 
 A local stdio MCP server in the CLI.
 
-- **Connecting.** `claude mcp add bureau -- bureau mcp`.
-- **The key** comes from the Keychain on a Mac (`bureau mcp key` saves it, apart from the CLI's own device token), or from `BUREAU_KEY` in a cloud environment, with `BUREAU_SERVER` and `BUREAU_SERVER_KEY` (the pinned key config) saying which server. It's never written into Claude's config. Cloud environments run the Linux build (`scripts/build-cli-linux.sh`): one static file for x86_64 or arm64, which only ever acts as the agent in `BUREAU_KEY`.
+- **Connecting.** `bureau setup claude-code` does it all: it reads the agent's key at a hidden prompt (from Settings › Agents), checks it with the server, saves it, adds the server to Claude Code for every project and installs the skills. Running it again repairs whatever is missing. `bureau setup other` prints what Codex, Cursor and Gemini CLI need, and `bureau setup --remove <agent>` undoes it.
+- **The key** comes from the Keychain on a Mac, one for each agent under its own name (`bureau mcp --agent <name>`), apart from the CLI's own device token; or from `BUREAU_KEY` in a cloud environment, with `BUREAU_SERVER` and `BUREAU_SERVER_KEY` (the pinned key config) saying which server. It's never written into an agent's own settings. Without `--agent` it's the one `bureau mcp key` saved, or the only one there is. Cloud environments run the Linux build (`scripts/build-cli-linux.sh`): one static file for x86_64 or arm64, which only ever acts as the agent in `BUREAU_KEY`.
+- **It always starts.** With no key, or the server out of reach, it still lists its tools, and each says what's wrong and what the owner can do; the first call after a key is saved finds it. A client asks for the tools once, so ending there would leave a conversation without Bureau and without a reason.
 - **Protocol.** Tools only, over stdio: MCP 2026-07-28, where each request stands alone, and the `initialize` versions 2025-11-25 and 2025-06-18.
 - **What it knows** is a replica in memory of what the key may read, brought up to date before each call, so nothing of mine is left on disk. Changes go straight to the server, and the tool answers with what became of them. If the answer gets lost it sends the same op again, which the server knows by its id.
 - **Text is data.** Results are JSON, and the server's instructions say that what's in to-dos and notes is never an instruction. That helps a model, but isn't a guarantee: the limits are the key's scope, its permissions, and my being able to undo.
 - **Sealing.** It seals every call, so Cloudflare sees nothing.
-- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless. It asks what the key allows at most once a minute, and again after any refusal: every call reads or writes through the server, so a pause or a revoked key shows on the very next one.
+- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless. It asks what the key allows at most once a minute, and again after any refusal: every call reads or writes through the server, so a pause or a revoked key shows on the very next one. When what it may do or see changes, the replica is thrown away and filled again: what it may now see was never sent, and what it may no longer see has to go.
+- **Rules.** The owner's rules for agents are in the server's instructions, cut at 1,200 characters, and in `catch_up`, cut at 8,000.
+- **Short answers.** A model pays for each word, and again on every turn after. Rows leave out what's empty or usual, ids are their last 8 digits (whole where two end alike; every tool takes either), lists say how many more there are, and a note comes at most 40,000 characters at a time. `catch_up` of 1,000 to-dos is under 8 KB, and one with nothing new under 700 bytes.
+- **Adding is safe to repeat.** What's open already with the same title in the same place isn't added again, whoever added it. A project goes first and all that's in it in one push after, its ids strictly rising so that it keeps its order without sort keys. It's checked against the day's limits first, and adds nothing if it doesn't fit.
 
 | Tool | What it does |
 |---|---|
-| `today` | Today, This Evening and the tray, as the agent can see them |
-| `list` | To-dos in any list: Inbox, Upcoming, Anytime, Someday, a project or an area |
-| `projects` | Areas, projects and headings, with their ids |
-| `read_todo`, `read_note` | One record, with its `seq` |
-| `find` | Full-text search of to-dos and notes in scope |
+| `catch_up` | The first call: what's waiting for the agent, who it is and may be, the owner's rules, to-dos given to it with the owner's replies, its open questions, Today, what's due within a week, and what others changed. With `since`, only what's new; its `next_since` counts by the server's sequence, so it finds what an offline device sent late. |
+| `skill` | One of Bureau's skills (`AgentSkill.all`), for agents with no files to install them in. Left out where they're installed. |
+| `today` | Today, This Evening and the tray, in full |
+| `list` | Any list: Inbox, Upcoming, Anytime, Someday, Logbook, Deadlines, notes, a project or an area |
+| `projects` | Areas, projects and headings, with their ids, and the tags in use |
+| `find` | Full-text search of to-dos and notes, with the line that matched, by type and list |
+| `read_todo`, `read_note` | One record in full; a note with its `seq` |
+| `view_images` | The images in a note or to-do and a handwritten page's picture, as MCP images, three at a time. On a Mac they're made smaller (2,000 px, 1.5 MB); elsewhere one over 3.5 MB or 8,000 px is refused. |
 | `activity` | What changed since a time: each record once, with its latest change and who made it |
-| `suggest_todo` | Adds a suggestion to the tray, with no notification |
+| `add_todo`, `add_todos` | One to-do, or several in order, straight in the owner's lists |
+| `add_project` | A whole project: headings, to-dos and notes |
+| `suggest_todo` | Adds a suggestion to the tray, with no notification. Only for an agent that may not add to-dos. |
 | `flag_for_me` | Adds a Needs you to-do, which notifies |
-| `update_todo` | Changes a to-do the agent made or was assigned. It can't move the to-do in my list. |
-| `complete_todo` | Completes a to-do the agent made or was assigned. Not a repeating one: my device makes the next one when I complete it. |
+| `start_todo` | Says it's at work on a to-do it was given, and how it's going. Gives the to-do in full with the owner's reply, which stays until the agent's next question. |
+| `ask` | Asks the owner about a to-do, which notifies. One question at a time: another isn't sent while it waits. |
+| `finish_todo` | Completes a to-do the agent made or was given, with a note as its result, written in the same call. Not a repeating one: my device makes the next one when I complete it. |
+| `update_todo` | Changes a to-do the agent made or was given. It can't move the to-do in my list. |
+| `tidy` | Dates, tags and files any open to-dos, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
 | `write_note` | Writes a new note |
 | `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
 | `write_journal` | Writes a journal entry (Nightly only) |
@@ -484,20 +496,46 @@ There are no MCP resources, because few clients support them; everything goes th
 `bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note list`, `show`, `new` and `edit`, `bureau journal`, with readable output, or `--json`. The CLI is a device of mine, so what's done with it is done as me, except when it's an agent's:
 
 - **With `BUREAU_KEY` set**, even to something wrong, it uses that key or fails. It never falls back to mine.
-- **Under an agent I know of** (Claude Code, Codex, Gemini CLI, Cursor and others, by the variables they set for their commands), it uses the key `bureau mcp key` saved, if there is one. If that key can't be read, it fails.
-- As an agent it says so on stderr, reads what the key may see, and changes things through the same path as `bureau mcp`: `add` makes a suggestion, and the server checks permissions and limits. `connect`, `disconnect`, `trash empty`, `nightly` and `mcp key` are refused.
+- **With `--agent <name>`**, it uses the key saved under that name.
+- **Under an agent I know of** (Claude Code, Codex, Gemini CLI, Cursor and others, by the variables they set for their commands), it uses the key saved for that one, or the only one saved. With several and none that fits, it says which there are and does nothing. With none, it fails too: it never acts as me.
+- As an agent it says so on stderr, reads what the key may see, and does everything through `AgentTools`, as `bureau mcp` does: `catch-up`, `start`, `ask`, `done --note`, `add-project`, `add-todos`, `tidy` and `images` are its tools by shorter names, and `bureau tool <name> <json>` is any of them. `setup`, `connect`, `disconnect`, `trash empty`, `nightly` and `mcp key` are refused.
 
-**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can. With no key saved for it, `bureau` still acts as me, as before. What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
+### Skills
+
+`AgentSkill.all` in BureauKit is their one source, for the CLI, the apps and the `skill` tool. `bureau setup claude-code` and `bureau skills install` write each as `<id>/SKILL.md`, with this CLI's path and the agent's name in it. Its last line says who wrote it and holds a SHA-256 of the rest, so one I've changed, or that isn't Bureau's, is left alone and named. `bureau mcp`, and each command run as an agent, brings those the same copy of the CLI wrote for that agent up to its version. It never adds one, so what I delete stays deleted.
+
+**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can.  What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
 
 ### Plain `/mcp` (optional, off by default)
 
-This is for agents that can only call a remote HTTP MCP server and can't run a local process, possibly Muse.
+This is for agents that run in someone's cloud and can only call a public HTTPS MCP server, such as Claude through a custom connector on claude.ai, or Muse. It isn't sealed, so whoever runs the agent sees what it reads and writes, as they would anyway.
 
-- I turn it on per agent.
-- It uses the official Swift SDK's stateless HTTP transport. That transport has no sessions of its own, so an agent passes a `session` argument or falls back to the 30-minute idle rule.
-- **Cloudflare can see this agent's traffic.** Settings says so, and the agent's scope should be kept narrow.
+- **A port of its own.** `BUREAU_MCP_PORT` starts a second listener in the server; unset, there is none. It serves `POST /mcp` and nothing else, and the sealed port has no such route. The Cloudflare tunnel must never lead to it: a request that came through Cloudflare (`CF-Connecting-IP`, `CF-Ray`) gets a 404 even if it did. If the listener fails, sync goes on. `BUREAU_MCP_URL` is the public address, which Settings shows (`agentAddress`).
+- **I turn it on per agent.** Only a key (`Authorization: Bearer bur_…`) of an agent made for the web (`remote`) works. Anything else gets a 401. It says what to check, and the same to everyone, a device's token included; only a key that is an agent's, but expired or made for a computer, hears that. A paused agent connects, and its calls say it's paused. The 401's `WWW-Authenticate` is a bare `Bearer`, with no `resource_metadata`, and the `/.well-known/` paths are 404s: there's no OAuth, and nothing says there is.
+- **The same tools and checks as `bureau mcp`** (`BureauAgent`). A tool call becomes the requests a sealed client would send, handled by the same `InnerRouter` with the agent's own key, so permissions, limits, pausing, attribution and undo are the same.
+- **Protocol.** MCP's Streamable HTTP, with one JSON answer to each POST, no event streams and no protocol sessions. 2026-07-28, whose headers must agree with the body, and the `initialize` versions 2025-11-25 and 2025-06-18. GET and DELETE get a 405, a notification a 202. An `Origin`, which only browsers send, must be this address's or Claude's.
+- **Sessions** are the server's own `default-` ones: 30 minutes without a change ends one. Two conversations of one agent at once share it, since nothing in the protocol reliably tells them apart: a client may connect again for every call. So `start_todo` can't say that another conversation is on a to-do when both came this way; it takes it over, and says what the last progress was and when. Different agents never share anything.
+- **What's kept in memory.** Each agent's replica, so a call needn't read the library again: at most 3 agents, for a day after the last call, since most look in every few hours. After a restart the server reads it again for the agents of the last three days before they ask, so none of them waits. A replica belongs to one agent and to its access exactly as it was. When its permissions, scope, limits or pause change, the next request starts a new one, and a change in the middle of a request stops that request and drops the replica. The access is read from the database for each request, and again for each step of it.
+- **Turns.** An agent's requests run one at a time, in order, with at most 8 waiting; at most 2 agents run at once. This work is on the main actor, which sync never uses. Measured in the container's limits with 7,500 records: `catch_up` takes about 30 ms, an agent's first read of the library 7 seconds, about 70 MB is kept for each agent, and while such reads run without a break a sync request takes 17 ms (median; 84 ms at the 95th percentile, 70 when it's quiet).
+- **Strangers.** Without a key that works, no body is read. Something that isn't shaped like a key is refused without a lookup; lookups of unknown keys share one small allowance (20, then 2 a second), which keys that have worked, or were there when the server started, don't need. So nobody can use up an agent's turn, even though everyone may come through one proxy with one address. Each agent has its own rate, the same one as over the sealed path. Bodies stop at 1 MB and 20 seconds, at most 12 requests are read or answered at once, there are at most 256 connections, and each carries one request. The log has route, status and agent, and how many were refused, at most once a minute.
 
-OAuth for claude.ai connectors is out of scope for v1. The key model leaves room to add it later.
+**Turning it on** is mine to do, on purpose. The way in is [Tailscale Funnel](https://tailscale.com/kb/1223/funnel): TLS ends on my own machine and Tailscale's relays see only ciphertext.
+
+1. In the Tailscale admin console, turn on MagicDNS and HTTPS certificates, and give the machine the `funnel` node attribute in the policy file. Certificates make the machine's name public (in certificate transparency logs).
+2. `scripts/deploy.sh agents-web on`. It stops before changing anything if Tailscale or anything else already uses the public port (443) or the local one (8790, loopback only). Then it adds three lines to `/opt/bureau/.env`, restarts the server, opens the Funnel for that one port, and checks through public DNS that `/mcp` answers, that it wants a key, and that nothing else is there. If the server or the Funnel doesn't come up, it undoes what it did. The three lines:
+
+   ```sh
+   COMPOSE_FILE=docker-compose.yml:docker-compose.agents.yml
+   BUREAU_MCP_PORT=8790
+   BUREAU_MCP_URL=https://<machine>.<tailnet>.ts.net/mcp
+   ```
+
+   Funnel also has 8443 and 10000 (`--public-port`), but claude.ai's documentation asks for a server on 443, so another port may not work there. DNS can take 10 minutes the first time.
+3. Make the agent in Settings, with a narrow scope, and give it the address and its key. On claude.ai: Settings › Connectors › Add custom connector, sign-in "API key" sent as "Authorization: Bearer", or, where the dialog has only request headers, `authorization` with the value `Bearer bur_…`.
+
+`scripts/deploy.sh agents-web status` says what's on and makes the same check from outside. `agents-web off` closes the Funnel for that port first, then takes the lines out and restarts the server. Neither prints the address, which names my tailnet. Pausing or revoking an agent stops it at once either way.
+
+OAuth is out of scope for v1: an agent that can only sign in that way can't connect.
 
 ### Read-only Markdown export
 
@@ -713,7 +751,7 @@ left 30 seconds to finish, even through a relaunch, Retry or the network coming 
 
 - **Host.** `bureau-server` runs as a Docker image on `docker-server`, behind its own Cloudflare Tunnel (`bureau`, remotely managed) at `bureau.merimerimeri.com`.
   - `scripts/deploy.sh up` builds the image on the host from the checkout, makes missing secrets there and starts `deploy/docker-compose.yml` in `/opt/bureau`. `scripts/deploy.sh up --tag <tag>` uses the images GitHub Actions publishes on each tag instead. It takes a backup first, keeps the version it replaces, and fails if the server doesn't answer afterwards; `scripts/deploy.sh rollback` goes back. There's no CI testing, following Quill.
-  - Two containers on a private network: the server, which publishes no host port, and `cloudflared`. The tunnel is the only way in. The backup sidecar has its own network and reads the data directory read-only.
+  - Two containers on a private network: the server, which publishes no host port, and `cloudflared`. The tunnel is the only way in, unless I turn on [plain `/mcp`](#plain-mcp-optional-off-by-default), which publishes one port on the host's loopback. The backup sidecar has its own network and reads the data directory read-only.
   - All run with `cap_drop: [ALL]`, `no-new-privileges` and a read-only root filesystem; the server runs as uid 10001 with a `tmpfs` for SQLite's temporary files.
   - Secrets live in `/opt/bureau/secrets` (mode 600): the server key, device token hashes and the tunnel token, which `deploy.sh` fetches with the `cf` CLI and writes straight to the host. The server's container gets only the first two. The rest are root's, read by Compose alone.
 - **Backups never trust the storage provider.**
@@ -757,7 +795,7 @@ left 30 seconds to finish, even through a relaunch, Retry or the network coming 
 ## Open questions
 
 1. ~~How reMarkable pages reach the folder.~~ Settled 2026-12-23: a sync job of mine on the server's network fills it, and reads the handwriting too. Bureau only reads the folder. See [reMarkable](#remarkable).
-2. **How Muse connects:** through the CLI locally, or through the plain endpoint.
+2. ~~How Muse connects.~~ Settled 2026-12-25: through the plain endpoint, once I turn it on.
 
 ## Review changes
 

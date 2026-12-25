@@ -40,7 +40,7 @@ extension ServerStore {
             }
             /// What this op made of a field, if it changed it.
             func new(_ key: String) -> Value? { before[key] == nil ? nil : fields[key] }
-            let asks = new("needsYou")?.bool == true || new("question")?.string != nil || (new("reply")?.isNull == true && fields["question"]?.string != nil)
+            let asks = new("needsYou")?.bool == true || Self.isAsked(new("question")) || (new("reply")?.isNull == true && Self.isAsked(fields["question"]))
             guard asks || new("state")?.string == "completed" else { continue }
             out.notices.removeAll { $0.todo == id }
             out.notices.append((id, asks ? .ask : .done, at))
@@ -48,12 +48,15 @@ extension ServerStore {
         return out
     }
 
+    /// Blank, the app takes it for none.
+    private static func isAsked(_ question: Value?) -> Bool { question?.string.map { !$0.allSatisfy(\.isWhitespace) } ?? false }
+
     /// Whether what a notice says is still so: the agent still waits for me, or what I gave it is still done.
     public func stillStands(_ kind: NoticeKind, todo: UUID, _ db: Database) throws -> Bool {
         guard let state = try load(RecordRef(.todo, todo), db), !state.deleted, !state.purged else { return false }
         let f = state.fields
         switch kind {
-        case .ask: return f["state"]?.string == "open" && (f["needsYou"]?.bool == true || (f["question"]?.string != nil && f["reply"]?.string == nil))
+        case .ask: return f["state"]?.string == "open" && (f["needsYou"]?.bool == true || (Self.isAsked(f["question"]) && f["reply"]?.string == nil))
         case .done:
             let agent = f["completedBy"]?.string.flatMap(Actor.init)?.agentName
             return f["state"]?.string == "completed" && agent != nil && f["assignee"]?.string == agent

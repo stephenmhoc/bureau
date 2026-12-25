@@ -8,6 +8,8 @@ import os
 final class PushRegistration {
     private let app: AppModel
     private var token: String?
+    /// The server that may have a token of this device's, from this launch or one before.
+    private var last: Connection?
     /// What the server has, from this launch.
     private var sent: (request: NoticeTokenRequest, connection: Connection)?
     private var sending: Task<Void, Never>?
@@ -20,15 +22,17 @@ final class PushRegistration {
     /// - Returns: once the server has it, or couldn't be reached. The next call tries again.
     func refresh() async {
         guard let connection = app.connection else { return leave() }
+        last = connection
         if !hasAsked {
             hasAsked = true
             UIApplication.shared.registerForRemoteNotifications()
         }
-        await sending?.value
-        guard let token else { return }
+        while let sending { await sending.value }
+        guard let token, app.connection?.token == connection.token else { return }
         let request = NoticeTokenRequest(token: token, environment: Self.environment, alerts: AgentNotices.isOn && app.reminders.permission == .allowed)
         if let sent, sent.request == request, sent.connection.token == connection.token { return }
         let task = Task {
+            defer { sending = nil }
             do {
                 try await connection.client().setNoticeToken(request)
                 sent = (request, connection)
@@ -53,9 +57,14 @@ final class PushRegistration {
         guard hasAsked else { return }
         UIApplication.shared.unregisterForRemoteNotifications()
         (hasAsked, token) = (false, nil)
-        guard let was = sent else { return }
-        sent = nil
-        Task { _ = try? await was.connection.client().setNoticeToken(.init(token: nil, environment: was.request.environment, alerts: false)) }
+        guard let was = last else { return }
+        (sent, last) = (nil, nil)
+        Task { [sending] in
+            // One on its way would put it back.
+            await sending?.value
+            sent = nil
+            _ = try? await was.client().setNoticeToken(.init(token: nil, environment: Self.environment, alerts: false))
+        }
     }
 
     /// Which of Apple's services this build's tokens are for, from the profile Xcode puts in a development build. TestFlight

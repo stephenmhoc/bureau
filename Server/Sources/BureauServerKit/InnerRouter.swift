@@ -38,9 +38,11 @@ public struct InnerRouter: Sendable {
     }
 
     /// `clientIP` is the address rate limits count against; see `TrustedProxies`.
-    public func handle(_ request: BinaryHTTP.Request, clientIP: String = "local") async -> BinaryHTTP.Response {
+    /// - Parameter policy: what the caller has already been found to be allowed. If that isn't so any more, nothing is
+    ///   done and the answer is `accessChanged`.
+    public func handle(_ request: BinaryHTTP.Request, clientIP: String = "local", expecting policy: AgentPolicy? = nil) async -> BinaryHTTP.Response {
         let started = ContinuousClock.now
-        let response = await route(request, ip: clientIP)
+        let response = await route(request, ip: clientIP, expecting: policy)
         // Route and status only: never bodies, tokens or record contents.
         logger.debug("sealed request", metadata: [
             "route": "\(request.path)", "status": "\(response.status)", "elapsed": "\(ContinuousClock.now - started)",
@@ -48,12 +50,14 @@ public struct InnerRouter: Sendable {
         return response
     }
 
+    static let accessChanged = 412
+
     /// Counts a wrong token, setup code or claim secret against the address.
     private func failed(_ ip: String) {
         _ = limiters.failures.take("ip/\(ip)")
     }
 
-    func route(_ request: BinaryHTTP.Request, ip: String) async -> BinaryHTTP.Response {
+    func route(_ request: BinaryHTTP.Request, ip: String, expecting policy: AgentPolicy? = nil) async -> BinaryHTTP.Response {
         guard request.method == "POST" else { return Self.error(405, "method not allowed") }
         let auth = self.auth
         let open = Wire.Route.unauthenticated.contains(request.path)
@@ -83,6 +87,9 @@ public struct InnerRouter: Sendable {
             guard let found = answer else {
                 failed(ip)
                 return Self.error(401, "unauthorized")
+            }
+            if let policy {
+                guard case .agent(policy, _) = found.principal else { return Self.error(Self.accessChanged, "access changed") }
             }
             if case .limited(let after) = limiters.perCaller.take(found.rateKey) { return Self.tooMany(after) }
             caller = found

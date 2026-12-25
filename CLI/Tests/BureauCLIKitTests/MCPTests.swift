@@ -42,11 +42,18 @@ final class LocalServer: AgentTransport, @unchecked Sendable {
     func wait(since: Int64) async throws -> WaitResponse { fatalError() }
     func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { try store.revisions(request, as: principal) }
     func revision(_ request: RevisionRequest) async throws -> RevisionResponse { try store.revision(request, as: principal) }
+    /// What an attachment's download gives.
+    var files: [UUID: Data] = [:]
+    func download(attachment: UUID) async throws -> Data {
+        guard let file = files[attachment] else { throw SealedClient.Failure.server(status: 404, error: "not_found") }
+        return file
+    }
+    var rules: String?
     func agentSelf() async throws -> AgentSelf {
         try note("me")
         if policy.paused { throw SealedClient.Failure.server(status: 423, error: "paused") }
         return AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope, limits: policy.limits,
-                  today: try store.usage(of: policy.name), timeZone: try store.timeZone()?.identifier)
+                  today: try store.usage(of: policy.name), timeZone: try store.timeZone()?.identifier, rules: rules)
     }
 }
 
@@ -118,7 +125,7 @@ struct MCPTests {
         #expect(i?["protocolVersion"] == "2025-06-18" && i?["serverInfo"]?["name"] == "bureau" && i?["resultType"] == nil)
         #expect(try await rpc("ping", meta: nil)["result"] == .object([:]))
         guard case .array(let tools)? = try await rpc("tools/list", meta: nil)["result"]?["tools"] else { Issue.record("no tools"); return }
-        #expect(tools.count == 15 && tools.allSatisfy { $0["inputSchema"]?["type"] == "object" })
+        #expect(tools.count == 23 && tools.allSatisfy { $0["inputSchema"]?["type"] == "object" && $0["title"]?.string?.isEmpty == false })
         #expect(try await rpc("initialize", ["protocolVersion": "2030-01-01"], meta: nil)["result"]?["protocolVersion"] == "2025-11-25")
     }
 
@@ -174,12 +181,12 @@ struct MCPTests {
 
     @Test func offersOnlyWhatTheKeyAllows() async throws {
         let all = try await tools()
-        #expect(all.count == 15 && all.first == "today")
+        #expect(all.count == 23 && all.first == "catch_up" && !all.contains("suggest_todo"), "it can add them outright")
         server.policy.permissions = [.readTodos, .suggestTodos]
-        #expect(try await tools() == ["today", "list", "projects", "read_todo", "find", "activity", "suggest_todo", "update_todo"])
+        #expect(try await tools() == ["catch_up", "skill", "today", "list", "projects", "find", "read_todo", "view_images", "activity", "suggest_todo", "update_todo"])
         #expect(try await rpc("tools/call", ["name": "write_journal", "arguments": .object(["title": "a", "body": "b"])])["error"]?["code"] == -32602)
         server.policy.permissions = [.suggestTodos]
-        #expect(try await tools() == ["suggest_todo"])
+        #expect(try await tools() == ["catch_up", "skill", "suggest_todo"])
         let made = try await call("suggest_todo", ["title": "Blind"])
         #expect(made["done"] == true && made["id"] != nil, "says so without being able to read it")
     }
@@ -187,6 +194,7 @@ struct MCPTests {
     // MARK: To-dos
 
     @Test func suggestsOnceAndFinishesItsOwn() async throws {
+        server.policy.permissions.remove(.addTodos)
         let area = RecordRef(.area, .v7()), mine = RecordRef(.todo, .v7())
         try mac.perform(.create(["title": "Home"]), on: area)
         try mac.perform(.create(["title": "Mine", "state": "open", "when": "anytime"]), on: mine)
@@ -200,10 +208,10 @@ struct MCPTests {
 
         let id = try #require(a["id"])
         #expect(try await call("update_todo", ["id": id, "deadline": "", "notes": "Weekly"])["deadline"] == nil)
-        #expect(try await call("complete_todo", ["id": id])["state"] == "completed")
-        for name in ["complete_todo", "update_todo"] {
+        #expect(try await call("finish_todo", ["id": id])["state"] == "completed")
+        for name in ["finish_todo", "update_todo"] {
             let r = try await call(name, ["id": .ref(mine.id)].merging(name == "update_todo" ? ["title": "x"] : [:]) { $1 })
-            #expect(r["error"]?.string?.contains("only to-dos it made or was assigned") == true)
+            #expect(r["error"]?.string?.contains("Only to-dos you made or were given") == true)
         }
         #expect(try await call("suggest_todo", ["title": "x", "when": "tomorrow 9am"])["error"] != nil, "agents can't set reminders")
         #expect(try await call("suggest_todo", ["title": "x", "nope": 1])["error"]?.string?.contains("nope") == true)
@@ -216,6 +224,7 @@ struct MCPTests {
     }
 
     @Test func saysWhatItsLimitsAreAndWhenOneIsReached() async throws {
+        server.policy.permissions.remove(.addTodos)
         server.policy.limits = AgentLimits(suggestions: 2, needsYou: 0)
         try store.setTimeZone(try #require(TimeZone(identifier: "Europe/London")))
         guard case .array(let tools)? = try await rpc("tools/list")["result"]?["tools"] else { Issue.record("no tools"); return }
@@ -224,18 +233,22 @@ struct MCPTests {
         #expect(try await call("suggest_todo", ["title": "b"])["left_today"] == 0)
         let refused = try await call("suggest_todo", ["title": "c"])["error"]?.string
         #expect(refused == "This agent has made all 2 of the suggestions it may make today. The count starts again at midnight (Europe/London). Don't retry today, and don't add it another way.")
-        #expect(try await call("flag_for_me", ["title": "d"])["error"] == "The owner lets this agent make no Needs you flags. Don't retry.")
+        #expect(try await call("flag_for_me", ["title": "d"])["error"] == "The owner lets this agent make no questions and flags. Don't retry.")
         #expect(try store.usage(of: "scout").blockedNeedsYou == 1)
     }
 
     @Test func asksTheServerNoMoreThanItNeeds() async throws {
+        server.policy.permissions.remove(.addTodos)
+        try await link.identify()
         _ = try await call("today")
         server.requests = []
         _ = try await call("today")
         #expect(server.requests == ["pull"])
         server.requests = []
         #expect(try await call("suggest_todo", ["title": "a"])["left_today"] == 19)
-        #expect(server.requests == ["push", "pull"])
+        #expect(server.requests == ["pull", "push", "pull"], "looks first whether it's there already")
+        server.requests = []
+        #expect(try await call("skill", ["name": "bureau"])["skill"]?.string?.hasPrefix("Bureau holds") == true && server.requests.isEmpty)
         #expect(try await call("write_journal", ["title": "t", "body": "b"])["left_today"] == 19)
         // Paused, and then revoked, it hears of it on the very next call, whichever that is.
         server.policy.paused = true
@@ -261,14 +274,16 @@ struct MCPTests {
         for name in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
             let zone = try #require(TimeZone(identifier: name))
             try store.setTimeZone(zone)
+            server.policy.permissions.remove(.addTodos)
             try await link.identify()   // or it hears of it within a minute
             #expect(try await call("suggest_todo", ["title": .string(name), "deadline": "today"])["deadline"] == .string(LocalDay.of(Date(), in: zone)))
         }
     }
 
     @Test func aLostAnswerDoesntAddTwice() async throws {
+        _ = try await call("today")
         server.losesNextAnswer = true
-        #expect(try await call("suggest_todo", ["title": "Once"])["done"] == true)
+        #expect(try await call("add_todo", ["title": "Once"])["done"] == true)
         #expect(server.pushes == 2)
         #expect(try store.allRecords().count { $0.ref.type == .todo } == 1)
     }
@@ -407,12 +422,31 @@ struct MCPTests {
         #expect(try token(["BUREAU_KEY": key]) == key)
         for bad in ["", "bud_mine", "bur_short"] { #expect(throws: CLIError.self) { try token(["BUREAU_KEY": bad]) } }
         #if canImport(Security)
-        #expect(try token([:]) == nil && token(["CLAUDECODE": "1"]) == nil, "no key of its own")
+        #expect(try token([:]) == nil)
+        #expect(throws: CLIError.self, "no key of its own, and never mine") { try token(["CLAUDECODE": "1"]) }
 
         try env.agentKeychain.save(try AgentKey.connection(key: key, env, environment: server))
         defer { try? env.agentKeychain.delete() }
         #expect(try token(["CLAUDECODE": "1"]) == key && token(["CODEX_THREAD_ID": "x"]) == key)
         #expect(try token([:]) == nil && token(["CLAUDECODE": ""]) == nil, "a shell of mine")
+
+        // Several: the one that's running, by name, and otherwise none.
+        let saved = SavedAgents(env)
+        func other(_ name: String, _ letter: String) throws -> String {
+            var c = try AgentKey.connection(key: "bur_" + String(repeating: letter, count: 40), env, environment: server)
+            c.deviceName = name
+            try saved.save(c)
+            return c.token
+        }
+        defer { for name in saved.names() { _ = try? saved.remove(name) } }
+        let code = try other("claude-code", "b"), codex = try other("codex", "c")
+        #expect(saved.names() == ["agent", "claude-code", "codex"])
+        #expect(try token(["CLAUDECODE": "1"]) == code && token(["CODEX_CI": "1"]) == codex)
+        for unsure in [["GEMINI_CLI": "1"], ["CLAUDECODE": "1", "CODEX_CI": "1"]] { #expect(throws: CLIError.self) { try token(unsure) } }
+        #expect(try AgentKey.load(env, environment: [:]).token == key, "`bureau mcp` as it was set up before")
+        #expect(try AgentKey.load(env, agent: "codex", environment: ["CLAUDECODE": "1"]).token == codex)
+        #expect(throws: CLIError.self) { try AgentKey.load(env, agent: "nobody", environment: [:]) }
+        #expect(try saved.remove("codex") && saved.names() == ["agent", "claude-code"] && !saved.remove("codex"))
         #else
         #expect(throws: CLIError.self) { try token([:]) }
         #endif
@@ -420,7 +454,7 @@ struct MCPTests {
     }
 }
 
-private extension Value {
+extension Value {
     subscript(_ key: String) -> Value? { if case .object(let o) = self { o[key] } else { nil } }
     subscript(_ i: Int) -> Value? { if case .array(let a) = self, a.indices.contains(i) { a[i] } else { nil } }
 }

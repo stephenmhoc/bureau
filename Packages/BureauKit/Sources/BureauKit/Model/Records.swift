@@ -58,6 +58,8 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var question: String?
     public var reply: String?
     public var result: UUID?
+    /// It has said how it's going since my last word to it, which it keeps for its next conversation.
+    public var hasGoneOn: Bool
     public var repeatRule: Value?
     public var checklist: [ChecklistItem]
     public var tags: [String]
@@ -107,6 +109,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
         func words(_ key: String) -> String? { f[key]?.string.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } }
         (progress, question, reply) = (words("progress"), words("question"), words("reply"))
         result = f["result"]?.string.flatMap(UUID.init(uuidString:))
+        hasGoneOn = progress != nil && (s.clocks["progress"] ?? .zero) > (s.clocks["reply"] ?? .zero)
         repeatRule = f["repeat"].flatMap { $0.isNull ? nil : $0 }
         checklist = ChecklistItem.list(f["checklist"], of: s.ref.id)
         tags = (f["tags"].flatMap { if case .array(let a) = $0 { a.compactMap(\.string) } else { nil } }) ?? []

@@ -331,6 +331,8 @@ private extension Data {
             try await n.read()
             await n.presence.whileWaiting(phone) { _ = try? await n.deliver() }
             #expect(apple.got.isEmpty)
+            _ = try await n.deliver()
+            #expect(apple.got.isEmpty, "its wait has only just ended")
             n.presence.pulls(phone)
             _ = try await n.deliver()
             #expect(apple.got.isEmpty)
@@ -382,6 +384,66 @@ private extension Data {
             await h.parts.notifier.advance(to: try store.currentSeq())
             while apple.alerts.isEmpty, .now - started < .seconds(10) { try await Task.sleep(for: .milliseconds(10)) }
             #expect(apple.alerts.count == 1 && .now - started < .seconds(3))
+            running.cancel()
+            await running.value
+        }
+    }
+
+    @Test func aNewQuestionAfterMyAnswerIsntHeldBack() async throws {
+        let apple = StandInAPNs()
+        try await apple.run { sender in
+            let n = try notices(sender), now = Date()
+            try register()
+            try await n.read()
+            let id = try given()
+            try theirs(.set(["question": "May?", "needsYou": true]), id)
+            try await n.read()
+            _ = try await n.deliver()
+            #expect(apple.alerts.count == 1)
+            // Both before it looks again.
+            try mine(.set(["reply": "June", "needsYou": false]), id, now: Date() + 1)
+            try theirs(.set(["question": "Which week?", "needsYou": true, "reply": .null]), id, now: Date() + 2)
+            try await n.read(now: now + 3)
+            _ = try await n.deliver(now: now + 3)
+            #expect(apple.alerts.count == 2)
+        }
+    }
+
+    @Test func aHintThatWasRefusedGoesLater() async throws {
+        let apple = StandInAPNs()
+        try await apple.run { sender in
+            let n = try notices(sender), now = Date()
+            try register()
+            try await n.read()
+            _ = try given()
+            try await n.read()
+            apple.answer((403, "InvalidProviderToken"))
+            _ = try await n.deliver(now: now)
+            _ = try await n.deliver(now: now + 60)
+            #expect(apple.got.count == 1)
+            _ = try await n.deliver(now: now + 31 * 60)
+            #expect(apple.got.count == 2, "nothing is lost while the key is wrong")
+        }
+    }
+
+    /// The address for agents in the cloud is another way in, with the same server behind it.
+    @Test func aQuestionFromTheWebIsSentToo() async throws {
+        let web = try WebAgentTests.Web(), key = try web.key("muse", [.readTodos, .addTodos, .flagNeedsYou, .completeTodos]), todo = try web.todo("Find a dentist")
+        try web.change(.set(["assignee": "muse"]), todo)
+        let mac = try #require(try web.parts.auth.list(caller: UUID()).devices.first { $0.name == "mac" }?.id), apple = StandInAPNs()
+        try await apple.run { sender in
+            try await web.parts.store.db.write { try PushDevices.register(.init(token: Self.token, environment: .production, alerts: true), device: mac, now: Date(), $0) }
+            let n = try Notices(store: web.parts.store, sender: sender, logger: Logger(label: "test")), running = Task { await n.run(web.parts.notifier) }
+            while try await web.parts.store.db.read({ try Int.fetchOne($0, sql: "SELECT seq FROM push_cursor") }) == nil { try await Task.sleep(for: .milliseconds(10)) }
+            try await web.run { c in
+                let started = ContinuousClock.now
+                let asked = try await c.call("ask", ["id": .ref(todo.id), "question": "Monday or Tuesday?"], key: key)
+                #expect(!asked.failed, "\(asked.text)")
+                while apple.alerts.isEmpty, .now - started < .seconds(10) { try await Task.sleep(for: .milliseconds(10)) }
+                #expect(.now - started < .seconds(3))
+            }
+            let push = try #require(apple.alerts.first)
+            #expect(apple.alerts.count == 1 && push.header("apns-collapse-id") == NoticeKey.identifier(todo.id) && !"\(push.json)".contains("Monday"))
             running.cancel()
             await running.value
         }

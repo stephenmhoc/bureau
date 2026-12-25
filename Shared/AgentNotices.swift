@@ -34,11 +34,11 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         ledger = AgentNewsLedger(store: store)
         super.init()
         center.delegate = self
-        Task {
-            // Beside those `Reminders` set. Not from a locked screen: what I answer is what an agent goes and does.
+        do {
+            // With the reminders' own, since setting them replaces them all. Not from a locked screen: what I answer is what an agent goes and does.
             let answer = UNTextInputNotificationAction(identifier: Self.reply, title: "Reply", options: .authenticationRequired, textInputButtonTitle: "Send", textInputPlaceholder: "Reply…")
             let ours = UNNotificationCategory(identifier: AgentNoticeContent.category, actions: [answer], intentIdentifiers: [])
-            center.setNotificationCategories(await center.notificationCategories().filter { $0.identifier != AgentNoticeContent.category }.union([ours]))
+            center.setNotificationCategories([Reminders.category, ours])
         }
     }
 
@@ -94,7 +94,7 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         // Answered since, here or on another device. One a push brought may be ahead of the library.
         let shown = await center.deliveredNotifications()
         let old = shown.filter { n in
-            guard let todo = Self.todo(n.request) else { return false }
+            guard let todo = Self.todo(n.request), n.request.identifier == NoticeKey.identifier(todo) else { return false }
             let isCaughtUp = synced.map { $0 > n.date } ?? false
             if let key = n.request.content.userInfo[AgentNoticeContent.key] as? String { return !keys.contains(key) && (isCaughtUp || seen.contains(key)) }
             return !needed.contains(todo) && isCaughtUp
@@ -105,7 +105,7 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         guard app.reminders.permission == .allowed else { return }
         for news in new {
             // A push whose words couldn't be fetched has said so much already.
-            let isTold = shown.contains { Self.todo($0.request) == news.todo && $0.request.content.userInfo[AgentNoticeContent.key] == nil }
+            let isTold = shown.contains { $0.request.identifier == NoticeKey.identifier(news.todo) && $0.request.content.userInfo[AgentNoticeContent.key] == nil }
             do { try await center.add(Self.request(for: news, isNew: !isTold)) } catch { Self.log.error("couldn't say that an agent needs me") }
         }
     }
@@ -162,7 +162,7 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// Answers the question the notification showed, and only that one. Otherwise it gives false, and on the iPhone and iPad
-    /// keeps the words for the to-do's own field.
+    /// keeps the words for the to-do's own field, as do the Mac's open windows.
     @discardableResult
     func reply(_ text: String, to id: UUID, key: String?) -> Bool {
         if let library = app.library, let news = library.snapshot.todo(id).flatMap(AgentNews.init), case .asks = news.kind, news.key == key {
@@ -176,6 +176,8 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         }
         #if os(iOS)
         AgentReplies[id] = text
+        #else
+        for window in app.windows.allObjects where window.agentWords[id] == nil { window.agentWords[id] = text }
         #endif
         return false
     }

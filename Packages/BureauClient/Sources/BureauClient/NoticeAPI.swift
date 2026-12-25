@@ -10,6 +10,6 @@ public extension SealedClient {
 
     /// The to-do a notification is about. 404 when it's gone, or isn't for this device.
     func noticeTodo(_ id: UUID) async throws -> RecordState {
-        try await call(Wire.Route.noticeTodo, NoticeTodoRequest(todo: id), timeout: 15)
+        try await call(Wire.Route.noticeTodo, NoticeTodoRequest(todo: id), timeout: 10)
     }
 }

@@ -20,6 +20,9 @@ import Foundation
 /// - `BUREAU_REMARKABLE`: the folder another job fills with a reMarkable's pages, which become handwritten notes. It's only
 ///   read. Unset or empty: off. `BUREAU_REMARKABLE_READER` is who's shown as having read the handwriting, and
 ///   `BUREAU_REMARKABLE_SKIP` the notebooks and folders on the tablet to leave out, such as `Work,Journal/Private`.
+/// - `BUREAU_MCP_PORT`: a port of its own for agents on the web, which can only call a plain MCP server (`POST /mcp`). Unset or
+///   empty: off. It isn't sealed, so never lead the Cloudflare tunnel to it. `BUREAU_MCP_URL` is the public address that
+///   leads there, such as `https://example.com/mcp`, for Settings to show.
 /// - `PORT` (default 8080), `BUREAU_HOST` (default 0.0.0.0), `BUREAU_WAIT_SECONDS` (default 50).
 public struct ServerConfig: Sendable {
     public var keys: KeyRing
@@ -41,12 +44,15 @@ public struct ServerConfig: Sendable {
     public var remarkable: RemarkableSource?
     /// nil: no pushes to the iPhone and iPad. Read apart (`APNsConfig.fromEnvironment`), so a mistake in it only turns them off.
     public var apns: APNsConfig?
+    /// nil: agents on the web can't connect.
+    public var webAgents: WebAgentsConfig?
 
     public init(keys: KeyRing, devices: DeviceRegistry, databasePath: String? = nil, host: String = "0.0.0.0", port: Int = 8080,
                 waitTimeout: Duration = .seconds(50), replayWindow: TimeInterval = 300, maxBodyBytes: Int = 8 << 20,
                 trustedProxies: TrustedProxies = .none, rateLimits: RateLimits = RateLimits(),
                 releasesDirectory: String? = nil, blobsDirectory: String? = nil, maxBlobBytes: Int = 5_000_000_000,
-                timeZone: TimeZone? = nil, remarkable: RemarkableSource? = nil) {
+                timeZone: TimeZone? = nil, remarkable: RemarkableSource? = nil,
+                webAgents: WebAgentsConfig? = nil) {
         self.keys = keys
         self.devices = devices
         self.databasePath = databasePath
@@ -62,6 +68,7 @@ public struct ServerConfig: Sendable {
         self.maxBlobBytes = maxBlobBytes
         self.timeZone = timeZone
         self.remarkable = remarkable
+        self.webAgents = webAgents
     }
 
     public static func timeZone(_ env: [String: String]) throws -> TimeZone? {
@@ -120,6 +127,6 @@ public struct ServerConfig: Sendable {
                             rateLimits: try RateLimits.fromEnvironment(env),
                             releasesDirectory: env["BUREAU_RELEASES_DIR"].flatMap { $0.isEmpty ? nil : $0 },
                             blobsDirectory: blobs, maxBlobBytes: maxBlobs * 1_000_000, timeZone: try timeZone(env),
-                            remarkable: remarkable)
+                            remarkable: remarkable, webAgents: try WebAgentsConfig.fromEnvironment(env, sealedPort: port))
     }
 }

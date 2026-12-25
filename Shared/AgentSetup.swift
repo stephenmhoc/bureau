@@ -50,13 +50,23 @@ extension AgentKind {
         "\(title) isn’t on your Mac, so it needs a web address for your server. That address is off, so nothing outside your own devices can get in. You turn it on at the server, through Tailscale, and then the steps show here."
     }
 
+    /// Under the skills on its page: how it gets them.
+    var aboutSkills: String {
+        switch self {
+        case .claudeCode: "The setup command installs these and keeps them up to date. To install them again, on your Mac, in Terminal:"
+        case .claudeDuet: "Your server gives Duet these when it connects, so there’s nothing to install. To have them in your other Claude chats too, save them, then in Claude open Customize › Skills, click Add and choose Upload skill."
+        case .muse: "Your server gives Muse these when it connects, so there’s nothing to install. You can also paste one into a chat."
+        case .other: "Your server gives an agent these when it asks. You can also paste one where the agent keeps its instructions."
+        }
+    }
+
     static let tool = "/Applications/Bureau.app/Contents/Helpers/bureau.app/Contents/MacOS/bureau"
 
     /// - Parameter address: where agents on the web reach the server. nil: that's off.
     func steps(address: String?) -> [AgentSetupStep] {
         switch self {
         case .claudeCode:
-            [AgentSetupStep(title: "Run one command", text: "Paste this in Terminal on your Mac. It sets up everything: it saves the key in your Keychain, adds Bureau’s tools to Claude Code, and teaches it the bureau command and when to use it.",
+            [AgentSetupStep(title: "Run one command", text: "Paste this in Terminal on your Mac. It sets up everything: it saves the key in your Keychain, adds Bureau’s tools to Claude Code, and installs its skills. Run it again any time to repair it.",
                             contents: [.copy("\(Self.tool) setup claude-code")]),
              // After the command, whose own Copy would take the key off the clipboard.
              AgentSetupStep(title: "Paste its key", text: "When it asks for the key, copy it here and paste it there. Bureau doesn’t keep it.", contents: [.key(.link)])]

@@ -92,8 +92,8 @@ public extension Todo {
         guard worker != nil else { return nil }
         if state == .completed { return completedBy?.isAgent == true || result != nil ? .done(result: result) : nil }
         guard isOpen else { return nil }
-        if let reply { return .answered(reply) }
-        if let question { return .asking(question) }
+        if let reply, !hasGoneOn { return .answered(reply) }
+        if let question, reply == nil { return .asking(question) }
         if let progress { return .working(progress) }
         return assignee == nil ? nil : .given
     }
@@ -113,7 +113,7 @@ public extension Library {
     func give(_ id: UUID, to agent: String?, undo: UndoManager? = nil) {
         guard let t = snapshot.todo(id), t.assignee != agent else { return }
         var f: Fields = ["assignee": agent.map(Value.string) ?? .null, "progress": .null, "question": .null, "reply": .null, "result": .null]
-        if t.question != nil { f["needsYou"] = false }
+        if t.question != nil || t.needsYou { f["needsYou"] = false }
         set(t.ref, f, undo: undo, action: agent == nil ? "Take Back" : "Give to Agent")
     }
 

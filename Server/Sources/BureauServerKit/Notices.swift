@@ -58,7 +58,7 @@ public actor Notices {
         while !Task.isCancelled {
             var next: TimeInterval = 60, seq: Int64 = 0
             do {
-                seq = try read()
+                seq = try await read()
                 next = try await deliver()
             } catch { logger.error("sending notices failed", metadata: ["error": "\(type(of: error))"]) }
             // Changes made by `admin` or another process say nothing, so it looks now and then anyway.
@@ -69,10 +69,10 @@ public actor Notices {
 
     /// Decides what the changes since last time call for, and writes that down with how far it got, in one transaction.
     @discardableResult
-    func read(now: Date = Date()) throws -> Int64 {
+    func read(now: Date = Date()) async throws -> Int64 {
         let store = self.store
         while true {
-            let (seq, more) = try store.db.write { db -> (Int64, Bool) in
+            let (seq, more) = try await blocking { try store.db.write { db -> (Int64, Bool) in
                 guard let cursor = try Int64.fetchOne(db, sql: "SELECT seq FROM push_cursor") else {
                     let last = try Int64.fetchOne(db, sql: "SELECT MAX(seq) FROM oplog") ?? 0
                     try db.execute(sql: "INSERT INTO push_cursor (id, seq) VALUES (1, ?)", arguments: [last])
@@ -83,7 +83,7 @@ public actor Notices {
                 try db.execute(sql: "UPDATE push_cursor SET seq = ?", arguments: [changes.cursor])
                 for device in try PushDevices.all(db) { try Self.note(changes, for: device, store, now: now, db) }
                 return (changes.cursor, changes.more)
-            }
+            } }
             if !more { return seq }
         }
     }
@@ -93,7 +93,9 @@ public actor Notices {
         if device.alerts {
             for n in changes.notices where now.timeIntervalSince(n.at) < lifetime {
                 guard try store.stillStands(n.kind, todo: n.todo, db), try store.visible(RecordRef(.todo, n.todo), in: device.scope, db) != nil else { continue }
-                let shown = try Double.fetchOne(db, sql: "SELECT at FROM push_shown WHERE device = ? AND todo = ?", arguments: [device.id, n.todo.uuidString])
+                // One I've answered since isn't the same question put another way.
+                let isAnswered = changes.changed.contains { $0.ref.id == n.todo && !$0.actor.isAgent }
+                let shown = isAnswered ? nil : try Double.fetchOne(db, sql: "SELECT at FROM push_shown WHERE device = ? AND todo = ?", arguments: [device.id, n.todo.uuidString])
                 try db.execute(sql: "INSERT OR REPLACE INTO push_queue (device, todo, kind, at, due) VALUES (?, ?, ?, ?, ?)",
                                arguments: [device.id, n.todo.uuidString, n.kind.rawValue, n.at.timeIntervalSince1970, n.kind == .ask ? max(t, (shown ?? 0) + repeatInterval) : t])
             }
@@ -104,12 +106,13 @@ public actor Notices {
         for todo in try String.fetchAll(db, sql: "SELECT todo FROM push_shown WHERE device = ?", arguments: [device.id]) {
             guard let id = UUID(uuidString: todo), try !store.stillStands(.ask, todo: id, db) || store.visible(RecordRef(.todo, id), in: device.scope, db) == nil else { continue }
             try db.execute(sql: "DELETE FROM push_shown WHERE device = ? AND todo = ?", arguments: [device.id, todo])
-            // Done here, this phone already knows.
-            if !changes.changed.contains(where: { $0.ref.id == id && $0.actor == mine }) { clears = true }
+            // Done here, this phone already knows. And word that it's finished takes the question's place by itself.
+            let isReplaced = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM push_queue WHERE device = ? AND todo = ?)", arguments: [device.id, todo]) ?? false
+            if !isReplaced, !changes.changed.contains(where: { $0.ref.id == id && $0.actor == mine }) { clears = true }
         }
         if try clears || changes.changed.contains(where: { try $0.actor != mine && store.visible($0.ref, in: device.scope, db) != nil }) {
             // When it was made, not when it was read: a device that was waiting has come for it by now.
-            try db.execute(sql: "UPDATE push_device SET changed_at = ?, clears = max(clears, ?) WHERE device = ?", arguments: [changes.last.timeIntervalSince1970, clears, device.id])
+            try db.execute(sql: "UPDATE push_device SET changed_at = ?, clears = max(clears, ?) WHERE device = ?", arguments: [(changes.last == .distantPast ? now : changes.last).timeIntervalSince1970, clears, device.id])
         }
     }
 
@@ -126,7 +129,7 @@ public actor Notices {
         } }
         for device in devices {
             if let until = [held[device.environment], resting[device.id]].compactMap({ $0 }).max(), until > now { next = min(next, until.timeIntervalSince(now)); continue }
-            var isReachable = true
+            var isReachable = true, wasTold = false
             for item in waiting where item.device == device.id && isReachable {
                 guard item.due <= t else { next = min(next, item.due - t); continue }
                 guard let todo = UUID(uuidString: item.todo), let kind = NoticeKind(rawValue: item.kind) else { continue }
@@ -153,8 +156,11 @@ public actor Notices {
                         try db.execute(sql: "UPDATE push_queue SET tries = tries + 1, due = ? WHERE device = ? AND todo = ?", arguments: [t + (wait ?? 0), item.device, item.todo])
                     }
                 } }
+                if answer == .sent { wasTold = true }
                 if let wait { next = min(next, wait); isReachable = false }
             }
+            // Not on the heels of a notice: the app, woken to sync, and its extension would both find it's news.
+            if wasTold, device.changed != nil { next = min(next, 10); continue }
             if isReachable, let wait = try await hint(device, sender, now: now) { next = min(next, wait) }
         }
         return next
@@ -177,12 +183,15 @@ public actor Notices {
         }
         guard let uuid = UUID(uuidString: id), !presence.hasPulled(uuid, since: Date(timeIntervalSince1970: changed)) else { try await clear(false); return nil }
         // It hears of it that way, if it's still there: iOS may have stopped it without a word.
-        if presence.isWaiting(uuid) { return 5 }
+        if presence.isWaiting(uuid, now: now) { return Presence.grace }
         if !device.clears, let hinted = device.hinted, now.timeIntervalSince(hinted) < Self.hintInterval { return Self.hintInterval - now.timeIntervalSince(hinted) }
         let answer = await sender.send(.sync, to: device.token, device.environment, now: now)
         let wait = try await take(answer, for: device, 0, now: now)
-        if case .later = answer { return wait }
-        try await clear(true)
+        switch answer {
+        case .sent: try await clear(true)
+        case .dropped: try await clear(false)
+        case .later, .refused, .gone: break
+        }
         return wait
     }
 
@@ -217,9 +226,13 @@ public actor Notices {
 
 /// Which devices are here now, and when each last came for changes. Not kept: after a restart one silent push too many does no harm.
 final class Presence: Sendable {
-    private let state = Mutex<(waiting: [UUID: Int], pulled: [UUID: Date])>(([:], [:]))
+    /// How long one whose wait has just ended has to come for what ended it.
+    static let grace: TimeInterval = 5
+    private let state = Mutex<(waiting: [UUID: Int], left: [UUID: Date], pulled: [UUID: Date])>(([:], [:], [:]))
 
-    func isWaiting(_ id: UUID) -> Bool { state.withLock { $0.waiting[id] != nil } }
+    func isWaiting(_ id: UUID, now: Date = Date()) -> Bool {
+        state.withLock { s in s.waiting[id] != nil || s.left[id].map { now.timeIntervalSince($0) < Self.grace } ?? false }
+    }
     func hasPulled(_ id: UUID, since: Date) -> Bool { state.withLock { $0.pulled[id].map { $0 >= since } ?? false } }
     /// When it asked, not when it was answered: a change made in between isn't in what it got.
     func pulls(_ id: UUID?, now: Date = Date()) { if let id { state.withLock { $0.pulled[id] = now } } }
@@ -227,7 +240,7 @@ final class Presence: Sendable {
     func whileWaiting<T>(_ id: UUID?, _ body: () async throws -> T) async rethrows -> T {
         guard let id else { return try await body() }
         state.withLock { $0.waiting[id, default: 0] += 1 }
-        defer { state.withLock { $0.waiting[id] = $0.waiting[id].flatMap { $0 > 1 ? $0 - 1 : nil } } }
+        defer { state.withLock { $0.waiting[id] = $0.waiting[id].flatMap { $0 > 1 ? $0 - 1 : nil }; $0.left[id] = Date() } }
         return try await body()
     }
 }

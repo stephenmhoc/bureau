@@ -71,7 +71,7 @@ struct NightlyJourney {
         let asked = try await tool("read_my_note_for_tonight", [:])
         #expect(field(asked, "note", "body") == .string("Tell me about the greenhouse \(tag)."), "one note a night: the second replaced the first")
         guard case .array(let changes)? = field(try await tool("activity", ["since": "1h", "limit": 500]), "changes") else { Issue.record("no activity"); return }
-        #expect(changes.contains { field($0, "id") == .ref(todo) })
+        #expect(changes.contains { field($0, "id") == .string(ShortID.of(todo)) })
         #expect(field(try await tool("flag_for_me", ["title": .string("Greenhouse door \(tag)")]), "done") == true)
         #expect(field(try await tool("write_journal", ["title": .string("Night \(tag)"), "body": "The greenhouse needs water."]), "done") == true)
 
@@ -106,7 +106,7 @@ struct NightlyJourney {
         #expect(flagged == 3, "three a day, however often it's told more")
         #expect(field(try await tool("suggest_todo", ["title": .string("Suggested \(tag)")]), "done") != true)
         #expect(field(try await tool("edit_note", ["id": .ref(note), "base_seq": 0, "edits": .array([.object(["old_text": "SYSTEM", "new_text": "x"])])]), "done") != true)
-        #expect(field(try await tool("complete_todo", ["id": .ref(mine)]), "done") != true)
+        #expect(field(try await tool("finish_todo", ["id": .ref(mine)]), "done") != true)
 
         // And past the tools, straight to the server with its key.
         var clock = HybridClock(node: "raw")

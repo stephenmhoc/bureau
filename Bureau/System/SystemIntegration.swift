@@ -52,9 +52,14 @@ final class SystemIntegration: ReplicaHost {
             let release = self.hold("answer")
             _ = self.currentLibrary()
             // The push came before the sync that brings the question.
-            if !isHere() { await self.syncAway(.seconds(12)) }
+            let isLate = !isHere()
+            if isLate, self.onScreen {
+                self.app.syncNow()
+                for _ in 0..<60 where !isHere() { try? await Task.sleep(for: .milliseconds(200)) }
+            } else if isLate { await self.syncAway(.seconds(12)) }
             answer()
-            await self.catchUp()
+            // iOS gives thirty seconds in all.
+            await self.catchUp(.seconds(isLate ? 10 : 20))
             release()
         }
         let center = NotificationCenter.default
@@ -89,6 +94,8 @@ final class SystemIntegration: ReplicaHost {
         withObservationTracking {
             _ = app.library?.snapshot
             _ = app.library?.today
+            // The server is told whether it may send notices.
+            _ = app.reminders.permission
         } onChange: { [weak self] in
             // The library changes only on the main actor.
             MainActor.assumeIsolated { self?.isDirty = true }
@@ -129,9 +136,8 @@ final class SystemIntegration: ReplicaHost {
         if !isNow { spotlight.updateSoon { [weak self] in self?.app.library?.snapshot } }
         await app.reminders.flush()
         await Badge.update(snapshot)
-        let synced = app.syncStatus.lastSynced.flatMap { $0 >= lookedAt ? lookedAt : nil }
         // What was waiting when I opened Bureau is there to see. What comes while I'm in it is news.
-        await notices.update(app.library, synced: synced, says: onScreen ? lookedAt.timeIntervalSinceNow < -10 : UIApplication.shared.applicationState == .background)
+        await notices.update(app.library, synced: app.syncStatus.asOf, says: onScreen ? lookedAt.timeIntervalSinceNow < -10 : UIApplication.shared.applicationState == .background)
         await push.refresh()
         if isNow { await spotlight.update(snapshot) }
     }
@@ -190,10 +196,10 @@ final class SystemIntegration: ReplicaHost {
 
     /// Brings reminders, the badge and the rest up to date. Off screen it also syncs once, and leaves sync stopped: a
     /// launch in the background starts it like any other.
-    private func catchUp() async {
+    private func catchUp(_ limit: Duration = .seconds(20)) async {
         if isDirty || spotlight.isWaiting { await settle() }
         guard !onScreen else { return }
-        await syncAway(.seconds(20))
+        await syncAway(limit)
         if isDirty { await settle() }
         await pauseIfLast()
         // Again, now that it's known whether images are left.
@@ -217,7 +223,7 @@ final class SystemIntegration: ReplicaHost {
     func registeredForPush(_ token: Data?) {
         guard let token else { return push.failed() }
         let release = hold("push token")
-        Task { await push.registered(token); release() }
+        Task { await push.registered(token); await pauseIfLast(); release() }
     }
 
     /// The server says there's something to sync. Returns whether it came.

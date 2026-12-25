@@ -36,7 +36,8 @@ public struct ServerParts: Sendable {
         remarkable = if let blobs, let source = config.remarkable { RemarkableImporter(source: source, blobs: blobs, store: store, notifier: notifier) } else { nil }
         notices = try Notices(store: store, sender: config.apns.map { APNsSender($0) }, logger: logger)
         inner = InnerRouter(store: store, auth: auth, notifier: notifier, blobs: blobs, limiters: limiters,
-                            replay: ReplayGuard(window: config.replayWindow), waitTimeout: config.waitTimeout, logger: logger, notices: notices)
+                            replay: ReplayGuard(window: config.replayWindow), waitTimeout: config.waitTimeout, logger: logger,
+                            agentAddress: config.webAgents?.url?.absoluteString, notices: notices)
     }
 }
 
@@ -112,11 +113,17 @@ public func buildRouter(_ parts: ServerParts) -> Router<BureauRequestContext> {
 }
 
 public func buildApplication(_ parts: ServerParts, logger: Logger = Logger(label: "bureau")) -> some ApplicationProtocol {
-    Application(
+    var app = Application(
         router: buildRouter(parts),
         configuration: .init(address: .hostname(parts.config.host, port: parts.config.port), serverName: nil),
         logger: logger
     )
+    if let config = parts.config.webAgents {
+        do { app.addServices(WebAgentsService(app: try buildWebAgents(parts, config, logger: logger), logger: logger)) } catch {
+            logger.error("agents on the web can't connect", metadata: ["error": "\(type(of: error))"])
+        }
+    }
+    return app
 }
 
 /// Set by cloudflared to the client's address. Believed only from a trusted proxy.

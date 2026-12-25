@@ -147,7 +147,7 @@ public actor APNsSender {
         case (429, _): .later(60)
         // "After 15 minutes, you can retry."
         case (500..., _): .later(15 * 60)
-        case (403, _), (400, "BadTopic"), (400, "TopicDisallowed"), (400, "MissingTopic"): .refused(reason)
+        case (403, _), (400, "BadTopic"), (400, "TopicDisallowed"), (400, "MissingTopic"), (400, "DeviceTokenNotForTopic"): .refused(reason)
         default: .dropped(reason.isEmpty ? String(status) : reason)
         }
     }
