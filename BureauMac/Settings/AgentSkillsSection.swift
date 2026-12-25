@@ -12,7 +12,6 @@ struct AgentSkillsSection: View {
 
     static let command = "\(AgentKind.tool) skills install"
 
-    /// How this agent gets them. Only words, so they can change without the rest.
     var body: some View {
         Section {
             ForEach(AgentSkill.all) { skill in

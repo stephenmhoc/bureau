@@ -366,8 +366,7 @@ extension AgentTools {
         if !t.notes.isEmpty { f["notes"] = .string(Self.cut(t.notes, 300)) }
         switch t.work {
         case .answered(let reply)?:
-            f["status"] = isAnswered(t) ? "answered" : "started"
-            if !isAnswered(t) { f["progress"] = t.progress.map(Value.string) }
+            f["status"] = "answered"
             f["your_question"] = t.question.map { .string(Self.cut($0, 300)) }
             f["owner_reply"] = .string(Self.cut(reply, 1000))
         case .asking(let question)?:
@@ -377,16 +376,15 @@ extension AgentTools {
         case .working(let progress)?:
             (f["status"], f["progress"]) = ("started", .string(progress))
             f["progress_at"] = progressDate(t).map { .string(local($0)) }
+            // For another conversation, which hasn't read it.
+            f["owner_reply"] = t.reply.map { .string(Self.cut($0, 1000)) }
         default: f["status"] = "new"
         }
         return .object(f)
     }
 
     /// The owner has replied, and the agent hasn't said that it's gone on since.
-    func isAnswered(_ t: Todo) -> Bool {
-        guard t.reply != nil, let clocks = (try? link.store.record(t.ref))?.clocks, let reply = clocks["reply"] else { return false }
-        return clocks["progress"].map { $0 < reply } ?? true
-    }
+    func isAnswered(_ t: Todo) -> Bool { t.reply != nil && !t.hasGoneOn }
 
     /// When it last said how a to-do is going.
     func progressDate(_ t: Todo) -> Date? {
