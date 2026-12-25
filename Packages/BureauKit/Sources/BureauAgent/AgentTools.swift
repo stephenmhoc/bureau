@@ -11,7 +11,10 @@ public final class AgentTools: ToolHost {
     /// The ends of ids that two things share, and what they were worked out from.
     private var shared: (library: ObjectIdentifier, version: String?, ends: Set<String>)?
 
-    public init(_ link: AgentLink) { self.link = link }
+    /// Whether to offer Bureau's skills: not where they're installed as files, so a model doesn't read of them twice.
+    private let givesSkills: Bool
+
+    public init(_ link: AgentLink, givesSkills: Bool = true) { (self.link, self.givesSkills) = (link, givesSkills) }
 
     // MARK: Instructions
 
@@ -29,8 +32,9 @@ public final class AgentTools: ToolHost {
     private static let rulesInInstructions = 1200, rulesInCatchUp = 8000
 
     public var instructions: String {
-        guard let rules = link.me?.rules else { return Self.base }
-        return Self.base + "\n\nThe owner's rules for every agent:\n"
+        let base = Self.base + (givesSkills ? " Before you plan a day, review a week, clear the Inbox, turn a text into a project or do the to-dos you were given, read the skill for it." : "")
+        guard let rules = link.me?.rules else { return base }
+        return base + "\n\nThe owner's rules for every agent:\n"
             + (rules.count <= Self.rulesInInstructions ? rules : rules.prefix(Self.rulesInInstructions) + "… (the rest is in catch_up)")
     }
 
@@ -72,9 +76,11 @@ public final class AgentTools: ToolHost {
         }
     }
 
+    private var entries: [Entry] { givesSkills ? Self.entries : Self.entries.filter { $0.tool.name != "skill" } }
+
     public func tools() async throws -> [Tool] {
         let me = try await link.identify()
-        return Self.entries.filter { $0.allowed(me.permissions) }.map { entry in
+        return entries.filter { $0.allowed(me.permissions) }.map { entry in
             var tool = entry.tool
             if let limits = me.limits {
                 if Self.adding.contains(tool.name) { tool.description += " At most \(limits.suggestions) new to-dos and projects a day in all." }
@@ -87,17 +93,18 @@ public final class AgentTools: ToolHost {
 
     public func offers(_ name: String) async throws -> Bool {
         let me = try await link.identity()
-        return Self.entries.contains { $0.tool.name == name && $0.allowed(me.permissions) }
+        return entries.contains { $0.tool.name == name && $0.allowed(me.permissions) }
     }
 
     public func call(_ name: String, _ arguments: Fields) async throws -> Value { try await answer(name, arguments).value }
 
     public func answer(_ name: String, _ arguments: Fields) async throws -> ToolAnswer {
-        guard let entry = Self.entries.first(where: { $0.tool.name == name }) else { throw ToolFailure("There's no such tool.") }
+        guard let entry = entries.first(where: { $0.tool.name == name }) else { throw ToolFailure("There's no such tool.") }
         let a = Arguments(arguments)
         try a.check(entry.tool.input, name)
-        // Adding something looks nothing up, unless it's to go in a list. Sending it is what finds out about a pause.
-        if Self.blind.contains(name), !a.has("list"), !a.has("heading"), let scope = link.me?.scope, scope.everything || scope.unfiled {
+        if link.me == nil { try await link.identify() }
+        // A note looks nothing up, unless it's to go in a list. Sending it is what finds out about a pause.
+        if name == "skill" || Self.blind.contains(name), !a.has("list"), let scope = link.me?.scope, scope.everything || scope.unfiled {
             library.refreshDay()
         } else { try await link.refresh() }
         return try await entry.run(self, a)
@@ -105,9 +112,21 @@ public final class AgentTools: ToolHost {
 
     private static let adding: Set<String> = ["add_todo", "add_todos", "add_project"]
     private static let limited: [String: AgentLimits.Kind] = ["suggest_todo": .suggestions, "flag_for_me": .needsYou, "ask": .needsYou, "write_note": .notes, "write_journal": .notes]
-    private static let blind: Set<String> = ["add_todo", "suggest_todo", "flag_for_me", "write_note", "write_journal"]
+    private static let blind: Set<String> = ["write_note", "write_journal"]
 
     // MARK: Schemas
+
+    /// What it's asked for by, without the part they all share.
+    private static let skill: Entry = {
+        let names = AgentSkill.all.map(\.id)
+        return Entry(tool("skill", "Read a skill", .reads, "How to do something well here. Read the one that fits before you start: "
+                          + AgentSkill.all.map { "\($0.id): \($0.summary)" }.joined(separator: " "),
+                          ["name": .object(["type": "string", "enum": .array(names.map(Value.string))])], required: ["name"]), { _ in true }) { _, a in
+            let name = try a.required("name")
+            guard let skill = AgentSkill.all.first(where: { $0.id == name || $0.id == "bureau-" + name }) else { throw ToolFailure("There's no such skill. There are: \(names.joined(separator: ", ")).") }
+            return .object(["skill": .string(skill.instructions)])
+        }
+    }()
 
     private enum Effect { case reads, adds, sets, replaces }
 
@@ -144,9 +163,10 @@ public final class AgentTools: ToolHost {
 
     private static let entries: [Entry] = [
         // Reading
-        Entry(tool("catch_up", "Catch up", .reads, "Call this first. Who you are and what you may do, the owner's rules, the to-dos they gave you with their answers, "
-                    + "your questions still waiting, their Today, and what others changed lately. Each part is cut short and says how much more there is.",
-                   ["since": text("Show changes since this: a time, a day, or 24h or 7d back. Default 24h.")]), { _ in true }) { t, a in try t.catchUp(a) },
+        Entry(tool("catch_up", "Catch up", .reads, "Call this first. What's waiting for you, who you are and what you may do, the owner's rules, the to-dos they gave you with their answers, "
+                    + "your questions still open, their Today, and what others changed lately. Each part is cut short and says how much more there is.",
+                   ["since": text("At a later check-in, the now of your last one: then Today and the changes show only what's new. Or a day, 24h or 7d.")]), { _ in true }) { t, a in try t.catchUp(a) },
+        skill,
         Entry(tool("today", "Today", .reads, "The owner's Today list in full, with this evening and agents' suggestions waiting for an answer. catch_up has the start of it."),
               Can.todos) { t, _ in t.list(.builtin(.today), limit: 500) },
         Entry(tool("list", "Show a list", .reads, "The to-dos in a list, and the notes filed in it.",

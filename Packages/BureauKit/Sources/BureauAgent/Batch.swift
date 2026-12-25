@@ -87,8 +87,12 @@ extension AgentTools {
 
         var ids = OrderedIDs(now: now), changes: [(kind: Op.Kind, ref: RecordRef)] = [], there = 0
         var project = project, place = place
+        let area = new?["area"]?.string.flatMap(UUID.init(uuidString:))
+        if let new, let other = s.projects.first(where: { $0.isOpen && Self.same($0.title, new["title"]?.string ?? "") && $0.area == area && !isRetried($0.createdBy, $0.id) }) {
+            throw ToolFailure("There's an open project with that name already (\(ShortID.of(other.id)), by \(who(other.createdBy))). Look at it with list, and add what's missing with add_todos. Nothing was added.")
+        }
         if let new {
-            if let had = s.projects.last(where: { isRetried($0.createdBy, $0.id) && $0.isOpen && $0.title == new["title"]?.string && $0.area == new["area"]?.string.flatMap(UUID.init(uuidString:)) }) {
+            if let had = s.projects.last(where: { isRetried($0.createdBy, $0.id) && $0.isOpen && $0.title == new["title"]?.string && $0.area == area }) {
                 (project, there) = (had.id, 1)
             } else {
                 let id = ids.next()
@@ -107,13 +111,14 @@ extension AgentTools {
             changes.append((.create(["title": .string(name), "project": .ref(project!)]), RecordRef(.heading, id)))
         }
 
-        var had = s.todos.filter { isRetried($0.createdBy, $0.id) }
+        // In a list that was there, what's open in it already counts too, whoever added it.
+        var had = s.todos.filter { isRetried($0.createdBy, $0.id) || new == nil && $0.isOpen }
         let made: [UUID] = todos.map { t in
             var f = t.fields.merging(place) { $1 }
             let heading = t.heading.flatMap { headings[$0.lowercased()] }
             f["heading"] = heading.map(Value.ref)
             if let i = had.firstIndex(where: { h in
-                h.title == f["title"]?.string && s.projectID(of: h) == project && h.heading == heading && (project != nil || h.area == f["area"]?.string.flatMap(UUID.init(uuidString:)))
+                Self.same(h.title, f["title"]?.string ?? "") && s.projectID(of: h) == project && h.heading == heading && (project != nil || h.area == f["area"]?.string.flatMap(UUID.init(uuidString:)))
             }) {
                 there += 1
                 return had.remove(at: i).id
@@ -157,7 +162,7 @@ extension AgentTools {
         out["todos"] = .array(made.map { first[$0] ?? $0 }.filter { !gone.contains($0) }.map(short))
         if new != nil, let project { (out["id"], out["link"]) = (short(project), .string(RecordLink.url(project))) }
         out["added"] = .object(Dictionary(uniqueKeysWithValues: added.map { ([.project: "projects", .heading: "headings", .todo: "todos"][$0.key] ?? "notes", .int(Int64($0.value))) }))
-        if there > 0 { (out["there_already"], out["message"]) = (.int(Int64(there)), "What you'd added a moment ago was left as it is, and only the rest was added.") }
+        if there > 0 { (out["there_already"], out["message"]) = (.int(Int64(there)), "What was there already was left as it is, and only the rest was added.") }
         if !missing.isEmpty { (out["not_added"], out["message"]) = (.array(missing), "Some of it wasn't added. Tell the owner which.") }
         return .object(out.merging(await left(.suggestions)) { $1 })
     }

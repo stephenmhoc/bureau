@@ -54,7 +54,7 @@ protocol Runnable {
 
 /// Commands that only make sense as me. None of them are in the Linux build, which only ever acts as an agent.
 #if canImport(Security)
-private let ownerCommands: [any ParsableCommand.Type] = [NightlyCommand.self, TrashCommand.self, Connect.self, Disconnect.self]
+private let ownerCommands: [any ParsableCommand.Type] = [Setup.self, NightlyCommand.self, TrashCommand.self, Connect.self, Disconnect.self]
 #else
 private let ownerCommands: [any ParsableCommand.Type] = []
 #endif
@@ -66,9 +66,11 @@ struct Bureau: ParsableCommand {
         discussion: """
             Each command syncs with the server first (if it can't, it warns and uses the local copy; changes go next \
             time). Ids are shown short, as their last 8 hex digits; the full id, or any unique tail of 4 or more of its \
-            digits, works anywhere an id does. Put a # before a short tail that's also a word or a number ('#feed'). Exit codes: 0 ok, 1 error, 2 usage, 3 not connected.
+            digits, works anywhere an id does. An agent acts under its own name, never as the owner: it's told from what runs \
+            the command, or named with --agent. Put a # before a short tail that's also a word or a number ('#feed'). Exit codes: 0 ok, 1 error, 2 usage, 3 not connected.
             """,
-        subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, NoteCommand.self, JournalCommand.self, MCPCommand.self, Status.self] + ownerCommands,
+        subcommands: [Today.self, ListCommand.self, Add.self, Done.self, Find.self, NoteCommand.self, JournalCommand.self, Status.self] + ownerCommands,
+        groupedSubcommands: [CommandGroup(name: "For agents:", subcommands: agentCommands)],
         defaultSubcommand: Today.self
     )
 }
@@ -77,6 +79,9 @@ struct Bureau: ParsableCommand {
 struct Common: ParsableArguments {
     @Flag(help: "Print stable JSON (with ids) instead of text.")
     var json = false
+
+    @Option(help: "Act as this agent, whose key was saved with `bureau setup`.")
+    var agent: String?
 
     @Option(help: .hidden)
     var keychainService: String?
@@ -100,11 +105,14 @@ extension AgentLink: Opened {}
 /// The agent this command must act as, with what it can see up to date; nil when it acts as me.
 @MainActor
 func openAgent(_ common: Common) async throws -> AgentTools? {
-    guard case .agent(let connection) = try Acting.now(common.environment) else { return nil }
+    guard case .agent(let connection) = try Acting.now(common.environment, agent: common.agent) else { return nil }
     let session = AgentLink.commandSession()
     let link = try AgentLink(transport: try MCPServe.client(connection, session: session), session: session)
     warn("acting as the agent \(try await link.identify().name).")
     try await link.refresh()
+    #if canImport(CryptoKit)
+    refreshSkills(connection)
+    #endif
     return AgentTools(link)
 }
 
@@ -119,7 +127,7 @@ func openToRead(_ common: Common) async throws -> any Opened {
 func printResult(_ value: Value, json: Bool) {
     if json { return out(JSONOutput.string(value)) }
     guard case .object(let f) = value else { return }
-    if let id = f["id"]?.string.flatMap(UUID.init(uuidString:)) { out(ShortID.of(id)) }
+    if let id = f["id"]?.string { out(UUID(uuidString: id).map(ShortID.of) ?? id) }
     if let title = f["title"]?.string { out("  " + title) }
     if let message = f["message"]?.string { out("  " + message) }
     if let left = f["left_today"]?.int { out("  \(left) more today.") }
@@ -130,8 +138,9 @@ extension Session: Opened {}
 
 /// Refuses when this must act as an agent: these commands change what I alone may.
 func requireOwner(_ common: Common) throws {
-    guard case .owner = try Acting.now(common.environment) else {
-        throw CLIError.failure("Only the owner can do that, and this is running as an agent.")
+    let environment = ProcessInfo.processInfo.environment
+    guard common.agent == nil, environment["BUREAU_KEY"] == nil, !Acting.runsUnderAnAgent(environment) else {
+        throw CLIError.failure("Only the owner can do that, and this is running as an agent. They can run it themselves in Terminal.")
     }
 }
 
@@ -286,11 +295,15 @@ struct Add: ParsableCommand, Runnable {
 
 struct Done: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(
-        abstract: "Complete a to-do, by id, short id, or search words that match exactly one open to-do.")
+        abstract: "Complete a to-do, by id, short id, or search words that match exactly one open to-do.",
+        discussion: "An agent can hand over what it made as a note: `bureau done <id> --note \"Findings\" < findings.md`.")
     @OptionGroup var common: Common
 
     @Argument(help: "An id or short id, or words to search for.")
     var query: [String]
+
+    @Option(help: "For agents: the title of a note to hand over with it. Its text, Markdown, is piped in.")
+    var note: String?
 
     func validate() throws {
         if query.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) { throw ValidationError("Say which to-do.") }
@@ -301,8 +314,11 @@ struct Done: ParsableCommand, Runnable {
             guard case .one(let t) = Resolve.todo(query, in: agent.link.library.snapshot, search: { agent.link.library.search($0) }) else {
                 throw CLIError(.notFound, "Not exactly one to-do matches; use an id.")
             }
-            return printResult(try await agent.call("finish_todo", ["id": .ref(t.id)]), json: common.json)
+            var fields: Fields = ["id": .ref(t.id)]
+            if let note { fields["note"] = .object(["title": .string(note), "body": .string(pipedText() ?? "")]) }
+            return printResult(try await agent.call("finish_todo", fields), json: common.json)
         }
+        if note != nil { throw CLIError.usage("--note is for agents.") }
         #if canImport(Security)
         let session = try await openAsOwner(common)
         let library = session.library
@@ -337,7 +353,7 @@ struct Done: ParsableCommand, Runnable {
 }
 
 struct Find: ParsableCommand, Runnable {
-    static let configuration = CommandConfiguration(abstract: "Search to-dos: every word as a prefix, open ones first.")
+    static let configuration = CommandConfiguration(abstract: "Search to-dos: every word as a prefix, open ones first. For an agent, notes too, with the line that matched.")
     @OptionGroup var common: Common
 
     @Argument(help: "Words to search for.")
@@ -346,12 +362,24 @@ struct Find: ParsableCommand, Runnable {
     @Option(help: "Show at most this many.")
     var limit: Int = 50
 
+    @Option(help: "For agents: only todos, notes, handwritten or journal.")
+    var type: String?
+
+    @Option(help: "For agents: only in this project or area.")
+    var list: String?
+
     func validate() throws {
         if limit < 1 { throw ValidationError("--limit must be at least 1.") }
         if words.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) { throw ValidationError("Say what to find.") }
     }
 
     @MainActor func execute() async throws {
+        if let agent = try await openAgent(common) {
+            var fields: Fields = ["query": .string(words.joined(separator: " ")), "limit": .int(Int64(limit))]
+            (fields["type"], fields["list"]) = (type.map(Value.string), list.map(Value.string))
+            return printAnswer(try await agent.call("find", fields), json: common.json)
+        }
+        if type != nil || list != nil { throw CLIError.usage("--type and --list are for agents.") }
         let session = try await openToRead(common)
         let found = Array(session.library.search(words.joined(separator: " "), limit: .max)
             .filter { $0.state != .dismissed }.prefix(limit))
@@ -396,7 +424,7 @@ struct Status: ParsableCommand, Runnable {
     @OptionGroup var common: Common
 
     @MainActor func execute() async throws {
-        if case .agent(let c) = try Acting.now(common.environment) {
+        if case .agent(let c) = try Acting.now(common.environment, agent: common.agent) {
             let me = try await AgentLink(transport: try MCPServe.client(c, session: AgentLink.commandSession()), session: "status").identify()
             if common.json { return out(JSONOutput.string(me)) }
             out("Server:    \(c.serverURL.host() ?? c.serverURL.absoluteString)")

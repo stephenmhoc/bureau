@@ -105,9 +105,27 @@ extension AgentTools {
         if let name = try a.string("heading"), !name.allSatisfy(\.isWhitespace) {
             f["heading"] = .ref(try heading(name, in: f["project"]?.string.flatMap(UUID.init(uuidString:))))
         }
+        if let had = alreadyThere(f, start) { return had }
         f["state"] = start == .suggested ? "suggested" : "open"
         if start == .needsYou { f["needsYou"] = true }
         return try await create(f, .todo, counted: start == .needsYou ? .needsYou : .suggestions)
+    }
+
+    /// The same to-do, whoever added it: another agent, the owner, or this one in another conversation.
+    private func alreadyThere(_ f: Fields, _ start: Start) -> Value? {
+        let s = library.snapshot, title = f["title"]?.string ?? "", list = f["project"]?.string ?? f["area"]?.string
+        let same = s.todos.filter { t in
+            let place = s.projectID(of: t) ?? t.area
+            return Self.same(t.title, title) && (list == nil || place == nil || list == place?.uuidString.lowercased() || list == place?.uuidString)
+        }
+        // Flagging what's there already still tells the owner, unless they've been told.
+        if let t = same.first(where: { ($0.isOpen || $0.state == .suggested) && (start != .needsYou || $0.needsYou) }) {
+            return .object(["id": short(t.id), "title": .string(t.title), "done": true, "duplicate": true, "message": .string("It was there already, added by \(t.agentName == link.me?.name ? "you" : who(t.createdBy)). Nothing was added.")])
+        }
+        if start == .suggested, let t = same.first(where: { $0.state == .dismissed }) {
+            return .object(["id": short(t.id), "done": false, "message": "The owner dismissed that suggestion before. Don't make it again."])
+        }
+        return nil
     }
 
     private func create(_ f: Fields, _ type: RecordType, counted: AgentLimits.Kind) async throws -> Value {
@@ -132,6 +150,7 @@ extension AgentTools {
     /// A to-do this agent may work on, still open.
     private func own(_ a: Arguments, open: Bool = true) throws -> Todo {
         let t = try todo(a), me = link.me?.name
+        if let other = t.assignee, other != me, t.agentName == me { throw ToolFailure("The owner gave that to-do to \(other). Leave it to them.") }
         guard t.assignee == me || t.agentName == me else {
             throw ToolFailure("Only to-dos you made or were given. The owner has to give you this one first"
                               + (link.me?.permissions.contains(.tidyLists) == true ? "; to date, tag or file it, use tidy." : "."))
@@ -172,16 +191,28 @@ extension AgentTools {
         var said: Fields = [:]
         said["your_question"] = t.reply == nil ? nil : t.question.map(Value.string)
         said["owner_reply"] = t.reply.map(Value.string)
+        // The same agent may be at it in two conversations.
+        if t.reply == nil, let before = t.progress, let at = progressDate(t) {
+            said["started_before"] = .object(["progress": .string(before), "at": .string(local(at))])
+            if link.library.now().timeIntervalSince(at) < 1800, try link.store.record(t.ref)?.updatedBy != .agent(agent: link.me?.name ?? "", session: link.session) {
+                said["message"] = "Another conversation of yours said how this was going less than half an hour ago. If that may still be at work, leave it alone."
+            }
+        }
         return try await after(t.ref, said)
     }
 
     func ask(_ a: Arguments) async throws -> Value {
         let t = try own(a), question = try linked(a.required("question")).trimmingCharacters(in: .whitespacesAndNewlines)
         guard question.utf8.count <= AccessCheck.maxQuestionBytes else { throw ToolFailure("That question is too long. Ask it in a few lines, and put the rest in a note.") }
-        if t.question == question, t.reply == nil { return .object(["id": short(t.id), "done": true, "message": "You've asked that, and the owner hasn't answered yet."]) }
+        // Once is enough: a second would notify them again.
+        if let asked = t.question, t.reply == nil {
+            return .object(["id": short(t.id), "done": false, "your_question": .string(asked), "message": "Your question is still waiting for the owner, so this one wasn't sent. Do what you can without an answer, or stop here."])
+        }
         try await set(["question": .string(question), "needsYou": true, "reply": .null], on: t.ref)
         if !t.needsYou { link.count(.needsYou) }
-        return try await after(t.ref, left(.needsYou).merging([
+        var said = await left(.needsYou)
+        said["reply_before"] = t.reply.map(Value.string)
+        return try await after(t.ref, said.merging([
             "message": "The owner has been asked. Do what doesn't depend on the answer, then stop and say what you're waiting for. The answer will be in catch_up.",
         ]) { $1 })
     }

@@ -16,17 +16,17 @@ public enum Acting: Sendable {
         agentVariables.contains { !(environment[$0] ?? "").isEmpty }
     }
 
-    /// The agent, when `BUREAU_KEY` is set (even wrongly: then this throws), or when a key is saved for one and an
-    /// agent is running this. Never falls back to my key when an agent's can't be read.
-    public static func now(_ env: CLIEnvironment, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Acting {
+    /// The agent named, or whose key is in `BUREAU_KEY` (even wrongly: then this throws), or that's running this. An agent
+    /// never gets my key, whether its own is missing, can't be read or can't be told from another's.
+    public static func now(_ env: CLIEnvironment, agent: String? = nil, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Acting {
         #if canImport(Security)
+        if let agent { return .agent(try SavedAgents(env).load(agent)) }
         if environment["BUREAU_KEY"] == nil {
             guard runsUnderAnAgent(environment) else { return .owner }
-            do {
-                guard let saved = try env.agentKeychain.load() else { return .owner }
-                return .agent(saved)
-            } catch { throw CLIError.failure("An agent is running this, and its key couldn't be read from the Keychain (\(error)).") }
+            return .agent(try SavedAgents(env).pick(environment))
         }
+        #else
+        if agent != nil { throw CLIError.usage("Keys are saved only on a Mac. Here the agent is the one whose key is in BUREAU_KEY.") }
         #endif
         return .agent(try AgentKey.load(env, environment: environment))
     }

@@ -112,9 +112,9 @@ extension AgentTools {
     }
 
     /// In the owner's time, with its offset.
-    func local(_ date: Date) -> String {
+    func local(_ date: Date, exact: Bool = false) -> String {
         date.formatted(Date.ISO8601FormatStyle(dateSeparator: .dash, dateTimeSeparator: .standard, timeSeparator: .colon, timeZoneSeparator: .colon,
-                                               includingFractionalSeconds: false, timeZone: library.calendar.timeZone))
+                                               includingFractionalSeconds: exact, timeZone: library.calendar.timeZone))
     }
 
     static func cut(_ s: String, _ length: Int) -> String { s.count <= length ? s : s.prefix(length - 1) + "…" }
@@ -289,7 +289,9 @@ extension AgentTools {
         guard let me = link.me else { throw ToolFailure("Can't tell who this agent is right now. Try again.") }
         let since = try since(a), p = me.permissions
         let day = Date.FormatStyle(locale: Locale(identifier: "en_US_POSIX"), calendar: library.calendar, timeZone: library.calendar.timeZone).weekday(.wide)
-        var out: Fields = ["you": you(me), "now": .string("\(local(library.now())) (\(library.now().formatted(day)))")]
+        // Later in the day a model has seen Today, and pays for it again only where it changed.
+        let isLater = a.has("since"), changes = try changes(since: since)
+        var out: Fields = ["you": you(me), "now": .string(local(library.now(), exact: true)), "weekday": .string(library.now().formatted(day))]
         out["owner_rules"] = rules.map(Value.string)
         if p.contains(.readTodos) {
             let mine = library.snapshot.todos.filter { $0.isOpen && $0.worker == me.name }
@@ -298,15 +300,25 @@ extension AgentTools {
             let given = mine.filter { !waitingIDs.contains($0.id) }.sorted { (order($0), $0.deadline?.description ?? "9") < (order($1), $1.deadline?.description ?? "9") }
             part("given_to_you", given.map(work), Most.given, &out)
             part("waiting_for_owner", waiting.map(work), Most.waiting, &out)
-            let today = library.list(.today)
-            part("today", today.allTodos.prefix(Most.today).map { row($0, in: .builtin(.today)) }, Most.today, &out, of: today.count)
+            let today = library.list(.today), new = Set(changes.map(\.ref.id))
+            let shown = isLater ? today.allTodos.filter { new.contains($0.id) } : today.allTodos
+            part(isLater ? "new_in_today" : "today", shown.prefix(Most.today).map { row($0, in: .builtin(.today)) }, Most.today, &out, of: shown.count)
+            if isLater { out["today_count"] = .int(Int64(today.count)) }
+            // The keys come out in the order of the alphabet, so this is read first.
+            let kinds = [("answered", 0), ("new", 1), ("started", 2)].compactMap { name, n in
+                let count = given.count { order($0) == n }
+                return count > 0 ? "\(count) \(name)" : nil
+            }
+            out["attention"] = .string(kinds.isEmpty ? "Nothing is waiting for you. Unless you were asked for something, there's nothing to do or to report."
+                                       : "To-dos for you: \(kinds.joined(separator: ", ")). Do these first.")
             if !today.suggested.isEmpty { out["suggestions_waiting"] = .int(Int64(today.suggested.count)) }
         }
-        if p.contains(.readTodos) || p.contains(.readNotes) || p.contains(.readJournal) { out["changed"] = try changed(since: since, me.name) }
+        if p.contains(.readTodos) || p.contains(.readNotes) || p.contains(.readJournal) { out["changed"] = changed(changes, since: since, me.name) }
         return .object(out)
     }
 
     private func part(_ name: String, _ rows: [Value], _ most: Int, _ out: inout Fields, of count: Int? = nil) {
+        guard !rows.isEmpty || name == "today" else { return }
         out[name] = .array(Array(rows.prefix(most)))
         let count = count ?? rows.count
         if count > most { out["more_" + name] = .int(Int64(count - most)) }
@@ -326,9 +338,15 @@ extension AgentTools {
             f["your_question"] = .string(Self.cut(question, 300))
         case .working(let progress)?:
             (f["status"], f["progress"]) = ("started", .string(progress))
+            f["progress_at"] = progressDate(t).map { .string(local($0)) }
         default: f["status"] = "new"
         }
         return .object(f)
+    }
+
+    /// When it last said how a to-do is going.
+    func progressDate(_ t: Todo) -> Date? {
+        (try? link.store.record(t.ref))?.clocks["progress"].map { Date(timeIntervalSince1970: Double($0.millis) / 1000) }
     }
 
     private func you(_ me: AgentSelf) -> Value {
@@ -356,8 +374,9 @@ extension AgentTools {
     }
 
     /// By whom and what they did, so that neither is said again for each.
-    private func changed(since: Date, _ me: String) throws -> Value {
-        let all = try changes(since: since), others = all.filter { $0.by.agentName != me }
+    private func changed(_ all: [Change], since: Date, _ me: String) -> Value? {
+        guard !all.isEmpty else { return nil }
+        let others = all.filter { $0.by.agentName != me }
         var groups: [(by: String, what: String, rows: [Value], count: Int)] = [], left = Most.changes
         for c in others {
             let by = who(c.by), i = groups.firstIndex { $0.by == by && $0.what == c.what } ?? groups.count
@@ -369,11 +388,12 @@ extension AgentTools {
             if c.ref.type != .todo { f["type"] = .string(c.ref.type.rawValue) }
             groups[i].rows.append(.object(f))
         }
-        var out: Fields = ["since": .string(local(since)), "by_others": .array(groups.map { g in
+        var out: Fields = ["since": .string(local(since))]
+        if !groups.isEmpty { out["by_others"] = .array(groups.map { g in
             var f: Fields = ["by": .string(g.by), "change": .string(g.what), "what": .array(g.rows)]
             if g.count > g.rows.count { f["more"] = .int(Int64(g.count - g.rows.count)) }
             return .object(f)
-        })]
+        }) }
         if all.count > others.count { out["by_you"] = .int(Int64(all.count - others.count)) }
         return .object(out)
     }
