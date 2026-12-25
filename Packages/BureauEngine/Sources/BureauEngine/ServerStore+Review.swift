@@ -366,6 +366,31 @@ extension ServerStore {
         }
     }
 
+    /// Two agents that heard the same thing at the same moment: neither had the other's to-do when it looked. The same
+    /// title in the same list, still open, from another agent within ten minutes, is that one, if this agent may read it.
+    func refuseSameFromAnother(_ op: Op, as principal: Principal, now: Date, _ db: Database) throws {
+        guard case .agent(let policy, _) = principal, op.record.type == .todo, case .create(let f) = op.kind, let title = Self.plain(f["title"]) else { return }
+        let recent = try String.fetchAll(db, sql: "SELECT record_id FROM oplog WHERE actor LIKE 'agent/%' AND at > ? AND record_type = 'todo' AND json_type(op, '$.kind.create') IS NOT NULL",
+                                         arguments: [Self.millis(now) - 600_000])
+        let lookup = { (ref: RecordRef) in self.current(ref, db)?.fields }, places = Set(Placing.placements(of: op.record, fields: f, lookup: lookup))
+        for id in recent.compactMap(UUID.init(uuidString:)) {
+            guard let there = try load(RecordRef(.todo, id), db), let other = there.createdBy.agentName, other != policy.name, !there.deleted,
+                  ["open", "suggested"].contains(there.fields["state"]?.string), Self.plain(there.fields["title"]) == title,
+                  // One that says more is another, or would lose what it says.
+                  SameTodo.adds(f, to: there.fields).isEmpty,
+                  // By a heading or not, it's the project that counts. `f` has been found to be in scope, and so is this then.
+                  Set(Placing.placements(of: there.ref, fields: there.fields, lookup: lookup)) == places,
+                  // Flagging it still tells me, unless the other did.
+                  f["needsYou"] != true || there.fields["needsYou"] == true,
+                  principal.mayRead(there, lookup: { self.current($0, db) }) else { continue }
+            throw OpError.duplicate(id)
+        }
+    }
+
+    private static func plain(_ title: Value?) -> String? {
+        title?.string.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     // MARK: Compacting
 
     /// Thins out my own old revisions: after a day the last of each hour stays, after 30 days the last of each day

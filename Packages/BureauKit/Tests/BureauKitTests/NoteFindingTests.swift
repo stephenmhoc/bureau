@@ -131,7 +131,11 @@ struct NoteFindingTests {
     @Test func aListKeepsItsOrder() throws {
         let defaults = try #require(UserDefaults(suiteName: "order-\(UUID())"))
         library.notesHere.defaults = defaults
-        let ids = ["banana", "Note 10", "Éclair", "Note 9"].map { library.addNote($0)! }
+        // A millisecond apart at least, which is as fine as "created" goes.
+        let ids = ["banana", "Note 10", "Éclair", "Note 9"].map { title in
+            Thread.sleep(forTimeInterval: 0.002)
+            return library.addNote(title)!
+        }
         library.setPinned([ids[1]], true)
         func titles() -> [String] { library.noteSections(in: .notes).flatMap { [$0.title] + $0.notes.map(\.title) } }
         library.notesHere.setOrder(NoteOrder(by: .title), of: .notes)

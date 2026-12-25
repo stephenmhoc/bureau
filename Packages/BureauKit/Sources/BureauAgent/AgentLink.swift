@@ -96,6 +96,7 @@ public final class AgentLink {
         case .suggestions: me?.today?.suggestions += 1
         case .needsYou: me?.today?.needsYou += 1
         case .notes: me?.today?.notes += 1
+        case .changes: me?.today?.changes += 1
         }
     }
 

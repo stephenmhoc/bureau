@@ -185,7 +185,7 @@ struct AgentWorkTests {
         // Sent again, by a client that didn't get the answer.
         let again = try await t.call("add_project", args)
         #expect(again["done"] == true && again["there_already"] == 32 && again["added"] == .object([:]) && again["id"] == made["id"])
-        #expect(try t.store.usage(of: "scout").suggestions == 31)
+        #expect(try t.store.usage(of: "scout").suggestions == 34, "headings too")
         #expect(try await t.call("start_todo", ["id": again["todos"]![0]!, "progress": "On it"])["done"] == true)
         // More of it, some there already.
         let more = try await t.call("add_todos", ["list": "Move house", "todos": .array([.object(["title": "Step 3", "heading": "before"]), .object(["title": "New", "heading": "Later"])])])
@@ -195,7 +195,7 @@ struct AgentWorkTests {
     @Test func aProjectThatDoesntFitAddsNothing() async throws {
         t.server.policy.limits = AgentLimits(suggestions: 20, needsYou: 1)
         let r = try await t.call("add_project", brief)["error"]?.string
-        #expect(r?.contains("needs 31") == true && r?.contains("20 more today") == true)
+        #expect(r?.contains("needs 34") == true && r?.contains("20 more today") == true)
         #expect(try await t.call("add_project", brief.merging(["todos": .array([.object(["title": "ok"]), .object(["title": "x", "when": "whenever"])])]) { $1 })["error"]?.string?.hasPrefix("To-do 2: ") == true)
         #expect(t.server.pushes == 0)
     }

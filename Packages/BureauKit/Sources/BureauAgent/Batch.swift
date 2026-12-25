@@ -119,6 +119,7 @@ extension AgentTools {
             f["heading"] = heading.map(Value.ref)
             if let i = had.firstIndex(where: { h in
                 Self.same(h.title, f["title"]?.string ?? "") && s.projectID(of: h) == project && h.heading == heading && (project != nil || h.area == f["area"]?.string.flatMap(UUID.init(uuidString:)))
+                    && SameTodo.adds(f, to: (try? link.store.record(h.ref))?.fields ?? [:]).isEmpty
             }) {
                 there += 1
                 return had.remove(at: i).id
@@ -133,8 +134,8 @@ extension AgentTools {
             changes.append((.create(d.merging(place) { $1 }), RecordRef(.note, ids.next())))
         }
 
-        let counted = changes.filter { $0.ref.type != .heading }, notes = counted.count { $0.ref.type == .note }
-        try checkRoom(me, .suggestions, counted.count - notes)
+        let notes = changes.count { $0.ref.type == .note }
+        try checkRoom(me, .suggestions, changes.count - notes)
         try checkRoom(me, .notes, notes)
 
         // The project goes first: refused, it would leave everything else in no place at all.
@@ -152,7 +153,7 @@ extension AgentTools {
         for (change, result) in zip(changes, results) {
             guard case .rejected(let code, let reason) = result else {
                 added[change.ref.type, default: 0] += 1
-                if change.ref.type != .heading { link.count(change.ref.type == .note ? .notes : .suggestions) }
+                link.count(change.ref.type == .note ? .notes : .suggestions)
                 continue
             }
             if code == "duplicate", let id = reason.split(separator: " ").last.flatMap({ UUID(uuidString: String($0)) }) {
@@ -174,12 +175,12 @@ extension AgentTools {
         return .object(out.merging(await left(.suggestions)) { $1 })
     }
 
-    private func checkRoom(_ me: AgentSelf, _ kind: AgentLimits.Kind, _ count: Int) throws {
+    func checkRoom(_ me: AgentSelf, _ kind: AgentLimits.Kind, _ count: Int) throws {
         guard count > 0, let limits = me.limits, let today = me.today else { return }
         let left = max(0, limits[kind] - today[kind])
         guard count > left else { return }
         let what = name(of: kind)
-        throw ToolFailure("That needs \(count) \(what), and this agent may make \(left) more today. Nothing was added. "
-                          + (left == 0 ? "The count starts again at the owner's midnight. Tell the owner." : "Add the part that fits and tell the owner what's left out, or wait until after their midnight."))
+        throw ToolFailure("That needs \(count) \(what), and this agent may make \(left) more today. Nothing was \(kind == .changes ? "changed" : "added"). "
+                          + (left == 0 ? "The count starts again at the owner's midnight. Tell the owner." : "Do the part that fits and tell the owner what's left out, or wait until after their midnight."))
     }
 }

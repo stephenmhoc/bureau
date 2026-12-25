@@ -6,6 +6,10 @@
 !Packages/BureauEngine/Sources/**
 !Packages/BureauClient/Package.swift
 !Packages/BureauClient/Sources/**
+!Packages/BureauKit/Package.swift
+!Packages/BureauKit/Sources/**
+!Packages/GhostKit/Package.swift
+!Packages/GhostKit/Sources/**
 !Server/Package.swift
 !Server/Package.resolved
 !Server/Sources/**

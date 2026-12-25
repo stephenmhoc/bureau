@@ -59,9 +59,10 @@ extension AgentTools {
 
     func name(of kind: AgentLimits.Kind) -> String {
         switch kind {
-        case .suggestions: link.me?.permissions.contains(.addTodos) == true ? "new to-dos and projects" : "suggestions"
+        case .suggestions: link.me?.permissions.contains(.addTodos) == true ? "new to-dos, projects and headings" : "suggestions"
         case .needsYou: "questions and flags"
         case .notes: "new notes and journal entries"
+        case .changes: "changes to to-dos that aren't its own"
         }
     }
 
@@ -120,6 +121,10 @@ extension AgentTools {
         }
         // Flagging what's there already still tells the owner, unless they've been told.
         if let t = same.first(where: { ($0.isOpen || $0.state == .suggested) && (start != .needsYou || $0.needsYou) }) {
+            let more = SameTodo.adds(f, to: (try? link.store.record(t.ref))?.fields ?? [:])
+            guard more.isEmpty else {
+                return .object(["id": short(t.id), "title": .string(t.title), "done": false, "message": .string("There's an open to-do called that already, added by \(t.agentName == link.me?.name ? "you" : who(t.createdBy)), with other \(more.joined(separator: ", ")). Nothing was added. If it's the same thing, change that one or leave it. If it isn't, add yours under a title that tells them apart.")])
+            }
             return .object(["id": short(t.id), "title": .string(t.title), "done": true, "duplicate": true, "message": .string("It was there already, added by \(t.agentName == link.me?.name ? "you" : who(t.createdBy)). Nothing was added.")])
         }
         if start == .suggested, let t = same.first(where: { $0.state == .dismissed }) {
@@ -130,7 +135,11 @@ extension AgentTools {
 
     private func create(_ f: Fields, _ type: RecordType, counted: AgentLimits.Kind) async throws -> Value {
         let (id, isNew) = try await make(f, type, counted: counted)
-        return try await after(RecordRef(type, id), isNew ? left(counted) : ["duplicate": true, "message": "You added this a moment ago; nothing was added again."])
+        if isNew { return try await after(RecordRef(type, id), left(counted)) }
+        try? await link.refresh()
+        let by = try link.store.record(RecordRef(type, id))?.createdBy
+        return try await after(RecordRef(type, id), ["duplicate": true, "message": .string(by.map { $0.agentName == link.me?.name } ?? true
+            ? "You added this a moment ago; nothing was added again." : "It was there already, added by \(by.map(who) ?? "another") a moment ago. Nothing was added.")])
     }
 
     /// Makes one thing, or finds the one that the same words made a moment ago.
@@ -187,10 +196,11 @@ extension AgentTools {
         guard progress.utf8.count <= AccessCheck.maxProgressBytes else { throw ToolFailure("progress is one short line, at most \(AccessCheck.maxProgressBytes) characters. Longer findings go in finish_todo's note.") }
         guard t.isOpen else { throw ToolFailure("The owner hasn't accepted that suggestion yet, so there's nothing to start.") }
         // The same agent may be at it in two conversations. Then the first is left to it, with its own line in place. A command
-        // without a conversation has a session to itself, which says nothing.
+        // without a conversation has a session to itself, which says nothing, and neither do two that both came over the web:
+        // the server names those sessions, and nothing tells one conversation there from another.
         if !isAnswered(t), let before = t.progress, let at = progressDate(t), library.now().timeIntervalSince(at) < 1800, a.fields["take_over"]?.bool != true,
            case .agent(let name, let session)? = try link.store.record(t.ref)?.updatedBy, name == link.me?.name, session != link.session,
-           ![session, link.session].contains(where: { $0.hasPrefix("cli-") }) {
+           ![session, link.session].contains(where: { $0.hasPrefix("cli-") }), !(session.hasPrefix("default-") && link.session == "default") {
             return .object(["id": short(t.id), "done": false, "progress": .string(before), "progress_at": .string(local(at)),
                             "message": "Another conversation of yours was at this less than half an hour ago, so it was left as it is. If that has stopped, call this again with take_over."])
         }
@@ -257,9 +267,15 @@ extension AgentTools {
                 return (.set(try tidied(t, item)), t.ref)
             } catch let e as ToolFailure { throw ToolFailure("Change \(i + 1): \(e.message) Nothing was changed.") }
         }
+        let me = try await link.identity()
+        func isMine(_ ref: RecordRef) -> Bool { library.snapshot.todo(ref.id).map { $0.agentName == me.name || $0.assignee == me.name } ?? false }
+        try checkRoom(me, .changes, changes.count { !isMine($0.ref) })
         var failed: [Value] = []
         for (change, result) in zip(changes, try await link.send(changes)) {
-            guard case .rejected(let code, let reason) = result else { continue }
+            guard case .rejected(let code, let reason) = result else {
+                if !isMine(change.ref) { link.count(.changes) }
+                continue
+            }
             failed.append(.object(["id": short(change.ref.id), "why": .string(await refused(code, reason).message)]))
         }
         try? await link.refresh()

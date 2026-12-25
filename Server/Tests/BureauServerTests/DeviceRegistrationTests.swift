@@ -209,6 +209,32 @@ import FoundationNetworking
         #expect(try auth.list(caller: owner).agents.isEmpty)
     }
 
+    @Test func anAgentsKindAndNewKeys() throws {
+        func make(_ name: String = "muse", remote: Bool? = true, replaces: Bool? = nil, _ permissions: [Permission] = [.readTodos]) throws -> String {
+            try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: .all, kind: "muse", remote: remote, replaces: replaces)).key
+        }
+        let first = try make()
+        #expect(try auth.caller(forToken: first)?.isRemote == true)
+        #expect(try auth.caller(forToken: make("local", remote: nil))?.isRemote == false)
+        let listed = try auth.list(caller: owner).agents
+        #expect(listed.map(\.name) == ["local", "muse"] && listed.map(\.remote) == [false, true] && listed.last?.kind == "muse")
+
+        // Whether it may connect from the web can't change under a key it has.
+        #expect(throws: AuthError.agentDiffers) { try make(remote: false) }
+        // A refused request leaves the old key working.
+        #expect(throws: AuthError.agentDiffers) { try make(replaces: true, [.publish]) }
+        #expect(try auth.caller(forToken: first) != nil)
+
+        let second = try make(remote: nil)
+        #expect(try auth.caller(forToken: first) != nil && auth.caller(forToken: second)?.isRemote == true)
+        let third = try make(replaces: true)
+        #expect(try auth.caller(forToken: first) == nil && auth.caller(forToken: second) == nil && auth.caller(forToken: third) != nil)
+        #expect(try auth.list(caller: owner).agents.last?.keys == 1)
+
+        try auth.revoke(agent: "muse")
+        #expect(try auth.caller(forToken: make(remote: nil))?.isRemote == false)
+    }
+
     @Test func agentKeysExpire() throws {
         let key = try auth.createAgentKey(CreateAgentKeyRequest(name: "nightly", permissions: [.readNotes], scope: .all,
                                                                 expiresAt: Date().addingTimeInterval(60)))
@@ -348,6 +374,25 @@ import FoundationNetworking
             await #expect(throws: SealedClient.Failure.server(status: 423, error: "paused")) { try await agent.wait(since: 0) }
             try await mac.revoke(agent: "claude-code")
             await #expect(throws: SealedClient.Failure.server(status: 401, error: "unauthorized")) { try await agent.pull(PullRequest(since: 0)) }
+        }
+    }
+
+    @Test func anAgentsAccessChangesUnderItsKey() async throws {
+        let h = try Harness(), work = UUID()
+        try await h.run { url in
+            let mac = h.client(url, device: "mac")
+            let key = try await mac.createAgentKey(CreateAgentKeyRequest(name: "scout", permissions: [.readTodos], scope: .all)).key
+            let agent = SealedClient(baseURL: url, keyConfig: h.parts.config.keys.config, token: key)
+            try await mac.setAccess(agent: "scout", permissions: [.readNotes, .suggestTodos], scope: Scope(areas: [work]))
+            let me = try await agent.agentSelf()
+            #expect(me.permissions == [.readNotes, .suggestTodos] && me.scope == Scope(areas: [work]))
+            let listed = try await mac.devices().agents.first
+            #expect(listed?.permissions.count == 2 && listed?.scope == Scope(areas: [work]))
+            // It can't give itself more, and only an agent there is can be changed.
+            await #expect(throws: SealedClient.Failure.server(status: 403, error: "only a device with the whole library can manage devices")) {
+                try await agent.setAccess(agent: "scout", permissions: Permission.allCases, scope: .all)
+            }
+            await #expect(throws: SealedClient.Failure.server(status: 404, error: "not found")) { try await mac.setAccess(agent: "nobody", permissions: [], scope: .all) }
         }
     }
 

@@ -90,7 +90,7 @@ public final class AgentTools: ToolHost {
         return entries.filter { $0.allowed(me.permissions) }.map { entry in
             var tool = entry.tool
             if let limits = me.limits {
-                if Self.adding.contains(tool.name) { tool.description += " At most \(limits.suggestions) new to-dos and projects a day in all." }
+                if Self.adding.contains(tool.name) { tool.description += " At most \(limits.suggestions) new to-dos, projects and headings a day in all." }
                 else if let kind = Self.limited[tool.name] { tool.description += " At most \(limits[kind]) a day." }
             }
             if !me.permissions.contains(.writeNotes) {
@@ -133,7 +133,7 @@ public final class AgentTools: ToolHost {
     }
 
     private static let adding: Set<String> = ["add_todo", "add_todos", "add_project"]
-    private static let limited: [String: AgentLimits.Kind] = ["suggest_todo": .suggestions, "flag_for_me": .needsYou, "ask": .needsYou, "write_note": .notes, "write_journal": .notes]
+    private static let limited: [String: AgentLimits.Kind] = ["suggest_todo": .suggestions, "flag_for_me": .needsYou, "ask": .needsYou, "write_note": .notes, "write_journal": .notes, "tidy": .changes]
     private static let blind: Set<String> = ["write_note", "write_journal"]
 
     // MARK: Schemas

@@ -53,6 +53,60 @@ import Testing
         try sync(mac)
     }
 
+    // MARK: Tidying, and what's given in one go
+
+    private func todo(_ f: Fields) throws -> RecordRef {
+        let ref = RecordRef(.todo, .v7())
+        try mac.store.perform(.create(["title": "Mine", "state": "open"].merging(f) { $1 }), on: ref)
+        try sync(mac)
+        return ref
+    }
+
+    private func refused(_ r: OpResult) -> Bool { if case .rejected = r { true } else { false } }
+
+    @Test func tidyingIsForOpenToDosAndCounted() throws {
+        let all = Set(Permission.allCases), open = try todo([:]), done = try todo(["state": "completed"]), reminded = try todo(["when": "2026-12-24", "reminder": "2026-12-24T09:00:00Z"])
+        #expect(!refused(try act(.set(["tags": .array([])]), on: open, permissions: all)))
+        #expect(try server.usage(of: "scout").changes == 1)
+        #expect(refused(try act(.set(["when": "2027-06-01"]), on: done, permissions: all)))
+        #expect(refused(try act(.set(["when": "2027-06-01"]), on: reminded, permissions: all)))
+        #expect(!refused(try act(.set(["deadline": "2027-06-01"]), on: reminded, permissions: all)))
+        for i in 0..<(AgentLimits.standard.changes - 2) { #expect(!refused(try act(.set(["deadline": .string(i % 2 == 0 ? "2027-06-02" : "2027-06-03")]), on: open, permissions: all))) }
+        #expect(refused(try act(.set(["deadline": "2027-07-01"]), on: open, permissions: all)))
+        #expect(try server.usage(of: "scout").blockedChanges == 1)
+    }
+
+    @Test func aHeadingIsCountedAndHasToBeInTheToDosProject() throws {
+        let (a, b) = (RecordRef(.project, .v7()), RecordRef(.project, .v7())), all = Set(Permission.allCases)
+        for p in [a, b] { try mac.store.perform(.create(["title": "P"]), on: p) }
+        try sync(mac)
+        let heading = RecordRef(.heading, .v7()), before = try server.usage(of: "scout").suggestions
+        #expect(!refused(try act(.create(["title": "Later", "project": .ref(b.id)]), on: heading, permissions: all)))
+        #expect(try server.usage(of: "scout").suggestions == before + 1)
+        let t = try todo(["project": .ref(a.id)])
+        #expect(refused(try act(.set(["heading": .ref(heading.id)]), on: t, permissions: all)))
+        #expect(!refused(try act(.set(["project": .ref(b.id), "heading": .ref(heading.id)]), on: t, permissions: all)))
+    }
+
+    @Test func whatIsHandedOverIsANoteTheAgentMayRead() throws {
+        let t = try todo(["assignee": "scout", "area": .ref(work.id)]), secret = try note(in: home, "secret"), plan = try note(in: work, "plan"), scope = Scope(areas: [work.id])
+        #expect(refused(try act(.set(["result": .ref(UUID.v7())]), on: t, scope: scope)))
+        #expect(refused(try act(.set(["result": .ref(secret.id)]), on: t, scope: scope)))
+        #expect(!refused(try act(.set(["result": .ref(plan.id)]), on: t, scope: scope)))
+    }
+
+    @Test func anotherAgentsToDoWithTheSameTitleIsOnlyTheSameIfItSaysNoMore() throws {
+        func add(_ agent: String, _ f: Fields) throws -> OpResult {
+            ticks.ms += 1
+            let op = Op(actor: .agent(agent: agent, session: agent), record: RecordRef(.todo, .v7()), kind: .create(["title": "Call the bank", "state": "open"].merging(f) { $1 }),
+                        clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: UInt32(ticks.ms), node: agent))
+            return try #require(try server.push([op], as: .agent(AgentPolicy(name: agent, permissions: Set(Permission.allCases), scope: .all), session: agent))[op.id])
+        }
+        #expect(!refused(try add("duet", ["notes": "About the mortgage"])))
+        #expect(refused(try add("muse", [:])))
+        #expect(!refused(try add("muse", ["notes": "Cancel the stolen card", "deadline": "2026-12-26"])))
+    }
+
     // MARK: What an edit is based on
 
     @Test func anAgentsWordForWhatItReadIsNotTaken() throws {

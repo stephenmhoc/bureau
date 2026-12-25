@@ -36,7 +36,7 @@ There's one space, with Work and Personal as Areas. The look is Things' layout w
 - **Agents connect through:**
   - `bureau mcp`, a local MCP server in the CLI that does the sealing;
   - the CLI;
-  - an optional plain endpoint for agents that can't run anything locally. It's off by default, and Cloudflare can see that agent's traffic.
+  - an optional web address for agents in someone's cloud, such as Muse and Claude Duet. It's off by default, apart from the sealed one, and goes through Tailscale's Funnel, which can't read it.
 - **Each agent has its own key**, limited to particular areas, projects and the journal. On Macs the key lives in the Keychain.
 - **Each device also has a scope.** Personal notes never get stored on a work Mac.
 - **New devices are approved** by scanning a QR code on a device that's already approved.

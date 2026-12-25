@@ -30,9 +30,10 @@ func usage() -> Never {
                BureauServer admin devices
                BureauServer admin revoke <device>
                BureauServer admin new-agent-key <agent> --permissions <p,p,…> [--everything] [--area <uuid>]…
-                   [--project <uuid>]… [--journal] [--unfiled] [--expires-days N]
+                   [--project <uuid>]… [--journal] [--unfiled] [--expires-days N] [--remote]
                    [--suggestions-a-day N] [--needs-you-a-day N] [--notes-a-day N]
                    another key for an existing agent needs the same permissions and lists, and keeps its limits
+                   --remote: from the web too, at the address in $BUREAU_MCP_URL, which isn't sealed
                    permissions: \(Permission.allCases.map(\.rawValue).joined(separator: ", "))
                BureauServer admin agent-limits <agent> --suggestions-a-day N --needs-you-a-day N --notes-a-day N
                BureauServer admin agents
@@ -77,6 +78,9 @@ do {
         logger.info("starting", metadata: [
             "port": "\(config.port)", "devices": "\(config.devices.count)", "fingerprint": "\(config.keys.config.fingerprint)",
         ])
+        if let web = config.webAgents {
+            logger.info("agents on the web may connect", metadata: ["port": "\(web.port)", "address": "\(web.url == nil ? "BUREAU_MCP_URL isn't set, so Settings says it's off" : "set")"])
+        }
         let tidying = Task { await parts.tidyDaily(logger: logger) }
         let watching = Task { await parts.watchNightly(logger: logger) }
         let importing = Task { await parts.remarkable?.watch(logger: logger) }
@@ -178,7 +182,7 @@ func admin(_ args: [String]) throws {
         try auth.revoke(deviceNamed: positional())
         print("revoked")
     case "new-agent-key":
-        only(flags: ["--everything", "--journal", "--unfiled"], values: ["--permissions", "--area", "--project", "--expires-days", "--suggestions-a-day", "--needs-you-a-day", "--notes-a-day"])
+        only(flags: ["--everything", "--journal", "--unfiled", "--remote"], values: ["--permissions", "--area", "--project", "--expires-days", "--suggestions-a-day", "--needs-you-a-day", "--notes-a-day"])
         let name = positional()
         guard let list = option("--permissions") else { usage() }
         var permissions: [Permission] = []
@@ -198,7 +202,8 @@ func admin(_ args: [String]) throws {
         let limited = option("--suggestions-a-day") != nil || option("--needs-you-a-day") != nil || option("--notes-a-day") != nil
         do {
             print(try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope, expiresAt: expires,
-                                                                limits: limited ? limits(auth.agentLimits()[name] ?? .standard) : nil)).key)
+                                                                limits: limited ? limits(auth.agentLimits()[name] ?? .standard) : nil,
+                                                                remote: rest.contains("--remote") ? true : nil)).key)
         } catch AuthError.agentDiffers {
             fail("\(name) already exists with other permissions, lists or limits; ask for the same ones, or run revoke-agent first")
         }

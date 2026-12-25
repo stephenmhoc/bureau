@@ -90,6 +90,10 @@ struct Setup: ParsableCommand, Runnable {
             guard let had else { throw CLIError.usage("No key was given. Copy it in Bureau's Settings › Agents, then run this again.") }
             c = had
         }
+        // A link from somewhere else would have the agent take someone else's word for mine.
+        if let mine = try? common.environment.keychain.load(), mine.keyConfig != c.keyConfig {
+            throw CLIError.failure("That key is for another server than the one this Mac is connected to. Copy it again in Bureau's Settings › Agents, then run this again. Nothing was saved.")
+        }
         do { c.deviceName = try await MCPServe.client(c, session: AgentLink.newSession()).agentSelf().name } catch SealedClient.Failure.server(401, _) {
             throw CLIError(.notConnected, "Your server doesn't know that key: it was replaced, or has expired. Make a new one in Bureau's Settings › Agents, then run this again. Nothing was changed.")
         } catch SealedClient.Failure.server(423, _) {
