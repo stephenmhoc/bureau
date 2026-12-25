@@ -68,9 +68,15 @@ final class NoticeTests: XCTestCase {
         try await notify(id)
         let banner = notification("May or June?")
         XCTAssert(banner.waitForExistence(timeout: 20))
-        shoot("2 question")
-        XCTAssertNotEqual(app.state, .runningForeground)
         banner.press(forDuration: 1.2)
+        XCTAssertNotEqual(app.state, .runningForeground)
+        // On a slow Mac the banner has left by now.
+        if !springboard.buttons["Send"].waitForExistence(timeout: 5), !springboard.buttons["Continue"].exists {
+            openNotificationCenter()
+            XCTAssert(banner.waitForExistence(timeout: 10))
+            shoot("2 question")
+            banner.press(forDuration: 1.2)
+        }
         // With Reply its only button, iOS goes straight to the field. A new simulator first explains its keyboard.
         if springboard.buttons["Continue"].waitForExistence(timeout: 4) { springboard.buttons["Continue"].tap() }
         XCTAssert(springboard.keyboards.firstMatch.waitForExistence(timeout: 5))
