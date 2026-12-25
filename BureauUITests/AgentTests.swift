@@ -40,6 +40,29 @@ final class AgentTests: XCTestCase {
         XCTAssert(any("You answered Claude Code").waitForExistence(timeout: 3))
     }
 
+    func testAnAgentsPageOpensWithItsStepsAndSkills() {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        // With the sidebar, which has the button.
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launch(isPad ? "today" : "lists")
+        XCTAssert(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 10))
+        pause(2)
+        app.buttons["Settings"].firstMatch.tap()
+        pause()
+        app.buttons["Agents"].firstMatch.tap()
+        let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Claude Duet")).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssert(app.navigationBars["Claude Duet"].waitForExistence(timeout: 5))
+        for _ in 0..<8 where !app.buttons["Copy Its Key"].isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssert(app.buttons["Copy Its Key"].isHittable)
+        let skill = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Plan my day")).firstMatch
+        for _ in 0..<8 where !skill.isHittable { app.swipeUp(velocity: .slow) }
+        skill.tap()
+        XCTAssert(app.navigationBars["Plan my day"].waitForExistence(timeout: 5))
+    }
+
     /// `TEST_RUNNER_SHOTS=<folder>` takes them; `TEST_RUNNER_LOOK` is what goes before their names, such as `dark` or `large`.
     func testTour() throws {
         let env = ProcessInfo.processInfo.environment
@@ -61,7 +84,7 @@ final class AgentTests: XCTestCase {
             shot(name)
             body()
         }
-        func scroll(to text: String) { for _ in 0..<8 where !any(text).isHittable { app.swipeUp(velocity: .slow) } }
+        func scroll(to text: String) { for _ in 0..<30 where !any(text).isHittable { app.swipeUp(velocity: .slow) } }
 
         rows("today", "today") {
             scroll(to: "Shortlist venues")
@@ -97,7 +120,7 @@ final class AgentTests: XCTestCase {
         func page(_ title: String, _ name: String, scrolls: Int = 0) {
             // On an iPad the list behind the sheet has agents' names too.
             let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-            for _ in 0..<8 where !row.isHittable { app.swipeUp(velocity: .slow) }
+            for _ in 0..<30 where !row.isHittable { app.swipeUp(velocity: .slow) }
             row.tap()
             shot(name)
             for i in 0..<scrolls { app.swipeUp(velocity: .slow); shot("\(name)-\(i + 2)") }

@@ -126,6 +126,7 @@ struct TodoMeta: View {
     /// It's under a header that names its project or area.
     var isGrouped = false
     @Environment(Library.self) private var library
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let s = library.snapshot
@@ -133,7 +134,7 @@ struct TodoMeta: View {
             if todo.needsYou, !todo.isAsking { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
             if let agent = todo.worker, let work = todo.work {
                 AgentBadge(name: AgentTitle.of(agent), label: work.label(AgentTitle.of(agent)))
-                if let detail = work.detail { Text(detail) }
+                if let detail = work.detail { Text(detail).lineLimit(textSize.isAccessibilitySize ? 3 : 1) }
             }
             if todo.showsMaker, let agent = todo.agentName { AgentBadge(name: AgentTitle.of(agent)) }
             if let r = todo.reminder { MetaItem(text: DayText.time(r), symbol: "clock") }
