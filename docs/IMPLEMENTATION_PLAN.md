@@ -122,6 +122,13 @@ The first slice that goes from the server all the way to the Mac.
 
 ## M3: Agents (about 3 weeks)
 
+> **Status, 2026-12-25: built, for 0.5.0.** It changed on the way. What an agent adds goes straight in my lists, labelled, so
+> there's no tray and nothing to approve; Undo Session, limits and permissions are what holds. I can give an agent a to-do: it
+> says how it's going, asks, and hands back a note. Settings › Agents, on every device, sets each one up. Claude Code uses the
+> command and `bureau mcp`, with skills that install themselves; agents in a cloud use an address through Tailscale's Funnel
+> (`scripts/deploy.sh agents-web`), off by default, never Cloudflare. Notifications have a Reply. **Still to do:** connecting
+> the real Claude Duet and Muse, and a week of real use.
+
 **Server**
 - **Agents:** permissions, keys (with last used, expiry and rotation) and assignees.
 - **Limits** per local day, with rejected operations logged.
@@ -217,7 +224,7 @@ The first slice that goes from the server all the way to the Mac.
 
 ## M7: reMarkable and search (about 2 weeks)
 
-> **Status, 2026-12-23: the server side is built.** The plan changed: a sync job that already runs beside the server fetches the
+> **Status, 2026-12-25: released in 0.4.0**, off until its folder is set on the server. The plan changed: a sync job that already runs beside the server fetches the
 > pages and reads the handwriting, so there's no Mac folder watcher, no transcription worker and no Anthropic key. See
 > "reMarkable" in `docs/ARCHITECTURE.md`.
 
