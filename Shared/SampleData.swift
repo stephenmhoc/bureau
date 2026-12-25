@@ -126,9 +126,9 @@ enum SampleData {
         let agents: [(String, Fields)] = [
             ("Nightly", ["title": "Rotate the staging API token", "state": "open", "needsYou": true,
                          "when": .string(today.description), "deadline": .string(day(2).description), "project": .ref(blog), "todayKey": "A"]),
-            ("Muse", ["title": "Prep the offsite agenda before 1pm", "state": "suggested", "when": .string(today.description),
+            ("muse", ["title": "Prep the offsite agenda before 1pm", "state": "suggested", "when": .string(today.description),
                       "reminder": iso(at(0, 6, 55))]),
-            ("Claude Code", ["title": "Merge PR #412 once CI passes", "state": "suggested", "when": .string(today.description),
+            ("claude-code", ["title": "Merge PR #412 once CI passes", "state": "suggested", "when": .string(today.description),
                              "project": .ref(website)]),
         ]
         let states = agents.enumerated().map { i, a in
@@ -139,7 +139,7 @@ enum SampleData {
                                seq: Int64(i + 1))
         }
         let written: [(String, Fields)] = [
-            ("Claude Code", ["kind": "note", "title": "Page speed: what I tried", "unreviewed": 1, "conflicts": 1, "project": .ref(website),
+            ("claude-code", ["kind": "note", "title": "Page speed: what I tried", "unreviewed": 1, "conflicts": 1, "project": .ref(website),
                              "body": "The home page went from 2.8 s to 1.1 s.\n\n- Images are now sized for the screen\n- The font loads after the text\n\nThe footer script is still slow. It needs a decision from you.\n"]),
             ("Nightly", ["kind": "journal", "title": "Sunday night",
                          "body": "A quiet weekend, a busy Monday ahead. Two threads.\n\n## Your Monday is front-loaded\n\nRoadmap at 10:30, offsite at 1. Muse suggested an agenda; it's waiting in From agents. Priya hasn't said whether IT allows your sync server.\n\n## Still following\n\nThe staging token, which expires this week.\n"]),
@@ -152,21 +152,67 @@ enum SampleData {
         let missed = RecordState(ref: RecordRef(.note, .v7(now: at(-2, 7))), fields: ["kind": "journal", "title": "Nightly didn't write an entry", "readAt": iso(at(-2, 9)),
                                                                                     "body": "There was no entry by 7:00. It may not have run, or it couldn't reach Bureau.\n\nThe note you left for it may not have been read."],
                                  clocks: [:], deleted: false, createdBy: .system(job: "nightly-check"), updatedBy: .system(job: "nightly-check"), seq: Int64(pulled.count + 1))
-        try? lib.store.apply(PullResponse(records: pulled + [missed], cursor: Int64(pulled.count + 1), more: false))
+        let all = pulled + [missed] + agentWork(work: work, website: website, roadmap: roadmap, today: today, at: { iso(at($0, $1, $2)) }, from: pulled.count + 2)
+        try? lib.store.apply(PullResponse(records: all, cursor: Int64(all.count), more: false))
         lib.reload()
     }
 
-    /// For Settings › Devices.
+    /// To-dos given to an agent, at each stage, and what it added and made in two sessions.
+    private static func agentWork(work: UUID, website: UUID, roadmap: UUID, today: Day, at: (Int, Int, Int) -> Value, from first: Int) -> [RecordState] {
+        let me = Actor.user(device: "sample"), agent = "claude-code", latest = Actor.agent(agent: agent, session: "sample-b"), earlier = Actor.agent(agent: agent, session: "sample-a")
+        let start = Date()
+        var out: [RecordState] = []
+        @discardableResult func add(_ type: RecordType, _ f: Fields, by: Actor, changed: Actor? = nil, ref: RecordRef? = nil) -> RecordRef {
+            // A millisecond apart, since without sort keys they go by id, which is by time.
+            let ref = ref ?? RecordRef(type, .v7(now: start.addingTimeInterval(Double(out.count) / 1000)))
+            out.append(RecordState(ref: ref, fields: f, clocks: [:], deleted: false, createdBy: by, updatedBy: changed ?? by, seq: Int64(first + out.count)))
+            return ref
+        }
+        let day = Value.string(today.description)
+        add(.todo, ["title": "Compare three venues for the offsite", "state": "open", "area": .ref(work), "when": day, "sortKey": "x1", "assignee": .string(agent),
+                    "progress": "Two of three checked. Waiting on prices for the last."], by: me, changed: latest)
+        add(.todo, ["title": "Book the hotel for the offsite", "state": "open", "area": .ref(work), "when": day, "sortKey": "x2", "assignee": .string(agent), "needsYou": true,
+                    "question": "Is one night enough, or should I price two? Two is 340 more for the group."], by: me, changed: latest)
+        add(.todo, ["title": "Turn the launch notes into a checklist", "state": "open", "project": .ref(website), "sortKey": "x3", "assignee": .string(agent)], by: me)
+        add(.todo, ["title": "Find a better photo for the About page", "state": "open", "project": .ref(website), "sortKey": "x4", "assignee": .string(agent),
+                    "question": "Do you want people in it?", "reply": "Yes, but nobody looking at the camera."], by: me)
+        let summary = add(.note, ["kind": "note", "title": "Feedback, summed up", "project": .ref(roadmap),
+                                  "body": "Forty answers, three themes.\n\n- Search is too slow\n- Nobody finds the export\n- People like the new editor\n"], by: latest)
+        add(.todo, ["title": "Sum up last quarter’s feedback", "state": "completed", "project": .ref(roadmap), "sortKey": "x5", "assignee": .string(agent), "completedAt": at(0, 0, 20),
+                    "completedBy": .string(latest.description), "result": .ref(summary.id)], by: me, changed: latest)
+        // Straight into my lists, with no sort key, as agents' are.
+        add(.todo, ["title": "Fix the broken links on Pricing", "state": "open", "project": .ref(website)], by: latest)
+        add(.todo, ["title": "Compress the header images", "state": "open", "project": .ref(website)], by: latest)
+        add(.todo, ["title": "Ask for the invoice from the printer", "state": "open"], by: earlier)
+        let letter = add(.project, ["title": "Newsletter Launch", "status": "open", "area": .ref(work), "notes": "First issue in three weeks."], by: earlier)
+        let before = add(.heading, ["title": "Before the first issue", "project": .ref(letter.id)], by: earlier)
+        for title in ["Pick a name", "Write the welcome email", "Import the old list"] {
+            add(.todo, ["title": .string(title), "state": "open", "project": .ref(letter.id), "heading": .ref(before.id)], by: earlier)
+        }
+        for (session, started, undone) in [("sample-b", at(0, 0, 5), nil), ("sample-a", at(-1, 16, 10), nil), ("sample-0", at(-3, 9, 30), 4)] as [(String, Value, Int?)] {
+            var f: Fields = ["agent": .string(agent), "session": .string(session), "startedAt": started]
+            if let undone {
+                (f["undoneAt"], f["undone"]) = (at(-3, 11, 0), .int(Int64(undone)))
+                f["skipped"] = .array([.string("\(letter) changed since"), .string("\(summary) built on by a later session")])
+            }
+            add(.session, f, by: .agent(agent: agent, session: session), ref: .session(session, of: agent))
+        }
+        return out
+    }
+
+    /// For Settings › Devices and Settings › Agents. `-BureauSampleServer off`: with cloud agents off; `old`: from before agents could be set up.
     static let devices: DeviceListResponse = {
-        let now = Date(), day = LocalDay.of(now, in: .current), me = UUID()
+        let now = Date(), server = UserDefaults.standard.string(forKey: "BureauSampleServer"), day = LocalDay.of(now, in: .current), me = UUID()
         return DeviceListResponse(
             devices: [DeviceInfo(id: me, name: "macbook", platform: .mac, scope: .all, createdAt: now, lastSeen: now),
                       DeviceInfo(id: UUID(), name: "iphone", platform: .iphone, scope: .all, createdAt: now, lastSeen: now.addingTimeInterval(-3600))],
             agents: [AgentInfo(name: "claude-code", scope: .all, permissions: Array(AgentAccess.work.permissions(journal: false)), paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-900), keys: 1, expiresAt: nil,
                                limits: .standard, today: AgentUsage(day: day, suggestions: 7, blockedNeedsYou: 2, notes: 20, blockedNotes: 3), kind: "claude-code"),
-                     AgentInfo(name: "nightly", scope: .all, permissions: [], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
+                     AgentInfo(name: "muse", scope: .all, permissions: Array(AgentAccess.help.permissions(journal: false)), paused: false, createdAt: now, lastUsed: nil, keys: 1, expiresAt: nil,
+                               limits: .standard, today: AgentUsage(day: day), kind: "muse"),
+                     AgentInfo(name: "nightly", scope: .all, permissions: [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
                                limits: AgentLimits(suggestions: 0, needsYou: 3), today: AgentUsage(day: day))],
-            pending: [], you: me, agentAddress: "https://your-server.your-tailnet.ts.net/mcp", agentFeatures: 1)
+            pending: [], you: me, agentAddress: server == nil ? "https://your-server.your-tailnet.ts.net/mcp" : nil, agentFeatures: server == "old" ? nil : 1)
     }()
 }
 #endif

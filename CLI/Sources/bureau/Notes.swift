@@ -40,7 +40,7 @@ private func show(_ id: UUID, _ session: any Opened, json: Bool) throws {
 }
 
 /// Everything on stdin, when it isn't a terminal.
-private func pipedText() -> String? {
+func pipedText() -> String? {
     isatty(STDIN_FILENO) == 1 ? nil : String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
 }
 
@@ -274,7 +274,7 @@ private let mcpCommands: [any ParsableCommand.Type] = [MCPServe.self]
 
 struct MCPCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "mcp", abstract: "Serve Bureau's tools to an agent over MCP: `claude mcp add bureau -- bureau mcp`.",
+        commandName: "mcp", abstract: "Serve Bureau's tools to an agent over MCP. `bureau setup` adds it to Claude Code.",
         subcommands: mcpCommands, defaultSubcommand: MCPServe.self)
 }
 
@@ -282,8 +282,8 @@ struct MCPServe: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(
         commandName: "serve", abstract: "Serve on stdin and stdout until stdin closes. What `bureau mcp` does.",
         discussion: """
-            Acts as the agent whose key it finds in BUREAU_KEY, or saved with `bureau mcp key`, and offers only the tools \
-            that key allows. BUREAU_SERVER and BUREAU_SERVER_KEY say which server; without them it's the one this \
+            Acts as the agent named with --agent, or whose key is in BUREAU_KEY, or the one saved on this Mac, and offers \
+            only the tools that key allows. BUREAU_SERVER and BUREAU_SERVER_KEY say which server; without them it's the one this \
             Mac's CLI is connected to.
             """)
     @OptionGroup var common: Common
@@ -291,10 +291,27 @@ struct MCPServe: ParsableCommand, Runnable {
     @MainActor func execute() async throws {
         let env = common.environment
         let session = AgentLink.newSession()
-        let link = try AgentLink(transport: Self.client(try AgentKey.load(env), session: session), session: session)
+        let name = common.agent
+        var connection: Connection?
+        do { connection = try AgentKey.load(env, agent: name) } catch let e as CLIError {
+            // Ending here, a client would only say that it couldn't connect.
+            warn(e.message)
+            if e.code == .usage { throw e }
+        }
+        let link = try AgentLink(transport: connection.map { try Self.client($0, session: session) } ?? NoKey(), session: session)
+        // A new key for this agent, saved while it was running.
+        link.renew = {
+            guard let new = try? AgentKey.load(env, agent: name), new.token != connection?.token else { return nil }
+            connection = new
+            return try? Self.client(new, session: session)
+        }
+        var hasSkills = false
+        #if canImport(CryptoKit)
+        hasSkills = connection.map(refreshSkills) ?? false
+        #endif
         // Writing to a client that's gone ends the process quietly.
         signal(SIGPIPE, SIG_DFL)
-        await MCPServer(host: AgentTools(link)).serve(MCPServer.standardInput()) { line in
+        await MCPServer(host: AgentTools(link, givesSkills: !hasSkills, tool: toolPath)).serve(MCPServer.standardInput()) { line in
             FileHandle.standardOutput.write(Data((line + "\n").utf8))
         }
     }
@@ -310,6 +327,17 @@ struct MCPServe: ParsableCommand, Runnable {
         guard let key = try? c.pinnedKeyConfig() else { throw CLIError.failure("The saved server key isn't valid.") }
         return SealedClient(baseURL: c.serverURL, keyConfig: key, token: c.token, agentSession: session, session: connections)
     }
+}
+
+/// In place of a connection until there's a key: every tool says so, and the first call after one is saved finds it.
+private struct NoKey: AgentTransport {
+    private var refused: SealedClient.Failure { .server(status: 401, error: "no key") }
+    func push(_ request: PushRequest) async throws -> PushResponse { throw refused }
+    func pull(_ request: PullRequest) async throws -> PullResponse { throw refused }
+    func wait(since: Int64) async throws -> WaitResponse { throw refused }
+    func revisions(_ request: RevisionsRequest) async throws -> RevisionsResponse { throw refused }
+    func revision(_ request: RevisionRequest) async throws -> RevisionResponse { throw refused }
+    func agentSelf() async throws -> AgentSelf { throw refused }
 }
 
 #if canImport(Security)
@@ -338,7 +366,7 @@ struct MCPKey: ParsableCommand, Runnable {
         c.deviceName = me.name
         do { try env.agentKeychain.save(c) } catch { throw CLIError.failure("Couldn't save the key in the Keychain (\(error)).") }
         if common.json { out(JSONOutput.string(["agent": me.name])) } else {
-            out("Saved the key of \(me.name). Add it to Claude Code with: claude mcp add bureau -- bureau mcp")
+            out("Saved the key of \(me.name). `bureau setup` does this, and adds it to Claude Code, in one go.")
         }
     }
 }

@@ -5,14 +5,18 @@ import Foundation
 public enum AgentKey {
     /// - `BUREAU_KEY`: the agent's key, `bur_…`. With `BUREAU_SERVER` (its address) and `BUREAU_SERVER_KEY` (its key
     ///   config, base64), nothing else is needed; without them, the server this Mac's CLI is connected to.
-    /// - Otherwise the key `bureau mcp key` saved.
-    public static func load(_ env: CLIEnvironment, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Connection {
+    /// - Otherwise the key saved for the agent named, or the one that fits: see `SavedAgents.pick`.
+    public static func load(_ env: CLIEnvironment, agent: String? = nil, environment: [String: String] = ProcessInfo.processInfo.environment) throws -> Connection {
+        #if canImport(Security)
+        if let agent { return try SavedAgents(env).load(agent) }
+        #else
+        if agent != nil { throw CLIError.usage("Keys are saved only on a Mac. Here the agent is the one whose key is in BUREAU_KEY.") }
+        #endif
         guard let key = environment["BUREAU_KEY"] else {
             #if canImport(Security)
-            do {
-                if let saved = try env.agentKeychain.load() { return saved }
-            } catch { throw CLIError.failure("Couldn't read the agent's key from the Keychain (\(error)).") }
-            throw CLIError(.notConnected, "No agent key. Save one with `bureau mcp key`, or set BUREAU_KEY.")
+            // What `bureau mcp` meant before there could be several.
+            if let first = try? env.agentKeychain.load() { return first }
+            return try SavedAgents(env).pick(environment)
             #else
             throw CLIError(.notConnected, "No agent key. Set BUREAU_KEY, with BUREAU_SERVER and BUREAU_SERVER_KEY.")
             #endif
@@ -51,7 +55,7 @@ public enum AgentKey {
 
 #if canImport(Security)
 public extension CLIEnvironment {
-    /// The agent's key, kept apart from the device's own connection.
+    /// The one key `bureau mcp key` saves, kept apart from the device's own connection.
     var agentKeychain: ConnectionKeychain { ConnectionKeychain(service: keychainService + ".agent") }
 }
 #endif

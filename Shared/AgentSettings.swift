@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// An agent's daily limits, from Settings › Devices.
+/// An agent's daily limits, from Settings › Agents.
 struct AgentLimitsSheet: View {
     let agent: AgentInfo
     let admin: DeviceAdmin
@@ -11,6 +11,8 @@ struct AgentLimitsSheet: View {
     @State private var limits: AgentLimits
     @State private var isSaving = false
     @State private var error: String?
+    /// Straight to my lists, rather than as suggestions.
+    private var adds: Bool { agent.permissions.contains(.addTodos) }
 
     init(agent: AgentInfo, admin: DeviceAdmin) {
         (self.agent, self.admin) = (agent, admin)
@@ -21,12 +23,12 @@ struct AgentLimitsSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    row("Suggestions", $limits.suggestions, .suggestions)
+                    row(adds ? "To-dos" : "Suggestions", $limits.suggestions, .suggestions)
                     row("Needs you", $limits.needsYou, .needsYou)
                     if agent.limitsNotes { row("Notes", $limits.notes, .notes) }
                 } footer: {
-                    Text("How many to-dos \(agent.name) may suggest, and how many it may say need you, in a day. "
-                         + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + "With 0 it can’t at all.")
+                    Text("How many to-dos \(AgentStyle.name(agent.name)) may \(adds ? "add" : "suggest"), and how many it may say need you, in a day. "
+                         + (adds ? "A new project counts as one. " : "") + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + "With 0 it can’t at all.")
                 }
                 if let error { Text(error).foregroundStyle(Palette.due) }
             }
@@ -109,7 +111,7 @@ private struct LimitField: View {
     }
 }
 
-/// The time zone agents' days go by, in Settings › Devices. It syncs: the server and every device use the same one.
+/// The time zone agents' days go by, in Settings › Agents. It syncs: the server and every device use the same one.
 struct AgentTimeZoneSection: View {
     let library: Library
     @State private var isChoosing = false

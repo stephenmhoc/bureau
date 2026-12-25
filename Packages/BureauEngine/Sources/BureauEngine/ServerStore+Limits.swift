@@ -18,6 +18,21 @@ extension ServerStore {
 
     func timeZone(_ db: Database) throws -> TimeZone { try knownZone(db) ?? .gmt }
 
+    /// Agents can't say where in a list something goes, so it goes last, as a new to-do of mine does.
+    func placedLast(_ op: Op, _ db: Database) throws -> Op {
+        guard case .create(var f) = op.kind, [.todo, .project, .heading].contains(op.record.type), f["sortKey"] == nil, f["state"] != "suggested" else { return op }
+        let keys = op.record.type == .todo ? ["project", "heading", "area"] : op.record.type == .project ? ["area"] : ["project"]
+        var sql = "SELECT MAX(json_extract(fields, '$.sortKey')) FROM record WHERE type = ? AND deleted = 0", arguments: StatementArguments = [op.record.type.rawValue]
+        for key in keys {
+            guard let id = f[key]?.string else { sql += " AND json_extract(fields, '$.\(key)') IS NULL"; continue }
+            sql += " AND \(Self.reference(key)) = ?"
+            arguments += [id.lowercased()]
+        }
+        let last = try String.fetchOne(db, sql: sql, arguments: arguments).flatMap { SortKey.isValid($0) ? $0 : nil }
+        f["sortKey"] = .string(try SortKey.between(last, nil))
+        return Op(id: op.id, actor: op.actor, record: op.record, kind: .create(f), clock: op.clock, protocolVersion: op.protocolVersion)
+    }
+
     /// What an agent has used of its limits today.
     public func usage(of agent: String, now: Date = Date()) throws -> AgentUsage { try db.read { try usage(of: agent, now: now, $0) } }
 

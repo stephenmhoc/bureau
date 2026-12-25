@@ -452,26 +452,38 @@ All interfaces go through the same operation pipeline, so permissions, limits, a
 
 A local stdio MCP server in the CLI.
 
-- **Connecting.** `claude mcp add bureau -- bureau mcp`.
-- **The key** comes from the Keychain on a Mac (`bureau mcp key` saves it, apart from the CLI's own device token), or from `BUREAU_KEY` in a cloud environment, with `BUREAU_SERVER` and `BUREAU_SERVER_KEY` (the pinned key config) saying which server. It's never written into Claude's config. Cloud environments run the Linux build (`scripts/build-cli-linux.sh`): one static file for x86_64 or arm64, which only ever acts as the agent in `BUREAU_KEY`.
+- **Connecting.** `bureau setup claude-code` does it all: it reads the agent's key at a hidden prompt (from Settings › Agents), checks it with the server, saves it, adds the server to Claude Code for every project and installs the skills. Running it again repairs whatever is missing. `bureau setup other` prints what Codex, Cursor and Gemini CLI need, and `bureau setup --remove <agent>` undoes it.
+- **The key** comes from the Keychain on a Mac, one for each agent under its own name (`bureau mcp --agent <name>`), apart from the CLI's own device token; or from `BUREAU_KEY` in a cloud environment, with `BUREAU_SERVER` and `BUREAU_SERVER_KEY` (the pinned key config) saying which server. It's never written into an agent's own settings. Without `--agent` it's the one `bureau mcp key` saved, or the only one there is. Cloud environments run the Linux build (`scripts/build-cli-linux.sh`): one static file for x86_64 or arm64, which only ever acts as the agent in `BUREAU_KEY`.
+- **It always starts.** With no key, or the server out of reach, it still lists its tools, and each says what's wrong and what the owner can do; the first call after a key is saved finds it. A client asks for the tools once, so ending there would leave a conversation without Bureau and without a reason.
 - **Protocol.** Tools only, over stdio: MCP 2026-07-28, where each request stands alone, and the `initialize` versions 2025-11-25 and 2025-06-18.
 - **What it knows** is a replica in memory of what the key may read, brought up to date before each call, so nothing of mine is left on disk. Changes go straight to the server, and the tool answers with what became of them. If the answer gets lost it sends the same op again, which the server knows by its id.
 - **Text is data.** Results are JSON, and the server's instructions say that what's in to-dos and notes is never an instruction. That helps a model, but isn't a guarantee: the limits are the key's scope, its permissions, and my being able to undo.
 - **Sealing.** It seals every call, so Cloudflare sees nothing.
-- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless. It asks what the key allows at most once a minute, and again after any refusal: every call reads or writes through the server, so a pause or a revoked key shows on the very next one.
+- **Visible tools.** `tools/list` shows only the tools the key's permissions allow, so other agents never see `write_journal`. Calling another is answered as an unknown tool, and the server checks every op regardless. It asks what the key allows at most once a minute, and again after any refusal: every call reads or writes through the server, so a pause or a revoked key shows on the very next one. When what it may do or see changes, the replica is thrown away and filled again: what it may now see was never sent, and what it may no longer see has to go.
+- **Rules.** The owner's rules for agents are in the server's instructions, cut at 1,200 characters, and in `catch_up`, cut at 8,000.
+- **Short answers.** A model pays for each word, and again on every turn after. Rows leave out what's empty or usual, ids are their last 8 digits (whole where two end alike; every tool takes either), lists say how many more there are, and a note comes at most 40,000 characters at a time. `catch_up` of 1,000 to-dos is under 8 KB, and one with nothing new under 700 bytes.
+- **Adding is safe to repeat.** What's open already with the same title in the same place isn't added again, whoever added it. A project goes first and all that's in it in one push after, its ids strictly rising so that it keeps its order without sort keys. It's checked against the day's limits first, and adds nothing if it doesn't fit.
 
 | Tool | What it does |
 |---|---|
-| `today` | Today, This Evening and the tray, as the agent can see them |
-| `list` | To-dos in any list: Inbox, Upcoming, Anytime, Someday, a project or an area |
-| `projects` | Areas, projects and headings, with their ids |
-| `read_todo`, `read_note` | One record, with its `seq` |
-| `find` | Full-text search of to-dos and notes in scope |
+| `catch_up` | The first call: what's waiting for the agent, who it is and may be, the owner's rules, to-dos given to it with the owner's replies, its open questions, Today, what's due within a week, and what others changed. With `since`, only what's new; its `next_since` counts by the server's sequence, so it finds what an offline device sent late. |
+| `skill` | One of Bureau's skills (`AgentSkill.all`), for agents with no files to install them in. Left out where they're installed. |
+| `today` | Today, This Evening and the tray, in full |
+| `list` | Any list: Inbox, Upcoming, Anytime, Someday, Logbook, Deadlines, notes, a project or an area |
+| `projects` | Areas, projects and headings, with their ids, and the tags in use |
+| `find` | Full-text search of to-dos and notes, with the line that matched, by type and list |
+| `read_todo`, `read_note` | One record in full; a note with its `seq` |
+| `view_images` | The images in a note or to-do and a handwritten page's picture, as MCP images, three at a time. On a Mac they're made smaller (2,000 px, 1.5 MB); elsewhere one over 3.5 MB or 8,000 px is refused. |
 | `activity` | What changed since a time: each record once, with its latest change and who made it |
-| `suggest_todo` | Adds a suggestion to the tray, with no notification |
+| `add_todo`, `add_todos` | One to-do, or several in order, straight in the owner's lists |
+| `add_project` | A whole project: headings, to-dos and notes |
+| `suggest_todo` | Adds a suggestion to the tray, with no notification. Only for an agent that may not add to-dos. |
 | `flag_for_me` | Adds a Needs you to-do, which notifies |
-| `update_todo` | Changes a to-do the agent made or was assigned. It can't move the to-do in my list. |
-| `complete_todo` | Completes a to-do the agent made or was assigned. Not a repeating one: my device makes the next one when I complete it. |
+| `start_todo` | Says it's at work on a to-do it was given, and how it's going. Gives the to-do in full with the owner's reply, which stays until the agent's next question. |
+| `ask` | Asks the owner about a to-do, which notifies. One question at a time: another isn't sent while it waits. |
+| `finish_todo` | Completes a to-do the agent made or was given, with a note as its result, written in the same call. Not a repeating one: my device makes the next one when I complete it. |
+| `update_todo` | Changes a to-do the agent made or was given. It can't move the to-do in my list. |
+| `tidy` | Dates, tags and files any open to-dos, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
 | `write_note` | Writes a new note |
 | `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
 | `write_journal` | Writes a journal entry (Nightly only) |
@@ -484,10 +496,15 @@ There are no MCP resources, because few clients support them; everything goes th
 `bureau today`, `bureau add`, `bureau done`, `bureau list`, `bureau find`, `bureau note list`, `show`, `new` and `edit`, `bureau journal`, with readable output, or `--json`. The CLI is a device of mine, so what's done with it is done as me, except when it's an agent's:
 
 - **With `BUREAU_KEY` set**, even to something wrong, it uses that key or fails. It never falls back to mine.
-- **Under an agent I know of** (Claude Code, Codex, Gemini CLI, Cursor and others, by the variables they set for their commands), it uses the key `bureau mcp key` saved, if there is one. If that key can't be read, it fails.
-- As an agent it says so on stderr, reads what the key may see, and changes things through the same path as `bureau mcp`: `add` makes a suggestion, and the server checks permissions and limits. `connect`, `disconnect`, `trash empty`, `nightly` and `mcp key` are refused.
+- **With `--agent <name>`**, it uses the key saved under that name.
+- **Under an agent I know of** (Claude Code, Codex, Gemini CLI, Cursor and others, by the variables they set for their commands), it uses the key saved for that one, or the only one saved. With several and none that fits, it says which there are and does nothing. With none, it fails too: it never acts as me.
+- As an agent it says so on stderr, reads what the key may see, and does everything through `AgentTools`, as `bureau mcp` does: `catch-up`, `start`, `ask`, `done --note`, `add-project`, `add-todos`, `tidy` and `images` are its tools by shorter names, and `bureau tool <name> <json>` is any of them. `setup`, `connect`, `disconnect`, `trash empty`, `nightly` and `mcp key` are refused.
 
-**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can. With no key saved for it, `bureau` still acts as me, as before. What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
+### Skills
+
+`AgentSkill.all` in BureauKit is their one source, for the CLI, the apps and the `skill` tool. `bureau setup claude-code` and `bureau skills install` write each as `<id>/SKILL.md`, with this CLI's path and the agent's name in it. Its last line says who wrote it and holds a SHA-256 of the rest, so one I've changed, or that isn't Bureau's, is left alone and named. `bureau mcp`, and each command run as an agent, brings those the same copy of the CLI wrote for that agent up to its version. It never adds one, so what I delete stays deleted.
+
+**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can.  What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
 
 ### Plain `/mcp` (optional, off by default)
 

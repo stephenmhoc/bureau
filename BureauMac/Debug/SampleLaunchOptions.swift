@@ -8,9 +8,21 @@ import BureauKit
 /// first row's History).
 @MainActor
 enum SampleLaunchOptions {
+    /// `-BureauSampleSettings claude-code|claude-duet|muse|nightly|everyone`: Settings › Agents, on that page. With
+    /// `-BureauSampleDid YES`, What It Did over it; `-BureauSampleServer off|old`, as with cloud agents off or an older server.
+    static var agentPage: AgentsSettings.Page? {
+        UserDefaults.standard.string(forKey: "BureauSampleSettings").map { $0 == "everyone" ? .everyone : .agent($0) }
+    }
+
     static func apply(to model: WindowModel) {
         let d = UserDefaults.standard
         guard d.bool(forKey: "BureauSampleData") else { return }
+        if agentPage != nil {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                SettingsPanes.show(.agents)
+            }
+        }
         let s = model.library.snapshot
         if let name = d.string(forKey: "BureauSampleList") {
             let lists: [String: ListID] = ["inbox": .inbox, "today": .today, "upcoming": .upcoming, "anytime": .anytime,
@@ -89,6 +101,11 @@ enum SampleLaunchOptions {
         // `-BureauSampleSelect 3`: the third row selected, as after a click.
         if d.integer(forKey: "BureauSampleSelect") > 0, d.integer(forKey: "BureauSampleSelect") <= rows.count {
             model.selection = [rows[d.integer(forKey: "BureauSampleSelect") - 1].id]
+        }
+        // `-BureauSampleOpenTitled "Compare three"`: the to-do whose title starts so, open. `-BureauSampleSendBack YES` with the comment.
+        if let title = d.string(forKey: "BureauSampleOpenTitled"), let t = s.todos.first(where: { $0.title.hasPrefix(title) }) {
+            model.open(t.id)
+            if d.bool(forKey: "BureauSampleSendBack") { model.beginSendingBack(t.id) }
         }
         if let q = d.string(forKey: "BureauSampleSearch") {
             model.searchPresented = true

@@ -24,6 +24,8 @@ struct TodoCard: View {
         // The link under the card too, or a click on it would close the card before reaching it.
         .background(ViewProbe { [model] in model.cardView = WeakView($0) })
         .onAppear {
+            // What's typed goes to the agent then, not over the title.
+            guard model.sendingBack != todo.id else { return }
             // Focusing a field selects all its text; Things puts the cursor at the end of the title instead.
             caret.placeAtEnd(whenTextFocusesIn: model.window)
             focus = .title
@@ -99,6 +101,8 @@ struct TodoCard: View {
 
             LinkedNotes(todo: todo, model: model)
                 .padding(.leading, 25)
+
+            if model.list != .trash { AgentWorkSection(todo: todo, model: model).padding(.leading, 25) }
 
             CardFooter(todo: todo, model: model)
                 .padding(.leading, 25)
@@ -220,6 +224,15 @@ private struct CardFooter: View {
             iconButton("repeat", help: "Repeat (⇧⌘R)", kind: .repeatRule, hidden: todo.isRepeating)
             iconButton("calendar", help: "When (⌘S)", kind: .when, hidden: todo.when != nil || todo.isSomeday)
             iconButton("arrow.right", help: "Move (⇧⌘M)", kind: .move)
+            if todo.isOpen, model.list != .trash {
+                Menu {
+                    Section("Give to") { GiveToItems(todos: [todo], library: library) { model.give(to: $0) } }
+                    if todo.assignee != nil { Divider(); Button("Take Back") { model.give(to: nil) } }
+                } label: { Image(systemName: "sparkles") }
+                    .menuStyle(.button).menuIndicator(.hidden).fixedSize()
+                    .help("Give to an Agent")
+                    .accessibilityLabel("Give to an Agent")
+            }
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)

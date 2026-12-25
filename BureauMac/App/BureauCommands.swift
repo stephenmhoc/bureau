@@ -136,6 +136,13 @@ struct BureauCommands: Commands {
                 Button("Link to Note…") { model?.show(.linkNote) }.disabled(!canAct || (model?.targets.count ?? 0) != 1)
             }
             Divider()
+            Menu("Give to") { GiveToItemsMenu(model: model) }
+                .disabled(model?.givableTodos.isEmpty ?? true)
+            Button("Take Back") { model?.give(to: nil) }
+                .disabled(!(model?.canTakeBack ?? false))
+            Button("Send Back…") { if let model, let done = model.finishedTodo { model.beginSendingBack(done.id) } }
+                .disabled(model?.finishedTodo == nil)
+            Divider()
             Menu("Complete") {
                 Button(allDone ? "Mark as Open" : "Mark as Completed") { model?.complete() }
                     .keyboardShortcut(isWriting ? nil : KeyboardShortcut("k"))
@@ -269,6 +276,14 @@ struct BureauCommands: Commands {
     private var allDone: Bool {
         guard let model, model.hasTargets else { return false }
         return model.targets.compactMap(model.library.snapshot.todo).allSatisfy(\.isDone)
+    }
+}
+
+private struct GiveToItemsMenu: View {
+    let model: WindowModel?
+
+    var body: some View {
+        if let model { GiveToItems(todos: model.givableTodos, library: model.library) { model.give(to: $0) } }
     }
 }
 

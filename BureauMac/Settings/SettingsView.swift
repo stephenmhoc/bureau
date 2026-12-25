@@ -4,20 +4,34 @@ import BureauKit
 import SwiftUI
 
 struct SettingsView: View {
-    private enum Pane { case general, sync, devices, publishing }
     @Environment(AppModel.self) private var model
-    @State private var pane = Pane.general
+    @State private var panes = SettingsPanes.shared
 
     var body: some View {
-        TabView(selection: $pane) {
-            Tab("General", systemImage: "gearshape", value: Pane.general) { GeneralSettings() }
-            Tab("Sync", systemImage: "arrow.triangle.2.circlepath", value: Pane.sync) { SyncSettings() }
-            Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: Pane.devices) { DevicesSettings() }
-            Tab("Publishing", systemImage: "paperplane", value: Pane.publishing) { Form { PublishingSettings() }.formStyle(.grouped) }
+        TabView(selection: $panes.shown) {
+            Tab("General", systemImage: "gearshape", value: SettingsPanes.Pane.general) { GeneralSettings() }
+            Tab("Sync", systemImage: "arrow.triangle.2.circlepath", value: SettingsPanes.Pane.sync) { SyncSettings() }
+            Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: SettingsPanes.Pane.devices) { DevicesSettings() }
+            Tab("Agents", systemImage: "sparkles", value: SettingsPanes.Pane.agents) { AgentsSettings() }
+            Tab("Publishing", systemImage: "paperplane", value: SettingsPanes.Pane.publishing) { Form { PublishingSettings() }.formStyle(.grouped) }
         }
-        .scenePadding()
-        .frame(width: 520)
-        .onChange(of: model.pendingSetupLink, initial: true) { if model.pendingSetupLink != nil { pane = .sync } }
+        // Agents has a list of its own, which reaches the edges.
+        .scenePadding(panes.shown == .agents ? [] : .all)
+        .frame(width: panes.shown == .agents ? AgentsSettings.width : 520, height: panes.shown == .agents ? AgentsSettings.height : nil)
+        .onChange(of: model.pendingSetupLink, initial: true) { if model.pendingSetupLink != nil { panes.shown = .sync } }
+    }
+}
+
+/// The tab Settings shows, which menus elsewhere can choose.
+@MainActor @Observable
+final class SettingsPanes {
+    enum Pane { case general, sync, devices, agents, publishing }
+    static let shared = SettingsPanes()
+    var shown = Pane.general
+
+    static func show(_ pane: Pane) {
+        shared.shown = pane
+        OpenedLinks.openSettings()
     }
 }
 
