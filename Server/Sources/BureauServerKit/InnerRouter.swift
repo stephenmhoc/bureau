@@ -18,10 +18,14 @@ public struct InnerRouter: Sendable {
     let logger: Logger
     /// Where agents on the web reach this server, for Settings to show. nil: that's off.
     let agentAddress: String?
+    let notices: Notices?
+    let presence: Presence
 
     public init(store: ServerStore, auth: AuthStore, notifier: SeqNotifier, blobs: BlobService? = nil, limiters: Limiters, replay: ReplayGuard,
-                waitTimeout: Duration, logger: Logger, agentAddress: String? = nil) {
+                waitTimeout: Duration, logger: Logger, agentAddress: String? = nil, notices: Notices? = nil) {
         self.agentAddress = agentAddress
+        self.notices = notices
+        presence = notices?.presence ?? Presence()
         self.store = store
         self.auth = auth
         self.notifier = notifier
@@ -127,11 +131,12 @@ public struct InnerRouter: Sendable {
             case Wire.Route.pull:
                 let body = try JSONDecoder().decode(PullRequest.self, from: request.body)
                 let store = self.store
+                presence.pulls(caller.deviceID)
                 return try Self.json(try await blocking { try store.pull(body, as: principal) })
             case Wire.Route.wait:
                 if case .agent(let policy, _) = principal, policy.paused { throw PullError.agentPaused }
                 let body = try JSONDecoder().decode(WaitRequest.self, from: request.body)
-                if let seq = await notifier.wait(after: body.since, timeout: waitTimeout) {
+                if let seq = await presence.whileWaiting(caller.deviceID, { await notifier.wait(after: body.since, timeout: waitTimeout) }) {
                     return try Self.json(WaitResponse(changed: true, seq: seq))
                 }
                 return try Self.json(WaitResponse(changed: false, seq: await notifier.seq))
@@ -159,6 +164,9 @@ public struct InnerRouter: Sendable {
                 guard let blobs else { return Self.error(404, "not found") }
                 let body = try JSONDecoder().decode(BlobTicketRequest.self, from: request.body)
                 return try Self.json(try await blobs.ticket(for: body.attachment, as: principal, uploading: request.path == Wire.Route.uploadTicket))
+            case Wire.Route.noticeToken, Wire.Route.noticeTodo:
+                guard let notices else { return Self.error(404, "not found") }
+                return try await notices.route(request, caller: caller)
             default:
                 return try await routeAdmin(request, caller: caller)
             }

@@ -72,7 +72,8 @@ do {
             return handler
         }
         let logger = Logger(label: "bureau")
-        let config = try ServerConfig.fromEnvironment()
+        var config = try ServerConfig.fromEnvironment()
+        do { config.apns = try .fromEnvironment() } catch { logger.error("notifications are off", metadata: ["reason": "\(error)"]) }
         let parts = try ServerParts(config: config, logger: logger)
         logger.info("starting", metadata: [
             "port": "\(config.port)", "devices": "\(config.devices.count)", "fingerprint": "\(config.keys.config.fingerprint)",
@@ -80,7 +81,8 @@ do {
         let tidying = Task { await parts.tidyDaily(logger: logger) }
         let watching = Task { await parts.watchNightly(logger: logger) }
         let importing = Task { await parts.remarkable?.watch(logger: logger) }
-        defer { tidying.cancel(); watching.cancel(); importing.cancel() }
+        let telling = Task { await parts.notices.run(parts.notifier) }
+        defer { tidying.cancel(); watching.cancel(); importing.cancel(); telling.cancel() }
         try await buildApplication(parts, logger: logger).runService()
     case "keygen":
         guard args.count >= 2 else { usage() }

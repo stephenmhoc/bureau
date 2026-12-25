@@ -39,6 +39,8 @@ public struct ServerConfig: Sendable {
     public var timeZone: TimeZone?
     /// nil: no handwritten pages.
     public var remarkable: RemarkableSource?
+    /// nil: no pushes to the iPhone and iPad. Read apart (`APNsConfig.fromEnvironment`), so a mistake in it only turns them off.
+    public var apns: APNsConfig?
 
     public init(keys: KeyRing, devices: DeviceRegistry, databasePath: String? = nil, host: String = "0.0.0.0", port: Int = 8080,
                 waitTimeout: Duration = .seconds(50), replayWindow: TimeInterval = 300, maxBodyBytes: Int = 8 << 20,
