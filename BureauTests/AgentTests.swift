@@ -126,22 +126,26 @@ struct AgentTests {
         #expect(AgentRoster(store: defaults()).names(in: library.snapshot) == ["scout"])
     }
 
-    @Test func iAmToldOnceOfEachQuestion() throws {
+    /// What I'm told of, and once, is `AgentNewsTests`' in BureauKit.
+    @Test func aNotificationAnswersOnlyItsOwnQuestion() throws {
         let notices = AgentNotices(app: AppModel(library: library), store: defaults())
         let id = add("Compare venues", ["assignee": "claude-code", "question": "May or June?", "needsYou": true])
-        #expect(notices.new(in: library.snapshot).isEmpty, "those there before it could tell aren't news")
-        library.answer(id, "June")
-        #expect(notices.new(in: library.snapshot).isEmpty)
-        library.set(RecordRef(.todo, id), ["question": "One night?", "reply": .null, "needsYou": true])
-        let new = notices.new(in: library.snapshot)
-        #expect(new.map(\.question) == ["One night?"])
-        #expect(notices.new(in: library.snapshot).isEmpty)
+        let request = AgentNotices.request(for: try #require(AgentNews(try todo(id))))
+        #expect(request.identifier != id.uuidString, "it would replace the to-do's reminder")
+        #expect((request.content.title, request.content.subtitle, request.content.body) == ("Claude Code asks", "Compare venues", "May or June?"))
+        let key = request.content.userInfo[AgentNoticeContent.key] as? String
+        library.set(RecordRef(.todo, id), ["question": "Shall I delete the rest?"])
+        #expect(!notices.reply("Yes", to: id, key: key))
+        #expect(try todo(id).work == .asking("Shall I delete the rest?") && AgentReplies[id] == "Yes")
+        #expect(notices.reply("No", to: id, key: AgentNews(try todo(id))?.key))
+        #expect(try todo(id).work == .answered("No") && AgentReplies[id] == "")
+    }
 
-        let request = AgentNotices.request(for: new[0], hasReminder: false)
-        #expect((request.identifier, request.content.title) == (id.uuidString, "Claude Code asks"))
-        #expect(AgentNotices.request(for: new[0], hasReminder: true).identifier != id.uuidString, "it would replace the reminder")
-        notices.reply("Two", to: id)
-        #expect(try todo(id).work == .answered("Two"))
+    @Test func theProfileSaysWhichPushServiceItIs() {
+        func profile(_ name: String) -> Data { Data([0x30, 0x82]) + Data("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Entitlements</key><dict><key>aps-environment</key><string>\(name)</string></dict></dict></plist>".utf8) + Data([0, 1]) }
+        #expect(PushRegistration.environment(profile: profile("development")) == .sandbox)
+        #expect(PushRegistration.environment(profile: profile("production")) == .production)
+        #expect(PushRegistration.environment(profile: Data()) == .production)
     }
 
     @Test func aKeyStaysOnThisDeviceAndNotForLong() throws {

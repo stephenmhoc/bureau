@@ -71,6 +71,15 @@ import Testing
         #expect(try library.store.rejected().isEmpty)
     }
 
+    @Test func takenBackItNoLongerNeedsMe() throws {
+        let id = try #require(library.addTodo("Find a dentist", at: .inbox))
+        library.give(id, to: "claude-code")
+        library.set(RecordRef(.todo, id), ["needsYou": true])
+        #expect(library.snapshot.todo(id)?.needsMe == true)
+        library.give(id, to: nil)
+        #expect(library.snapshot.todo(id)?.needsMe == false, "or it would stay in Today")
+    }
+
     @Test func whatAnAgentAddsIsInMyListsLikeMine() throws {
         library.addTodo("Mine", at: .inbox)
         try sync()

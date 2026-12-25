@@ -19,7 +19,7 @@ Revision 2. It includes the fixes from the first architecture review, by Fable a
 - **Just for me, never in the App Store.**
   - The iPhone app ships through TestFlight internal testing.
   - The Mac app ships as a Developer ID-signed, notarized DMG that updates itself with Sparkle, like Quill.
-  - So there's no App Review to satisfy. Entitlements (push, App Groups, the Keychain group) still need provisioning profiles, including the Mac's Developer ID profile for APNs.
+  - So there's no App Review to satisfy. Entitlements (push, App Groups, the Keychain group) still need provisioning profiles, on the iPhone made by Xcode.
 
 ## The pieces
 
@@ -405,9 +405,9 @@ Rules on top of the list:
 
 ### Limits
 
-- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for suggestions, for Needs you flags, and for new notes and journal entries together.
-- **What counts.** A new suggestion, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. Edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
-- **Defaults.** 20 suggestions, 5 Needs you flags and 20 notes a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
+- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for new to-dos (suggested or not), for Needs you flags, for new notes and journal entries together, and for tidying.
+- **What counts.** A new to-do, project or heading, suggested or not, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. So does each change to the dates, tags or list of a to-do that's neither the agent's nor given to it (`tidy_lists`, only on open ones, and never the day of one with a reminder). Other edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
+- **Defaults.** 20 to-dos, 5 Needs you flags, 20 notes and 200 changes a day; an agent set up in Settings starts with 100, 10, 40 and 200. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
 - An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
 - **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.
 - **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. The apps set it in Settings › Devices, under Agents' Days (`Library.setHomeTimeZone`).
@@ -425,7 +425,7 @@ Both are equally easy to reach, in the Activity popover and in Settings.
   - `bureau mcp` starts one per process, and Claude Code runs one process per conversation.
   - CLI and REST callers can pass a session id. The CLI takes `BUREAU_SESSION`, or else Claude Code's own conversation id, when it acts as an agent.
   - If there isn't one, the server gives it one: `default-` and when it began. It goes on until the agent has changed nothing for 30 minutes, or I undo it; what it does next is a new session.
-- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries. A to-do with the title of one that another agent added to the same list in the last 10 minutes, still open, is a `duplicate` of that one too: both may have heard the same thing, and neither had the other's when it looked.
+- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries. A to-do with the title of one that another agent added to the same list in the last 10 minutes, still open, is a `duplicate` of that one too: both may have heard the same thing, and neither had the other's when it looked. One that says something the first doesn't (notes, a date, a tag, a checklist item) is added.
 
 ### Undo session
 
@@ -441,8 +441,8 @@ The session's record then says when it was undone, how many changes that undid (
 ### Needs you
 
 - An agent with the Flag Needs you permission creates the to-do as `open` with `needs_you`.
-- That's the only kind of agent change that sends a visible notification.
-- View filters never hide a Needs you item. Device scopes still apply: a Personal Needs you never reaches the work Mac.
+- That, a question about a to-do it has, and finishing one I gave it are the only agent changes that notify: see [Notifications](#notifications-widgets-and-system-integration).
+- View filters never hide a Needs you item: until it's answered it's in Today and its badge, with or without a date, even in a project set for later. Device scopes still apply: a Personal Needs you never reaches the work Mac.
 
 ## Agent interfaces
 
@@ -504,7 +504,7 @@ There are no MCP resources, because few clients support them; everything goes th
 
 `AgentSkill.all` in BureauKit is their one source, for the CLI, the apps and the `skill` tool. `bureau setup claude-code` and `bureau skills install` write each as `<id>/SKILL.md`, with this CLI's path and the agent's name in it. Its last line says who wrote it and holds a SHA-256 of the rest, so one I've changed, or that isn't Bureau's, is left alone and named. `bureau mcp`, and each command run as an agent, brings those the same copy of the CLI wrote for that agent up to its version. It never adds one, so what I delete stays deleted.
 
-**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can.  What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
+**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can. Nor does each agent's own access hold between agents on one Mac, since `--agent` takes any saved one. What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
 
 ### Plain `/mcp` (optional, off by default)
 
@@ -589,15 +589,21 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 
 ## Notifications, widgets and system integration
 
-- **Visible pushes (Needs you).**
-  - The push carries only an item id and placeholder text.
-  - The `BureauNotify` Notification Service Extension fetches the item through a sealed request and fills in the text, so Apple never sees it.
-  - `BureauNotify` reads a small snapshot the app keeps in the App Group, never the live database.
-  - If the fetch fails, the notification says "Something needs you".
-- **Silent pushes.** These are only a hint that there's new data, since iOS throttles them and doesn't deliver them to a force-quit app.
-  - The server sends at most one per device per 15 minutes, and none while that device is in a live wait.
+- **What notifies.** An agent asks something or flags a to-do, or changes its question; and, quietly (passive, no sound), it finishes a to-do I gave it. One notification per to-do: another takes its place. Nothing else an agent does.
+- **On the server** (`Notices`, `PushDevices`, `APNs` in `Server/`). What to send is read from the op log after each commit and written to a queue in the same transaction as how far it got, so a restart neither misses nor repeats one (one cut off between Apple's answer and noting it goes again, and the phone keeps it silent). Before each is sent it's checked again: answered meanwhile, it isn't.
+  - Only to devices whose scope includes the to-do. A device registers its token at each launch (`/v1/notices/token`, sealed). The token goes when the device is revoked, replaced or disconnected, and when Apple says it has lapsed (410, `BadDeviceToken`).
+  - The push has the to-do's id and fixed words, never the agent's name or anything of mine. Apple keeps a question for a phone that's off for a day; the rest it tries once, since it holds only one notification per app.
+  - A question put another way before it's answered is said again after ten minutes at the earliest. 429 and 5xx wait and back off; a refused key holds that environment for half an hour and says so in the log. Tokens and content are never logged.
+  - Without `BUREAU_APNS_KEY_FILE` it's all off, and devices tell me themselves when they next sync.
+- **On the iPhone and iPad.** `BureauNotify` asks the server for the to-do (`/v1/notices/todo`, sealed) and fills in the words, with the connection from the Keychain, which the App Group shares. If that fails, the notification says "Something needs you". It never opens the database.
+  - A question has Reply. The answer goes through `Library` in the app, launched in the background, and is sent at once; it only answers the question that was shown. It asks for Face ID on a locked phone, since an agent acts on it.
+  - The app says the same itself when a sync brings news that no push did. `AgentNewsLedger`, in the App Group, keeps the two from saying a thing twice.
+  - iOS lets only the app take a notification away, so when a question is answered elsewhere a silent push wakes it.
+- **On the Mac** local notifications only, with Reply, when a question arrives through sync. No push: it would need a profile with the APNs entitlement, and Bureau is usually open there.
+- **Permission** is asked when I give a to-do to an agent or one first connects, not at launch. Settings has one switch.
+- **Silent pushes.** Otherwise these are only a hint that there's new data, since iOS throttles them and doesn't deliver them to a force-quit app.
+  - The server sends at most one per device per 15 minutes, and none while that device is in a live wait or for its own changes. Nor within ten seconds of a notification to it, so the app and its extension don't both find the same news. One that clears a notification goes at once.
   - The app also schedules `BGAppRefreshTask`.
-  - The server tracks each device's APNs environment (sandbox or production) and removes tokens that return 410.
 - **Data protection.** The replica and the App Group use `NSFileProtectionCompleteUntilFirstUserAuthentication`, not Quill's `Complete`. That lets sync, Lock Screen actions and widgets work while the phone is locked after its first unlock.
 - **Lock Screen actions** run in the app process, launched in the background.
 - **Widgets, the share extension and App Intents** open the replica itself, which lives in the App Group on iOS.
@@ -618,7 +624,6 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 - **Menu bar extra.** An `NSStatusItem` with an `NSPanel`, as in MenuMines.
 - **Sandbox.**
   - The export folder is chosen once and kept as a security-scoped bookmark.
-  - Push on the Developer ID Mac build needs a provisioning profile with the APNs entitlement.
 
 ## reMarkable
 

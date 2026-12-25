@@ -349,6 +349,13 @@ extension ServerStore {
         let holds = try String.fetchAll(db, sql: "SELECT DISTINCT created_by FROM record WHERE \(Self.refersTo) AND deleted = 0 AND created_by != ?",
                                         arguments: Self.referenceArguments(ref) + [its.description])
         if holds.contains(where: { Actor($0)?.agentName != its.agentName }) { return .mine }
+        // What's left of its own, which goes before what it's in, was left for a reason: I've changed it, or a later session has.
+        for row in try Row.fetchAll(db, sql: "SELECT type, id FROM record WHERE \(Self.refersTo) AND deleted = 0 AND created_by = ?",
+                                    arguments: Self.referenceArguments(ref) + [its.description]) {
+            guard let type = RecordType(rawValue: row["type"]), let id = UUID(uuidString: row["id"]), let agent = its.agentName else { continue }
+            if try changed(RecordRef(type, id), byOthersThan: agent, db) { return .mine }
+            isBuiltOn = true
+        }
         return isBuiltOn || !holds.isEmpty ? .builtOn : .theirs
     }
 

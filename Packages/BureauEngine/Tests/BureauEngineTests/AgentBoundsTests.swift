@@ -88,6 +88,50 @@ import Testing
         #expect(!refused(try act(.set(["project": .ref(b.id), "heading": .ref(heading.id)]), on: t, permissions: all)))
     }
 
+    @Test func whenAndByWhomATodoWasFinishedIsTheServersToSay() throws {
+        let t = try todo(["assignee": "scout"])
+        #expect(!refused(try act(.set(["state": "completed"]), on: t)))
+        let done = try #require(try server.record(t)?.fields)
+        #expect(done["completedBy"] == "agent/scout/s1" && done["completedAt"]?.string?.hasPrefix("20") == true)
+        try sync(mac)
+        let session = try #require(try mac.store.records(.session).first { $0.fields["session"] == "s1" })
+        try mac.store.perform(.undoSession("s1"), on: session.ref)
+        try sync(mac)
+        let back = try #require(try server.record(t)?.fields)
+        #expect(back["state"] == "open" && (back["completedAt"] ?? .null).isNull && (back["completedBy"] ?? .null).isNull)
+    }
+
+    @Test func whatsDroppedRepeatsOrIsAnothersIsLeftAlone() throws {
+        for f: Fields in [["state": "canceled", "assignee": "scout"], ["assignee": "scout", "repeat": .object(["every": 1])]] {
+            let t = RecordRef(.todo, .v7())
+            do { try mac.store.perform(.create(["title": "Mine", "state": "open"].merging(f) { $1 }), on: t) } catch { Issue.record(error); continue }
+            try sync(mac)
+            #expect(refused(try act(.set(["state": "completed"]), on: t)))
+        }
+        let its = RecordRef(.todo, .v7())
+        try act(.create(["title": "Its own", "state": "open"]), on: its)
+        try sync(mac)
+        try mac.store.perform(.set(["assignee": "duet"]), on: its)
+        try sync(mac)
+        #expect(refused(try act(.set(["progress": "On it"]), on: its)))
+    }
+
+    /// What I've changed in a project keeps its project when the session that made both is undone.
+    @Test func undoingASessionKeepsWhatIveChangedWhereItIs() throws {
+        let project = RecordRef(.project, .v7()), t = RecordRef(.todo, .v7()), other = RecordRef(.todo, .v7())
+        try act(.create(["title": "Move house"]), on: project)
+        try act(.create(["title": "Pack", "state": "open", "project": .ref(project.id)]), on: t)
+        try act(.create(["title": "Paint", "state": "open", "project": .ref(project.id)]), on: other)
+        try sync(mac)
+        try mac.store.perform(.set(["title": "Pack the books"]), on: t)
+        try sync(mac)
+        let session = try #require(try mac.store.records(.session).first { $0.fields["session"] == "s1" })
+        try mac.store.perform(.undoSession("s1"), on: session.ref)
+        try sync(mac)
+        #expect(try server.record(t)?.deleted == false && server.record(project)?.deleted == false)
+        #expect(try server.record(other)?.deleted == true)
+    }
+
     @Test func whatIsHandedOverIsANoteTheAgentMayRead() throws {
         let t = try todo(["assignee": "scout", "area": .ref(work.id)]), secret = try note(in: home, "secret"), plan = try note(in: work, "plan"), scope = Scope(areas: [work.id])
         #expect(refused(try act(.set(["result": .ref(UUID.v7())]), on: t, scope: scope)))

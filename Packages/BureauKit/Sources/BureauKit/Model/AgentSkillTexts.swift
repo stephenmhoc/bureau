@@ -92,7 +92,7 @@ public extension AgentSkill {
 
             Gather first, then talk. The owner should only decide.
 
-            1. **Read**: activity since 7d, then list "logbook", "inbox", "upcoming" and "deadlines", then projects. Use list on projects with nothing changed this week.
+            1. **Read**: activity since 7d, then list "logbook" with a limit of 30, "inbox", "upcoming" and "deadlines", then projects. Use list on projects with nothing changed this week.
             2. **Look back**, three lines at most: what got finished, by the owner and by agents, and what that moved along.
             3. **Find what's stuck**, and give a suggestion for each:
                - late, or moved again and again: do, move, hand over or drop

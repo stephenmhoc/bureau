@@ -161,7 +161,7 @@ private struct AddDeviceSheet: View {
                     .textSelection(.enabled)
                 HStack {
                     Button(copied ? "Copied" : "Copy Link") {
-                        NSPasteboard.general.setSecret(link)
+                        NSPasteboard.general.setSecret(link, for: .seconds(max(1, invite.expiresAt.timeIntervalSinceNow)))
                         copied = true
                     }
                     TimelineView(.periodic(from: .now, by: 1)) { context in

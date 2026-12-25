@@ -11,7 +11,7 @@
 #   BUREAU_BUILD_NUMBER                CFBundleVersion (default: the commit count of HEAD); each upload needs a new one
 #   BUREAU_ALLOW_DIRTY=1               release from a checkout with uncommitted changes
 #
-# Xcode signs with the API key: it registers the App IDs, their app group and data protection, and makes the
+# Xcode signs with the API key: it registers the App IDs, their app group, push notifications and data protection, and makes the
 # certificates and profiles, so none of that is done by hand. The key is read from its file and never printed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -58,7 +58,7 @@ build() {
   rm -rf "$OUT/ipa"; ditto -x -k "$OUT/export/Bureau.ipa" "$OUT/ipa"
 
   # What would only show up on a phone: a part left without the group can't open the to-dos.
-  local app=$OUT/ipa/Payload/Bureau.app b signed
+  local app=$OUT/ipa/Payload/Bureau.app b signed push
   [[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") == "$APP_ID" ]] || die "archived the wrong app"
   for b in "$app" "$app"/PlugIns/Bureau{Widgets,Share,Notify}.appex; do
     [[ -d $b ]] || die "$(basename "$b") is missing"
@@ -66,6 +66,9 @@ build() {
     [[ $signed == *"$GROUP"* ]] || die "$(basename "$b") isn't signed for the app group $GROUP"
     [[ $signed == *NSFileProtectionCompleteUntilFirstUserAuthentication* ]] || die "$(basename "$b") isn't signed for data protection"
   done
+  # Exporting turns the project's `development` into this. Without it no question reaches the phone.
+  push=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -extract aps-environment raw -o - - 2>/dev/null) || push=
+  [[ $push == production ]] || die "Bureau.app isn't signed for push notifications (aps-environment is '${push:-missing}'); turn on Push Notifications for $APP_ID (docs/RELEASING.md, Notifications)"
   echo "archived and signed: $(plutil -extract CFBundleShortVersionString raw "$app/Info.plist") ($BUILD)"
 }
 

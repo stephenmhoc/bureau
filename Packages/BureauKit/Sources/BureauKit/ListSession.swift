@@ -465,7 +465,8 @@ public final class ListSession {
             if !ids.isEmpty { library.setWhen(ids, .day(today, evening: true), undo: undo) }
         case (.today, _):
             // Its groups by project or area only want to-dos to be in Today: see `drop`.
-            let ids = todos.filter { $0.evening || ($0.when.map { $0 > today } ?? true) }.map(\.id)
+            // One that's there because it needs me keeps its date, or its having none.
+            let ids = todos.filter { $0.evening || !$0.needsMe && ($0.when.map { $0 > today } ?? true) }.map(\.id)
             if !ids.isEmpty { library.setWhen(ids, .day(today), undo: undo) }
         case (.project(let p), ListSection.projectSomeday):
             let ids = todos.filter { !$0.isSomeday || s.projectID(of: $0) != p }.map(\.id)

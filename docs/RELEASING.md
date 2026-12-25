@@ -40,6 +40,34 @@ Devices → +, or plug the iPhone in and open it in Xcode's Devices window). If 
 `group.com.merimerimeri.bureau` under Identifiers → App Groups and turn it on for `com.merimerimeri.bureau` and its
 `.widgets`, `.share` and `.notify` App IDs.
 
+### Notifications
+
+So an agent's question reaches the iPhone and iPad within seconds, the server needs a key for Apple's push service. Once,
+as the Account Holder or an Admin:
+
+1. **The App ID.** developer.apple.com → Certificates, Identifiers & Profiles → Identifiers → `com.merimerimeri.bureau` → tick
+   **Push Notifications** → Save, Confirm. Xcode's automatic signing should do this by itself; by hand is certain. No certificate
+   is needed (Configure, beside it, is for those), and the `.widgets`, `.share` and `.notify` App IDs need nothing.
+2. **The key.** In the same place → Keys → **+**. Name it (`Bureau push`), tick **Apple Push Notifications service (APNs)**, and
+   Configure: environment **Production**, which TestFlight uses, and either the whole team or only the topic
+   `com.merimerimeri.bureau`. Continue, Register, **Download**: the `.p8` can be downloaded only once, so keep a copy in the
+   password manager. Note its ten-character **Key ID**. It isn't the App Store Connect key that releases are made with.
+3. **The server.** With the key's own ID in both places:
+
+   ```sh
+   scp ~/Downloads/AuthKey_<Key ID>.p8 docker-server:/opt/bureau/secrets/apns.p8
+   ssh docker-server "printf 'BUREAU_APNS_KEY=./secrets/apns.p8\nBUREAU_APNS_KEY_ID=<Key ID>\n' >> /opt/bureau/.env"
+   rm ~/Downloads/AuthKey_<Key ID>.p8
+   ```
+
+   The next `scripts/deploy.sh` gives the file to the server's user (mode 600) and turns pushes on. If something about the key is
+   wrong the server runs without them, and its log says `notifications are off` or `apple refuses this server's pushes`.
+4. **The apps.** Release for iPhone and iPad as usual. `release-ios.sh` stops if the app isn't signed for push. Once it's
+   installed, open Bureau once and allow notifications, which it asks when an agent is first connected or given a to-do.
+
+A build run from Xcode takes its pushes from Apple's sandbox, which a Production key can't send to: there Bureau tells me only
+when it syncs. The Mac needs none of this.
+
 ## Mac
 
 Bureau for Mac ships as a Developer ID signed, notarized DMG that updates itself with Sparkle. It's

@@ -329,6 +329,10 @@ public enum AccessCheck {
             guard !p.isDisjoint(with: Permission.workOnTodos) else { throw .forbidden("can't change to-dos") }
             for key in f.keys where !agentTodoFields.contains(key) { throw .forbidden("agents can't change \(key)") }
             try checkWork(f, p)
+            guard !["canceled", "dismissed"].contains(existing.fields["state"]?.string) else { throw .forbidden("the owner has dropped that to-do") }
+            if !assigned, let other = existing.fields["assignee"]?.string, !other.isEmpty { throw .forbidden("that to-do is another agent's now") }
+            // My device makes the next one when I complete it. Completed here, there'd be none.
+            if f["state"] != nil, !(existing.fields["repeat"] ?? .null).isNull { throw .forbidden("it repeats, so only the owner can complete it") }
             // What it suggested is mine once I've accepted or changed it. It may still say it's done, or flag it.
             if existing.changedByOthers, !assigned {
                 guard f.keys.allSatisfy(agentWorkFields.union(["state", "needsYou"]).contains) else { throw .forbidden("that to-do is the owner's now") }

@@ -41,6 +41,7 @@ private struct GeneralSettings: View {
     @AppStorage(GeneralPreferences.badgeKey) private var badge: BadgeCount = .today
     @AppStorage(GeneralPreferences.appearanceKey) private var appearance: AppAppearance = .automatic
     @AppStorage(GeneralPreferences.groupTodayKey) private var groupToday = false
+    @AppStorage(PreferenceKeys.agentNotices) private var agentNotices = true
     @AppStorage(GeneralPreferences.quickEntryDestinationKey) private var destination: QuickEntryDestination = .inbox
 
     var body: some View {
@@ -57,6 +58,11 @@ private struct GeneralSettings: View {
                 }
                 Toggle("Group to-dos in the Today list by project or area", isOn: $groupToday)
                     .toggleStyle(.checkbox)
+                Toggle("Notify you when an agent asks something or finishes", isOn: Binding { agentNotices && model.reminders.permission != .denied } set: { on in
+                    agentNotices = on
+                    if on { Task { await AgentNotices.turnOn(model) } }
+                })
+                .toggleStyle(.checkbox)
             } footer: {
                 Text(logModeNote)
             }
@@ -75,8 +81,8 @@ private struct GeneralSettings: View {
                     LabeledContent {
                         Button("Open Notification Settings…", action: model.reminders.openNotificationSettings)
                     } label: {
-                        Text("Reminders")
-                        Text("Notifications are turned off for Bureau, so reminders and the badge won't appear.")
+                        Text("Notifications")
+                        Text("Notifications are turned off for Bureau, so reminders, agents' questions and the badge won't appear.")
                     }
                 }
             }

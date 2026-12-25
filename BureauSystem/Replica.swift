@@ -18,16 +18,8 @@ nonisolated enum Replica {
     /// shown. The app sets it.
     @MainActor static var isLocked: @MainActor @Sendable () -> Bool = { false }
 
-    /// The app group, when this build is signed for it. Unsigned test builds aren't, and keep to their own container.
-    static let group: String? = {
-        guard let id = Bundle.main.object(forInfoDictionaryKey: "BureauAppGroup") as? String, !id.isEmpty,
-              FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) != nil else { return nil }
-        return id
-    }()
-
-    /// The connection, which the extensions need to know whose replica to open and to send what they change. iOS
-    /// treats the app group as a Keychain access group, so sharing it needs no other entitlement.
-    static let keychain = ConnectionKeychain(service: "com.merimerimeri.bureau.connection", accessGroup: group)
+    static var group: String? { AppGroup.id }
+    static var keychain: ConnectionKeychain { AppGroup.keychain }
 
     /// One database per server and device name.
     static func url(_ c: Connection) -> URL { folder.appending(path: "\(c.serverURL.host() ?? "server")-\(c.deviceName).sqlite") }

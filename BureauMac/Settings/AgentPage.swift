@@ -33,9 +33,16 @@ struct AgentPage: View {
     private var isOff: Bool { entry.kind.isRemote && admin.list?.agentAddress == nil }
     private var canChange: Bool { admin.canMakeAgents }
 
+    private var isConnected: Bool { if case .connected = standing { true } else { false } }
+
+    /// From now on it could need me.
+    private func connected(_ was: Bool, _ now: Bool) {
+        if !was, now { Task { await AgentNotices.allow(app) } }
+    }
+
     var body: some View {
         Form {
-            Section { header }
+            Section { header.onChange(of: isConnected, connected) }
             if let error = error ?? admin.error { Section { Text(error).foregroundStyle(.red) } }
             if !canChange { Section { Label(Self.oldServer, systemImage: "arrow.down.circle") } }
             accessSection.disabled(!canChange || isMakingKey)
@@ -252,9 +259,12 @@ struct AgentPage: View {
         Task {
             // One replaced keeps the access the list has, so that has to be the latest.
             while sender.isSending { try? await Task.sleep(for: .milliseconds(50)) }
+            // The access it was to have didn't get there, and the page says so.
+            guard error == nil else { return isMakingKey = false }
+            let connected = app.connection
             do {
                 let key = try await admin.makeKey(entry.kind, name: entry.name, permissions: access.permissions, scope: access.choice.scope, app)
-                guard let connection = app.connection else { throw AppModel.ConnectError.notConnected }
+                guard let connection = app.connection, connection.token == connected?.token else { throw AppModel.ConnectError.notConnected }
                 // Something copied meanwhile is what the next ⌘V should paste, not a key.
                 if board.changeCount == before {
                     board.setSecret(form == .link ? AgentSetupLink.make(server: connection, key: key) : key, onlyHere: true, for: .seconds(300))
@@ -378,8 +388,12 @@ extension NSPasteboard {
         writeObjects([item])
         guard let time else { return }
         let mine = changeCount
+        let quits = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if NSPasteboard.general.changeCount == mine { NSPasteboard.general.clearContents() } }
+        }
         Task {
             try? await Task.sleep(for: time)
+            NotificationCenter.default.removeObserver(quits)
             if changeCount == mine { clearContents() }
         }
     }

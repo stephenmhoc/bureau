@@ -364,8 +364,8 @@ extension AgentTools {
 
     /// For `bureau note edit`: the whole text, and the title, of a note as it was read a moment ago.
     public func edit(_ n: Note, text: String, title: String?) async throws -> Value {
+        let text = try linked(text)   // before anything is written
         if let title, title != n.title { try await set(["title": .string(title)], on: n.ref) }
-        let text = try linked(text)
         return text == n.body ? try await after(n.ref) : try await write(text, to: n, base: try link.store.record(n.ref)?.revision ?? 0)
     }
 

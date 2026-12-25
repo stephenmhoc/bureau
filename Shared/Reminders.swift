@@ -51,6 +51,10 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
     /// What Bureau asks for, whichever comes first: a reminder to deliver or a Dock badge to show.
     static let authorizationOptions: UNAuthorizationOptions = [.alert, .sound, .badge]
 
+    static var category: UNNotificationCategory {
+        UNNotificationCategory(identifier: Action.category, actions: Action.offered.map { UNNotificationAction(identifier: $0.0, title: $0.1) }, intentIdentifiers: [])
+    }
+
     private enum Action {
         static let category = "reminder"
         static let complete = "complete"
@@ -77,9 +81,7 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         super.init()
         // Set at launch, so a click that launched Bureau still arrives.
         center.delegate = self
-        center.setNotificationCategories([UNNotificationCategory(identifier: Action.category, actions: Action.offered.map {
-            UNNotificationAction(identifier: $0.0, title: $0.1)
-        }, intentIdentifiers: [])])
+        center.setNotificationCategories([Self.category])
         let reschedule: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated { self?.schedule() }
         }
@@ -201,7 +203,8 @@ final class Reminders: NSObject, UNUserNotificationCenterDelegate {
         if failed > 0 { Self.log.error("Couldn't schedule \(failed, privacy: .public) reminders") }
 
         // A reminder already shown for a to-do since completed, deleted or snoozed goes away, as in Things.
-        let shown = await center.deliveredNotifications().map(\.request.identifier)
+        // What agents say is `AgentNotices`' to clear.
+        let shown = await center.deliveredNotifications().map(\.request).filter { AgentNotices.todo($0) == nil }.map(\.identifier)
         let snapshot = library.snapshot
         let done = shown.filter { id in
             guard let uuid = UUID(uuidString: id), let t = snapshot.todo(uuid) else { return true }

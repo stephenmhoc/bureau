@@ -42,6 +42,8 @@ public struct ServerConfig: Sendable {
     public var timeZone: TimeZone?
     /// nil: no handwritten pages.
     public var remarkable: RemarkableSource?
+    /// nil: no pushes to the iPhone and iPad. Read apart (`APNsConfig.fromEnvironment`), so a mistake in it only turns them off.
+    public var apns: APNsConfig?
     /// nil: agents on the web can't connect.
     public var webAgents: WebAgentsConfig?
 

@@ -52,6 +52,9 @@ final class AgentJourneyTests: XCTestCase {
         let agent = StandIn(url: mcp, key: key)
         _ = try await agent.call("catch_up")
         XCTAssert(text("Connected. You won’t need the key again.").waitForExistence(timeout: 8), "the page didn't turn to connected by itself")
+        // Now that it could need me, Bureau asks to send notifications.
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
         shoot("2 connected")
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
@@ -70,9 +73,6 @@ final class AgentJourneyTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         app.buttons["Give to"].firstMatch.tap()
         app.buttons["Claude Duet"].firstMatch.tap()
-        // The first to-do given asks to send notifications.
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
         XCTAssert(text("Given to Claude Duet").waitForExistence(timeout: 5))
         shoot("3 given")
         let id = try await until { try await agent.id(of: title) }

@@ -127,8 +127,12 @@ func openAgent(_ common: Common, refreshes: Bool = true) async throws -> AgentTo
 
 /// For commands that only read.
 @MainActor
-func openToRead(_ common: Common) async throws -> any Opened {
-    if let agent = try await openAgent(common) { return agent.link }
+func openToRead(_ common: Common, needs: Permission) async throws -> any Opened {
+    if let agent = try await openAgent(common) {
+        // An empty list would look like nothing's there.
+        guard agent.link.me?.permissions.contains(needs) == true else { throw CLIError.failure("The owner doesn't let this agent read those.") }
+        return agent.link
+    }
     return try await openAsOwner(common)
 }
 
@@ -212,7 +216,7 @@ struct Today: ParsableCommand, Runnable {
     @OptionGroup var common: Common
 
     @MainActor func execute() async throws {
-        let session = try await openToRead(common)
+        let session = try await openToRead(common, needs: .readTodos)
         let p = printer(session)
         let r = p.render(.builtin(.today), session.library.list(.today))
         out(common.json ? JSONOutput.string(r.json) : r.text)
@@ -236,7 +240,7 @@ struct ListCommand: ParsableCommand, Runnable {
     }
 
     @MainActor func execute() async throws {
-        let session = try await openToRead(common)
+        let session = try await openToRead(common, needs: .readTodos)
         let s = session.library.snapshot
         let target: ListTarget
         switch Resolve.list(name.joined(separator: " "), in: s) {
@@ -394,7 +398,7 @@ struct Find: ParsableCommand, Runnable {
             return printAnswer(try await agent.call("find", fields), json: common.json)
         }
         if type != nil || list != nil { throw CLIError.usage("--type and --list are for agents.") }
-        let session = try await openToRead(common)
+        let session = try await openToRead(common, needs: .readTodos)
         let found = Array(session.library.search(words.joined(separator: " "), limit: .max)
             .filter { $0.state != .dismissed }.prefix(limit))
         let p = printer(session)

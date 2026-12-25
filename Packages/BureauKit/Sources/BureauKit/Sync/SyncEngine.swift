@@ -23,6 +23,8 @@ public struct SyncStatus: Sendable, Equatable {
 
     public var phase: Phase
     public var lastSynced: Date?
+    /// All the server had at this time is here: when the last pull that finished began.
+    public var asOf: Date?
     /// Changes made on this device that the server hasn't confirmed yet.
     public var unconfirmed: Int
     /// Changes the server refused, kept to show the person.
@@ -271,16 +273,18 @@ public actor SyncEngine {
         status.phase = .syncing
         publish()
         // Stopped halfway through finding out what a restored server lost: that's sent back before anything else.
-        var lost = try store.isRejoining(), tries = 0
+        var lost = try store.isRejoining(), tries = 0, began = configuration.now()
         repeat {
             guard tries < 3 else { throw SyncFailure.resyncLoop }
             tries += 1
             // Restored yet again meanwhile, it's from the start once more.
             if lost, try await pullAll() { continue }
             lost = try await pushAll()
+            began = configuration.now()
             if !lost { lost = try await pullAll() }
         } while lost
         status.phase = .idle
+        status.asOf = began
         status.lastSynced = configuration.now()
         status.lastError = nil
         refreshCounts()

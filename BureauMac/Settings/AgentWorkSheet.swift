@@ -17,7 +17,7 @@ struct AgentWorkSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("What \(AgentStyle.name(agent)) Did").font(.headline)
-                Text("Each time it ran, and what’s still there from it.").foregroundStyle(Palette.muted)
+                Text("Each time it ran, and what’s still there from it. For an agent on the web, chats less than 30 minutes apart count as one.").foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
             Divider()
@@ -89,7 +89,7 @@ private struct SessionRow: View {
                 Text(AgentWorkWords.summary(work)).font(.system(size: 12)).foregroundStyle(Palette.muted)
                 Spacer(minLength: 8)
                 if isUndoing { Text("Undone once this syncs").font(.system(size: 12)).foregroundStyle(Palette.muted) }
-                else if !work.made.isEmpty || !work.changed.isEmpty { Button("Undo Session…", action: undo).controlSize(.small) }
+                else if session.undoneAt == nil || !work.made.isEmpty || !work.changed.isEmpty { Button("Undo Session…", action: undo).controlSize(.small) }
             }
             let rows = work.made.map { ($0, "Made") } + work.changed.map { ($0, "Changed") }
             VStack(alignment: .leading, spacing: 0) {
@@ -100,7 +100,7 @@ private struct SessionRow: View {
                 }
             }
             .padding(.horizontal, -8)
-            if session.undoneAt != nil { undone(session) }
+            if !isUndoing, session.undone != nil { undone(session) }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -161,7 +161,7 @@ enum AgentWorkWords {
         }
         let made = [count(.project, "project", "projects"), count(.todo, "to-do", "to-dos"), count(.note, "note", "notes")].compactMap(\.self)
         let parts = (made.isEmpty ? [] : ["made " + made.formatted(.list(type: .and))]) + (work.changed.isEmpty ? [] : ["changed \(work.changed.count)"])
-        if parts.isEmpty { return work.session.undoneAt == nil ? "Nothing of it is left" : "" }
+        if parts.isEmpty { return work.session.undoneAt == nil ? "Changed since, or gone" : "" }
         return parts.joined(separator: ", ").capitalizedFirst
     }
 

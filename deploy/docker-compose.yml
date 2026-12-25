@@ -30,12 +30,19 @@ services:
       BUREAU_REMARKABLE: ${BUREAU_REMARKABLE_DIR:+/remarkable}
       BUREAU_REMARKABLE_READER: ${BUREAU_REMARKABLE_READER:-}
       BUREAU_REMARKABLE_SKIP: ${BUREAU_REMARKABLE_SKIP:-}
+      # Notifications on the iPhone and iPad (docs/RELEASING.md, "Notifications"). On only with BUREAU_APNS_KEY, the key's
+      # file on this host, and BUREAU_APNS_KEY_ID in the .env file beside this one.
+      BUREAU_APNS_KEY_FILE: ${BUREAU_APNS_KEY:+/secrets/apns.p8}
+      BUREAU_APNS_KEY_ID: ${BUREAU_APNS_KEY_ID:-}
+      BUREAU_APNS_TEAM_ID: 8G4H6268W7
+      BUREAU_APNS_TOPIC: com.merimerimeri.bureau
       LOG_LEVEL: info
     volumes:
       - ./data:/data
       # Only what it reads: the tunnel's token and the backup settings are none of its business.
       - ./secrets/server.key:/secrets/server.key:ro
       - ./secrets/devices.json:/secrets/devices.json:ro
+      - ${BUREAU_APNS_KEY:-/dev/null}:/secrets/apns.p8:ro
       - ./releases:/releases:ro
       # Without a folder, an empty one that nothing reads.
       - ${BUREAU_REMARKABLE_DIR:-./remarkable}:/remarkable:ro

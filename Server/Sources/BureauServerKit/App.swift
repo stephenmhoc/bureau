@@ -17,6 +17,7 @@ public struct ServerParts: Sendable {
     public let blobs: BlobService?
     /// nil without a folder to read, or anywhere to keep the pictures.
     public let remarkable: RemarkableImporter?
+    public let notices: Notices
     public let inner: InnerRouter
 
     public init(config: ServerConfig, logger: Logger = Logger(label: "bureau")) throws {
@@ -33,9 +34,10 @@ public struct ServerParts: Sendable {
             BlobService(files: try BlobFiles(directory: directory), store: store, notifier: notifier, maxBytes: config.maxBlobBytes)
         } else { nil }
         remarkable = if let blobs, let source = config.remarkable { RemarkableImporter(source: source, blobs: blobs, store: store, notifier: notifier) } else { nil }
+        notices = try Notices(store: store, sender: config.apns.map { APNsSender($0) }, logger: logger)
         inner = InnerRouter(store: store, auth: auth, notifier: notifier, blobs: blobs, limiters: limiters,
                             replay: ReplayGuard(window: config.replayWindow), waitTimeout: config.waitTimeout, logger: logger,
-                            agentAddress: config.webAgents?.url?.absoluteString)
+                            agentAddress: config.webAgents?.url?.absoluteString, notices: notices)
     }
 }
 
