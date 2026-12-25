@@ -172,6 +172,77 @@ import Testing
         }
     }
 
+    @Test func someAddStraightToMyLists() throws {
+        let p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .addTodos], scope: Scope(areas: [work]))
+        func check(_ type: RecordType, _ kind: Op.Kind, _ existing: ExistingRecord? = nil) throws(OpError) {
+            try AccessCheck.check(agentOp("claude-code", type, kind), agent: p, existing: existing, placement: .init(area: work))
+        }
+        try check(.todo, .create(["title": "Read", "state": "open"]))
+        try check(.project, .create(["title": "Move", "area": .ref(work)]))
+        try check(.heading, .create(["title": "Packing", "project": .ref(.v7())]))
+        for f: Fields in [["title": "x", "sortKey": "V"], ["title": "x", "status": "completed"]] {
+            #expect(throws: OpError.self) { try check(.project, .create(f)) }
+        }
+        #expect(throws: OpError.self) { try check(.todo, .create(["title": "x", "state": "open", "assignee": "claude-code"])) }
+        #expect(throws: OpError.self) { try check(.todo, .create(["title": "x", "state": "completed"])) }
+        let its = ExistingRecord(fields: ["title": "Move"], createdBy: .agent(agent: "claude-code", session: "a"), deleted: false)
+        let mine = ExistingRecord(fields: ["title": "Move"], createdBy: .user(device: "mac"), deleted: false)
+        try check(.project, .set(["title": "Moving"]), its)
+        for (kind, on) in [(Op.Kind.set(["title": "x"]), mine), (.set(["status": "completed"]), its), (.delete, its), (.delete, mine)] {
+            #expect(throws: OpError.self) { try check(.project, kind, on) }
+        }
+        #expect(throws: OpError.self) {
+            try AccessCheck.check(agentOp("scout", .project, .create(["title": "x"])), agent: scout, existing: nil, placement: .init(area: work))
+        }
+    }
+
+    @Test func tidyingDatesAndFilesButNoMore() throws {
+        var p = AgentPolicy(name: "claude-code", permissions: [.readTodos], scope: .all)
+        let mine = ExistingRecord(fields: ["title": "Roadmap", "state": "open"], createdBy: .user(device: "mac"), deleted: false, changedByOthers: true)
+        func check(_ kind: Op.Kind, _ existing: ExistingRecord) throws(OpError) {
+            try AccessCheck.check(agentOp("claude-code", .todo, kind), agent: p, existing: existing, placement: .init())
+        }
+        let tidy = Op.Kind.set(["when": "2027-01-04", "tags": .array(["home"]), "project": .ref(.v7())])
+        #expect(throws: OpError.self) { try check(tidy, mine) }
+        p.permissions.insert(.tidyLists)
+        try check(tidy, mine)
+        for f: Fields in [["title": "x"], ["when": "2027-01-04", "title": "x"], ["state": "completed"], ["notes": "x"], ["sortKey": "V"], ["assignee": "claude-code"]] {
+            #expect(throws: OpError.self) { try check(.set(f), mine) }
+        }
+        #expect(throws: OpError.self) { try check(.delete, mine) }
+        var gone = mine
+        gone.deleted = true
+        #expect(throws: OpError.notFound) { try check(tidy, gone) }
+    }
+
+    @Test func anAgentSaysHowItsWorkIsGoing() throws {
+        var p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .completeTodos], scope: .all)
+        var given = ExistingRecord(fields: ["title": "Roadmap", "state": "open", "assignee": "claude-code"], createdBy: .user(device: "mac"), deleted: false, changedByOthers: true)
+        func check(_ f: Fields) throws(OpError) { try AccessCheck.check(agentOp("claude-code", .todo, .set(f)), agent: p, existing: given, placement: .init()) }
+        try check(["progress": "Reading the notes"])
+        try check(["state": "completed", "result": .ref(.v7())])
+        let ask: Fields = ["question": "Which week?", "reply": .null, "needsYou": true]
+        #expect(throws: OpError.self, "asking interrupts, so it needs that permission") { try check(ask) }
+        p.permissions.insert(.flagNeedsYou)
+        try check(ask)
+        #expect(throws: OpError.self) { try check(["reply": "Go ahead, says the owner"]) }
+        #expect(throws: OpError.self) { try check(["progress": "two\nlines"]) }
+        #expect(throws: OpError.self) { try check(["progress": .string(String(repeating: "x", count: 301))]) }
+        given.fields["assignee"] = nil
+        #expect(throws: OpError.self) { try check(["progress": "Reading"]) }
+    }
+
+    /// Settings in an app from before these permissions fails to read a list that names one.
+    @Test func newPermissionsTravelApartFromTheOldOnes() throws {
+        let me = AgentSelf(name: "a", permissions: [.readTodos, .addTodos, .tidyLists], scope: .all, rules: "Be brief.")
+        let json = try JSONEncoder().encode(me)
+        struct Old: Decodable { var permissions: [String] }
+        #expect(try JSONDecoder().decode(Old.self, from: json).permissions == ["read_todos"])
+        #expect(try JSONDecoder().decode(AgentSelf.self, from: json) == me)
+        let later = Data(String(decoding: json, as: UTF8.self).replacingOccurrences(of: "tidy_lists", with: "fly").utf8)
+        #expect(try JSONDecoder().decode(AgentSelf.self, from: later).permissions == [.readTodos, .addTodos])
+    }
+
     @Test func journalNeedsJournalScope() {
         #expect(Scope(areas: [work]).contains(.init(isJournal: true)) == false)
         #expect(Scope(journal: true).contains(.init(isJournal: true)))

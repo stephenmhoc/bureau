@@ -6,6 +6,7 @@ import CryptoKit
 #endif
 import Foundation
 import Testing
+@testable import BureauAgent
 @testable import BureauCLIKit
 
 @MainActor

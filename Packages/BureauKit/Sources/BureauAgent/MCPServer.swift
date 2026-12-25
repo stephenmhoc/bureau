@@ -51,7 +51,8 @@ public final class MCPServer {
     /// An `initialize` settles the older protocol for the life of the process.
     private var isLegacy = false
 
-    public init(host: any ToolHost) { self.host = host }
+    /// - Parameter isLegacy: over HTTP nothing is kept between requests, so the caller says which protocol each is in.
+    public init(host: any ToolHost, isLegacy: Bool = false) { (self.host, self.isLegacy) = (host, isLegacy) }
 
     /// What a line from the client is, before anything is done about it.
     public enum Incoming: Sendable {

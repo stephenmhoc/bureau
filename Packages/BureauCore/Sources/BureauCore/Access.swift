@@ -12,6 +12,30 @@ public enum Permission: String, Codable, Sendable, CaseIterable {
     case editMyNotes = "edit_my_notes"
     case writeJournal = "write_journal"
     case publish
+    /// Add to-dos, projects and headings straight to my lists, under its own name.
+    case addTodos = "add_todos"
+    /// Date, tag and file any of my to-dos. Never complete, reword, reorder or delete them.
+    case tidyLists = "tidy_lists"
+
+    /// Those an app or CLI from before 0.5 knows. It can't read an answer that names another, so the rest go apart.
+    static let original: Set<Permission> = [.readTodos, .readNotes, .readJournal, .suggestTodos, .flagNeedsYou, .completeTodos, .writeNotes, .editMyNotes, .writeJournal, .publish]
+    /// Any of these lets an agent work on a to-do that's its own, or was given to it.
+    public static let workOnTodos: Set<Permission> = [.suggestTodos, .addTodos, .flagNeedsYou, .completeTodos]
+}
+
+public extension KeyedDecodingContainer {
+    /// Permissions as `encode(permissions:)` writes them. One this version doesn't know is left out.
+    func decodePermissions(_ key: Key, more: Key) throws -> [Permission] {
+        try (decode([String].self, forKey: key) + (decodeIfPresent([String].self, forKey: more) ?? [])).compactMap(Permission.init(rawValue:))
+    }
+}
+
+public extension KeyedEncodingContainer {
+    mutating func encode(permissions: some Sequence<Permission>, _ key: Key, more: Key) throws {
+        let all = Array(permissions), later = all.filter { !Permission.original.contains($0) }
+        try encode(all.filter(Permission.original.contains).map(\.rawValue), forKey: key)
+        if !later.isEmpty { try encode(later.map(\.rawValue), forKey: more) }
+    }
 }
 
 /// The records a device or an agent can see and touch: some areas and projects, and optionally the journal
@@ -92,13 +116,14 @@ public struct AgentLimits: Codable, Sendable, Hashable {
                   notes: try c.decodeIfPresent(Int.self, forKey: .notes) ?? Self.standard.notes)
     }
 
-    /// What an op by an agent counts as: a new suggestion, or a to-do that starts to need me.
+    /// What an op by an agent counts as: a new to-do or project, suggested or not, or a to-do that starts to need me.
     public static func kind(of op: Op, existing: Fields?) -> Kind? {
         guard op.actor.isAgent else { return nil }
         if op.record.type == .note { return op.kind.isCreate ? .notes : nil }
+        if op.record.type == .project { return op.kind.isCreate ? .suggestions : nil }
         guard op.record.type == .todo else { return nil }
         switch op.kind {
-        case .create(let f): return f["needsYou"]?.bool == true ? .needsYou : f["state"] == "suggested" ? .suggestions : nil
+        case .create(let f): return f["needsYou"]?.bool == true ? .needsYou : .suggestions
         case .set(let f): return f["needsYou"]?.bool == true && existing?["needsYou"]?.bool != true ? .needsYou : nil
         default: return nil
         }
@@ -176,7 +201,14 @@ public struct ExistingRecord: Sendable {
 public enum AccessCheck {
     /// Agent-writable to-do fields on a to-do it made or was assigned.
     /// Completion time and attribution are stamped by the server, never claimed by an agent.
-    static let agentTodoFields: Set<String> = ["title", "notes", "when", "deadline", "checklist", "tags", "state", "needsYou"]
+    static let agentTodoFields = agentWorkFields.union(["title", "notes", "when", "deadline", "checklist", "tags", "state", "needsYou"])
+    /// How an agent says how a to-do is going: one line, what it needs to know, and the note it made. `reply` is mine: it may
+    /// only clear it, with the next question.
+    static let agentWorkFields: Set<String> = ["progress", "question", "result", "reply"]
+    /// What `tidyLists` allows on any of my to-dos.
+    static let tidyFields: Set<String> = ["when", "deadline", "tags", "area", "project", "heading"]
+    public static let maxProgressBytes = 300, maxQuestionBytes = 4000
+    static let agentProjectFields: Set<String> = ["title", "notes", "when", "deadline"]
     /// Fields an agent may give a to-do or note it makes: those it may change later, and what makes it what it is.
     static let agentNewTodoFields = agentTodoFields.union(["area", "project", "heading", "assignee"])
     static let agentNewNoteFields = agentNoteFields.union(["kind", Schema.body])
@@ -217,6 +249,17 @@ public enum AccessCheck {
         if body.utf8.count > max(AgentLimits.maxTextBytes, was.utf8.count) { throw tooLong(Schema.body) }
     }
 
+    private static func checkWork(_ f: Fields, _ p: Set<Permission>) throws(OpError) {
+        if let question = f["question"]?.string {
+            guard p.contains(.flagNeedsYou) else { throw .forbidden("can't ask the owner") }
+            if question.utf8.count > maxQuestionBytes { throw .invalid("question is too long") }
+        }
+        if let progress = f["progress"]?.string, progress.utf8.count > maxProgressBytes || progress.contains(where: \.isNewline) {
+            throw .invalid("progress must be one short line")
+        }
+        if f["reply"].map({ !$0.isNull }) ?? false { throw .forbidden("the reply is the owner's to write") }
+    }
+
     /// Decides whether an agent may apply an operation. `placement` is where the record is (or would be) filed.
     public static func check(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?, placement: Scope.Placement) throws(OpError) {
         guard !agent.revoked else { throw .forbidden("key revoked") }
@@ -234,14 +277,17 @@ public enum AccessCheck {
             throw .forbidden("agents can't delete things for good")
 
         case (.todo, .create(let f)):
-            guard p.contains(.suggestTodos) || p.contains(.flagNeedsYou) else { throw .forbidden("can't add to-dos") }
+            guard !p.isDisjoint(with: [.suggestTodos, .addTodos, .flagNeedsYou]) else { throw .forbidden("can't add to-dos") }
             if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }
             if f["assignee"].map({ !$0.isNull }) ?? false { throw .forbidden("agents can't assign to-dos") }
             for key in f.keys.sorted() where !agentNewTodoFields.contains(key) { throw .forbidden("agents can't set \(key)") }
+            try checkWork(f, p)
             let needsYou = f["needsYou"]?.bool ?? false
             switch (f["state"]?.string, needsYou) {
             case ("suggested", false):
-                guard p.contains(.suggestTodos) else { throw .forbidden("can't suggest to-dos") }
+                guard !p.isDisjoint(with: [.suggestTodos, .addTodos]) else { throw .forbidden("can't suggest to-dos") }
+            case ("open", false):
+                guard p.contains(.addTodos) else { throw .forbidden("agent to-dos start as suggestions, or as Needs you") }
             case ("open", true):
                 guard p.contains(.flagNeedsYou) else { throw .forbidden("can't flag Needs you") }
             default:
@@ -251,13 +297,15 @@ public enum AccessCheck {
         case (.todo, .set(let f)):
             guard let existing, !existing.deleted else { throw .notFound }
             let assigned = existing.fields["assignee"]?.string == agent.name
+            if p.contains(.tidyLists), f.keys.allSatisfy(tidyFields.contains) { return }
             guard madeIt || assigned else { throw .forbidden("only to-dos it made or was assigned") }
             // Its key may have been replaced by one that only reads.
-            guard !p.isDisjoint(with: [.suggestTodos, .flagNeedsYou, .completeTodos]) else { throw .forbidden("can't change to-dos") }
+            guard !p.isDisjoint(with: Permission.workOnTodos) else { throw .forbidden("can't change to-dos") }
             for key in f.keys where !agentTodoFields.contains(key) { throw .forbidden("agents can't change \(key)") }
+            try checkWork(f, p)
             // What it suggested is mine once I've accepted or changed it. It may still say it's done, or flag it.
             if existing.changedByOthers, !assigned {
-                guard f.keys.allSatisfy(["state", "needsYou"].contains) else { throw .forbidden("that to-do is the owner's now") }
+                guard f.keys.allSatisfy(agentWorkFields.union(["state", "needsYou"]).contains) else { throw .forbidden("that to-do is the owner's now") }
                 if f["needsYou"] != nil, !p.contains(.flagNeedsYou) { throw .forbidden("can't flag Needs you") }
             }
             if let state = f["state"]?.string {
@@ -269,8 +317,22 @@ public enum AccessCheck {
             throw .notFound
 
         case (.todo, .delete):
-            guard madeIt, !p.isDisjoint(with: [.suggestTodos, .flagNeedsYou]) else { throw .forbidden("only to-dos it made") }
+            guard madeIt, !p.isDisjoint(with: [.suggestTodos, .addTodos, .flagNeedsYou]) else { throw .forbidden("only to-dos it made") }
             guard existing?.changedByOthers != true else { throw .forbidden("that to-do is the owner's now") }
+
+        case (.project, .create(let f)), (.heading, .create(let f)):
+            guard p.contains(.addTodos) else { throw .forbidden("can't add projects") }
+            if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }
+            let allowed = op.record.type == .project ? agentProjectFields.union(["area", "status"]) : ["title", "project"]
+            for key in f.keys.sorted() where !allowed.contains(key) { throw .forbidden("agents can't set \(key)") }
+            if let status = f["status"], status != "open" { throw .forbidden("agents can't finish projects") }
+
+        case (.project, .set(let f)), (.heading, .set(let f)):
+            guard let existing, !existing.deleted else { throw .notFound }
+            guard madeIt, p.contains(.addTodos) else { throw .forbidden("only projects it made") }
+            guard !existing.changedByOthers else { throw .forbidden("that project is the owner's now") }
+            let allowed = op.record.type == .project ? agentProjectFields : ["title"]
+            for key in f.keys.sorted() where !allowed.contains(key) { throw .forbidden("agents can't change \(key)") }
 
         case (.note, .create(let f)):
             if f.keys.contains(where: Schema.placementFields.contains) { throw .forbidden("agents can't place items in my lists") }

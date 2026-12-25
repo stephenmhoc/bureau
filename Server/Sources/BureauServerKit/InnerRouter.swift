@@ -16,9 +16,12 @@ public struct InnerRouter: Sendable {
     let openReplay: ReplayGuard
     let waitTimeout: Duration
     let logger: Logger
+    /// Where agents on the web reach this server, for Settings to show. nil: that's off.
+    let agentAddress: String?
 
     public init(store: ServerStore, auth: AuthStore, notifier: SeqNotifier, blobs: BlobService? = nil, limiters: Limiters, replay: ReplayGuard,
-                waitTimeout: Duration, logger: Logger) {
+                waitTimeout: Duration, logger: Logger, agentAddress: String? = nil) {
+        self.agentAddress = agentAddress
         self.store = store
         self.auth = auth
         self.notifier = notifier
@@ -149,9 +152,9 @@ public struct InnerRouter: Sendable {
                 if policy.revoked { throw PullError.revoked }
                 if policy.paused { throw PullError.agentPaused }
                 let store = self.store
-                let (today, zone) = try await blocking { (try store.usage(of: policy.name), try store.timeZone()) }
+                let (today, zone, rules) = try await blocking { (try store.usage(of: policy.name), try store.timeZone(), try store.agentRules()) }
                 return try Self.json(AgentSelf(name: policy.name, permissions: policy.permissions, scope: policy.scope, limits: policy.limits,
-                                               today: today, timeZone: zone?.identifier))
+                                               today: today, timeZone: zone?.identifier, rules: rules))
             case Wire.Route.uploadTicket, Wire.Route.downloadTicket:
                 guard let blobs else { return Self.error(404, "not found") }
                 let body = try JSONDecoder().decode(BlobTicketRequest.self, from: request.body)
@@ -216,7 +219,7 @@ public struct InnerRouter: Sendable {
     private func routeAdmin(_ request: BinaryHTTP.Request, caller: AuthStore.Caller) async throws -> BinaryHTTP.Response {
         let adminRoutes: Set<String> = [Wire.Route.invite, Wire.Route.devices, Wire.Route.approve, Wire.Route.deny,
                                         Wire.Route.revokeDevice, Wire.Route.createAgentKey, Wire.Route.revokeAgent, Wire.Route.pauseAgent,
-                                        Wire.Route.agentLimits]
+                                        Wire.Route.agentLimits, Wire.Route.agentAccess]
         guard adminRoutes.contains(request.path) else { return Self.error(404, "not found") }
         guard caller.isOwner, let me = caller.deviceID else {
             return Self.error(403, "only a device with the whole library can manage devices")
@@ -226,10 +229,11 @@ public struct InnerRouter: Sendable {
         case Wire.Route.invite:
             return try Self.json(try await blocking { try auth.invite(by: me) })
         case Wire.Route.devices:
-            let store = self.store
+            let store = self.store, agentAddress = self.agentAddress
             return try Self.json(try await blocking {
                 var all = try auth.list(caller: me)
                 for i in all.agents.indices { all.agents[i].today = try store.usage(of: all.agents[i].name) }
+                (all.agentFeatures, all.agentAddress) = (1, agentAddress)
                 return all
             })
         case Wire.Route.approve:
@@ -255,6 +259,10 @@ public struct InnerRouter: Sendable {
         case Wire.Route.agentLimits:
             let r = try decoder.decode(AgentLimitsRequest.self, from: body)
             try await blocking { try auth.setLimits(agent: r.name, r.limits) }
+        case Wire.Route.agentAccess:
+            let r = try decoder.decode(AgentAccessRequest.self, from: body)
+            try await blocking { try auth.setAccess(agent: r.name, permissions: r.permissions, scope: r.scope) }
+            logger.info("agent access changed", metadata: ["agent": "\(r.name)"])
         case Wire.Route.pauseAgent:
             let r = try decoder.decode(PauseAgentRequest.self, from: body)
             try await blocking { try auth.setPaused(agent: r.name, r.paused) }

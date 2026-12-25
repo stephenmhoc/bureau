@@ -71,6 +71,26 @@ final class DeviceAdmin {
         await reload(app)
     }
 
+    /// Whether the server knows what Settings › Agents asks of it.
+    var canMakeAgents: Bool { list?.agentFeatures != nil }
+
+    /// Makes an agent, or a new key for one, in place of those it had. The key is returned once: show it, and keep it nowhere.
+    func makeKey(_ kind: AgentKind, name: String, permissions: Set<Permission>, scope: Scope, _ app: AppModel) async throws -> String {
+        let old = list?.agents.first { $0.name == name }
+        let made = try await app.adminClient().createAgentKey(CreateAgentKeyRequest(
+            name: name, permissions: old?.permissions ?? permissions.sorted { $0.rawValue < $1.rawValue }, scope: old?.scope ?? scope,
+            limits: old == nil ? AgentAccess.limits : nil, kind: kind.rawValue, remote: old?.remote ?? kind.isRemote, replaces: true))
+        await reload(app)
+        return made.key
+    }
+
+    func setAccess(_ permissions: Set<Permission>, scope: Scope, of a: AgentInfo, _ app: AppModel) async throws {
+        try await app.adminClient().setAccess(agent: a.name, permissions: permissions.sorted { $0.rawValue < $1.rawValue }, scope: scope)
+        await reload(app)
+    }
+
+    func setPaused(_ paused: Bool, _ a: AgentInfo, _ app: AppModel) { run(app) { try await $0.setPaused(agent: a.name, paused) } }
+
     private func run(_ app: AppModel, _ action: @escaping (SealedClient) async throws -> Void) {
         Task {
             do { try await action(app.adminClient()); await reload(app) } catch { self.error = Self.describe(error) }

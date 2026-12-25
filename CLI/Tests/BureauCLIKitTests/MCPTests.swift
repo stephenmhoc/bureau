@@ -9,6 +9,7 @@ import Crypto
 #endif
 import Foundation
 import Testing
+@testable import BureauAgent
 @testable import BureauCLIKit
 
 /// The server's store, reached as an agent's key reaches it.

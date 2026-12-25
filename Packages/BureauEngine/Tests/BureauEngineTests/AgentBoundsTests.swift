@@ -21,7 +21,7 @@ import Testing
     func sync(_ d: Device) throws { try d.push(to: server); try d.pull(from: server) }
 
     @discardableResult
-    func act(_ kind: Op.Kind, on ref: RecordRef, scope: Scope = .all, permissions: Set<Permission> = Set(Permission.allCases), session: String = "s1",
+    func act(_ kind: Op.Kind, on ref: RecordRef, scope: Scope = .all, permissions: Set<Permission> = Set(Permission.allCases).subtracting([.tidyLists]), session: String = "s1",
              at now: Date = Date()) throws -> OpResult {
         ticks.ms += 1
         let op = Op(actor: .agent(agent: "scout", session: session), record: ref, kind: kind,

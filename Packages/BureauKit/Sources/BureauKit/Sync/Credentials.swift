@@ -110,6 +110,33 @@ private extension URLComponents {
     }
 }
 
+/// What an agent on this person's own computer needs, as one thing to paste into `bureau setup`: `bureau://agent?u=…&k=…&t=…`.
+/// It contains the key, so it's shown once and never kept.
+public enum AgentSetupLink {
+    public static func make(server: Connection, key: String) -> String {
+        var parts = URLComponents()
+        (parts.scheme, parts.host) = ("bureau", "agent")
+        parts.queryItems = [URLQueryItem(name: "u", value: server.serverURL.absoluteString),
+                            URLQueryItem(name: "k", value: server.keyConfig.base64URLEncodedString()), URLQueryItem(name: "t", value: key)]
+        return parts.link
+    }
+
+    public static func isValid(key: String) -> Bool { key.range(of: #"\Abur_[A-Za-z0-9_-]{16,}\z"#, options: .regularExpression) != nil }
+
+    /// Checked as a device's setup link is. The server says whose key it is, so the name is only a stand-in.
+    public static func parse(_ text: String) throws -> Connection {
+        guard var parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), parts.scheme?.lowercased() == "bureau",
+              parts.host?.lowercased() == "agent" else { throw Connection.SetupLinkError.notASetupLink }
+        let items = parts.queryItems ?? []
+        guard let key = items.first(where: { $0.name == "t" })?.value, isValid(key: key) else { throw Connection.SetupLinkError.badToken }
+        parts.host = "connect"
+        parts.queryItems = items.filter { ["u", "k"].contains($0.name) } + [URLQueryItem(name: "t", value: "bud_x"), URLQueryItem(name: "d", value: "agent")]
+        var c = try Connection.parse(setupLink: parts.link)
+        c.token = key
+        return c
+    }
+}
+
 /// What a `bureau://connect` link carries: either a finished connection with its token (from `deploy.sh new-token`),
 /// or an invitation with a setup code, which the device registers with and waits for approval.
 public enum SetupLink: Sendable, Equatable {

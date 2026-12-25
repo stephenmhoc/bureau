@@ -233,9 +233,3 @@ public final class Session {
 }
 
 #endif
-
-/// Lets exactly one of several racing tasks resume a continuation.
-final class Once: Sendable {
-    private let done = Mutex(false)
-    func claim() -> Bool { done.withLock { d in defer { d = true }; return !d } }
-}

@@ -26,6 +26,7 @@ let package = Package(
                 .product(name: "BureauCore", package: "BureauCore"),
                 .product(name: "BureauEngine", package: "BureauEngine"),
                 .product(name: "BureauKit", package: "BureauKit"),
+                .product(name: "BureauAgent", package: "BureauKit"),
             ]
         ),
         .executableTarget(
@@ -35,6 +36,7 @@ let package = Package(
                 .product(name: "BureauClient", package: "BureauClient"),
                 .product(name: "BureauCore", package: "BureauCore"),
                 .product(name: "BureauKit", package: "BureauKit"),
+                .product(name: "BureauAgent", package: "BureauKit"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
@@ -46,6 +48,7 @@ let package = Package(
                 .product(name: "BureauCore", package: "BureauCore"),
                 .product(name: "BureauEngine", package: "BureauEngine"),
                 .product(name: "BureauKit", package: "BureauKit"),
+                .product(name: "BureauAgent", package: "BureauKit"),
             ]
         ),
     ]

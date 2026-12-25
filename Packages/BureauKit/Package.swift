@@ -11,6 +11,8 @@ let package = Package(
         .library(name: "BureauKit", targets: ["BureauKit"]),
         // On its own, so the CLI and the extensions don't carry a Markdown renderer.
         .library(name: "BureauPublish", targets: ["BureauPublish"]),
+        // The tools agents are given, for `bureau mcp` and for the server's own address for agents on the web.
+        .library(name: "BureauAgent", targets: ["BureauAgent"]),
     ],
     dependencies: [
         .package(path: "../BureauCore"),
@@ -36,6 +38,15 @@ let package = Package(
                 "BureauKit",
                 .product(name: "GhostKit", package: "GhostKit"),
                 .product(name: "GRDB", package: "GRDB.swift"),
+            ]
+        ),
+        .target(
+            name: "BureauAgent",
+            dependencies: [
+                "BureauKit",
+                .product(name: "BureauClient", package: "BureauClient"),
+                .product(name: "BureauCore", package: "BureauCore"),
+                .product(name: "BureauEngine", package: "BureauEngine"),
             ]
         ),
         .testTarget(name: "BureauPublishTests", dependencies: ["BureauPublish"]),

@@ -7,6 +7,11 @@ extension ServerStore {
     /// The time zone in Settings, or the server's own setting until there's one. nil: nobody has said, and it goes by UTC.
     public func timeZone() throws -> TimeZone? { try db.read { try knownZone($0) } }
 
+    /// What I want every agent to know, from Settings. nil for nothing.
+    public func agentRules() throws -> String? {
+        try db.read { try load(Schema.settings, $0)?.fields[Schema.agentRules]?.string }.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+    }
+
     private func knownZone(_ db: Database) throws -> TimeZone? {
         try load(Schema.settings, db)?.fields["timeZone"]?.string.flatMap(TimeZone.init(identifier:)) ?? fallbackZone
     }

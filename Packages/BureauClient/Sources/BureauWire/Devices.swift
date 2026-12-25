@@ -143,25 +143,46 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
     /// Its daily limits, and today's use of them. nil from a server that doesn't count yet.
     public var limits: AgentLimits?
     public var today: AgentUsage?
+    /// What it is, for its setup page and symbol, such as `claude-code`. nil: made on the server, or before there were pages.
+    public var kind: String?
+    /// Whether it connects from the web, through the server's agent address, rather than with sealed requests.
+    public var remote: Bool
     /// Whether the server limits notes too. One from before it did sends no number for them, which `limits` reads as the usual one.
     public private(set) var limitsNotes = true
     public var id: String { name }
 
-    private enum CodingKeys: String, CodingKey { case name, scope, permissions, paused, createdAt, lastUsed, keys, expiresAt, limits, today }
+    private enum CodingKeys: String, CodingKey { case name, scope, permissions, morePermissions, paused, createdAt, lastUsed, keys, expiresAt, limits, today, kind, remote }
     private enum LimitKeys: String, CodingKey { case notes }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(name: try c.decode(String.self, forKey: .name), scope: try c.decode(Scope.self, forKey: .scope),
-                  permissions: try c.decode([Permission].self, forKey: .permissions), paused: try c.decode(Bool.self, forKey: .paused),
+                  permissions: try c.decodePermissions(.permissions, more: .morePermissions), paused: try c.decode(Bool.self, forKey: .paused),
                   createdAt: try c.decode(Date.self, forKey: .createdAt), lastUsed: try c.decodeIfPresent(Date.self, forKey: .lastUsed),
                   keys: try c.decode(Int.self, forKey: .keys), expiresAt: try c.decodeIfPresent(Date.self, forKey: .expiresAt),
-                  limits: try c.decodeIfPresent(AgentLimits.self, forKey: .limits), today: try c.decodeIfPresent(AgentUsage.self, forKey: .today))
+                  limits: try c.decodeIfPresent(AgentLimits.self, forKey: .limits), today: try c.decodeIfPresent(AgentUsage.self, forKey: .today),
+                  kind: try c.decodeIfPresent(String.self, forKey: .kind), remote: try c.decodeIfPresent(Bool.self, forKey: .remote) ?? false)
         limitsNotes = try limits != nil && c.nestedContainer(keyedBy: LimitKeys.self, forKey: .limits).contains(.notes)
     }
 
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(scope, forKey: .scope)
+        try c.encode(permissions: permissions, .permissions, more: .morePermissions)
+        try c.encode(paused, forKey: .paused)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encodeIfPresent(lastUsed, forKey: .lastUsed)
+        try c.encode(keys, forKey: .keys)
+        try c.encodeIfPresent(expiresAt, forKey: .expiresAt)
+        try c.encodeIfPresent(limits, forKey: .limits)
+        try c.encodeIfPresent(today, forKey: .today)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        if remote { try c.encode(remote, forKey: .remote) }
+    }
+
     public init(name: String, scope: Scope, permissions: [Permission], paused: Bool, createdAt: Date, lastUsed: Date?, keys: Int,
-                expiresAt: Date?, limits: AgentLimits? = nil, today: AgentUsage? = nil) {
+                expiresAt: Date?, limits: AgentLimits? = nil, today: AgentUsage? = nil, kind: String? = nil, remote: Bool = false) {
         self.name = name
         self.scope = scope
         self.permissions = permissions
@@ -172,6 +193,7 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
         self.expiresAt = expiresAt
         self.limits = limits
         self.today = today
+        (self.kind, self.remote) = (kind, remote)
     }
 }
 
@@ -205,7 +227,12 @@ public struct DeviceListResponse: Codable, Sendable, Equatable {
     public var pending: [PendingDeviceInfo]
     /// The calling device's id.
     public var you: UUID
-    public init(devices: [DeviceInfo], agents: [AgentInfo], pending: [PendingDeviceInfo], you: UUID) {
+    /// Where agents on the web reach this server, such as `https://…/mcp`. nil: that's off.
+    public var agentAddress: String?
+    /// What the server can do for agents. nil from one before 0.5, which can't make the agents this version's Settings does.
+    public var agentFeatures: Int?
+    public init(devices: [DeviceInfo], agents: [AgentInfo], pending: [PendingDeviceInfo], you: UUID, agentAddress: String? = nil, agentFeatures: Int? = nil) {
+        (self.agentAddress, self.agentFeatures) = (agentAddress, agentFeatures)
         self.devices = devices
         self.agents = agents
         self.pending = pending
@@ -239,7 +266,13 @@ public struct CreateAgentKeyRequest: Codable, Sendable, Equatable {
     public var expiresAt: Date?
     /// Daily limits. nil leaves an existing agent's as they are, and gives a new one `AgentLimits.standard`.
     public var limits: AgentLimits?
-    public init(name: String, permissions: [Permission], scope: Scope, expiresAt: Date? = nil, limits: AgentLimits? = nil) {
+    /// See `AgentInfo`. An existing agent's `remote` must be the same; its kind stays what it was.
+    public var kind: String?
+    public var remote: Bool?
+    /// Its other keys stop working, as when one was lost.
+    public var replaces: Bool?
+    public init(name: String, permissions: [Permission], scope: Scope, expiresAt: Date? = nil, limits: AgentLimits? = nil, kind: String? = nil, remote: Bool? = nil, replaces: Bool? = nil) {
+        (self.kind, self.remote, self.replaces) = (kind, remote, replaces)
         self.name = name
         self.permissions = permissions
         self.scope = scope
@@ -264,6 +297,14 @@ public struct AgentLimitsRequest: Codable, Sendable, Equatable {
     public var name: String
     public var limits: AgentLimits
     public init(name: String, limits: AgentLimits) { self.name = name; self.limits = limits }
+}
+
+/// Changes what an agent may do, from its next request on. Its keys stay.
+public struct AgentAccessRequest: Codable, Sendable, Equatable {
+    public var name: String
+    public var permissions: [Permission]
+    public var scope: Scope
+    public init(name: String, permissions: [Permission], scope: Scope) { (self.name, self.permissions, self.scope) = (name, permissions, scope) }
 }
 
 public struct PauseAgentRequest: Codable, Sendable, Equatable {

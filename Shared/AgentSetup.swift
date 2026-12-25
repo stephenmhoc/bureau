@@ -1,0 +1,93 @@
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// One step of an agent's setup page in Settings › Agents.
+struct AgentSetupStep: Identifiable, Equatable {
+    enum Content: Equatable {
+        /// Something to paste elsewhere.
+        case copy(String)
+        /// Values to fill in by hand, each with a name.
+        case fields([Field])
+        /// Makes the key and copies it, once.
+        case key(KeyForm)
+    }
+    struct Field: Equatable { var name: String, value: String, copies = false }
+    /// The key by itself, or with the server's address and key config, for `bureau setup`.
+    enum KeyForm: Equatable { case bare, link }
+
+    var title: String
+    var text: String
+    var contents: [Content]
+    var id: String { title }
+}
+
+extension AgentKind {
+    /// The name the server knows it by, for the first of its kind.
+    var agentName: String { self == .other ? "agent" : rawValue }
+
+    /// One line on where it runs, and who can read what it reads.
+    var whereItRuns: String {
+        switch self {
+        case .claudeCode: "Runs on your Mac. Sealed all the way to your server."
+        case .claudeDuet: "Runs in Anthropic’s cloud, through your Claude account."
+        case .muse: "Runs in Meta’s cloud."
+        case .other: "Codex, Cursor, a script, or anything that speaks MCP."
+        }
+    }
+
+    /// Shown before a key is made for one that runs in a cloud.
+    var whoCanRead: String? {
+        switch self {
+        case .claudeDuet: "Anthropic can read what Duet reads and writes here."
+        case .muse: "Meta can read what Muse reads and writes here."
+        case .claudeCode, .other: nil
+        }
+    }
+
+    static let tool = "/Applications/Bureau.app/Contents/Helpers/bureau.app/Contents/MacOS/bureau"
+
+    /// - Parameter address: where agents on the web reach the server. nil: that's off.
+    func steps(address: String?) -> [AgentSetupStep] {
+        switch self {
+        case .claudeCode:
+            [AgentSetupStep(title: "Copy its key", text: "It works once it’s pasted in the next step. Bureau doesn’t keep it.", contents: [.key(.link)]),
+             AgentSetupStep(title: "Connect it", text: "Paste this in Terminal on your Mac, then paste the key when it asks. It saves the key in your Keychain, adds Bureau to Claude Code and installs its skill.",
+                            contents: [.copy("\(Self.tool) setup claude-code")])]
+        case .claudeDuet:
+            [AgentSetupStep(title: "Add Bureau as a connector", text: "In Claude, open Customize › Connectors, click +, then Add custom connector. Fill in:",
+                            contents: [.fields([.init(name: "Name", value: "Bureau"), .init(name: "Server URL", value: address ?? "", copies: true),
+                                                .init(name: "Sign-in method", value: "API key"), .init(name: "Send as", value: "Authorization: Bearer")]),
+                                       .key(.bare)]),
+             AgentSetupStep(title: "Tell Duet about it", text: "Paste this into a chat with Duet.",
+                            contents: [.copy("Use Bureau for my to-dos and notes. Start each check-in with its catch_up tool, work on what I’ve given you there, and put anything I need to do in it.")])]
+        case .muse:
+            [AgentSetupStep(title: "Ask Muse to connect", text: "Paste this into a chat in the Muse app. Muse builds its own connectors, so its screens may differ from these steps.",
+                            contents: [.copy("Build a custom connector called Bureau for this remote MCP server (streamable HTTP): \(address ?? "")\nIt uses an API key, sent as “Authorization: Bearer”. Ask me for the key in your secure prompt, not in chat. Then list its tools, call catch_up, and save how to use it as a skill.")]),
+             AgentSetupStep(title: "Give it the key", text: "Paste it only into Muse’s secure prompt, never into the chat.", contents: [.key(.bare)])]
+        case .other:
+            [AgentSetupStep(title: "Copy its key", text: "Bureau doesn’t keep it.", contents: [.key(.link)]),
+             AgentSetupStep(title: "Connect it", text: "On your Mac, paste this in Terminal, then paste the key when it asks. It prints what to add to the agent’s own settings.",
+                            contents: [.copy("\(Self.tool) setup other")])]
+        }
+    }
+}
+
+/// What the setup page says about whether an agent has got through.
+enum AgentStanding: Equatable {
+    case notSetUp, waiting, connected(Date), paused, noKey
+
+    init(_ a: AgentInfo?) {
+        self = if let a { a.paused ? .paused : a.keys == 0 ? .noKey : a.lastUsed.map(Self.connected) ?? .waiting } else { .notSetUp }
+    }
+
+    var text: String {
+        switch self {
+        case .notSetUp: "Not set up"
+        case .waiting: "Waiting for its first call…"
+        case .connected(let last): DeviceAdmin.lastSeen(last, prefix: "Connected. Last used")
+        case .paused: "Paused. It can’t read or change anything."
+        case .noKey: "Its key has expired."
+        }
+    }
+}

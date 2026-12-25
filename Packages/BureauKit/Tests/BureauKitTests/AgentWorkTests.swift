@@ -1,0 +1,105 @@
+import BureauCore
+import BureauEngine
+import Foundation
+import Testing
+@testable import BureauKit
+
+/// Giving to-dos to agents and getting them back, against a server engine.
+@MainActor
+@Suite struct AgentWorkTests {
+    let server: ServerStore, library: Library
+    let device = Principal.device(name: "mac", scope: .all)
+    let agent = Actor.agent(agent: "claude-code", session: "s1")
+
+    init() throws {
+        server = try ServerStore()
+        library = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+    }
+
+    func sync() throws {
+        let request = try library.store.nextPush()
+        try library.store.acknowledge(try server.push(request, as: device).results)
+        try library.store.apply(try server.pull(try library.store.nextPull(), as: device))
+        library.reload()
+    }
+
+    @discardableResult
+    func act(_ kind: Op.Kind, on ref: RecordRef, _ permissions: Set<Permission> = AgentAccess.work.permissions(journal: false)) throws -> OpResult {
+        let policy = AgentPolicy(name: "claude-code", permissions: permissions, scope: .all, limits: AgentAccess.limits)
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        let op = Op(actor: agent, record: ref, kind: kind, clock: HLC(millis: now + 1, counter: 0, node: "agent"))
+        return try server.push([op], as: .agent(policy, session: "s1"))[op.id]!
+    }
+
+    @Test func aToDoGoesToAnAgentAndComesBack() throws {
+        let id = try #require(library.addTodo("Plan the offsite", at: .inbox))
+        library.give(id, to: "claude-code")
+        #expect(library.snapshot.todo(id)?.work == .given)
+        try sync()
+        let ref = RecordRef(.todo, id)
+        try act(.set(["progress": "Looking for venues"]), on: ref)
+        try sync()
+        #expect(library.snapshot.todo(id)?.work == .working("Looking for venues"))
+
+        try act(.set(["question": "May or June?", "reply": .null, "needsYou": true]), on: ref)
+        try sync()
+        #expect(library.snapshot.todo(id)?.work == .asking("May or June?"))
+        #expect(library.snapshot.todo(id)?.needsYou == true)
+        library.answer(id, " June ")
+        #expect(library.snapshot.todo(id)?.work == .answered("June"))
+        #expect(library.snapshot.todo(id)?.needsYou == false)
+        try sync()
+
+        let note = RecordRef(.note, .v7())
+        try act(.create(["kind": "note", "title": "Venues", "body": "Three."]), on: note)
+        try act(.set(["state": "completed", "result": .ref(note.id)]), on: ref)
+        try sync()
+        #expect(library.snapshot.todo(id)?.work == .done(result: note.id))
+        #expect(library.agentWork(of: "claude-code").first?.made == [note])
+        #expect(library.agentWork(of: "claude-code").first?.changed == [ref])
+
+        library.sendBack(id, "Only ones with parking")
+        #expect(library.snapshot.todo(id)?.isOpen == true)
+        #expect(library.snapshot.todo(id)?.work == .answered("Only ones with parking"))
+        library.give(id, to: nil)
+        #expect(library.snapshot.todo(id)?.work == nil)
+        try sync()
+        #expect(try library.store.rejected().isEmpty)
+    }
+
+    @Test func whatAnAgentAddsIsInMyListsLikeMine() throws {
+        library.addTodo("Mine", at: .inbox)
+        try sync()
+        let project = RecordRef(.project, .v7()), heading = RecordRef(.heading, .v7())
+        #expect(try act(.create(["title": "From an agent", "state": "open"]), on: RecordRef(.todo, .v7())).seq != nil)
+        #expect(try act(.create(["title": "Move house"]), on: project).seq != nil)
+        #expect(try act(.create(["title": "Packing", "project": .ref(project.id)]), on: heading).seq != nil)
+        let titles = ["Boxes", "Tape", "Van"]
+        for t in titles { try act(.create(["title": .string(t), "state": "open", "project": .ref(project.id), "heading": .ref(heading.id)]), on: RecordRef(.todo, .v7())) }
+        try sync()
+        let inbox = library.list(.inbox)
+        #expect(Set(inbox.allTodos.map(\.title)) == ["Mine", "From an agent"])
+        #expect(inbox.suggested.isEmpty)
+        #expect(inbox.allTodos.first { $0.title == "From an agent" }?.agentName == "claude-code")
+        #expect(library.list(.project(project.id)).allTodos.map(\.title) == titles, "in the order it made them")
+        #expect(try server.usage(of: "claude-code").suggestions == 5)
+    }
+
+    @Test func rulesReachEveryAgent() throws {
+        #expect(try server.agentRules() == nil)
+        library.setAgentRules("Use British spelling.")
+        try sync()
+        #expect(try server.agentRules() == "Use British spelling.")
+        #expect(library.agentRules == "Use British spelling.")
+    }
+
+    @Test func eachStepOfAccessIsKnownAgain() {
+        for step in AgentAccess.allCases {
+            #expect(AgentAccess(step.permissions(journal: true)) == step)
+            #expect(AgentAccess(step.permissions(journal: false)) == step)
+        }
+        #expect(AgentAccess([.readTodos, .suggestTodos]) == nil)
+        #expect(AgentKind(kind: nil, name: "claude-code") == .claudeCode)
+        #expect(AgentKind(kind: nil, name: "nightly") == .other)
+    }
+}

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bureau for agents</title>
+<meta name="claude:search" content="Mockups for a Mac and iPhone to-do and notes app that AI agents work in. A clickable Settings pane gives setup steps for Claude Code, Claude Duet, Muse and other agents; below, a to-do handed to an agent goes from given to done, then two decisions are compared side by side.">
+<style>
+:root{color-scheme:light dark;
+--desk:light-dark(#C9D3DC,#20262C);--ink:light-dark(#1D1D1F,#F2F1EE);--page-muted:light-dark(#3F4951,#AEB8C0);
+--pane:light-dark(#FCFBF9,#1F1E1D);--side:light-dark(#EDEAE6,#2A2928);--muted:light-dark(#5F5B55,#A8A39B);
+--card:light-dark(#FFFFFF,#2D2C2A);--check:light-dark(#AEA79B,#7A756E);--needs:light-dark(#3B37A8,#A9A6F5);
+--link:light-dark(#0060D0,#4DA3FF);--pill:light-dark(rgba(0,0,0,.07),rgba(255,255,255,.12));--sel:light-dark(#D5E6FB,#26425F);
+--sep:light-dark(#E5E2DC,#3A3836);--rim:light-dark(rgba(0,0,0,.12),rgba(255,255,255,.18));--ok:light-dark(#1E7A38,#6BD48A);--blue:#0A6CE0}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--desk);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:28px 20px 64px}
+h1{font-size:34px;line-height:1.1;margin:0 0 6px;letter-spacing:-.01em}h2{font-size:26px;line-height:1.15;margin:0 0 6px}h3{font-size:18px;margin:0 0 4px}
+main>p,section>p{margin:0 0 18px;max-width:68ch;color:var(--page-muted)}
+section{margin-top:56px}button{font:inherit;color:inherit;cursor:pointer}button:focus-visible,input:focus-visible+span{outline:3px solid var(--blue);outline-offset:1px}
+.win{background:var(--pane);border-radius:22px;overflow:hidden;box-shadow:0 0 0 .5px var(--rim),0 20px 60px rgba(0,0,0,.26);max-width:980px;margin:0 auto}
+.bar{background:var(--side);padding:14px 18px 10px;position:relative;text-align:center;font-weight:600;font-size:14px}
+.bar .li{position:absolute;left:18px;top:17px;display:flex;gap:8px}.li i{width:13px;height:13px;border-radius:7px;background:#FF5F57}.li i+i{background:#FEBC2E}.li i+i+i{background:#28C840}
+.tabs{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-top:10px;font-weight:500;font-size:13px}.tabs span{padding:5px 14px;border-radius:9px}.tabs .on{background:var(--pill);color:var(--link);font-weight:600}
+.cols{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:590px}
+.agents{border-right:.5px solid var(--sep);padding:14px 10px;display:flex;flex-direction:column;gap:3px}
+.agents button{display:flex;gap:10px;align-items:center;text-align:left;border:0;background:none;border-radius:10px;padding:8px 10px;min-height:52px;font-size:14px;line-height:18px}
+.agents button[aria-pressed=true]{background:var(--sel)}.agents small{display:block;color:var(--muted);font-size:13px}
+.av{flex:none;width:30px;height:30px;border-radius:9px;color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center}
+.det{padding:22px 26px 26px;font-size:15px}.det .top{display:flex;gap:12px;align-items:center;margin-bottom:6px}.det .top .av{width:42px;height:42px;border-radius:12px;font-size:19px}.det .top b{display:block;font-size:19px;line-height:23px}.det .top div span{color:var(--muted);font-size:14px}
+.step{padding:15px 0;border-top:.5px solid var(--sep)}.step h3{font-size:15px;margin:0 0 6px}.step p{margin:0 0 8px;color:var(--muted);font-size:14px;line-height:20px}
+.seg{display:inline-flex;flex-wrap:wrap;gap:3px;background:var(--pill);border-radius:12px;padding:3px}.seg label{position:relative;display:flex}.seg input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer}.seg span{padding:7px 14px;border-radius:9px;font-size:14px}.seg input:checked+span{background:var(--card);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.code{display:flex;gap:10px;align-items:flex-start;background:var(--side);border-radius:10px;padding:10px 10px 10px 13px;margin:6px 0}.code code{flex:1;font:13px/19px ui-monospace,"SF Mono",Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding-top:4px}
+.b{border:0;background:var(--pill);border-radius:14px;padding:5px 13px;font-size:13px;font-weight:600;min-height:30px;white-space:nowrap}.b.p{background:var(--blue);color:#fff}
+.kv{display:grid;grid-template-columns:130px minmax(0,1fr);gap:6px 14px;font-size:14px}.kv span{color:var(--muted)}
+.stat{display:flex;gap:9px;align-items:center;font-weight:600;font-size:14px}.dot{width:10px;height:10px;border-radius:5px;background:var(--ok);flex:none}.wait .dot{background:var(--check)}
+.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+figure{margin:0;display:grid;grid-template-rows:subgrid;grid-row:span 2}figcaption{margin:-6px 0 8px;font-size:15px;line-height:1.45}figcaption b{display:block;font-size:17px}
+.crop{background:var(--pane);border-radius:16px;box-shadow:0 0 0 .5px var(--rim),0 8px 24px rgba(0,0,0,.14);padding:16px;flex:1;font-size:14px;line-height:20px}
+.todo{display:flex;gap:10px;padding:7px 0}.box{flex:none;width:18px;height:18px;border-radius:5px;border:1.5px solid var(--check);margin-top:1px;background:var(--card)}.box.s{border-style:dashed;border-radius:9px;background:none}.box.d{background:var(--blue);border-color:var(--blue)}
+.todo small{display:block;font-size:13px;color:var(--muted);line-height:18px}.tag{display:inline-flex;align-items:center;gap:5px;border-radius:9px;padding:0 8px 0 3px;background:light-dark(#FBE6DA,#523020);color:light-dark(#8F3A12,#FFB48F);font-weight:600;font-size:13px}.tag i{font-style:normal;width:14px;height:14px;border-radius:7px;background:#A8481A;color:#fff;font-size:9px;line-height:14px;text-align:center}
+.q{background:var(--card);border-radius:12px;box-shadow:0 0 0 .5px var(--rim);padding:11px 12px;margin-top:9px}.q b{color:var(--needs)}.acts{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+.rec{color:var(--link);font-weight:600}
+.lh{font-weight:700;margin:2px 0 4px}.tray{background:var(--side);border-radius:12px;padding:8px 12px;margin-top:8px}.tray .lh{display:flex;justify-content:space-between}
+.path{display:flex;align-items:stretch;gap:0;text-align:center;font-size:14px;line-height:18px;margin:4px 0 6px}.path div{flex:1;border-radius:12px;padding:13px 6px;background:var(--side)}.path div.see{background:light-dark(#FFE3DF,#5A2B27)}.path div.ok{background:light-dark(#DDF1E2,#23412C)}.path i{flex:none;width:18px;align-self:center;height:3px;background:var(--check)}.path small{display:block;font-size:13px;color:var(--muted)}
+ul.new{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 30px}ul.new li{border-top:2px solid var(--ink);padding-top:10px;font-size:15px}ul.new b{display:block;font-size:17px}
+@media(max-width:900px){.four{grid-template-columns:repeat(2,minmax(0,1fr))}ul.new{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.cols,.two,.four,ul.new{grid-template-columns:minmax(0,1fr)}.agents{border-right:0;border-bottom:.5px solid var(--sep)}.det{padding:18px 16px}.bar .li{display:none}.kv{grid-template-columns:minmax(0,1fr);gap:0}.kv b{margin-bottom:8px}h1{font-size:30px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Bureau for agents</h1>
+<p>A new Agents tab in Settings, on the Mac, iPhone and iPad. Pick an agent to see its setup page. The to-dos, dates and address are samples.</p>
+<div class="win">
+  <div class="bar"><div class="li"><i></i><i></i><i></i></div>Agents<div class="tabs"><span>General</span><span>Sync</span><span>Devices</span><span class="on">Agents</span><span>Publishing</span></div></div>
+  <div class="cols"><div class="agents" id="agents"></div><div class="det" id="det" aria-live="polite"></div></div>
+</div>
+
+<section><h2>Give a to-do to an agent and get it back finished</h2><p>Today an agent can complete a to-do you assign, but it can’t say it has started, ask you something or hand over what it made.</p>
+<div class="four">
+<figure><div class="crop"><div class="todo"><span class="box"></span><div>Compare three venues for the offsite<small>Offsite Planning</small></div></div><div class="acts"><span class="b p">Give to Claude Code</span></div></div><figcaption><b>You give it</b>From the to-do’s menu, or by typing its name in Quick Entry.</figcaption></figure>
+<figure><div class="crop"><div class="todo"><span class="box"></span><div>Compare three venues for the offsite<small><span class="tag"><i>C</i>Working, 12 min</span></small></div></div><small style="color:var(--muted);font-size:13px">“Two of three checked. Waiting on prices for the last.”</small></div><figcaption><b>It says where it is</b>One line that it keeps up to date. No notifications.</figcaption></figure>
+<figure><div class="crop"><div class="todo"><span class="box"></span><div>Compare three venues for the offsite</div></div><div class="q"><b>Claude Code asks</b><br>Is one night enough, or should I price two?<div class="acts"><span class="b p">One night</span><span class="b">Two</span><span class="b">Reply…</span></div></div></div><figcaption><b>It asks when it’s stuck</b>This one reaches your phone. You answer there and it carries on when it next checks.</figcaption></figure>
+<figure><div class="crop"><div class="todo"><span class="box d"></span><div>Compare three venues for the offsite<small><span class="tag"><i>C</i>Finished 2:40pm</span></small></div></div><div class="q">Venue comparison<small style="display:block;color:var(--muted);font-size:13px">Note, with a table of 3 venues</small></div><div class="acts"><span class="b">Undo</span><span class="b">Send Back…</span></div></div><figcaption><b>It hands over the result</b>The note it wrote is attached. Send it back with a comment if it isn’t right.</figcaption></figure>
+</div></section>
+
+<section><h2>What every agent gets</h2><p>The same tools, whichever agent it is, limited to what you allow.</p>
+<ul class="new">
+<li><b>One call to catch up</b>Its work, your day, what changed since it was last here and your house rules. That takes about five calls today.</li>
+<li><b>House rules</b>One note you write once, such as “no meetings on Fridays”. Every agent gets it at the start.</li>
+<li><b>Whole projects at once</b>A project with headings, to-dos and a brief, added in one go and undone in one go.</li>
+<li><b>Everything you can see</b>Handwritten pages and images in notes, not only their text. Search results show the matching line.</li>
+<li><b>Your lists, tidied</b>If you allow it, an agent can schedule, file and tag your own to-dos. It still can’t delete them.</li>
+<li><b>A skill to go with it</b>Bureau writes the instructions that teach each agent when to look things up and when to stay quiet.</li>
+</ul></section>
+
+<section><h2>To choose: where an agent’s to-dos land</h2><p>You set this for each agent. The question is what a new agent starts with.</p>
+<div class="two">
+<figure><div class="crop"><div class="lh">Website Refresh</div><div class="todo"><span class="box"></span><div>Write the new About page</div></div><div class="todo"><span class="box"></span><div>Fix the broken links on Pricing<small><span class="tag"><i>C</i>Claude Code</span> added today</small></div></div><div class="todo"><span class="box"></span><div>Compress the header images<small><span class="tag"><i>C</i>Claude Code</span> added today</small></div></div></div><figcaption><b>Straight into your lists <span class="rec">Recommended</span></b>What you asked for at the start. Each keeps its badge, and one click undoes everything from that session.</figcaption></figure>
+<figure><div class="crop"><div class="lh">Website Refresh</div><div class="todo"><span class="box"></span><div>Write the new About page</div></div><div class="tray"><div class="lh"><span>From agents</span><span style="color:var(--link)">Add All</span></div><div class="todo"><span class="box s"></span><div>Fix the broken links on Pricing<small>Claude Code</small></div></div><div class="todo"><span class="box s"></span><div>Compress the header images<small>Claude Code</small></div></div></div></div><figcaption><b>Wait for your OK</b>How it works now. Nothing is on a list until you add it, so there’s always a tray to clear.</figcaption></figure>
+</div></section>
+
+<section><h2>To choose: how cloud agents reach Bureau</h2><p>Claude Code runs on your Mac and stays sealed either way. Muse and Claude Duet run in the cloud, so they need a web address. Whatever they read, Meta or Anthropic can read too.</p>
+<div class="two">
+<figure><div class="crop"><div class="path"><div>Muse or Duet<small>reads it</small></div><i></i><div class="ok">Tailscale<small>can’t read it</small></div><i></i><div>Your server<small>reads it</small></div></div></div><figcaption><b>Through Tailscale <span class="rec">Recommended</span></b>Nobody in the middle can read it, which is the promise Bureau makes now. Your server is already on Tailscale. Its Funnel feature is still in beta, and the address ends in ts.net.</figcaption></figure>
+<figure><div class="crop"><div class="path"><div>Muse or Duet<small>reads it</small></div><i></i><div class="see">Cloudflare<small>can read it</small></div><i></i><div>Your server<small>reads it</small></div></div></div><figcaption><b>Through Cloudflare</b>Uses the address you have. But Cloudflare could read everything these two agents see and write.</figcaption></figure>
+</div></section>
+</main>
+<script>
+{
+const url='https://your-server.your-tailnet.ts.net/mcp';
+const A=[
+{n:'Claude Code',i:'C',c:'#A8481A',s:'Used 4 min ago',where:'Runs on this Mac. Sealed all the way to your server.',lv:2,on:1,
+ steps:`<div class="step"><h3>Connect it</h3><p>Paste this in Terminal. It makes the key, keeps it in your Keychain, adds Bureau to Claude Code and installs its skill.</p>${code('bureau setup claude-code')}</div>`,
+ st:'Connected. It last read your day 4 minutes ago.'},
+{n:'Claude Duet',i:'D',c:'#7A4FB5',s:'Not set up',where:'Runs in the cloud, through your Claude account.',lv:1,
+ steps:`<div class="step"><h3>Add Bureau as a connector</h3><p>In Claude, open Customize › Connectors, click +, then Add custom connector. Fill in:</p><div class="kv"><span>Server URL</span><b style="overflow-wrap:anywhere">${url}</b><span>Sign-in method</span><b>API key</b><span>Send as</span><b>Authorization: Bearer</b></div><div class="acts"><button class="b">Copy URL</button><button class="b p">Make a Key and Copy It</button></div></div>
+ <div class="step"><h3>Tell Duet about it</h3>${code('Use Bureau for my to-dos and notes. Start each check-in with its catch_up tool, and put anything I need to do there.')}</div>`,st:'Waiting for its first call…'},
+{n:'Muse',i:'M',c:'#0A6CE0',s:'Not set up',where:'Runs in Meta’s cloud.',lv:1,
+ steps:`<div class="step"><h3>Ask Muse to connect</h3><p>Paste this into a chat in the Muse app.</p>${code(`Build a custom connector called Bureau for this remote MCP server (streamable HTTP): ${url}\nIt uses an API key, sent as "Authorization: Bearer". Ask me for the key in your secure prompt, not in chat. Then list its tools, call catch_up, and save how to use it as a skill.`)}</div>
+ <div class="step"><h3>Give it the key</h3><p>Paste it only into Muse’s secure prompt. It’s shown once.</p><button class="b p">Make a Key and Copy It</button></div>`,st:'Waiting for its first call…'},
+{n:'Another agent',i:'+',c:'#5F5B55',s:'Any MCP client',where:'Codex, Cursor, a script, or anything that speaks MCP.',lv:1,
+ steps:`<div class="step"><h3>On a computer of yours</h3>${code('bureau mcp')}<p>Run it as a local MCP server. Codex, Cursor and Gemini CLI each have a one-line setup here.</p></div><div class="step"><h3>In the cloud</h3>${code(url+'\nAuthorization: Bearer <its key>')}</div>`,st:'Waiting for its first call…'}];
+function code(t){return `<div class="code"><code>${t.replace(/</g,'&lt;')}</code><button class="b" data-copy>Copy</button></div>`}
+const L=[['Look','Reads what you choose below. Changes nothing.'],['Help','Reads, adds to-dos and writes its own notes.'],['Work','Also does what you give it, and edits your notes. You can undo each edit.']];
+const $=i=>document.getElementById(i);let cur=0;
+function detail(){const a=A[cur];$('det').innerHTML=`<div class="top"><span class="av" style="background:${a.c}">${a.i}</span><div><b>${a.n}</b><span>${a.where}</span></div></div>
+<div class="step"><h3>What it may do</h3><div class="seg" role="radiogroup" aria-label="What it may do">${L.map((l,i)=>`<label><input type="radio" name="lv" value="${i}" ${i===a.lv?'checked':''}><span>${l[0]}</span></label>`).join('')}</div><p style="margin:8px 0 0" id="lvt">${L[a.lv][1]} Sees Work and Personal, not the journal.</p></div>
+${a.steps}<div class="step"><div class="stat ${a.on?'':'wait'}"><span class="dot"></span>${a.st}</div>${a.on?'<div class="acts"><span class="b">What It Did…</span><span class="b">Pause</span><span class="b">Revoke…</span></div>':''}</div>`}
+function list(){$('agents').innerHTML=A.map((a,i)=>`<button data-i="${i}" aria-pressed="${i===cur}"><span class="av" style="background:${a.c}">${a.i}</span><span>${a.n}<small>${a.s}</small></span></button>`).join('')}
+$('agents').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cur=+b.dataset.i;list();detail();$('agents').children[cur].focus()});
+$('det').addEventListener('change',e=>{A[cur].lv=+e.target.value;$('lvt').textContent=L[A[cur].lv][1]+' Sees Work and Personal, not the journal.'});
+$('det').addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;try{await navigator.clipboard.writeText(b.previousElementSibling.textContent);b.textContent='Copied'}catch{b.textContent='Select it'}});
+list();detail();
+}
+</script>
+</body>
+</html>

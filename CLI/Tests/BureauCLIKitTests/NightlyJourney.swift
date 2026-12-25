@@ -5,6 +5,7 @@ import BureauEngine
 import BureauKit
 import Foundation
 import Testing
+@testable import BureauAgent
 @testable import BureauCLIKit
 
 /// M8's journeys against the real test server (`scripts/test-journeys.sh`), with a script in place of the model: it does

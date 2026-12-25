@@ -356,7 +356,7 @@ extension ServerStore {
 
     /// A model that times out tries again: the same to-do or note from the same session within ten minutes is the first one.
     func refuseRepeat(_ op: Op, now: Date, _ db: Database) throws {
-        guard op.actor.isAgent, [.todo, .note].contains(op.record.type), case .create(let fields) = op.kind else { return }
+        guard op.actor.isAgent, [.todo, .note, .project].contains(op.record.type), case .create(let fields) = op.kind else { return }
         let recent = try Row.fetchAll(db, sql: "SELECT record_id, op FROM oplog WHERE session = ? AND actor = ? AND record_type = ? AND at > ?",
                                       arguments: [op.actor.sessionID, op.actor.description, op.record.type.rawValue, Self.millis(now) - 600_000])
         for row in recent {

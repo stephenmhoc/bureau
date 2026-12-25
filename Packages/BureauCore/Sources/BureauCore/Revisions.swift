@@ -78,8 +78,31 @@ public struct AgentSelf: Codable, Sendable, Equatable {
     public var today: AgentUsage?
     /// The time zone in Settings, such as `Europe/London`: whose day it is, wherever the agent runs. nil: none is set.
     public var timeZone: String?
-    public init(name: String, permissions: Set<Permission>, scope: Scope, limits: AgentLimits? = nil, today: AgentUsage? = nil, timeZone: String? = nil) {
+    /// What I want every agent to know, from Settings › Agents.
+    public var rules: String?
+    public init(name: String, permissions: Set<Permission>, scope: Scope, limits: AgentLimits? = nil, today: AgentUsage? = nil, timeZone: String? = nil, rules: String? = nil) {
         (self.name, self.permissions, self.scope) = (name, permissions, scope)
-        (self.limits, self.today, self.timeZone) = (limits, today, timeZone)
+        (self.limits, self.today, self.timeZone, self.rules) = (limits, today, timeZone, rules)
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, permissions, morePermissions, scope, limits, today, timeZone, rules }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(name: try c.decode(String.self, forKey: .name), permissions: Set(try c.decodePermissions(.permissions, more: .morePermissions)),
+                  scope: try c.decode(Scope.self, forKey: .scope), limits: try c.decodeIfPresent(AgentLimits.self, forKey: .limits),
+                  today: try c.decodeIfPresent(AgentUsage.self, forKey: .today), timeZone: try c.decodeIfPresent(String.self, forKey: .timeZone),
+                  rules: try c.decodeIfPresent(String.self, forKey: .rules))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(permissions: permissions.sorted { $0.rawValue < $1.rawValue }, .permissions, more: .morePermissions)
+        try c.encode(scope, forKey: .scope)
+        try c.encodeIfPresent(limits, forKey: .limits)
+        try c.encodeIfPresent(today, forKey: .today)
+        try c.encodeIfPresent(timeZone, forKey: .timeZone)
+        try c.encodeIfPresent(rules, forKey: .rules)
     }
 }

@@ -54,6 +54,7 @@ public enum Wire {
         public static let revokeAgent = "/v1/agents/revoke"
         public static let pauseAgent = "/v1/agents/pause"
         public static let agentLimits = "/v1/agents/limits"
+        public static let agentAccess = "/v1/agents/access"
 
         /// Routes that take no token.
         public static let unauthenticated: Set<String> = [register, claim]

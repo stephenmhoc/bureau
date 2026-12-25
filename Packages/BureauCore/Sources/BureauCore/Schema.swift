@@ -108,6 +108,11 @@ public enum Schema {
             FieldSpec("todayKey", .sortKey),
             FieldSpec("needsYou", .bool),
             FieldSpec("assignee", .string),
+            // How an agent it was given to is getting on: a line, what it asked, my latest word to it, and the note it made.
+            FieldSpec("progress", .string),
+            FieldSpec("question", .string),
+            FieldSpec("reply", .string),
+            FieldSpec("result", .ref(.note)),
             FieldSpec("repeat", .json),
             FieldSpec("checklist", .json),
             FieldSpec("tags", .strings),
@@ -180,8 +185,12 @@ public enum Schema {
         .settings: [
             FieldSpec("timeZone", .string),
             FieldSpec("nightlyAt", .string),
+            /// What I want every agent to know: given to each when it starts.
+            FieldSpec(agentRules, .text),
         ],
     ]
+
+    public static let agentRules = "agentRules"
 
     /// The one settings record's id.
     public static let settings = RecordRef(.settings, UUID(uuidString: "5E771465-0000-4000-8000-000000000001")!)

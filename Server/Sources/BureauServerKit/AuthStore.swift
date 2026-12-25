@@ -91,6 +91,11 @@ public final class AuthStore: Sendable {
             // Null: `AgentLimits.standard`.
             try db.execute(sql: "ALTER TABLE agent ADD COLUMN limits TEXT")
         }
+        m.registerMigration("auth-v4 agent kinds") { db in
+            try db.execute(sql: "ALTER TABLE agent ADD COLUMN kind TEXT")
+            // Whether its keys work at the address for agents on the web, which isn't sealed.
+            try db.execute(sql: "ALTER TABLE agent ADD COLUMN remote BOOLEAN NOT NULL DEFAULT 0")
+        }
         return m
     }
 
@@ -285,7 +290,7 @@ public final class AuthStore: Sendable {
                           permissions: try Self.decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)),
                           paused: row["paused"], createdAt: Self.date(row["created_at"])!, lastUsed: Self.date(row["last_used"]),
                           keys: row["keys"], expiresAt: Self.date(row["expires_at"]),
-                          limits: try Self.limits(row))
+                          limits: try Self.limits(row), kind: row["kind"], remote: row["remote"])
             }
             let pending = try Row.fetchAll(db, sql: """
                 SELECT * FROM registration WHERE status = 'pending' AND expires_at > ? ORDER BY created_at
@@ -368,18 +373,20 @@ public final class AuthStore: Sendable {
         let key = Self.randomToken(prefix: "bur_")
         let t = now.timeIntervalSince1970
         try db.write { db in
-            if let agent = try Row.fetchOne(db, sql: "SELECT scope, permissions, limits FROM agent WHERE name = ? AND revoked_at IS NULL",
+            if let agent = try Row.fetchOne(db, sql: "SELECT scope, permissions, limits, remote FROM agent WHERE name = ? AND revoked_at IS NULL",
                                             arguments: [request.name]) {
                 guard try Self.decode(Scope.self, agent["scope"]) == request.scope,
                       Set(try Self.decode([String].self, agent["permissions"])) == Set(request.permissions.map(\.rawValue)),
-                      try request.limits == nil || request.limits == Self.limits(agent)
+                      try request.limits == nil || request.limits == Self.limits(agent),
+                      request.remote == nil || request.remote == agent["remote"]
                 else { throw AuthError.agentDiffers }
             } else {
                 try db.execute(sql: "DELETE FROM agent WHERE name = ?", arguments: [request.name])
-                try db.execute(sql: "INSERT INTO agent (name, scope, permissions, limits, paused, created_at) VALUES (?, ?, ?, ?, 0, ?)",
+                try db.execute(sql: "INSERT INTO agent (name, scope, permissions, limits, paused, created_at, kind, remote) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
                                arguments: [request.name, try Self.encode(request.scope),
-                                           try Self.encode(request.permissions.map(\.rawValue).sorted()), try request.limits.map(Self.encode), t])
+                                           try Self.encode(request.permissions.map(\.rawValue).sorted()), try request.limits.map(Self.encode), t, request.kind, request.remote ?? false])
             }
+            if request.replaces == true { try db.execute(sql: "DELETE FROM agent_key WHERE agent = ?", arguments: [request.name]) }
             try db.execute(sql: "INSERT INTO agent_key (id, agent, key_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
                            arguments: [UUID().uuidString, request.name, Self.hash(key), t, request.expiresAt?.timeIntervalSince1970])
         }
@@ -411,6 +418,14 @@ public final class AuthStore: Sendable {
         guard limits.isValid else { throw AuthError.invalid(Self.badLimits) }
         try db.write { db in
             try db.execute(sql: "UPDATE agent SET limits = ? WHERE name = ? AND revoked_at IS NULL", arguments: [try Self.encode(limits), name])
+            guard db.changesCount > 0 else { throw AuthError.notFound }
+        }
+    }
+
+    public func setAccess(agent name: String, permissions: [Permission], scope: Scope) throws {
+        try db.write { db in
+            try db.execute(sql: "UPDATE agent SET permissions = ?, scope = ? WHERE name = ? AND revoked_at IS NULL",
+                           arguments: [try Self.encode(Set(permissions).map(\.rawValue).sorted()), try Self.encode(scope), name])
             guard db.changesCount > 0 else { throw AuthError.notFound }
         }
     }

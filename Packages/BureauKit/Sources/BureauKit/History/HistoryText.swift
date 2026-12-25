@@ -231,6 +231,7 @@ private struct Words {
         if out.isEmpty, has("sortKey", "todayKey") { out.append("Reordered") }
         let known: Set<String> = ["title", "state", "status", "completedAt", "completedBy", "area", "project", "heading", "when", "evening",
                                   "deadline", "reminder", "repeat", "checklist", "tags", "notes", "needsYou", "assignee", "archived",
+                                  "progress", "question", "reply", "result",
                                   Schema.discarded, "sortKey", "todayKey"]
         for field in fields.subtracting(known).sorted() { out.append("Changed \(field)") }
         return out
@@ -270,6 +271,10 @@ private struct Words {
             out.append(to("needsYou").bool == true ? "Flagged as Needs you" : "No longer Needs you")
         }
         if has("assignee") { out.append(to("assignee").string.map { "Assigned to \($0)" } ?? "No longer assigned") }
+        if has("question"), let question = to("question").string { out.append("Asked: \(question)") }
+        if has("reply"), let reply = to("reply").string { out.append("Answered: \(reply)") }
+        if has("progress"), let progress = to("progress").string { out.append("Said: \(progress)") }
+        if has("result"), !to("result").isNull { out.append("Handed over a note") }
         return out
     }
 

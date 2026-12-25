@@ -48,6 +48,11 @@ extension SealedClient {
         let _: Acknowledged = try await call(Wire.Route.agentLimits, AgentLimitsRequest(name: name, limits: limits))
     }
 
+    /// What it may do and see, from its next request on.
+    public func setAccess(agent name: String, permissions: [Permission], scope: Scope) async throws {
+        let _: Acknowledged = try await call(Wire.Route.agentAccess, AgentAccessRequest(name: name, permissions: permissions, scope: scope))
+    }
+
     public func setPaused(agent name: String, _ paused: Bool) async throws {
         let _: Acknowledged = try await call(Wire.Route.pauseAgent, PauseAgentRequest(name: name, paused: paused))
     }
