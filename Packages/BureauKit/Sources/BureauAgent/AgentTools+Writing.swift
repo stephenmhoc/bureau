@@ -195,7 +195,7 @@ extension AgentTools {
         // the server names those sessions, and nothing tells one conversation there from another.
         if !isAnswered(t), let before = t.progress, let at = progressDate(t), library.now().timeIntervalSince(at) < 1800, a.fields["take_over"]?.bool != true,
            case .agent(let name, let session)? = try link.store.record(t.ref)?.updatedBy, name == link.me?.name, session != link.session,
-           ![session, link.session].contains(where: { $0.hasPrefix("cli-") }), !(session.hasPrefix("default") && link.session == "default") {
+           ![session, link.session].contains(where: { $0.hasPrefix("cli-") }), !(session.hasPrefix("default-") && link.session == "default") {
             return .object(["id": short(t.id), "done": false, "progress": .string(before), "progress_at": .string(local(at)),
                             "message": "Another conversation of yours was at this less than half an hour ago, so it was left as it is. If that has stopped, call this again with take_over."])
         }

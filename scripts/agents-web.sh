@@ -145,7 +145,7 @@ on() {
   public=${public:-${PUBLIC:-443}} lport=${lport:-${LOCAL:-8790}}
   [[ $public =~ ^(443|8443|10000)$ ]] || fail "Funnel only has the ports 443, 8443 and 10000"
   [[ $lport =~ ^[1-9][0-9]{3,4}$ ]] && (( lport >= 1024 && lport <= 65535 && lport != public )) || fail "the local port must be 1024–65535, and not the public one"
-  if [[ -n $PUBLIC && ( $PUBLIC != "$public" || $LOCAL != "$lport" ) ]]; then fail "it's on with other ports; turn it off first"; fi
+  if [[ -n $PUBLIC && -n $LOCAL && ( $PUBLIC != "$public" || $LOCAL != "$lport" ) ]]; then fail "it's on with other ports; turn it off first"; fi
   [[ $public == 443 ]] || echo "claude.ai asks for a server on port 443, so its connectors may not reach $public"
 
   # Everything that could be in the way, before anything changes.
@@ -167,18 +167,21 @@ on() {
   write_env "COMPOSE_FILE=$FILES" "BUREAU_MCP_PORT=$lport" "BUREAU_MCP_URL=$url"
   # A server from before this knows nothing of the port.
   if ! restart || ! wait_local "$lport"; then
-    off || true
+    undo
     fail "the server doesn't answer on that port, so it's off again. Is this version deployed? scripts/deploy.sh up"
   fi
   # Without the node attribute it prints a page to visit and waits there.
   if ! ssh "$HOST" "timeout 60 tailscale funnel --bg --yes --https=$public http://127.0.0.1:$lport" </dev/null 2>&1 | private || [[ $(funnel_state "$public" "$lport") != ours ]]; then
     echo "the Funnel didn't open. Does the machine have the funnel node attribute? Undoing it" >&2
-    off
+    undo
     exit 1
   fi
   echo "on: port $public is public and leads to the server's port for agents. Settings shows the address"
   check_outside "$name" "$public" 12 || fail "it's on, but the check from outside failed. Look again in a while with: scripts/deploy.sh agents-web status. Or turn it off: scripts/deploy.sh agents-web off"
 }
+
+# In a process of its own, or bash would go on past a step of it that failed, and say it's off.
+undo() { scripts/agents-web.sh off || fail "and undoing it failed too, so it may still be on. Run: scripts/deploy.sh agents-web off"; }
 
 off() {
   local files

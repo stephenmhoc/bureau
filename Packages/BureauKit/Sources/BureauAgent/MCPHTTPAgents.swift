@@ -61,6 +61,8 @@ public final class MCPHTTPAgents {
     public func answer(_ request: MCPHTTP.Request, for name: String, key: String, access: @Sendable () async throws -> AgentPolicy?) async throws -> MCPHTTP.Reply? {
         try await enter(name)
         defer { leave(name) }
+        // Whoever asked may have given up while it waited, and wouldn't know it was done.
+        try Task.checkCancellation()
         guard let policy = try await access(), policy.name == name else {
             agents[name] = nil
             return nil

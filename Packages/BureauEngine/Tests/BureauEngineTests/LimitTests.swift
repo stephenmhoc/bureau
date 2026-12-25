@@ -115,6 +115,16 @@ import Testing
         #expect(try add(["title": "Buy oats"], as: "duet") == nil)
         #expect(try add(["title": "Buy milk"], as: "third", at: 601) == nil)
         #expect(try add(["title": "Buy milk", "needsYou": true], as: "fourth") == nil)
+        // Under a heading it's in that project, not in the Inbox, and nobody outside hears of it.
+        let project = RecordRef(.project, .v7()), heading = RecordRef(.heading, .v7())
+        for (ref, f) in [(project, ["title": "Acme"]), (heading, ["title": "Offer", "project": .ref(project.id)])] as [(RecordRef, Fields)] {
+            _ = try server.push([Op(actor: .user(device: "mac"), record: ref, kind: .create(f), clock: HLC(millis: UInt64(now.timeIntervalSince1970 * 1000), counter: 0, node: "mac"))],
+                                as: .device(name: "mac", scope: .all), now: now)
+        }
+        let offer = RecordRef(.todo, .v7())
+        #expect(try add(["title": "Send it", "heading": .ref(heading.id)], on: offer, as: "muse") == nil)
+        #expect(try add(["title": "Send it"], as: "duet") == nil)
+        #expect(try add(["title": "Send it", "project": .ref(project.id)], as: "third") == "duplicate \(offer.id.uuidString.lowercased())")
         // One that's done is no reason not to add it.
         #expect(try add(["title": "Water plants"], on: done, as: "muse") == nil)
         _ = try act(.set(["state": "completed"]), on: done, as: "muse", limits: room, at: now + 2)

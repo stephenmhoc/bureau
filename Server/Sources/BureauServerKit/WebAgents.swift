@@ -23,6 +23,9 @@ public struct WebAgentsConfig: Sendable {
     public var bodyTimeout = Duration.seconds(20)
     /// Keys nobody has, looked up in the database: for everyone together, since they may all come through one proxy.
     public var unknownKeys = RateLimiter.Rule(capacity: 20, perSecond: 2)
+    /// Requests read or answered at once, for all agents together, and the bytes of theirs held meanwhile: read into values,
+    /// they can take thirty times the room.
+    public var open = 12, heldBytes = 2 << 20
     public var limits = MCPHTTPAgents.Limits()
 
     public init(port: Int, url: URL? = nil) { (self.port, self.url) = (port, url) }
@@ -56,7 +59,7 @@ final class WebAgents: HTTPResponder {
 
     private let auth: AuthStore, perCaller: RateLimiter, unknown: RateLimiter
     let agents: MCPHTTPAgents
-    private let origins: Set<String>, bodyTimeout: Duration, limits: MCPHTTPAgents.Limits, logger: Logger
+    private let origins: Set<String>, bodyTimeout: Duration, config: WebAgentsConfig, logger: Logger
     private let state = Mutex(State())
 
     private struct State {
@@ -64,13 +67,13 @@ final class WebAgents: HTTPResponder {
         var known: Set<String> = []
         var readAt = RateLimiter.now()
         /// Requests of each agent that are being read or answered.
-        var open: [String: Int] = [:]
+        var open: [String: Int] = [:], held = 0
         /// Refusals since the last one logged: one line each would let anyone fill the log.
         var refused = 0, loggedAt = -Double.infinity
     }
 
     init(_ parts: ServerParts, _ config: WebAgentsConfig, logger: Logger) throws {
-        (auth, perCaller, bodyTimeout, limits, self.logger) = (parts.auth, parts.limiters.perCaller, config.bodyTimeout, config.limits, logger)
+        (auth, perCaller, bodyTimeout, self.config, self.logger) = (parts.auth, parts.limiters.perCaller, config.bodyTimeout, config, logger)
         unknown = RateLimiter(config.unknownKeys)
         agents = MCPHTTPAgents(limits: config.limits) { InProcessTransport(parts, policy: $0) }
         // Claude's own pages, should its servers name one. No answer lets a browser read it (CORS), and nothing works without the key.
@@ -96,7 +99,7 @@ final class WebAgents: HTTPResponder {
         headers.append(contentsOf: more)
         if reply.body != nil { headers[.contentType] = "application/json" }
         // The rest of a body nobody read is waited for otherwise, however slowly it comes.
-        if reply.status >= 400 { context.channel.eventLoop.scheduleTask(in: .milliseconds(500)) { context.channel.close(promise: nil) } }
+        if reply.status >= 400 { context.channel.eventLoop.scheduleTask(in: .milliseconds(200)) { context.channel.close(promise: nil) } }
         return Response(status: .init(code: reply.status), headers: headers, body: reply.body.map { .init(byteBuffer: ByteBuffer(string: $0)) } ?? .init())
     }
 
@@ -143,7 +146,7 @@ final class WebAgents: HTTPResponder {
         if let length = request.headers[.contentLength].flatMap({ Int($0) }), length > MCPHTTP.maxBodyBytes { return (.init(status: 413), name, [:]) }
         // No more than can wait for their turn, before any body is read: it's all held in memory.
         guard state.withLock({ s in
-            guard s.open[name, default: 0] <= limits.waiting else { return false }
+            guard s.open[name, default: 0] <= config.limits.waiting, s.open.values.reduce(0, +) < config.open else { return false }
             s.open[name, default: 0] += 1
             return true
         }) else { return slowDown(5, name) }
@@ -153,6 +156,13 @@ final class WebAgents: HTTPResponder {
             return (.init(status: 413), name, [:])
         } catch { return (.init(status: 400), name, [:]) }
 
+        let size = body.count
+        guard state.withLock({ s in
+            guard s.held + size <= config.heldBytes else { return false }
+            s.held += size
+            return true
+        }) else { return slowDown(5, name) }
+        defer { state.withLock { $0.held -= size } }
         switch MCPHTTP.read(body, h) {
         case .answer(let reply): return (reply, name, [:])
         case .request(let message):
@@ -161,6 +171,8 @@ final class WebAgents: HTTPResponder {
                 return (reply, name, [:])
             } catch is MCPHTTPAgents.Busy {
                 return slowDown(5, name)
+            } catch is CancellationError {
+                return (.init(status: 503), name, [:])
             } catch { return unavailable(error, name) }
         }
     }
@@ -276,7 +288,7 @@ struct WebAgentsService: Service {
     let logger: Logger
 
     func run() async throws {
-        do { try await app.run() } catch {
+        do { try await app.run() } catch is CancellationError {} catch {
             logger.error("agents on the web can't connect: that port isn't being served", metadata: ["error": "\(type(of: error))"])
         }
         try? await gracefulShutdown()

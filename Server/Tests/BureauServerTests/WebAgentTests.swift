@@ -324,7 +324,7 @@ import FoundationNetworking
     }
 
     @Test func twoAgentsAtOnceKeepApart() async throws {
-        let web = try Web { $0.limits.running = 2; $0.limits.kept = 3 }
+        let web = try Web { $0.limits.running = 2; $0.limits.kept = 3; $0.open = 30 }
         let areas = (0..<5).map { _ in UUID() }
         var keys: [String] = []
         for (i, area) in areas.enumerated() {

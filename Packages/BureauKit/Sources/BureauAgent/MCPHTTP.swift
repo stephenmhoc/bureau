@@ -7,7 +7,7 @@ import Foundation
 /// https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
 public enum MCPHTTP {
     /// Room for the longest text an agent may write (256 KB), escaped as JSON in the worst way.
-    public static let maxBodyBytes = 2 << 20
+    public static let maxBodyBytes = 1 << 20
 
     /// The headers the rules look at.
     public struct Headers: Sendable {

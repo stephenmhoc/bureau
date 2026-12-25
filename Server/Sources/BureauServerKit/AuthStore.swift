@@ -185,7 +185,10 @@ public final class AuthStore: Sendable {
 
     /// The hashes of every key of the agents that may connect from the web.
     func remoteKeyHashes() throws -> Set<String> {
-        try db.read { try String.fetchSet($0, sql: "SELECT k.key_hash FROM agent_key k JOIN agent a ON a.name = k.agent WHERE a.remote AND a.revoked_at IS NULL") }
+        try db.read {
+            try String.fetchSet($0, sql: "SELECT k.key_hash FROM agent_key k JOIN agent a ON a.name = k.agent WHERE a.remote AND a.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?)",
+                                arguments: [Date().timeIntervalSince1970])
+        }
     }
 
     // MARK: Setup codes and registration
