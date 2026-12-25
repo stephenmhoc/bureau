@@ -72,6 +72,19 @@ struct AgentTests {
         #expect(try todo(id).work == .asking("May or June?"))
     }
 
+    @Test func anAnswerImChangingIsNoDraftUntilItDiffers() throws {
+        let id = add("Compare venues", ["assignee": "claude-code", "question": "May or June?", "reply": "June"])
+        model.open(id)
+        model.card?.startReply("June")
+        #expect(AgentReplies[id] == "")
+        model.card?.reply = "Jun"
+        #expect(AgentReplies[id] == "Jun")
+        // Left half typed, it's there to see when the to-do is opened again.
+        model.close()
+        model.open(id)
+        #expect(model.card?.isReplying == true && model.card?.reply == "Jun")
+    }
+
     @Test func whatCameBackCanBeSentBack() throws {
         let id = add("Compare venues", ["assignee": "claude-code"])
         library.set(RecordRef(.todo, id), ["state": "completed", "completedAt": .string(Date.now.ISO8601Format()), "completedBy": .string(Actor.agent(agent: "claude-code", session: "s1").description)])
@@ -136,6 +149,12 @@ struct AgentTests {
         defer { UIPasteboard.remove(withName: board.name) }
         AgentKeyClipboard.copy("bureau-key", to: board)
         #expect(board.string == "bureau-key")
+    }
+
+    @Test func aSkillReadsAsTextNotMarkdown() {
+        let text = "---\nname: x\n---\n\n# Plan\n\nStart with\ncatch_up.\n\n1. Look\n   closely\n- Ask\n\n```\na\n  b\n```\n"
+        #expect(SkillText.blocks(text) == [.heading("Plan", level: 1), .paragraph("Start with catch_up."), .item("Look closely", marker: "1.", depth: 0),
+                                           .item("Ask", marker: "•", depth: 0), .code("a\n  b")])
     }
 
     // MARK: What it may do

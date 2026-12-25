@@ -271,6 +271,10 @@ private struct FinishedRow: View {
             Button("Send Back…", systemImage: "arrow.uturn.backward") { model.startSendingBack(todo.id) }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            Button("Show in Logbook") { model.reveal(todo.id) }
+            Button("Send Back") { model.startSendingBack(todo.id) }
+        }
         .accessibilityHint(note == nil ? "Shows it in the Logbook" : "Opens what it made")
     }
 }

@@ -167,7 +167,11 @@ private struct SyncSettings: View {
         do { try app.publishing.removeAllSites(); return true } catch { problem = AppModel.blogsProblem; return false }
     }
 
-    private func disconnect(erase: Bool) { if !app.disconnect(eraseLocalData: erase) { problem = app.disconnectProblem } }
+    private func disconnect(erase: Bool) { 
+        guard app.disconnect(eraseLocalData: erase) else { problem = app.disconnectProblem; return }
+        AgentRoster.shared.forget()
+        if erase { AgentReplies.forget(); HouseRulesDraft.kept = nil }
+    }
 
     /// A new token for this same device.
     private func renew(_ link: String) {

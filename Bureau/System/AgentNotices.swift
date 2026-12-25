@@ -1,6 +1,7 @@
 import BureauKit
 import CryptoKit
 import Foundation
+import UIKit
 import UserNotifications
 import os
 
@@ -78,7 +79,8 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         // Answered since, here or on another device.
         let old = await center.deliveredNotifications().filter { n in (n.request.content.userInfo[Name.key] as? String).map { !waiting.contains($0) } ?? false }
         if !old.isEmpty { center.removeDeliveredNotifications(withIdentifiers: old.map(\.request.identifier)) }
-        guard !onScreen, !new.isEmpty, app.reminders.permission == .allowed else { return }
+        // `onScreen` isn't true yet while a launch is on its way there.
+        guard !onScreen, UIApplication.shared.applicationState == .background, !new.isEmpty, app.reminders.permission == .allowed else { return }
         let reminded = Set(library.reminderPlan().items.map(\.id))
         for ask in new {
             do { try await center.add(Self.request(for: ask, hasReminder: reminded.contains(ask.todo))) } catch { Self.log.error("couldn't say that an agent asks") }
@@ -114,25 +116,34 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         switch response.actionIdentifier {
         case Name.reply:
             guard let text = (response as? UNTextInputNotificationResponse)?.userText else { return }
-            await app.reminders.whileResponding? { self.reply(text, to: id) }
+            var sent = false
+            await app.reminders.whileResponding? { sent = self.reply(text, to: id) }
+            // After the sync that follows, which would clear it away.
+            if !sent { await sayNotSent(id) }
         case UNNotificationDefaultActionIdentifier: app.reminders.revealing = id
         default: break
         }
     }
 
-    /// Answers, or keeps the words for the to-do's own field and says so.
-    func reply(_ text: String, to id: UUID) {
-        guard !text.allSatisfy(\.isWhitespace) else { return }
+    /// Answers, or keeps the words for the to-do's own field and gives false.
+    @discardableResult
+    func reply(_ text: String, to id: UUID) -> Bool {
+        guard !text.allSatisfy(\.isWhitespace) else { return true }
         if let library = app.library, library.snapshot.todo(id)?.isAsking == true {
             library.answer(id, text)
-            if case .answered = library.snapshot.todo(id)?.work { return }
+            if case .answered = library.snapshot.todo(id)?.work { AgentReplies[id] = ""; return true }
         }
         AgentReplies[id] = text
+        return false
+    }
+
+    private func sayNotSent(_ id: UUID) async {
         let content = UNMutableNotificationContent()
         content.title = "Your answer wasn’t sent"
         content.body = "Open the to-do to send it again."
         content.sound = .default
         content.userInfo = [Name.todo: id.uuidString]
-        center.add(UNNotificationRequest(identifier: id.uuidString, content: content, trigger: nil))
+        // Never under the to-do's own id, where a reminder may be waiting.
+        try? await center.add(UNNotificationRequest(identifier: "ask-" + id.uuidString, content: content, trigger: nil))
     }
 }

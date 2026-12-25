@@ -13,6 +13,8 @@ final class AgentAccessEditor {
     private(set) var error: String?
     /// nil while there's no agent to change.
     @ObservationIgnored var send: ((Set<Permission>, Scope) async throws -> Void)?
+    /// Told why a choice didn't get through.
+    @ObservationIgnored var failed: ((String) -> Void)?
     @ObservationIgnored var delay: Duration = .milliseconds(600)
     /// What the server has.
     @ObservationIgnored private var saved: (permissions: Set<Permission>, scope: Scope)?
@@ -93,13 +95,15 @@ final class AgentAccessEditor {
                 try await send(new.permissions, new.scope)
                 saved = new
             } catch {
-                self.error = DeviceAdmin.describe(error)
+                let why = DeviceAdmin.describe(error)
+                self.error = why
+                failed?(why)
                 // Nothing on screen may say it can do less than it can.
                 if waiting == nil, let saved, permissions == new.permissions, scope == new.scope { (permissions, scope) = saved }
             }
         }
     }
 
-    /// For tests: once everything has been sent.
+    /// Once everything has been sent.
     func settle() async { flush(); await sending?.value }
 }

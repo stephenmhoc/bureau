@@ -27,7 +27,7 @@ struct ListScreen: View {
         let content = dated.content
         let trashed = model.session.list == .trash ? library.trashedLists() : []
         let notes = model.session.list == .today ? library.snapshot.pinnedNotes : library.snapshot.notes(in: model.session.list)
-        let finished = model.finishedByAgents
+        let finished = model.finishedByAgents(besides: content)
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {

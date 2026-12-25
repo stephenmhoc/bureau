@@ -59,7 +59,6 @@ final class AgentRoster {
     func forget() {
         (known, asked) = (nil, nil)
         store?.removeObject(forKey: Self.key)
-        AgentReplies.forget()
     }
 }
 

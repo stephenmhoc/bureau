@@ -48,7 +48,7 @@ final class AgentTests: XCTestCase {
         var more: [String] = []
         if look.contains("dark") { more += ["-appearance", "dark"] } else { more += ["-appearance", "light"] }
         if look.contains("large") { more += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
-        if isPad { more += ["-BureauSampleLandscape", "YES"] }
+        if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         func shot(_ name: String) {
             pause(1)
             let to = URL(filePath: folder).appending(path: "\(isPad ? "ipad" : "iphone")-\(look)-\(name).png")
@@ -78,9 +78,9 @@ final class AgentTests: XCTestCase {
         rows("inbox", "inbox")
         rows("project:Website Refresh", "project")
         rows("logbook", "logbook") {
-            any("Shortlist venues").tap()
+            app.staticTexts["Shortlist venues with parking"].firstMatch.tap()
             shot("card-done")
-            any("Venue comparison").tap()
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Venue comparison")).firstMatch.tap()
             shot("result")
         }
 
@@ -95,8 +95,10 @@ final class AgentTests: XCTestCase {
             pause()
         }
         func page(_ title: String, _ name: String, scrolls: Int = 0) {
-            scroll(to: title)
-            any(title).tap()
+            // On an iPad the list behind the sheet has agents' names too.
+            let row = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+            for _ in 0..<8 where !row.isHittable { app.swipeUp(velocity: .slow) }
+            row.tap()
             shot(name)
             for i in 0..<scrolls { app.swipeUp(velocity: .slow); shot("\(name)-\(i + 2)") }
         }
@@ -117,7 +119,10 @@ final class AgentTests: XCTestCase {
         settings("work")
         page("House Rules", "rules")
         settings("waiting")
-        page("Claude Duet", "duet-waiting", scrolls: 1)
+        page("Claude Duet", "duet-waiting", scrolls: 2)
+        scroll(to: "Plan my day")
+        any("Plan my day").tap()
+        shot("skill")
         settings("off")
         shot("agents-off")
         page("Muse", "muse-off")

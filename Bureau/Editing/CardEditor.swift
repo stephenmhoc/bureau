@@ -16,9 +16,11 @@ final class CardEditor: CardEditing {
     var notes: String { didSet { if notes != oldValue { saveSoon() } } }
     var checklist: [ChecklistItem] { didSet { if checklist != oldValue { saveSoon() } } }
     /// What I'm answering the agent that has it. Not part of the to-do until it's sent.
-    var reply: String { didSet { if reply != oldValue { AgentReplies[id] = reply } } }
+    var reply: String { didSet { if reply != oldValue { AgentReplies[id] = reply == sent ? "" : reply } } }
     /// Whether there's a field for it when the agent isn't asking: to change an answer, or to say what's still to do.
     private(set) var isReplying = false
+    /// The answer being changed, which is no draft until it differs.
+    @ObservationIgnored private var sent = ""
     var focus: CardField?
     @ObservationIgnored var focusAfterPicker: CardField?
 
@@ -34,15 +36,20 @@ final class CardEditor: CardEditing {
         (title, notes, checklist, reply) = (todo.title, todo.notes, todo.checklist, AgentReplies[todo.id])
         base = todo
         self.session = session
+        // One that couldn't be sent from a notification, or was left half typed.
+        switch todo.work {
+        case .answered, .done: isReplying = !reply.isEmpty
+        default: break
+        }
     }
 
     /// - Parameter text: what to start from, unless something was already being typed.
     func startReply(_ text: String = "") {
-        if reply.isEmpty { reply = text }
+        if reply.isEmpty { (sent, reply) = (text, text) }
         withAnimation(EditMotion.rows) { isReplying = true; focus = .reply }
     }
 
-    func sentReply() { withAnimation(EditMotion.rows) { (reply, isReplying, focus) = ("", false, nil) } }
+    func sentReply() { withAnimation(EditMotion.rows) { (sent, reply, isReplying, focus) = ("", "", false, nil) } }
 
     private static func line(_ s: String) -> String {
         s.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)

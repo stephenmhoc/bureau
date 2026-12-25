@@ -31,39 +31,28 @@ extension DeviceAdmin {
     func keepFresh(_ app: AppModel) async {
         guard app.hasDevices else { return }
         while !Task.isCancelled, let wait = await reload(app) {
-            if let list { AgentRoster.shared.learn(list) }
             try? await Task.sleep(for: max(wait, .seconds(isAdding ? 2 : 5)))
         }
     }
 }
+
+private struct AgentChoice: Hashable { var kind: AgentKind, name: String? }
 
 /// Settings › Agents: those that can reach the server, those that could, and what goes for all of them.
 struct AgentsView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var phase
     @State private var admin = DeviceAdmin()
+    /// Why the last choice on an agent's page didn't get through, when I'd already left it.
+    @State private var unsaved: String?
 
     var body: some View {
         Form {
             if let problem { Section { Text(problem).foregroundStyle(admin.error == nil || isLimited ? Palette.muted : Palette.due) } }
+            if let unsaved { Section { Text(unsaved).foregroundStyle(Palette.due) } }
             if let list = admin.agentList, !isLimited {
-                if !list.agents.isEmpty {
-                    Section {
-                        ForEach(sorted(list.agents)) { a in
-                            NavigationLink { AgentPage(kind: a.setupKind, name: a.name, admin: admin) } label: {
-                                AgentRow(title: a.title, detail: AgentStanding(a).text, isConnected: AgentStanding(a).isConnected)
-                            }
-                        }
-                    }
-                }
-                let new = AgentKind.allCases.filter { kind in kind == .other || !list.agents.contains { $0.setupKind == kind } }
-                if admin.makesAgents {
-                    Section("Add an Agent") {
-                        ForEach(new) { kind in
-                            NavigationLink { AgentPage(kind: kind, name: nil, admin: admin) } label: { AgentRow(title: kind.title, detail: kind.whereItRuns, isOther: kind == .other) }
-                        }
-                    }
-                }
+                made(sorted(list.agents))
+                if admin.makesAgents { unmade(list.agents) }
             } else if admin.error == nil, !isLimited {
                 HStack(spacing: 10) { ProgressView(); Text("Loading…").foregroundStyle(.secondary) }
             }
@@ -81,6 +70,29 @@ struct AgentsView: View {
         .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
         .task(id: phase == .active ? app.connection?.token : nil) { if phase == .active { await admin.keepFresh(app) } }
         .refreshable { await admin.reload(app) }
+        .onChange(of: admin.list) { _, list in if let list { AgentRoster.shared.learn(list) } }
+        // By value: a link that opened its page itself would take it away when its row goes, as it does once a key is made.
+        .navigationDestination(for: AgentChoice.self) { AgentPage(kind: $0.kind, name: $0.name, admin: admin, unsaved: $unsaved) }
+    }
+
+    @ViewBuilder private func made(_ agents: [AgentInfo]) -> some View {
+        if !agents.isEmpty {
+            Section {
+                ForEach(agents) { a in
+                    let standing = AgentStanding(a)
+                    NavigationLink(value: AgentChoice(kind: a.setupKind, name: a.name)) { AgentRow(title: a.title, detail: standing.text, isConnected: standing.isConnected) }
+                }
+            }
+        }
+    }
+
+    private func unmade(_ agents: [AgentInfo]) -> some View {
+        let made = agents.map(\.setupKind), kinds: [AgentKind] = AgentKind.allCases.filter { $0 == .other || !made.contains($0) }
+        return Section("Add an Agent") {
+            ForEach(kinds) { kind in
+                NavigationLink(value: AgentChoice(kind: kind, name: nil)) { AgentRow(title: kind.title, detail: kind.whereItRuns, isOther: kind == .other) }
+            }
+        }
     }
 
     private var isLimited: Bool { app.library?.isWhole == false }
@@ -142,7 +154,16 @@ private struct AgentRow: View {
     }
 }
 
-/// One note for every agent, saved on leaving it.
+/// House rules that couldn't be saved, for the next time they're opened.
+enum HouseRulesDraft {
+    private static let key = "houseRulesDraft"
+    static var kept: String? {
+        get { UserDefaults.standard.string(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
+/// One note for every agent, saved as it's typed.
 struct HouseRulesView: View {
     let library: Library
     @Environment(\.scenePhase) private var phase
@@ -168,16 +189,22 @@ struct HouseRulesView: View {
             .background(Palette.pane.ignoresSafeArea())
             .accessibilityLabel("House Rules")
             .safeAreaInset(edge: .bottom) {
-                Text("Every agent reads this, including those in the cloud.").font(.footnote).foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center).padding(12).opacity(focused ? 0 : 1)
+                if !focused {
+                    Text("Every agent reads this, including those in the cloud.").font(.footnote).foregroundStyle(Palette.muted)
+                        .multilineTextAlignment(.center).padding(12)
+                }
             }
             .navigationTitle("House Rules").navigationBarTitleDisplayMode(.inline)
             .toolbar { if focused { ToolbarItem(placement: .confirmationAction) { Button("Done") { focused = false; save() } } } }
             .onChange(of: library.agentRules, initial: true) { _, new in
-                if saved == nil || text == saved { text = new }
+                if saved == nil { text = HouseRulesDraft.kept ?? new } else if text == saved { text = new }
                 saved = new
             }
-            .onAppear { if text.isEmpty { focused = true } }
+            .onAppear { if library.agentRules.isEmpty { focused = true } }
+            .task(id: text) {
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { save() }
+            }
             .onChange(of: phase) { if phase != .active { save() } }
             .onDisappear(perform: save)
             .alert("The house rules couldn’t be saved", isPresented: $failed) {}
@@ -185,6 +212,6 @@ struct HouseRulesView: View {
 
     private func save() {
         guard let saved, text != saved else { return }
-        if library.setAgentRules(text) { self.saved = text } else { failed = true }
+        if library.setAgentRules(text) { (self.saved, HouseRulesDraft.kept) = (text, nil) } else { (HouseRulesDraft.kept, failed) = (text, true) }
     }
 }

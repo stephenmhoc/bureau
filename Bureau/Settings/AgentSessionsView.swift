@@ -10,6 +10,7 @@ struct AgentSessionsView: View {
     @State private var work: [AgentSessionWork]?
     /// Those the server hasn't undone yet.
     @State private var undoing: Set<UUID> = []
+    @State private var problem: String?
 
     var body: some View {
         List {
@@ -24,6 +25,7 @@ struct AgentSessionsView: View {
         .onChange(of: library.snapshot, initial: true) { read() }
         .onChange(of: app.syncStatus) { read() }
         .refreshable { app.syncNow() }
+        .alert("Couldn’t undo that session", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {} message: { Text(problem ?? "") }
     }
 
     private func read() {
@@ -32,7 +34,10 @@ struct AgentSessionsView: View {
         withAnimation(work == nil ? nil : Motion.rows(reduce: UIAccessibility.isReduceMotionEnabled)) { (work, undoing) = (new, waiting) }
     }
 
-    private func undo(_ id: UUID) { library.undoSession(id); read() }
+    private func undo(_ id: UUID) {
+        library.reportingErrors(to: { problem = $0 }) { library.undoSession(id) }
+        read()
+    }
 }
 
 private struct SessionSection: View {
@@ -47,10 +52,14 @@ private struct SessionSection: View {
     private static let few = 6
 
     var body: some View {
-        let session = work.session, all = work.made.map { ($0, false) } + work.changed.map { ($0, true) }
+        // Headings, and what has since been deleted, have no row to open.
+        let session = work.session, all = (work.made.map { ($0, false) } + work.changed.map { ($0, true) }).filter { SessionItem($0.0, library) != nil }
+        // The server says what it undid a moment after it has.
+        let isUndoing = isUndoing || session.undoneAt != nil && session.undone == nil
         let shown = showsAll || all.count <= Self.few + 1 ? all : Array(all.prefix(Self.few))
         Section {
             ForEach(shown, id: \.0) { ref, isChange in ItemRow(ref: ref, isChange: isChange, library: library) }
+            if all.isEmpty, session.undoneAt == nil { Text("What it did has been deleted since.").foregroundStyle(Palette.muted) }
             if shown.count < all.count { Button("Show All \(all.count)") { withAnimation { showsAll = true } } }
             if let undone = session.undoneAt, !isUndoing { undoneRow(undone) }
             if isUndoing {

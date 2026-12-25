@@ -124,6 +124,8 @@ private struct CardChips: View {
         chip(.tags, value: todo.tags.isEmpty ? nil : todo.tags.joined(separator: ", "), name: "Tags", "tag") {
             model.setTags(todo.id, [])
         }
+        // Near enough to the front to be seen without scrolling.
+        GiveChip(todo: todo, model: model)
         let due = todo.deadline.map { $0 <= today } ?? false
         chip(.deadline, value: todo.deadline.map { DayText.when($0, today: today, calendar: cal) }, name: "Deadline", "flag.fill",
              due ? Palette.due : Palette.ink) {
@@ -139,7 +141,6 @@ private struct CardChips: View {
                 .accessibilityLabel("Add Checklist")
                 .transition(EditMotion.arrival)
         }
-        GiveChip(todo: todo, model: model)
         ForEach(s.linkedNotes(of: todo.ref)) { note in
             Button { model.openNote(note.id) } label: { ChipLabel(text: note.displayTitle, symbol: "note.text", tint: Palette.note) }
                 .buttonStyle(ChipStyle())

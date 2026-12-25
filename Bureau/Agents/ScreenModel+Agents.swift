@@ -17,15 +17,15 @@ extension ScreenModel {
     func sendReply() {
         guard let card, let todo = library.snapshot.todo(card.id) else { return }
         let text = card.reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sent: Bool
         if case .done = todo.work {
-            agentStep("Send Back") { library.sendBack(todo.id, text, undo: undo) }
+            sent = agentStep("Send Back") { library.sendBack(todo.id, text, undo: undo) }
         } else {
             guard !text.isEmpty, todo.isOpen else { return }
-            agentStep("Answer") { library.answer(todo.id, text, undo: undo) }
+            sent = agentStep("Answer") { library.answer(todo.id, text, undo: undo) }
         }
         // Where it couldn't be saved, what was typed is still there to send again.
-        guard case .answered = library.snapshot.todo(todo.id)?.work else { return }
-        card.sentReply()
+        if sent { card.sentReply() }
     }
 
     /// Opens a to-do an agent finished, ready for what's still to do.
@@ -35,18 +35,22 @@ extension ScreenModel {
         card.startReply()
     }
 
-    private func agentStep(_ name: String, _ body: () -> Void) {
+    /// False if it couldn't be saved.
+    @discardableResult
+    private func agentStep(_ name: String, _ body: () -> Void) -> Bool {
         flushEdits()
-        Self.animated { session.perform { undo.step(name, body) } }
+        var failed = false
+        Self.animated { failed = session.failed { undo.step(name, body) } }
+        return !failed
     }
 
     /// What agents finished today that this list no longer shows, latest first.
-    var finishedByAgents: [Todo] {
+    func finishedByAgents(besides content: ListContent) -> [Todo] {
         guard session.list == .today else { return [] }
         let shown = Set(content.allTodos.map(\.id)), start = library.calendar.startOfDay(for: library.now())
         return library.snapshot.todos.filter { t in
-            guard case .done = t.work, t.completedBy?.isAgent == true, let at = t.completedAt else { return false }
-            return at >= start && !shown.contains(t.id)
+            guard let at = t.completedAt, at >= start, t.completedBy?.isAgent == true, case .done = t.work else { return false }
+            return !shown.contains(t.id)
         }.sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
     }
 }
