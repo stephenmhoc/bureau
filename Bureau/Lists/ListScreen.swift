@@ -16,6 +16,7 @@ struct ListScreen: View {
     var hidesSidebar = false
     @Environment(Library.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var showsTitle = false
     /// What it takes, over the safe area, to float things 34pt from the screen's bottom.
     @State private var bottomGap: CGFloat = 0
@@ -83,7 +84,7 @@ struct ListScreen: View {
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.bottom } action: { old, new in
                 guard new < old else { return }
                 withAnimation(Motion.card(reduce: reduceMotion)) {
-                    if model.draft != nil { scroller.scrollTo(DraftCard.scrollID) } else if let id = model.openTodo { scroller.scrollTo(id) }
+                    if model.draft != nil { scroller.scrollTo(DraftCard.scrollID) } else if let id = model.openTodo { show(id, scroller) }
                 }
             }
             // Only as far as it takes.
@@ -92,7 +93,7 @@ struct ListScreen: View {
             }
             .onChange(of: model.openTodo) { _, id in
                 // Only as far as it takes to have the whole card in view.
-                if let id { withAnimation(Motion.card(reduce: reduceMotion)) { scroller.scrollTo(id) } }
+                if let id { withAnimation(Motion.card(reduce: reduceMotion)) { show(id, scroller) } }
             }
         }
         .onDrop(of: [.bureauTodos], delegate: TodoDropDelegate(model: model))
@@ -122,6 +123,13 @@ struct ListScreen: View {
         .background { SwipeBackEnabler() }
         .sensoryFeedback(.selection, trigger: model.selection.count)
         .sensoryFeedback(.selection, trigger: model.insertion?.spot)
+    }
+
+    /// In the largest text a card is taller than the screen, so its bottom would come into view without what matters.
+    private func show(_ id: UUID, _ scroller: ScrollViewProxy) {
+        if !textSize.isAccessibilitySize { scroller.scrollTo(id) }
+        else if model.card?.focus == .reply { scroller.scrollTo(AgentPanel.replyID, anchor: .bottom) }
+        else { scroller.scrollTo(id, anchor: .top) }
     }
 
     // MARK: Bars

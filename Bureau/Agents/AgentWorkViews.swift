@@ -31,19 +31,23 @@ extension AgentWork {
 /// How it's going with the agent that has the open to-do: where it has got to, what it asks with a field to answer in,
 /// or what it made.
 struct AgentPanel: View {
+    static let replyID = "reply"
+
     let todo: Todo
     @Bindable var card: CardEditor
     let model: ScreenModel
     @Environment(Library.self) private var library
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         if let worker = todo.worker, let work = todo.work {
             let agent = AgentTitle.of(worker)
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    AgentAvatar(name: agent, size: 20).accessibilityHidden(true)
+                let isBig = textSize.isAccessibilitySize, layout = isBig ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    if !isBig { AgentAvatar(name: agent, size: 20).accessibilityHidden(true) }
                     Text(heading(work, agent)).fontWeight(.semibold).foregroundStyle(AgentStyle.text(agent))
-                    Spacer(minLength: 0)
+                    if !isBig { Spacer(minLength: 0) }
                     if case .done = work, let at = todo.completedAt { Text(DayText.edited(at, today: library.today, calendar: library.calendar)).foregroundStyle(Palette.muted) }
                 }
                 .font(.subheadline)
@@ -139,6 +143,7 @@ struct AgentPanel: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { card.focus = .reply }
+        .id(Self.replyID)
         .transition(.opacity)
     }
 }

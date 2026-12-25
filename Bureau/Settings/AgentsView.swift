@@ -45,6 +45,7 @@ struct AgentsView: View {
     @State private var admin = DeviceAdmin()
     /// Why the last choice on an agent's page didn't get through, when I'd already left it.
     @State private var unsaved: String?
+    @State private var shown: AgentChoice?
 
     var body: some View {
         Form {
@@ -71,8 +72,8 @@ struct AgentsView: View {
         .task(id: phase == .active ? app.connection?.token : nil) { if phase == .active { await admin.keepFresh(app) } }
         .refreshable { await admin.reload(app) }
         .onChange(of: admin.list) { _, list in if let list { AgentRoster.shared.learn(list) } }
-        // By value: a link that opened its page itself would take it away when its row goes, as it does once a key is made.
-        .navigationDestination(for: AgentChoice.self) { AgentPage(kind: $0.kind, name: $0.name, admin: admin, unsaved: $unsaved) }
+        // Not by links: one would take its page away when its row goes, as it does once a key is made.
+        .navigationDestination(item: $shown) { AgentPage(kind: $0.kind, name: $0.name, admin: admin, unsaved: $unsaved) }
     }
 
     @ViewBuilder private func made(_ agents: [AgentInfo]) -> some View {
@@ -80,7 +81,7 @@ struct AgentsView: View {
             Section {
                 ForEach(agents) { a in
                     let standing = AgentStanding(a)
-                    NavigationLink(value: AgentChoice(kind: a.setupKind, name: a.name)) { AgentRow(title: a.title, detail: standing.text, isConnected: standing.isConnected) }
+                    Button { shown = AgentChoice(kind: a.setupKind, name: a.name) } label: { AgentRow(title: a.title, detail: standing.text, isConnected: standing.isConnected) }.buttonStyle(.plain)
                 }
             }
         }
@@ -90,7 +91,7 @@ struct AgentsView: View {
         let made = agents.map(\.setupKind), kinds: [AgentKind] = AgentKind.allCases.filter { $0 == .other || !made.contains($0) }
         return Section("Add an Agent") {
             ForEach(kinds) { kind in
-                NavigationLink(value: AgentChoice(kind: kind, name: nil)) { AgentRow(title: kind.title, detail: kind.whereItRuns, isOther: kind == .other) }
+                Button { shown = AgentChoice(kind: kind, name: nil) } label: { AgentRow(title: kind.title, detail: kind.whereItRuns, isOther: kind == .other) }.buttonStyle(.plain)
             }
         }
     }
@@ -135,10 +136,12 @@ private struct AgentRow: View {
     /// Not one agent but any.
     var isOther = false
     @ScaledMetric private var size: CGFloat = 34
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         HStack(spacing: 14) {
-            if isOther {
+            // The largest text needs the width.
+            if textSize.isAccessibilitySize {} else if isOther {
                 Circle().fill(Palette.pill).frame(width: size, height: size).overlay { Glyph("plus", size: 18).foregroundStyle(Palette.muted) }
             } else { AgentAvatar(name: title, size: size).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 2) {
@@ -148,8 +151,12 @@ private struct AgentRow: View {
                     Text(detail).font(.subheadline).foregroundStyle(Palette.muted)
                 }
             }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
         }
         .padding(.vertical, 2)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
