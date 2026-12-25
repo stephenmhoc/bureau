@@ -33,7 +33,7 @@ struct NoteHistoryPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous).inset(by: -30))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("History")
-        .alert("Undo everything \(undoing?.agent ?? "") did in this session?", isPresented: Binding(get: { undoing != nil }, set: { if !$0 { undoing = nil } })) {
+        .alert("Undo everything \(undoing.map { AgentStyle.name($0.agent) } ?? "") did in this session?", isPresented: Binding(get: { undoing != nil }, set: { if !$0 { undoing = nil } })) {
             Button("Undo Session", role: .destructive) { if let undoing { review.undoSession(undoing.id) } }
             Button("Cancel", role: .cancel) {}
         } message: {

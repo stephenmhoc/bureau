@@ -495,6 +495,9 @@ struct ListHeader: View {
                         .disabled(!model.canEmptyTrash)
                 }
             }
+            if case .project(let p) = model.list, library.snapshot.project(p)?.createdBy.isAgent == true {
+                ProjectMaker(project: library.snapshot.project(p)).padding(.leading, 32)
+            }
             if case .project = model.list, let text = model.headerText {
                 GrowingTextEditor(text: Bindable(text).shown.notes, placeholder: "Notes")
                     .padding(.leading, 27)
@@ -738,6 +741,7 @@ private struct ProjectLinkRow: View {
                 if detailed, !project.notes.isEmpty {
                     Image(systemName: "note.text").font(.system(size: 11)).foregroundStyle(Palette.metaIcon).help("Has notes")
                 }
+                ProjectMaker(project: project)
                 Spacer()
                 if detailed {
                     if project.isOpen, open > 0 {
@@ -828,11 +832,17 @@ private struct DatedProjectRow: View {
                         .foregroundStyle(project.isOpen ? Palette.ink : Palette.muted)
                         .lineLimit(1)
                         .frame(minHeight: 20)
-                    if let a = library.snapshot.area(project.area) {
-                        Label(a.title, systemImage: areaSymbol(a.title))
-                            .labelStyle(.tightIcon)
-                            .font(.system(size: 11))
-                            .foregroundStyle(Palette.muted)
+                    let area = library.snapshot.area(project.area)
+                    if area != nil || project.createdBy.isAgent {
+                        HStack(spacing: 10) {
+                            ProjectMaker(project: project)
+                            if let area {
+                                Label(area.title, systemImage: areaSymbol(area.title))
+                                    .labelStyle(.tightIcon)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Palette.muted)
+                            }
+                        }
                     }
                 }
                 Spacer(minLength: 0)

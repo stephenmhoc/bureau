@@ -150,6 +150,7 @@ private struct MainWindowContent: View {
             model.closeFound()
             model.closeNote()
         }
+        .modifier(KeepsAgentRoster(app: app))
         .modifier(OutsideRequests(model: model, quickFind: quickFind))
         .onAppear { model.undo = undoManager }
         .onChange(of: undoManager) { _, new in model.undo = new }

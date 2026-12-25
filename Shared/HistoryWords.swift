@@ -37,7 +37,7 @@ enum HistoryWords {
         }
     }
 
-    static func undoRemaining(of agent: String) -> String { "Undo \(agent)’s Remaining Edits" }
+    static func undoRemaining(of agent: String) -> String { "Undo \(AgentStyle.name(agent))’s Remaining Edits" }
     static func showAll(_ lines: Int) -> String { "Show All \(lines) Lines" }
 
     /// - Parameter day: "today", "yesterday" or a date.

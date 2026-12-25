@@ -31,7 +31,7 @@ struct TodoRow: View {
                     }
                 }
                 .frame(minHeight: 20)
-                TodoMeta(todo: todo, list: list, showsContext: model.showsContext(of: todo, in: list))
+                TodoMeta(todo: todo, list: list, showsContext: model.showsContext(of: todo, in: list), openResult: list == .trash ? nil : { model.openResult(of: todo) })
             }
             Spacer(minLength: 0)
         }
@@ -43,6 +43,7 @@ struct TodoRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(todo.state == .completed ? "Completed" : todo.state == .canceled ? "Canceled" : "")
         .accessibilityAction(named: todo.isDone ? "Mark as Open" : "Complete") { toggle() }
+        .accessibilityActions { if list != .trash, let note = todo.resultNote(in: library.snapshot) { Button("Open \(note.displayTitle)") { model.openResult(of: todo) } } }
     }
 
     /// Things greys a title as its box is checked, but the Logbook lists completed titles in full ink;
@@ -70,6 +71,8 @@ struct TodoMeta: View {
     let list: ListID
     /// Whether it names the to-do's project or area.
     let showsContext: Bool
+    /// Opens the note an agent handed over, where that can be done.
+    var openResult: (() -> Void)?
     @Environment(Library.self) private var library
 
     var body: some View {
@@ -98,11 +101,28 @@ struct TodoMeta: View {
         let today = library.today
         let cal = library.calendar
         var out: [Part] = []
-        if todo.needsYou {
+        let worker = todo.worker, work = todo.work
+        var isAsking = false
+        if case .asking = work { isAsking = true }
+        // What it asks says as much.
+        if todo.needsYou, !isAsking {
             out.append(Part("needs", Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou)))
         }
-        if let agent = todo.agentName {
-            out.append(Part("agent", AgentBadge(name: agent)))
+        if let agent = todo.agentName, agent != worker || work == nil {
+            out.append(Part("agent", AgentBadge(name: agent).fixedSize()))
+        }
+        if let worker, let work {
+            out.append(Part("work", AgentBadge(name: worker, label: AgentWords.label(todo, work, worker)).fixedSize()))
+            // The words give way first when there isn't room.
+            if let line = AgentWords.line(work) {
+                out.append(Part("line", Text(verbatim: line).foregroundStyle(isAsking ? Palette.needsYou : Palette.muted).truncationMode(.tail).help(line).layoutPriority(-1)))
+            }
+            if case .done = work, let note = todo.resultNote(in: s) {
+                let label = Label { Text(note.displayTitle).fontWeight(.medium).foregroundStyle(openResult == nil ? Palette.muted : Palette.textButton) } icon: { Image(systemName: "note.text") }.labelStyle(.tightIcon(Palette.note))
+                out.append(Part("result", Group {
+                    if let openResult { Button(action: openResult) { label.contentShape(Rectangle()) }.buttonStyle(.plain).help("Open Note") } else { label }
+                }))
+            }
         }
         // Found on a handwritten page, which is who's suggesting it.
         if todo.state == .suggested, let scan = todo.pageNote.flatMap({ s.note($0)?.scan }) {
@@ -212,6 +232,14 @@ struct TodoContextMenu: View {
             Button("Deadline…") { act { model.show(.deadline) } }
             Button("Tags…") { act { model.show(.tags) } }
             Button("Move…") { act { model.show(.move) } }
+            let open = todos.filter(\.isOpen)
+            if !open.isEmpty {
+                Menu("Give to") { GiveToItems(todos: open, library: library) { agent in act { model.give(to: agent) } } }
+                if open.contains(where: { $0.assignee != nil }) { Button("Take Back") { act { model.give(to: nil) } } }
+            } else if todos.count == 1, let done = todos.first, case .done = done.work {
+                if done.resultNote(in: library.snapshot) != nil { Button("Open Result") { model.openResult(of: done) } }
+                Button("Send Back…") { model.beginSendingBack(done.id) }
+            }
             historyButton
             Divider()
             Button("Duplicate To-Do") { act { model.duplicate() } }

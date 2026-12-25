@@ -32,7 +32,7 @@ extension AgentKind {
         case .claudeCode: "Runs on your Mac. Sealed all the way to your server."
         case .claudeDuet: "Runs in Anthropic’s cloud, through your Claude account."
         case .muse: "Runs in Meta’s cloud."
-        case .other: "Codex, Cursor, a script, or anything that speaks MCP."
+        case .other: "Runs where you set it up, such as Codex, Cursor or a script."
         }
     }
 
@@ -45,15 +45,21 @@ extension AgentKind {
         }
     }
 
+    /// Instead of the steps, for one that runs in a cloud while the server's address for them is off.
+    var addressIsOff: String {
+        "\(title) isn’t on your Mac, so it needs a web address for your server. That address is off, so nothing outside your own devices can get in. You turn it on at the server, through Tailscale, and then the steps show here."
+    }
+
     static let tool = "/Applications/Bureau.app/Contents/Helpers/bureau.app/Contents/MacOS/bureau"
 
     /// - Parameter address: where agents on the web reach the server. nil: that's off.
     func steps(address: String?) -> [AgentSetupStep] {
         switch self {
         case .claudeCode:
-            [AgentSetupStep(title: "Copy its key", text: "It works once it’s pasted in the next step. Bureau doesn’t keep it.", contents: [.key(.link)]),
-             AgentSetupStep(title: "Connect it", text: "Paste this in Terminal on your Mac, then paste the key when it asks. It saves the key in your Keychain, adds Bureau to Claude Code and installs its skill.",
-                            contents: [.copy("\(Self.tool) setup claude-code")])]
+            [AgentSetupStep(title: "Run one command", text: "Paste this in Terminal on your Mac. It sets up everything: it saves the key in your Keychain, adds Bureau’s tools to Claude Code, and teaches it the bureau command and when to use it.",
+                            contents: [.copy("\(Self.tool) setup claude-code")]),
+             // After the command, whose own Copy would take the key off the clipboard.
+             AgentSetupStep(title: "Paste its key", text: "When it asks for the key, copy it here and paste it there. Bureau doesn’t keep it.", contents: [.key(.link)])]
         case .claudeDuet:
             [AgentSetupStep(title: "Add Bureau as a connector", text: "In Claude, open Customize › Connectors, click +, then Add custom connector. Fill in:",
                             contents: [.fields([.init(name: "Name", value: "Bureau"), .init(name: "Server URL", value: address ?? "", copies: true),
@@ -66,9 +72,9 @@ extension AgentKind {
                             contents: [.copy("Build a custom connector called Bureau for this remote MCP server (streamable HTTP): \(address ?? "")\nIt uses an API key, sent as “Authorization: Bearer”. Ask me for the key in your secure prompt, not in chat. Then list its tools, call catch_up, and save how to use it as a skill.")]),
              AgentSetupStep(title: "Give it the key", text: "Paste it only into Muse’s secure prompt, never into the chat.", contents: [.key(.bare)])]
         case .other:
-            [AgentSetupStep(title: "Copy its key", text: "Bureau doesn’t keep it.", contents: [.key(.link)]),
-             AgentSetupStep(title: "Connect it", text: "On your Mac, paste this in Terminal, then paste the key when it asks. It prints what to add to the agent’s own settings.",
-                            contents: [.copy("\(Self.tool) setup other")])]
+            [AgentSetupStep(title: "Run one command", text: "Paste this in Terminal on your Mac. It sets up both ways in: the bureau command, for an agent that can run commands, and Bureau’s tools, with what to add to the agent’s own settings.",
+                            contents: [.copy("\(Self.tool) setup other")]),
+             AgentSetupStep(title: "Paste its key", text: "When it asks for the key, copy it here and paste it there. Bureau doesn’t keep it.", contents: [.key(.link)])]
         }
     }
 }
