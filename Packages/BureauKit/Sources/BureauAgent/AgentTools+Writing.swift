@@ -1,0 +1,334 @@
+import BureauCore
+import BureauKit
+import Foundation
+
+extension AgentTools {
+    // MARK: Fields
+
+    func dates(_ a: Arguments, new: Bool) throws -> Fields {
+        var f: Fields = [:]
+        for name in ["when", "deadline"] {
+            guard let text = try a.string(name)?.trimmingCharacters(in: .whitespaces) else { continue }
+            if text.isEmpty { if !new { f[name] = .null }; continue }
+            if name == "when", text.lowercased() == "anytime" { f[name] = "anytime"; continue }
+            guard let p = WhenParser.parse(text, today: library.today, calendar: library.calendar), !p.evening, p.reminder == nil else {
+                throw ToolFailure("\(name) must be a day, such as tomorrow or 2027-01-05, with no time.")
+            }
+            switch p.when {
+            case .day(let d): f[name] = .string(d.description)
+            case .someday where name == "when": f[name] = "someday"
+            case .someday: throw ToolFailure("deadline must be a day.")
+            }
+        }
+        return f
+    }
+
+    /// As they're written already, where there's one that differs only in its capitals.
+    private func tags(_ a: Arguments) throws -> Value? {
+        guard let words = try a.strings("tags") else { return nil }
+        let known = library.allTags
+        var out: [String] = []
+        for w in words.map({ $0.hasPrefix("@") ? String($0.dropFirst()) : $0 }) where !w.isEmpty && !out.contains(where: { Self.same($0, w) }) {
+            out.append(known.first { Self.same($0, w) } ?? w)
+        }
+        return .array(out.map(Value.string))
+    }
+
+    func todoFields(_ a: Arguments, new: Bool) throws -> Fields {
+        var f = try dates(a, new: new)
+        if new || a.has("title") { f["title"] = .string(try a.line("title")) }
+        if let notes = try a.string("notes"), !(new && notes.isEmpty) { f["notes"] = notes.isEmpty ? .null : .string(try linked(notes)) }
+        f["tags"] = try tags(a)
+        // No ids, so that the same to-do sent again is seen to be the same.
+        if new, let steps = try a.strings("checklist"), !steps.isEmpty { f["checklist"] = .array(steps.map { .object(["title": .string($0), "done": false]) }) }
+        return f
+    }
+
+    // MARK: What came of it
+
+    /// What the server refused, for the model. Its reasons are fixed words, never content.
+    func refused(_ code: String, _ reason: String) async -> ToolFailure {
+        switch code {
+        case "not_found": ToolFailure("Not found, or outside the lists this agent may use. Look it up again with find or list.")
+        case "agent_paused": ToolFailure("The owner has paused this agent. Stop, and don't retry.")
+        case "limit_reached": ToolFailure(await overLimit(AgentLimits.Kind.allCases.first { reason.hasSuffix(" " + $0.rawValue) } ?? .suggestions))
+        case "forbidden": ToolFailure("The owner doesn't let this agent do that (\(reason)). Don't retry; if it matters, tell the owner.")
+        default: ToolFailure("Bureau refused that: \(reason).")
+        }
+    }
+
+    func name(of kind: AgentLimits.Kind) -> String {
+        switch kind {
+        case .suggestions: link.me?.permissions.contains(.addTodos) == true ? "new to-dos and projects" : "suggestions"
+        case .needsYou: "questions and flags"
+        case .notes: "new notes and journal entries"
+        }
+    }
+
+    private func overLimit(_ kind: AgentLimits.Kind) async -> String {
+        let me = try? await link.identify(), what = name(of: kind)
+        let used = me?.limits.map { $0[kind] == 0 ? "The owner lets this agent make no \(what)." : "This agent has made all \($0[kind]) of the \(what) it may make today." }
+        return (used ?? "Today's limit on \(what) is reached.")
+            + (me?.limits?[kind] == 0 ? " Don't retry." : " The count starts again at midnight (\(me?.timeZone ?? "UTC")). Don't retry today, and don't add it another way.")
+    }
+
+    /// How many more it may make today, for the answer to one that worked.
+    func left(_ kind: AgentLimits.Kind) async -> Fields {
+        guard let me = try? await link.identity(), let limits = me.limits, let today = me.today else { return [:] }
+        return ["left_today": .int(Int64(max(0, limits[kind] - today[kind])))]
+    }
+
+    /// Reads back what a write made. A key that can't read what it wrote still gets its id.
+    func after(_ ref: RecordRef, _ extra: Fields = [:]) async throws -> Value {
+        // The change is made: a failure to read it back mustn't look like one to make it.
+        do { try await link.refresh() } catch {
+            return .object(["id": .ref(ref.id), "done": true].merging(extra) { $1 })
+        }
+        var out: Fields = ["id": .ref(ref.id)]
+        if ref.type == .todo, let t = library.snapshot.todo(ref.id), case .object(let f) = todoValue(t) { out = f }
+        if ref.type == .note, let n = library.snapshot.note(ref.id), case .object(let f) = noteValue(n, body: false) { out = f }
+        out["done"] = true
+        return .object(out.merging(extra) { $1 })
+    }
+
+    private func set(_ f: Fields, on ref: RecordRef) async throws {
+        if case .rejected(let code, let reason) = try await link.send(.set(f), on: ref) { throw await refused(code, reason) }
+    }
+
+    // MARK: To-dos
+
+    enum Start { case open, suggested, needsYou }
+
+    func addTodo(_ a: Arguments, _ start: Start) async throws -> Value {
+        var f = try todoFields(a, new: true)
+        f.merge(try place(a, .todo)) { $1 }
+        if let name = try a.string("heading"), !name.allSatisfy(\.isWhitespace) {
+            f["heading"] = .ref(try heading(name, in: f["project"]?.string.flatMap(UUID.init(uuidString:))))
+        }
+        f["state"] = start == .suggested ? "suggested" : "open"
+        if start == .needsYou { f["needsYou"] = true }
+        return try await create(f, .todo, counted: start == .needsYou ? .needsYou : .suggestions)
+    }
+
+    private func create(_ f: Fields, _ type: RecordType, counted: AgentLimits.Kind) async throws -> Value {
+        let (id, isNew) = try await make(f, type, counted: counted)
+        return try await after(RecordRef(type, id), isNew ? left(counted) : ["duplicate": true, "message": "You added this a moment ago; nothing was added again."])
+    }
+
+    /// Makes one thing, or finds the one that the same words made a moment ago.
+    private func make(_ f: Fields, _ type: RecordType, counted: AgentLimits.Kind) async throws -> (id: UUID, isNew: Bool) {
+        let ref = RecordRef(type, .v7())
+        switch try await link.send(.create(f), on: ref) {
+        case .rejected("duplicate", let reason):
+            guard let first = reason.split(separator: " ").last.flatMap({ UUID(uuidString: String($0)) }) else { throw await refused("duplicate", reason) }
+            return (first, false)
+        case .rejected(let code, let reason): throw await refused(code, reason)
+        default:
+            link.count(counted)
+            return (ref.id, true)
+        }
+    }
+
+    /// A to-do this agent may work on, still open.
+    private func own(_ a: Arguments, open: Bool = true) throws -> Todo {
+        let t = try todo(a), me = link.me?.name
+        guard t.assignee == me || t.agentName == me else {
+            throw ToolFailure("Only to-dos you made or were given. The owner has to give you this one first"
+                              + (link.me?.permissions.contains(.tidyLists) == true ? "; to date, tag or file it, use tidy." : "."))
+        }
+        guard !open || t.isOpen || t.state == .suggested && t.agentName == me else { throw ToolFailure("That to-do is \(t.state.rawValue) already. If there's more to do, ask the owner to send it back.") }
+        return t
+    }
+
+    /// The day of a reminder is its own, and only the owner's devices move it along.
+    private func checkReminder(_ t: Todo, _ f: Fields) throws {
+        if f["when"] != nil, f["when"] != t.whenValue, t.reminder != nil { throw ToolFailure("It has a reminder, so only the owner can change its day.") }
+    }
+
+    func updateTodo(_ a: Arguments) async throws -> Value {
+        let t = try own(a)
+        var f = try todoFields(a, new: false)
+        if a.has("checklist") {
+            var had = t.checklist
+            f["checklist"] = .array(try a.objects("checklist").map { step in
+                let title = try step.line("title")
+                let i = had.firstIndex { Self.same($0.title, title) }, old = i.map { had.remove(at: $0) }
+                return .object(["id": .ref(old?.id ?? .v7()), "title": .string(title), "done": .bool(step.fields["done"]?.bool ?? old?.done ?? false)])
+            })
+        }
+        guard !f.isEmpty else { throw ToolFailure("Give at least one field to change.") }
+        try checkReminder(t, f)
+        try await set(f, on: t.ref)
+        return try await after(t.ref)
+    }
+
+    func startTodo(_ a: Arguments) async throws -> Value {
+        let t = try own(a), progress = try a.required("progress").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard progress.utf8.count <= AccessCheck.maxProgressBytes else { throw ToolFailure("progress is one short line, at most \(AccessCheck.maxProgressBytes) characters. Longer findings go in finish_todo's note.") }
+        var f: Fields = ["progress": .string(progress)]
+        // Going on after an answer. A question still open stays: there may be something else to do meanwhile.
+        if t.reply != nil { (f["reply"], f["question"]) = (.null, .null) }
+        try await set(f, on: t.ref)
+        var said: Fields = [:]
+        said["your_question"] = t.reply == nil ? nil : t.question.map(Value.string)
+        said["owner_reply"] = t.reply.map(Value.string)
+        return try await after(t.ref, said)
+    }
+
+    func ask(_ a: Arguments) async throws -> Value {
+        let t = try own(a), question = try linked(a.required("question")).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard question.utf8.count <= AccessCheck.maxQuestionBytes else { throw ToolFailure("That question is too long. Ask it in a few lines, and put the rest in a note.") }
+        if t.question == question, t.reply == nil { return .object(["id": short(t.id), "done": true, "message": "You've asked that, and the owner hasn't answered yet."]) }
+        try await set(["question": .string(question), "needsYou": true, "reply": .null], on: t.ref)
+        if !t.needsYou { link.count(.needsYou) }
+        return try await after(t.ref, left(.needsYou).merging([
+            "message": "The owner has been asked. Do what doesn't depend on the answer, then stop and say what you're waiting for. The answer will be in catch_up.",
+        ]) { $1 })
+    }
+
+    func finishTodo(_ a: Arguments) async throws -> Value {
+        let t = try own(a, open: false), written = try a.object("note")
+        if a.has("note"), a.has("note_id") { throw ToolFailure("Give note or note_id, not both.") }
+        guard t.isOpen || t.state == .completed || t.state == .suggested else { throw ToolFailure("That to-do was \(t.state.rawValue) by the owner. Leave it.") }
+        if t.state == .completed, t.result != nil || written == nil && !a.has("note_id") { return .object(["id": short(t.id), "done": true, "message": "It was already done."]) }
+        // The owner's device makes the next one when they complete it; done here, there'd be no next one.
+        if t.isRepeating { throw ToolFailure("This to-do repeats, so only the owner can complete it. Say it's ready with start_todo.") }
+
+        var result = a.has("note_id") ? try note(a, "note_id").id : nil
+        if let written {
+            guard link.me?.permissions.contains(.writeNotes) == true else { throw ToolFailure("This agent may not write notes. Finish it without one, and tell the owner what you found.") }
+            var f: Fields = ["title": .string(try written.line("title")), Schema.body: .string(try linked(written.required("body"))), "kind": "note"]
+            if let p = library.snapshot.projectID(of: t) { f["project"] = .ref(p) } else if let area = t.area { f["area"] = .ref(area) }
+            result = try await make(f, .note, counted: .notes).id
+        }
+        var f: Fields = ["state": "completed"]
+        f["result"] = result.map(Value.ref)
+        // Nobody needs to answer it any more.
+        if t.question != nil, t.reply == nil { f.merge(["question": .null, "needsYou": false]) { $1 } }
+        do { try await set(f, on: t.ref) } catch let e as ToolFailure {
+            guard written != nil, let result else { throw e }
+            throw ToolFailure("The note was written (\(ShortID.of(result))), but the to-do wasn't finished: \(e.message)")
+        }
+        return try await after(t.ref)
+    }
+
+    // MARK: Tidying
+
+    func tidy(_ a: Arguments) async throws -> Value {
+        let items = try a.objects("changes")
+        guard !items.isEmpty, items.count <= 200 else { throw ToolFailure(items.isEmpty ? "changes is empty." : "At most 200 to-dos go in one call. Nothing was changed.") }
+        var seen: Set<UUID> = []
+        let changes: [(kind: Op.Kind, ref: RecordRef)] = try items.enumerated().map { i, item in
+            do {
+                let t = try todo(item)
+                guard seen.insert(t.id).inserted else { throw ToolFailure("It's there twice. Put all its changes in one.") }
+                return (.set(try tidied(t, item)), t.ref)
+            } catch let e as ToolFailure { throw ToolFailure("Change \(i + 1): \(e.message) Nothing was changed.") }
+        }
+        var failed: [Value] = []
+        for (change, result) in zip(changes, try await link.send(changes)) {
+            guard case .rejected(let code, let reason) = result else { continue }
+            failed.append(.object(["id": short(change.ref.id), "why": .string(await refused(code, reason).message)]))
+        }
+        try? await link.refresh()
+        var out: Fields = ["done": .bool(failed.isEmpty), "changed": .int(Int64(changes.count - failed.count))]
+        if !failed.isEmpty { out["not_changed"] = .array(failed) }
+        return .object(out)
+    }
+
+    /// The fields that change, as the apps change them (`Library.move` and `setWhen`).
+    private func tidied(_ t: Todo, _ a: Arguments) throws -> Fields {
+        guard t.isOpen else { throw ToolFailure("That to-do isn't open.") }
+        var f = try dates(a, new: false), project = library.snapshot.projectID(of: t), hasList = project != nil || t.area != nil
+        f["tags"] = try tags(a)
+        if let name = try a.string("list")?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+            if name.lowercased() == "inbox" {
+                guard f["when"] == nil else { throw ToolFailure("The Inbox is for what has no day. Leave when out, or move it to another list.") }
+                f.merge(["area": .null, "project": .null, "heading": .null, "when": .null]) { $1 }
+                (project, hasList) = (nil, false)
+            } else {
+                switch try target(name, builtins: false) {
+                case .area(let area):
+                    f.merge(["area": .ref(area.id), "project": .null, "heading": .null]) { $1 }
+                    project = nil
+                case .project(let p):
+                    guard p.isOpen else { throw ToolFailure("That project is finished.") }
+                    f.merge(["area": .null, "project": .ref(p.id)]) { $1 }
+                    if p.id != project { f["heading"] = .null }
+                    project = p.id
+                case .builtin: break
+                }
+                hasList = true
+                // Out of the Inbox for good, even if the list goes away later.
+                if t.inInbox, f["when"] == nil { f["when"] = "anytime" }
+            }
+        } else if f["when"] == .null, !hasList, !t.inInbox { f["when"] = "anytime" }   // clearing a day doesn't put it back in the Inbox
+        if let name = try a.string("heading") { f["heading"] = name.allSatisfy(\.isWhitespace) ? .null : .ref(try heading(name, in: project)) }
+        guard !f.isEmpty else { throw ToolFailure("It says nothing to change.") }
+        try checkReminder(t, f)
+        return f
+    }
+
+    // MARK: Notes
+
+    func writeNote(_ a: Arguments, _ kind: NoteKind) async throws -> Value {
+        var f: Fields = ["title": .string(try a.line("title")), Schema.body: .string(try linked(try a.required("body"))), "kind": .string(kind.rawValue)]
+        if kind == .note { f.merge(try place(a, .note)) { $1 } }
+        return try await create(f, .note, counted: .notes)
+    }
+
+    func editNote(_ a: Arguments) async throws -> Value {
+        let n = try note(a)
+        guard let base = a.fields["base_seq"].flatMap({ $0.int ?? $0.string.flatMap(Int64.init) }), base >= 0 else { throw ToolFailure("base_seq must be the seq read_note gave.") }
+        let items = try a.objects("edits")
+        guard !items.isEmpty else { throw ToolFailure("edits must be a list of {old_text, new_text}.") }
+        let edits = try items.map { e -> TextEdit in
+            guard let old = try e.string("old_text"), let new = try e.string("new_text") else { throw ToolFailure("Each edit needs old_text and new_text.") }
+            return TextEdit(old: old, new: try linked(new))
+        }
+        // Matched in the text the agent read, which the server then merges into the note as it is now.
+        let now = try link.store.record(n.ref)?.revision ?? 0
+        let read: String
+        if base == now { read = n.body } else if base > now { throw ToolFailure("base_seq is newer than the note. Read the note again.") } else {
+            do { read = try await link.transport.revision(RevisionRequest(note: n.id, id: base)).body } catch {
+                throw ToolFailure("The note has changed since that seq. Read it again, then edit.")
+            }
+        }
+        let text: String
+        do { text = try TextEdit.apply(edits, to: read) } catch { throw ToolFailure(error.message) }
+        guard text != read else { throw ToolFailure("Those edits change nothing.") }
+        return try await write(text, to: n, base: base)
+    }
+
+    /// Sends a note's new text, which the server merges into the note as it is now.
+    private func write(_ text: String, to n: Note, base: Int64) async throws -> Value {
+        switch try await link.send(.noteEdit(baseRevision: base, body: text), on: n.ref) {
+        case .rejected(let code, let reason): throw await refused(code, reason)
+        case .merged(_, let conflicts) where conflicts > 0:
+            return try await after(n.ref, ["conflicts": .int(Int64(conflicts)),
+                                           "message": "Someone else changed the same lines. Theirs stayed in the note; your version is kept beside it for the owner. Don't retry."])
+        case .superseded: return try await after(n.ref, ["message": "The note already said that."])
+        default: return try await after(n.ref)
+        }
+    }
+
+    // MARK: Commands
+
+    /// For `bureau note edit`: the whole text, and the title, of a note as it was read a moment ago.
+    public func edit(_ n: Note, text: String, title: String?) async throws -> Value {
+        if let title, title != n.title { try await set(["title": .string(title)], on: n.ref) }
+        return text == n.body ? try await after(n.ref) : try await write(text, to: n, base: try link.store.record(n.ref)?.revision ?? 0)
+    }
+
+    /// For `bureau add`: straight in the owner's lists if it may, and as a suggestion if not.
+    public func add(_ plan: AddPlan) async throws -> Value {
+        if plan.fields["evening"] != nil || plan.fields["reminder"] != nil { throw ToolFailure("Agents can give a to-do a day, but not an evening or a time.") }
+        var a: Fields = ["title": .string(plan.title)]
+        for key in ["notes", "when", "deadline", "tags"] { a[key] = plan.fields[key] }
+        switch plan.placement {
+        case .project(let id, _), .area(let id): a["list"] = .ref(id)
+        default: break
+        }
+        return try await call(link.me?.permissions.contains(.addTodos) == true ? "add_todo" : "suggest_todo", a)
+    }
+}

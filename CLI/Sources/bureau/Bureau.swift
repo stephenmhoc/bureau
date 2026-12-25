@@ -262,7 +262,7 @@ struct Add: ParsableCommand, Runnable {
             } catch let a as AmbiguousList { try ambiguous(a.candidates, json: common.json) }
         }
         if let agent = try await openAgent(common) {
-            return printResult(try await agent.suggest(try plan(agent.link.library)), json: common.json)
+            return printResult(try await agent.add(try plan(agent.link.library)), json: common.json)
         }
         #if canImport(Security)
         let session = try await openAsOwner(common)
@@ -301,7 +301,7 @@ struct Done: ParsableCommand, Runnable {
             guard case .one(let t) = Resolve.todo(query, in: agent.link.library.snapshot, search: { agent.link.library.search($0) }) else {
                 throw CLIError(.notFound, "Not exactly one to-do matches; use an id.")
             }
-            return printResult(try await agent.call("complete_todo", ["id": .ref(t.id)]), json: common.json)
+            return printResult(try await agent.call("finish_todo", ["id": .ref(t.id)]), json: common.json)
         }
         #if canImport(Security)
         let session = try await openAsOwner(common)
