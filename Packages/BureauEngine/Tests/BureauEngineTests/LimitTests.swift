@@ -32,7 +32,7 @@ import Testing
         #expect(try act(suggestion("c"), session: "s3", at: evening, op: retried) == over, "another session is the same agent")
         #expect(try act(flag("d"), at: evening).seq != nil, "counted apart")
         #expect(try act(flag("e"), at: evening) == .rejected(code: "limit_reached", reason: "limit reached: needs_you"))
-        #expect(try act(suggestion("a"), as: "other", at: evening).seq != nil)
+        #expect(try act(suggestion("other"), as: "other", at: evening).seq != nil)
         #expect(try server.usage(of: "scout", now: evening) == AgentUsage(day: "2026-12-21", suggestions: 2, needsYou: 1, blockedSuggestions: 1, blockedNeedsYou: 1))
         // Nothing of what was refused is kept.
         #expect(try !server.appliedOps().contains { if case .create(let f) = $0.kind { ["c", "e"].contains(f["title"]?.string) } else { false } })
@@ -93,5 +93,36 @@ import Testing
         #expect(Nightly.night(at: at("2026-12-22T12:00:00Z"), in: Self.zone) == "2026-12-23")
         #expect(Nightly.due("2026-12-22", in: Self.zone) == at("2026-12-22T12:00:00Z"))
         #expect(Nightly.noteID("2026-12-22") == Nightly.noteID("2026-12-22") && Nightly.noteID("2026-12-22") != Nightly.noteID("2026-12-23"))
+    }
+
+    /// Two agents that heard the same thing at the same moment, each before it could see the other's.
+    @Test func theSameFromTwoAgentsIsOne() throws {
+        let now = Date(), first = RecordRef(.todo, .v7()), done = RecordRef(.todo, .v7()), list = RecordRef(.area, .v7()), room = AgentLimits(suggestions: 50, needsYou: 50)
+        _ = try server.push([Op(actor: .user(device: "mac"), record: list, kind: .create(["title": "Home"]), clock: HLC(millis: UInt64(now.timeIntervalSince1970 * 1000), counter: 0, node: "mac"))],
+                            as: .device(name: "mac", scope: .all), now: now)
+        func add(_ f: Fields, on ref: RecordRef = RecordRef(.todo, .v7()), as name: String, at: Double = 1) throws -> String? {
+            switch try act(.create(f.merging(["state": "open"]) { a, _ in a }), on: ref, as: name, limits: room, at: now + at) {
+            case .rejected(let code, let reason): "\(code) \(reason.split(separator: " ").last ?? "")"
+            default: nil
+            }
+        }
+        let same = "duplicate \(first.id.uuidString.lowercased())"
+        #expect(try add(["title": "Buy milk"], on: first, as: "muse", at: 0) == nil)
+        #expect(try add(["title": " buy Milk", "notes": "two"], as: "duet") == same)
+        #expect(try server.usage(of: "duet", now: now).suggestions == 0, "what wasn't added isn't counted")
+        // Another list, another title, a flag nobody raised, or later: that's something else.
+        #expect(try add(["title": "Buy milk", "area": .ref(list.id)], as: "duet") == nil)
+        #expect(try add(["title": "Buy oats"], as: "duet") == nil)
+        #expect(try add(["title": "Buy milk"], as: "third", at: 601) == nil)
+        #expect(try add(["title": "Buy milk", "needsYou": true], as: "fourth") == nil)
+        // One that's done is no reason not to add it.
+        #expect(try add(["title": "Water plants"], on: done, as: "muse") == nil)
+        _ = try act(.set(["state": "completed"]), on: done, as: "muse", limits: room, at: now + 2)
+        #expect(try add(["title": "Water plants"], as: "duet", at: 3) == nil)
+        // Nor may an agent that can't read find out what others wrote.
+        let blind = AgentPolicy(name: "blind", permissions: [.suggestTodos], scope: .all, limits: room)
+        let op = Op(actor: .agent(agent: "blind", session: "s"), record: RecordRef(.todo, .v7()), kind: .create(["title": "Buy oats", "state": "suggested"]),
+                    clock: HLC(millis: UInt64(now.timeIntervalSince1970 * 1000), counter: 0, node: "agent"))
+        #expect(try server.push([op], as: .agent(blind, session: "s"), now: now + 4)[op.id]?.seq != nil)
     }
 }

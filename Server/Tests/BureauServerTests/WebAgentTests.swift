@@ -394,6 +394,34 @@ import FoundationNetworking
         #expect(reply?.body?.contains("see this one") == true && reply?.body?.contains("see that one") == false)
     }
 
+    /// The server names the sessions here, so an agent's own progress mustn't look like another conversation's.
+    @Test func anAgentGoesOnWithItsOwnWork() async throws {
+        let web = try Web(), key = try web.key("muse", [.readTodos, .addTodos, .completeTodos]), todo = try web.todo("Find a dentist")
+        try web.change(.set(["assignee": "muse"]), todo)
+        try await web.run { c in
+            for step in ["Looking", "Two to choose from"] {
+                let r = try await c.call("start_todo", ["id": .ref(todo.id), "progress": .string(step)], key: key)
+                #expect(!r.failed && r.text.contains(#""done":true"#), "\(r.text)")
+            }
+            #expect(try web.parts.store.record(todo)?.fields["progress"] == "Two to choose from")
+        }
+    }
+
+    @Test func twoAgentsAddingTheSameAtOnce() async throws {
+        let web = try Web(), keys = try ["muse", "duet"].map { try web.key($0, [.readTodos, .addTodos]) }
+        try await web.run { c in
+            for round in 0..<5 {
+                let said = try await withThrowingTaskGroup(of: String.self) { group in
+                    for key in keys { group.addTask { try await c.call("add_todo", ["title": .string("Call bank \(round)")], key: key).text } }
+                    return try await group.reduce(into: [String]()) { $0.append($1) }
+                }
+                #expect(said.count { $0.contains("It was there already, added by ") } == 1, "\(said)")
+            }
+            let todos = try web.parts.store.pull(PullRequest(since: 0), as: .device(name: "mac", scope: .all)).records.filter { $0.ref.type == .todo }
+            #expect(todos.count == 5)
+        }
+    }
+
     @Test func aPictureIsForWhoMaySeeItsNote() async throws {
         let blobs = Blobs(), parts = try blobs.parts()
         try await blobs.run(parts) { url in

@@ -130,7 +130,11 @@ extension AgentTools {
 
     private func create(_ f: Fields, _ type: RecordType, counted: AgentLimits.Kind) async throws -> Value {
         let (id, isNew) = try await make(f, type, counted: counted)
-        return try await after(RecordRef(type, id), isNew ? left(counted) : ["duplicate": true, "message": "You added this a moment ago; nothing was added again."])
+        if isNew { return try await after(RecordRef(type, id), left(counted)) }
+        try? await link.refresh()
+        let by = try link.store.record(RecordRef(type, id))?.createdBy
+        return try await after(RecordRef(type, id), ["duplicate": true, "message": .string(by.map { $0.agentName == link.me?.name } ?? true
+            ? "You added this a moment ago; nothing was added again." : "It was there already, added by \(by.map(who) ?? "another") a moment ago. Nothing was added.")])
     }
 
     /// Makes one thing, or finds the one that the same words made a moment ago.
@@ -187,10 +191,11 @@ extension AgentTools {
         guard progress.utf8.count <= AccessCheck.maxProgressBytes else { throw ToolFailure("progress is one short line, at most \(AccessCheck.maxProgressBytes) characters. Longer findings go in finish_todo's note.") }
         guard t.isOpen else { throw ToolFailure("The owner hasn't accepted that suggestion yet, so there's nothing to start.") }
         // The same agent may be at it in two conversations. Then the first is left to it, with its own line in place. A command
-        // without a conversation has a session to itself, which says nothing.
+        // without a conversation has a session to itself, which says nothing, and neither do two that both came over the web:
+        // the server names those sessions, and nothing tells one conversation there from another.
         if !isAnswered(t), let before = t.progress, let at = progressDate(t), library.now().timeIntervalSince(at) < 1800, a.fields["take_over"]?.bool != true,
            case .agent(let name, let session)? = try link.store.record(t.ref)?.updatedBy, name == link.me?.name, session != link.session,
-           ![session, link.session].contains(where: { $0.hasPrefix("cli-") }) {
+           ![session, link.session].contains(where: { $0.hasPrefix("cli-") }), !(session.hasPrefix("default") && link.session == "default") {
             return .object(["id": short(t.id), "done": false, "progress": .string(before), "progress_at": .string(local(at)),
                             "message": "Another conversation of yours was at this less than half an hour ago, so it was left as it is. If that has stopped, call this again with take_over."])
         }

@@ -366,6 +366,31 @@ extension ServerStore {
         }
     }
 
+    /// Two agents that heard the same thing at the same moment: neither had the other's to-do when it looked. The same
+    /// title in the same list, still open, from another agent within ten minutes, is that one, if this agent may read it.
+    func refuseSameFromAnother(_ op: Op, as principal: Principal, now: Date, _ db: Database) throws {
+        guard case .agent(let policy, _) = principal, op.record.type == .todo, case .create(let f) = op.kind, let title = Self.plain(f["title"]) else { return }
+        let recent = try String.fetchAll(db, sql: "SELECT DISTINCT record_id FROM oplog WHERE actor LIKE 'agent/%' AND at > ? AND record_type = 'todo'",
+                                         arguments: [Self.millis(now) - 600_000])
+        for id in recent.compactMap(UUID.init(uuidString:)) {
+            guard let there = try load(RecordRef(.todo, id), db), let other = there.createdBy.agentName, other != policy.name, !there.deleted,
+                  ["open", "suggested"].contains(there.fields["state"]?.string), Self.plain(there.fields["title"]) == title,
+                  ["project", "area"].allSatisfy({ there.fields[$0]?.string?.lowercased() == f[$0]?.string?.lowercased() }),
+                  // Flagging it still tells me, unless the other did.
+                  f["needsYou"] != true || there.fields["needsYou"] == true,
+                  try made(there.ref, since: Self.millis(now) - 600_000, db), principal.mayRead(there, lookup: { self.current($0, db) }) else { continue }
+            throw OpError.duplicate(id)
+        }
+    }
+
+    private static func plain(_ title: Value?) -> String? {
+        title?.string.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private func made(_ ref: RecordRef, since: Int64, _ db: Database) throws -> Bool {
+        try Int64.fetchOne(db, sql: "SELECT MIN(at) FROM oplog WHERE record_type = ? AND record_id = ?", arguments: [ref.type.rawValue, ref.id.uuidString]).map { $0 > since } ?? false
+    }
+
     // MARK: Compacting
 
     /// Thins out my own old revisions: after a day the last of each hour stays, after 30 days the last of each day
