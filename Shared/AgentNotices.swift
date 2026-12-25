@@ -16,6 +16,8 @@ import UIKit
 @MainActor
 final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
     private static let reply = "reply"
+    /// Before a to-do's id, for word that my answer to it wasn't sent. That stays until I've seen to it.
+    private static let unsent = "unsent-"
 
     private let app: AppModel
     private let ledger: AgentNewsLedger
@@ -92,9 +94,9 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         let all = AgentNews.all(in: library.snapshot), keys = Set(all.map(\.key)), needed = Set(all.map(\.todo))
         let seen = ledger.seen, new = ledger.new(in: all, synced: synced)
         // Answered since, here or on another device. One a push brought may be ahead of the library.
-        let shown = await center.deliveredNotifications()
+        let shown = await center.deliveredNotifications().filter { !$0.request.identifier.hasPrefix(Self.unsent) }
         let old = shown.filter { n in
-            guard let todo = Self.todo(n.request), n.request.identifier == NoticeKey.identifier(todo) else { return false }
+            guard let todo = Self.todo(n.request) else { return false }
             let isCaughtUp = synced.map { $0 > n.date } ?? false
             if let key = n.request.content.userInfo[AgentNoticeContent.key] as? String { return !keys.contains(key) && (isCaughtUp || seen.contains(key)) }
             return !needed.contains(todo) && isCaughtUp
@@ -105,7 +107,7 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         guard app.reminders.permission == .allowed else { return }
         for news in new {
             // A push whose words couldn't be fetched has said so much already.
-            let isTold = shown.contains { $0.request.identifier == NoticeKey.identifier(news.todo) && $0.request.content.userInfo[AgentNoticeContent.key] == nil }
+            let isTold = shown.contains { Self.todo($0.request) == news.todo && $0.request.content.userInfo[AgentNoticeContent.key] == nil }
             do { try await center.add(Self.request(for: news, isNew: !isTold)) } catch { Self.log.error("couldn't say that an agent needs me") }
         }
     }
@@ -193,6 +195,6 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         content.sound = .default
         content.userInfo = [NoticeKey.todo: id.uuidString]
         // Not the question's own, which goes when it's answered.
-        try? await center.add(UNNotificationRequest(identifier: "unsent-" + id.uuidString, content: content, trigger: nil))
+        try? await center.add(UNNotificationRequest(identifier: Self.unsent + id.uuidString, content: content, trigger: nil))
     }
 }

@@ -7,15 +7,18 @@ import NIOCore
 
 /// The key that lets this server send through Apple's push service: a `.p8` file from developer.apple.com, and whose it is.
 public struct APNsConfig: Sendable {
-    public var key: P256.Signing.PrivateKey
+    /// Not the key itself, which can't be shared between tasks on Linux.
+    private let secret: Data
     public var keyID: String
     public var teamID: String
     /// The app's bundle id.
     public var topic: String
 
     public init(key: P256.Signing.PrivateKey, keyID: String, teamID: String, topic: String) {
-        (self.key, self.keyID, self.teamID, self.topic) = (key, keyID, teamID, topic)
+        (secret, self.keyID, self.teamID, self.topic) = (key.rawRepresentation, keyID, teamID, topic)
     }
+
+    func key() throws -> P256.Signing.PrivateKey { try .init(rawRepresentation: secret) }
 
     /// - `BUREAU_APNS_KEY_FILE`: the `.p8` file. Unset or empty: no pushes.
     /// - `BUREAU_APNS_KEY_ID`, `BUREAU_APNS_TEAM_ID`: ten characters each. `BUREAU_APNS_TOPIC`: the app's bundle id.
@@ -162,7 +165,7 @@ public actor APNsSender {
     static func jwt(_ config: APNsConfig, now: Date) throws -> String {
         func part(_ json: String) -> String { base64URL(Data(json.utf8)) }
         let signed = part(#"{"alg":"ES256","kid":"\#(config.keyID)"}"#) + "." + part(#"{"iss":"\#(config.teamID)","iat":\#(Int(now.timeIntervalSince1970))}"#)
-        return signed + "." + base64URL(try config.key.signature(for: Data(signed.utf8)).rawRepresentation)
+        return signed + "." + base64URL(try config.key().signature(for: Data(signed.utf8)).rawRepresentation)
     }
 
     private static func base64URL(_ data: Data) -> String {

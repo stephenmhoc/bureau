@@ -27,6 +27,8 @@ final class SystemIntegration: ReplicaHost {
     private var onScreen = false
     /// When it last came on screen, or began a sync in the background: one done since has all the server had then.
     private var lookedAt = Date.distantFuture
+    /// The sync `updateNotices` last followed.
+    private var checkedAsOf: Date?
     /// Something changed since `settle`.
     private var isDirty = true
     private static let log = Logger(subsystem: "com.merimerimeri.bureau", category: "system")
@@ -79,6 +81,7 @@ final class SystemIntegration: ReplicaHost {
         ]
         registerTasks()
         follow()
+        followSync()
         // Once launched. In the background nothing else may stop the sync that opening the replica started.
         Task {
             let release = hold("launch")
@@ -105,6 +108,25 @@ final class SystemIntegration: ReplicaHost {
             }
         }
         settleSoon()
+    }
+
+    /// A notification a push brought may only be cleared once a sync says that what it's about is over, which can come after
+    /// the changes themselves, or without any.
+    private func followSync() {
+        withObservationTracking { _ = app.syncStatus } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.followSync()
+                guard let asOf = self.app.syncStatus.asOf, asOf != self.checkedAsOf, self.app.library != nil else { return }
+                self.checkedAsOf = asOf
+                await self.updateNotices()
+            }
+        }
+    }
+
+    private func updateNotices() async {
+        // What was waiting when I opened Bureau is there to see. What comes while I'm in it is news.
+        await notices.update(app.library, synced: app.syncStatus.asOf, says: onScreen ? lookedAt.timeIntervalSinceNow < -10 : UIApplication.shared.applicationState == .background)
     }
 
     /// Once for a burst of changes, such as typing a title or a sync.
@@ -136,8 +158,7 @@ final class SystemIntegration: ReplicaHost {
         if !isNow { spotlight.updateSoon { [weak self] in self?.app.library?.snapshot } }
         await app.reminders.flush()
         await Badge.update(snapshot)
-        // What was waiting when I opened Bureau is there to see. What comes while I'm in it is news.
-        await notices.update(app.library, synced: app.syncStatus.asOf, says: onScreen ? lookedAt.timeIntervalSinceNow < -10 : UIApplication.shared.applicationState == .background)
+        await updateNotices()
         await push.refresh()
         if isNow { await spotlight.update(snapshot) }
     }

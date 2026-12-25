@@ -67,7 +67,7 @@ final class StandInAPNs: Sendable {
         let parts = bearer.split(separator: ".").map { Data(base64URL: String($0)) }
         guard parts.count == 3, let head = parts[0], let claims = parts[1], let raw = parts[2],
               let signature = try? P256.Signing.ECDSASignature(rawRepresentation: raw),
-              Self.config.key.publicKey.isValidSignature(signature, for: Data(bearer.split(separator: ".").prefix(2).joined(separator: ".").utf8)),
+              try! Self.config.key().publicKey.isValidSignature(signature, for: Data(bearer.split(separator: ".").prefix(2).joined(separator: ".").utf8)),
               let h = try? JSONSerialization.jsonObject(with: head) as? [String: String], h == ["alg": "ES256", "kid": Self.config.keyID],
               let c = try? JSONSerialization.jsonObject(with: claims) as? [String: Any], c["iss"] as? String == Self.config.teamID,
               let made = c["iat"] as? Int, abs(Date().timeIntervalSince1970 - Double(made)) < 3600

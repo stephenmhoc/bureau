@@ -53,9 +53,11 @@ final class NoticeTests: XCTestCase {
         let toggle = app.switches["Agents can notify you"].firstMatch
         XCTAssert(toggle.waitForExistence(timeout: 5))
         shoot("1 settings")
-        toggle.switches.firstMatch.tap()
-        for _ in 0..<20 where toggle.value as? String != "0" { try await Task.sleep(for: .milliseconds(200)) }
-        toggle.switches.firstMatch.tap()
+        for value in ["0", "1"] {
+            toggle.switches.firstMatch.tap()
+            for _ in 0..<50 where toggle.value as? String != value { try await Task.sleep(for: .milliseconds(200)) }
+            XCTAssertEqual(toggle.value as? String, value)
+        }
         XCTAssert(springboard.buttons["Allow"].waitForExistence(timeout: 10))
         springboard.buttons["Allow"].tap()
         XCTAssertEqual(toggle.value as? String, "1")
