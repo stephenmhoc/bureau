@@ -142,7 +142,10 @@ struct AgentWorkTests {
         #expect(try await t.call("list", ["list": "Journal"])["error"]?.string?.contains("doesn't let this agent read the journal") == true)
         #expect(try await t.call("find", ["query": "x", "type": "journal"])["error"] != nil)
         #expect(try await t.call("list", ["list": "inbox"])["error"] == nil)
-        #expect(try await t.call("skill", ["name": "bureau"])["skill"]?.string?.contains("--agent scout") == true)
+        let taught = try await t.call("skill", ["name": "bureau"])["skill"]?.string ?? ""
+        #expect(taught.contains("## Habits") && !taught.contains("--agent"), "nothing on a command it can't run")
+        let onAMac = AgentTools(t.link, tool: "/opt/bureau")
+        #expect(try await onAMac.call("skill", ["name": "bureau"])["skill"]?.string?.contains("/opt/bureau catch-up --agent scout") == true)
     }
 
     /// Checked in last night: what was planned for today is new this morning, though nobody touched it.
@@ -319,7 +322,9 @@ struct AgentWorkTests {
         #expect(f["title"] == "Trip" && f["notes"] == "To Rome." && f["todos"]?[1] == .object(["title": "Eat", "heading": "There"]))
         #expect(f["todos"]?[0] == .object(["title": "Book", "heading": "Before", "when": "2027-01-04", "tags": .array(["errand", "home"]), "notes": "By phone.", "checklist": .array(["Ask price"])]))
         #expect(try await t.call("add_project", f)["done"] == true)
-        for bad in ["# A\n# B", "  - x", "- a\nloose words", "- [x] done"] { #expect(throws: CLIError.self) { try ToDoText.read(bad) } }
+        let dated = try ToDoText.read("# Trip\ndue: 2027-03-01\nOne.\n\nTwo.\n- Book\n  First.\n\n  Second.\n")
+        #expect(dated["deadline"] == "2027-03-01" && dated["notes"] == "One.\n\nTwo." && dated["todos"]?[0]?["notes"] == "First.\n\nSecond.")
+        for bad in ["* [x] done", "# A\n# B", "  - x", "- a\nloose words", "- [x] done"] { #expect(throws: CLIError.self) { try ToDoText.read(bad) } }
         #expect(Outline.text(.object(["a": .array([.object(["id": "1", "title": "T", "by": "x"])]), "b": "one\ntwo"])) == "a:\n- 1 | T | by: x\nb:\n  one\n  two")
     }
 

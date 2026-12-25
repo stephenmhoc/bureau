@@ -40,6 +40,13 @@ extension ServerStore {
         }
     }
 
+    /// When an agent finished a to-do, and that it did, which it can't claim itself.
+    static func finished(_ op: Op, _ before: Fields?, now: Date) -> Op {
+        guard op.record.type == .todo, case .set(var f) = op.kind, f["state"] == "completed", before?["state"] != "completed" else { return op }
+        (f["completedAt"], f["completedBy"]) = (.string(now.formatted(.iso8601)), .string(op.actor.description))
+        return Op(id: op.id, actor: op.actor, record: op.record, kind: .set(f), clock: op.clock, protocolVersion: op.protocolVersion)
+    }
+
     /// Agents can't say where in a list something goes, so it goes last, as a new to-do of mine does.
     func placedLast(_ op: Op, _ db: Database) throws -> Op {
         guard case .create(var f) = op.kind, [.todo, .project, .heading].contains(op.record.type), f["sortKey"] == nil, f["state"] != "suggested" else { return op }

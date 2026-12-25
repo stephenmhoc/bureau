@@ -606,7 +606,10 @@ public final class ServerStore: Sendable {
 
         try refuseRepeat(op, now: now, db)
         try refuseSameFromAnother(op, as: principal, now: now, db)
-        if op.actor.isAgent { op = try placedLast(op, db) }
+        if op.actor.isAgent {
+            op = try placedLast(op, db)
+            op = Self.finished(op, existing?.fields, now: now)
+        }
         let limited = AgentLimits.kind(of: op, existing: existing?.fields, isTidying: isTidying)
         if let limited, case .agent(let policy, _) = principal {
             guard try usage(of: policy.name, now: now, db)[limited] < policy.limits[limited] else { throw OpError.limitReached(limited.rawValue) }

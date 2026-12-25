@@ -56,8 +56,13 @@ struct Start: ParsableCommand, Runnable {
     @Argument(help: "One short line for the owner.")
     var progress: [String]
 
+    @Flag(help: "Go on although another conversation of yours was at it just now.")
+    var takeOver = false
+
     @MainActor func execute() async throws {
-        printAnswer(try await openOnlyAgent(common).call("start_todo", ["id": .string(id), "progress": .string(progress.joined(separator: " "))]), json: common.json)
+        var a: Fields = ["id": .string(id), "progress": .string(progress.joined(separator: " "))]
+        if takeOver { a["take_over"] = true }
+        printAnswer(try await openOnlyAgent(common).call("start_todo", a), json: common.json)
     }
 }
 

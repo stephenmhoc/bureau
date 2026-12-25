@@ -59,6 +59,7 @@ public struct SkillFiles: Sendable {
     /// Deletes it unless it isn't Bureau's or was changed, and its folder if nothing else is in it.
     public func remove(_ id: String) throws -> State {
         let file = file(id)
+        if (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return .foreign }
         guard FileManager.default.fileExists(atPath: file.path) else { return .missing }
         guard let now = try? String(contentsOf: file, encoding: .utf8), let was = Self.read(now), was.agent == agent else { return .foreign }
         if was.isEdited { return .edited }

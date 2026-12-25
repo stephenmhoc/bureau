@@ -124,7 +124,8 @@ public final class AgentTools: ToolHost {
         guard let entry = entries.first(where: { $0.tool.name == name }) else { throw ToolFailure("There's no such tool.") }
         let a = Arguments(arguments)
         try a.check(entry.tool.input, name)
-        if link.me == nil { try await link.identify() }
+        // The server decides, but some take several steps, and none should be begun that can't be finished.
+        guard try await entry.allowed(link.identity().permissions) else { throw ToolFailure("The owner doesn't let this agent do that.") }
         // A note looks nothing up, unless it's to go in a list or links to something. Sending it is what finds out about a pause.
         if name == "skill" {} else if Self.blind.contains(name), !a.has("list"), a.fields["body"]?.string?.contains(RecordLink.prefix) != true, let scope = link.me?.scope, scope.everything || scope.unfiled {
             library.refreshDay()
@@ -146,7 +147,7 @@ public final class AgentTools: ToolHost {
                           ["name": .object(["type": "string", "enum": .array(names.map(Value.string))])], required: ["name"]), { _ in true }) { t, a in
             let name = try a.required("name")
             guard let skill = AgentSkill.all.first(where: { $0.id == name || $0.id == "bureau-" + name }) else { throw ToolFailure("There's no such skill. There are: \(names.joined(separator: ", ")).") }
-            return .object(["skill": .string(skill.instructions.replacing("--agent " + AgentSkill.agent, with: "--agent " + (t.link.me?.name ?? AgentSkill.agent)).replacing(AgentSkill.tool, with: t.tool ?? AgentSkill.tool))])
+            return .object(["skill": .string((t.tool == nil ? skill.instructionsForTools : skill.instructions).replacing("--agent " + AgentSkill.agent, with: "--agent " + (t.link.me?.name ?? AgentSkill.agent)).replacing(AgentSkill.tool, with: t.tool ?? AgentSkill.tool))])
         }
     }()
 

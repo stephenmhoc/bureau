@@ -50,7 +50,7 @@ public struct SavedAgents {
     public func save(_ c: Connection) throws {
         do {
             try item(c.deviceName).save(c)
-            if let first = try? env.agentKeychain.load(), first.deviceName == c.deviceName { try env.agentKeychain.delete() }
+            if let first = try? env.agentKeychain.load(), first.deviceName == c.deviceName, c.deviceName != env.agentKeychain.account { try env.agentKeychain.delete() }
         } catch { throw CLIError.failure("Couldn't save the key in the Keychain (\(error)).") }
     }
 

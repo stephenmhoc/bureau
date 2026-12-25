@@ -5,6 +5,8 @@ import Foundation
 /// A project, or several to-dos, written as Markdown:
 ///
 ///     # Title
+///     when: fri
+///     due: 2027-03-01
 ///     What it's for.
 ///     ## Heading
 ///     - To-do
@@ -21,21 +23,28 @@ public enum ToDoText {
         func after(_ s: Substring, _ marks: [String]) -> String? {
             marks.first { s.hasPrefix($0) }.map { s.dropFirst($0.count).trimmingCharacters(in: .whitespaces) }
         }
-        let bullets = ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "]
+        let bullets = ["-", "*", "+"].flatMap { ["\($0) [ ] ", "\($0) "] }
+        func isDone(_ s: Substring) -> Bool { ["- [x] ", "* [x] ", "+ [x] "].contains { s.lowercased().hasPrefix($0) } }
+        /// An empty line within notes, which belongs to them if more follows.
+        var gap = false
         for (i, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let bare = line.drop { $0 == " " || $0 == "\t" }, isIndented = bare.startIndex != line.startIndex
-            if bare.isEmpty { continue }
+            if bare.isEmpty { gap = true; continue }
+            let space = gap ? "\n\n" : "\n"
+            gap = false
             if !isIndented {
                 if let title = after(bare, ["# "]) {
                     guard out["title"] == nil else { throw CLIError.usage("Line \(i + 1): one project at a time, so only one # title.") }
                     out["title"] = .string(title)
-                } else if let h = after(bare, ["## ", "### "]) { heading = h } else if let title = after(bare, bullets) {
-                    if bare.lowercased().hasPrefix("- [x] ") { throw CLIError.usage("Line \(i + 1) is done already. Leave it out.") }
+                } else if let h = after(bare, ["## ", "### "]) { heading = h.isEmpty ? nil : h } else if let title = after(bare, bullets) {
+                    if isDone(bare) { throw CLIError.usage("Line \(i + 1) is done already. Leave it out.") }
                     todos.append(["title": .string(title)])
                     todos[todos.count - 1]["heading"] = heading.map(Value.string)
                 } else {
                     guard todos.isEmpty, heading == nil, out["title"] != nil else { throw CLIError.usage("Line \(i + 1) isn't a to-do (- …), a heading (## …) or part of one (indented).") }
-                    notes.append(String(bare))
+                    if let when = after(bare, ["when: "]) { out["when"] = .string(when) } else if let due = after(bare, ["due: ", "deadline: "]) { out["deadline"] = .string(due) } else {
+                        notes += (notes.isEmpty ? [] : [space]) + [String(bare)]
+                    }
                 }
                 continue
             }
@@ -44,15 +53,15 @@ public enum ToDoText {
                 let had: [Value] = if case .array(let a)? = t[key] { a } else { [] }
                 t[key] = .array(had + v.map(Value.string))
             }
-            if bare.lowercased().hasPrefix("- [x] ") { throw CLIError.usage("Line \(i + 1) is done already. Leave it out.") }
+            if isDone(bare) { throw CLIError.usage("Line \(i + 1) is done already. Leave it out.") }
             if let step = after(bare, bullets) { add("checklist", [step]) } else if let when = after(bare, ["when: "]) { t["when"] = .string(when) } else if let due = after(bare, ["due: ", "deadline: "]) {
                 t["deadline"] = .string(due)
             } else if let tags = after(bare, ["tags: "]) { add("tags", tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) } else {
-                t["notes"] = .string((t["notes"]?.string.map { $0 + "\n" } ?? "") + bare)
+                t["notes"] = .string((t["notes"]?.string.map { $0 + space } ?? "") + bare)
             }
             todos.append(t)
         }
-        if !notes.isEmpty { out["notes"] = .string(notes.joined(separator: "\n")) }
+        if !notes.isEmpty { out["notes"] = .string(notes.joined()) }
         out["todos"] = .array(todos.map(Value.object))
         return out
     }

@@ -57,7 +57,7 @@ struct NoteList: ParsableCommand, Runnable {
     func validate() throws { if limit < 1 { throw ValidationError("--limit must be at least 1.") } }
 
     @MainActor func execute() async throws {
-        let session = try await openToRead(common), s = session.library.snapshot
+        let session = try await openToRead(common, needs: .readNotes), s = session.library.snapshot
         var place = ListID.notes
         if let list {
             switch Resolve.list(list, in: s, builtins: false) {
@@ -79,7 +79,7 @@ struct NoteShow: ParsableCommand, Runnable {
     var note: [String]
 
     @MainActor func execute() async throws {
-        let session = try await openToRead(common), n = try findNote(note, session, json: common.json)
+        let session = try await openToRead(common, needs: .readNotes), n = try findNote(note, session, json: common.json)
         if common.json { return out(JSONOutput.string(printer(session).json(n, body: true))) }
         if !n.title.isEmpty { out(n.title + "\n") }
         out(n.body)
@@ -249,7 +249,7 @@ struct JournalCommand: ParsableCommand, Runnable {
     func validate() throws { if limit < 1 { throw ValidationError("--limit must be at least 1.") } }
 
     @MainActor func execute() async throws {
-        let session = try await openToRead(common), p = printer(session)
+        let session = try await openToRead(common, needs: .readJournal), p = printer(session)
         let entries = session.library.snapshot.notes(in: .journal)
         if list {
             let shown = entries.prefix(limit)
