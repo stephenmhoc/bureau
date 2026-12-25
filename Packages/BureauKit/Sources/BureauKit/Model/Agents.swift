@@ -6,6 +6,12 @@ public enum AgentKind: String, Sendable, CaseIterable, Identifiable {
     case claudeCode = "claude-code", claudeDuet = "claude-duet", muse, other
 
     public var id: String { rawValue }
+    /// What an agent is called where I see it. The server knows it by lowercase letters, digits and dashes: "claude-code" is Claude Code.
+    public static func title(of name: String) -> String {
+        if let kind = Self(rawValue: name), kind != .other { return kind.title }
+        // Already a title, as in sample data, or in letters that have no capitals.
+        return name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+    }
     /// The kind of an agent the server lists. One made on the server is known by its name.
     public init(kind: String?, name: String) { self = kind.flatMap(Self.init) ?? Self(rawValue: name) ?? .other }
 
@@ -77,6 +83,10 @@ public enum AgentWork: Sendable, Hashable {
 public extension Todo {
     /// Who works on it: whoever I gave it to, or the agent that made it, once it has said how it's going.
     var worker: String? { assignee ?? (progress != nil || question != nil || result != nil ? agentName : nil) }
+
+    /// An agent waits for me: it asked something I haven't answered, or says the to-do needs me. A done one keeps it, so
+    /// it doesn't leave Today before its tick shows.
+    var needsMe: Bool { needsYou || question != nil && reply == nil }
 
     var work: AgentWork? {
         guard worker != nil else { return nil }

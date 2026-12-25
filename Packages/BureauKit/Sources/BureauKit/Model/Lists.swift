@@ -191,9 +191,10 @@ public extension LibrarySnapshot {
 
         case .today:
             let items = todos.filter { t in
-                // A deadline brings a to-do into Today even from Someday, as in Things.
-                visible(t) && !parentHidden(t, today: today)
-                    && ((t.when.map { $0 <= today } ?? false) || (t.deadline.map { $0 <= today } ?? false))
+                // A deadline brings a to-do into Today even from Someday, as in Things. One that needs me is there until it
+                // doesn't, whatever its date or its project's.
+                visible(t) && (t.needsMe || !parentHidden(t, today: today)
+                    && ((t.when.map { $0 <= today } ?? false) || (t.deadline.map { $0 <= today } ?? false)))
             }.sorted(by: todayOrder)
             let day = items.filter { !$0.evening }
             let evening = items.filter(\.evening)

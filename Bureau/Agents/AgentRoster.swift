@@ -7,9 +7,7 @@ import Observation
 /// What agents are called where I see them: the server's `claude-code` is Claude Code.
 enum AgentTitle {
     static func of(_ name: String) -> String {
-        if let kind = AgentKind(rawValue: name), kind != .other { return kind.title }
-        // Already a title, as in sample data, or in letters that have no capitals.
-        return name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        AgentKind.title(of: name)
     }
 }
 
