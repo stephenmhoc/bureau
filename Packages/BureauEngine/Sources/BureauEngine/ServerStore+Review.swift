@@ -360,7 +360,9 @@ extension ServerStore {
         let recent = try Row.fetchAll(db, sql: "SELECT record_id, op FROM oplog WHERE session = ? AND actor = ? AND record_type = ? AND at > ?",
                                       arguments: [op.actor.sessionID, op.actor.description, op.record.type.rawValue, Self.millis(now) - 600_000])
         for row in recent {
-            if case .create(fields) = try JSON.decode(Op.self, row["op"]).kind, let first = UUID(uuidString: row["record_id"]) { throw OpError.duplicate(first) }
+            guard case .create(var earlier) = try JSON.decode(Op.self, row["op"]).kind else { continue }
+            earlier["sortKey"] = nil   // the server's: see placedLast
+            if earlier == fields, let first = UUID(uuidString: row["record_id"]) { throw OpError.duplicate(first) }
         }
     }
 

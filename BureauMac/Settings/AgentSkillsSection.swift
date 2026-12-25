@@ -13,21 +13,13 @@ struct AgentSkillsSection: View {
     static let command = "\(AgentKind.tool) skills install"
 
     /// How this agent gets them. Only words, so they can change without the rest.
-    static func explanation(_ kind: AgentKind) -> String {
-        switch kind {
-        case .claudeCode: "Installed by the setup command, and kept up to date. To install them again, paste this in Terminal:"
-        case .claudeDuet: "Save them, then add them to Claude. You can also drag one straight out of this list."
-        case .muse, .other: "Copy one and paste it where \(kind == .muse ? "Muse" : "the agent") keeps its instructions, or save it as a file."
-        }
-    }
-
     var body: some View {
         Section {
             ForEach(AgentSkill.all) { skill in
                 if kind == .claudeDuet { row(skill).draggable(SkillArchive(skill: skill)) } else { row(skill) }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text(Self.explanation(kind)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(kind.aboutSkills).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if kind == .claudeCode {
                     HStack(alignment: .top, spacing: 10) {
                         Text(verbatim: Self.command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
