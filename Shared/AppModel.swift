@@ -352,6 +352,7 @@ final class AppModel {
         NoteFile.tidy()
         #else
         NoteQuickLook.shared.end()
+        if eraseLocalData { AgentRoster.shared.forget() }
         #endif
         let old = engine, previous = engineHandoff, replica = eraseLocalData ? saved.map(Self.replicaURL) : nil, files = attachments
         attachments = nil

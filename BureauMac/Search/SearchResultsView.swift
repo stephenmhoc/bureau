@@ -231,7 +231,7 @@ private struct FoundTodoView: View {
                         }
                         .font(.system(size: 13))
                     }
-                    TodoMeta(todo: todo, list: .anytime, showsContext: false)
+                    TodoMeta(todo: todo, list: .anytime, showsContext: false) { model.openResult(of: todo) }
                     Button("Show in List") { model.reveal(todo.id) }
                 }
                 .padding(.leading, 28)

@@ -189,7 +189,7 @@ struct NoteContextLine: View {
                 .help("Show \(place.path)")
             }
             if let edited {
-                AgentBadge(name: edited, label: short ? nil : "Edited by \(edited)")
+                AgentBadge(name: edited, label: short ? nil : "Edited by \(AgentStyle.name(edited))")
             } else if let agent = note?.agentName {
                 AgentBadge(name: agent)
             }

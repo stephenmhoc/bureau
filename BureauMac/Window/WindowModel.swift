@@ -182,6 +182,10 @@ final class WindowModel {
     var purging: PurgeRequest?
     /// The record whose History is shown, in a sheet.
     var history: HistoryTarget?
+    /// What I've begun to say to an agent about a to-do, by to-do.
+    var agentWords: [UUID: String] = [:]
+    /// The finished to-do whose card asks what's still to do.
+    var sendingBack: UUID?
     /// Bumped to ask the list to take keyboard focus back from a card.
     var listFocusRequest = 0
     /// A checklist item for the open card to put the cursor in, which the card then clears.
@@ -250,6 +254,7 @@ final class WindowModel {
     private func closeCardText() {
         cardText?.finish()
         cardText = nil
+        sendingBack = nil
         if let id = blankTodo, id == openCard {
             blankTodo = nil
             if let t = library.snapshot.todo(id), t.title.isEmpty, t.notes.isEmpty, t.checklist.isEmpty, t.isOpen, !t.isRepeating {
