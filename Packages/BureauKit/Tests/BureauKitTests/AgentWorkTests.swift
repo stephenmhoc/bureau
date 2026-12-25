@@ -24,10 +24,10 @@ import Testing
     }
 
     @discardableResult
-    func act(_ kind: Op.Kind, on ref: RecordRef, _ permissions: Set<Permission> = AgentAccess.work.permissions(journal: false)) throws -> OpResult {
+    func act(_ kind: Op.Kind, on ref: RecordRef, _ permissions: Set<Permission> = AgentAccess.work.permissions(journal: false), at later: UInt64 = 1) throws -> OpResult {
         let policy = AgentPolicy(name: "claude-code", permissions: permissions, scope: .all, limits: AgentAccess.limits)
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
-        let op = Op(actor: agent, record: ref, kind: kind, clock: HLC(millis: now + 1, counter: 0, node: "agent"))
+        let op = Op(actor: agent, record: ref, kind: kind, clock: HLC(millis: now + later, counter: 0, node: "agent"))
         return try server.push([op], as: .agent(policy, session: "s1"))[op.id]!
     }
 
@@ -49,6 +49,10 @@ import Testing
         #expect(library.snapshot.todo(id)?.work == .answered("June"))
         #expect(library.snapshot.todo(id)?.needsYou == false)
         try sync()
+        try act(.set(["progress": "Asking for June prices"]), on: ref, at: 2)
+        try sync()
+        #expect(library.snapshot.todo(id)?.work == .working("Asking for June prices"))
+        #expect(library.snapshot.todo(id)?.reply == "June", "kept for its next conversation")
 
         let note = RecordRef(.note, .v7())
         try act(.create(["kind": "note", "title": "Venues", "body": "Three."]), on: note)
@@ -80,6 +84,9 @@ import Testing
         let inbox = library.list(.inbox)
         #expect(Set(inbox.allTodos.map(\.title)) == ["Mine", "From an agent"])
         #expect(inbox.suggested.isEmpty)
+        #expect(inbox.allTodos.map(\.title) == ["Mine", "From an agent"], "last, as a new one of mine is")
+        library.addTodo("Mine again", at: .inbox)
+        #expect(library.list(.inbox).allTodos.map(\.title) == ["Mine", "From an agent", "Mine again"])
         #expect(inbox.allTodos.first { $0.title == "From an agent" }?.agentName == "claude-code")
         #expect(library.list(.project(project.id)).allTodos.map(\.title) == titles, "in the order it made them")
         #expect(try server.usage(of: "claude-code").suggestions == 5)

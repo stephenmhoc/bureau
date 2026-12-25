@@ -556,7 +556,7 @@ public final class ServerStore: Sendable {
     private func apply(_ sent: Op, as principal: Principal, now: Date, _ db: Database) throws -> OpResult {
         try OpValidator.validate(sent)
         // What an agent read is what the server gave it, so it's looked up, not taken from the agent.
-        let op = sent.actor.isAgent ? sent.withoutBaseBody : sent
+        var op = sent.actor.isAgent ? sent.withoutBaseBody : sent
         guard principal.owns(op.actor) else { throw OpError.forbidden("ops must be signed as yourself") }
         let nowMillis = UInt64(max(0, now.timeIntervalSince1970 * 1000))
         guard op.clock.millis <= nowMillis + HybridClock.maxSkewMillis, op.clock.counter < UInt32.max / 2 else {
@@ -602,6 +602,7 @@ public final class ServerStore: Sendable {
         }
 
         try refuseRepeat(op, now: now, db)
+        if op.actor.isAgent { op = try placedLast(op, db) }
         let limited = AgentLimits.kind(of: op, existing: existing?.fields)
         if let limited, case .agent(let policy, _) = principal {
             guard try usage(of: policy.name, now: now, db)[limited] < policy.limits[limited] else { throw OpError.limitReached(limited.rawValue) }

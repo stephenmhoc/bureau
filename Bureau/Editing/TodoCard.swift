@@ -56,7 +56,7 @@ private struct OpenCard: View {
     private var attribution: some View {
         FlowLayout(spacing: 12, lineSpacing: 3) {
             if todo.needsYou, !todo.isAsking { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
-            if todo.showsMaker, let agent = todo.agentName.map(AgentTitle.of) { AgentBadge(name: agent).accessibilityLabel("Added by \(agent)") }
+            if todo.showsMaker, let agent = todo.agentName.map(AgentStyle.name) { AgentBadge(name: agent).accessibilityLabel("Added by \(agent)") }
         }
         .font(.footnote)
         .padding(.top, 2)

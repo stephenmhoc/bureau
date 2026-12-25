@@ -1,0 +1,253 @@
+import BureauClient
+import BureauCore
+import BureauKit
+import SwiftUI
+
+/// Settings › Agents: each agent's setup page, and what goes for all of them. Only a device with the whole library may
+/// set them up; the server enforces that, and this says so when it refuses.
+struct AgentsSettings: View {
+    enum Page: Hashable { case agent(String), everyone }
+
+    struct Entry: Identifiable, Equatable {
+        var name: String, kind: AgentKind, info: AgentInfo?
+        var id: String { name }
+        var title: String { AgentStyle.name(name) }
+    }
+
+    static let width: CGFloat = 780, height: CGFloat = 620
+
+    @Environment(AppModel.self) private var model
+    @State private var admin = DeviceAdmin()
+    @State private var page = Page.agent(AgentKind.claudeCode.agentName)
+    /// Named here, with no key made yet.
+    @State private var added: [String] = []
+    @State private var isNaming = false
+
+    var body: some View {
+        Group {
+            if !model.hasDevices {
+                ContentUnavailableView("Not Connected", systemImage: "sparkles", description: Text("Connect this Mac to your server in the Sync tab first."))
+            } else if let list = admin.list, let library = model.library {
+                let entries = Self.entries(list.agents, added: added)
+                HStack(spacing: 0) {
+                    sidebar(entries)
+                    Divider()
+                    detail(entries, library).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if let error = admin.error {
+                ContentUnavailableView("Agents Can’t Be Set Up Here", systemImage: "sparkles", description: Text(error))
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: model.connection?.token) { await admin.watch(model) }
+        .onChange(of: admin.list?.agents, initial: true) { _, agents in
+            guard let agents else { return }
+            // Or one revoked again would come back as not set up.
+            added.removeAll { name in agents.contains { $0.name == name } }
+            if let c = model.connection { AgentRoster.shared.use(server: c.serverURL.absoluteString, device: c.deviceName) }
+            AgentRoster.shared.take(agents)
+        }
+        // It gets through soon after its key is pasted.
+        .onChange(of: isWaiting, initial: true) { admin.isAdding = isWaiting }
+        #if DEBUG
+        .onAppear { if let p = SampleLaunchOptions.agentPage { page = p } }
+        #endif
+    }
+
+    private var isWaiting: Bool {
+        guard case .agent(let name) = page else { return false }
+        return AgentStanding(admin.list?.agents.first { $0.name == name }) == .waiting
+    }
+
+    /// Those with a page of their own first, set up or not, then the rest by name.
+    static func entries(_ agents: [AgentInfo], added: [String]) -> [Entry] {
+        var out: [Entry] = []
+        for kind in AgentKind.allCases where kind != .other {
+            let mine = agents.filter { AgentKind(kind: $0.kind, name: $0.name) == kind }.sorted { $0.name < $1.name }
+            out += mine.isEmpty ? [Entry(name: kind.agentName, kind: kind, info: nil)] : mine.map { Entry(name: $0.name, kind: kind, info: $0) }
+        }
+        let others = agents.filter { AgentKind(kind: $0.kind, name: $0.name) == .other }.map { Entry(name: $0.name, kind: .other, info: $0) }
+        let new = added.filter { name in !agents.contains { $0.name == name } }.map { Entry(name: $0, kind: .other, info: nil) }
+        return out + (others + new).sorted { $0.name < $1.name }
+    }
+
+    private func sidebar(_ entries: [Entry]) -> some View {
+        List(selection: Binding(get: { page }, set: { if let new = $0 { page = new } })) {
+            Section {
+                ForEach(entries) { e in
+                    row(e.title, Self.detail(e)) { AgentTile(name: e.name, size: 28) }.tag(Page.agent(e.name))
+                }
+            }
+            Section {
+                row("Every Agent", "House rules, time zone") {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.pill).frame(width: 28, height: 28)
+                        .overlay(Image(systemName: "person.2").font(.system(size: 12)).foregroundStyle(Palette.muted))
+                }
+                .tag(Page.everyone)
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack {
+                Button { isNaming = true } label: { Label("Add Another Agent…", systemImage: "plus").padding(.vertical, 2) }
+                    .buttonStyle(.borderless)
+                    .disabled(!admin.canMakeAgents)
+                    .popover(isPresented: $isNaming, arrowEdge: .top) {
+                        NameAgent(taken: Set(entries.map(\.name))) { name in
+                            isNaming = false
+                            added.append(name)
+                            page = .agent(name)
+                        }
+                    }
+                Spacer()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+        }
+        .frame(width: 216)
+    }
+
+    private func row(_ title: String, _ detail: String, @ViewBuilder _ icon: () -> some View) -> some View {
+        HStack(spacing: 9) {
+            icon()
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func detail(_ e: Entry) -> String { brief(AgentStanding(e.info)) }
+
+    static func brief(_ standing: AgentStanding) -> String {
+        switch standing {
+        case .notSetUp: "Not set up"
+        case .waiting: "Waiting for its first call"
+        case .connected(let last): DeviceAdmin.lastSeen(last, prefix: "Used")
+        case .paused: "Paused"
+        case .noKey: "Needs a new key"
+        }
+    }
+
+    @ViewBuilder private func detail(_ entries: [Entry], _ library: Library) -> some View {
+        switch page {
+        case .everyone: EveryAgentPage(library: library, admin: admin)
+        case .agent(let name):
+            if let entry = entries.first(where: { $0.name == name }) {
+                AgentPage(entry: entry, admin: admin, library: library).id(name)
+            } else {
+                // Revoked: one without a page of its own goes from the list.
+                Color.clear.onAppear { page = .agent(entries[0].name) }
+            }
+        }
+    }
+}
+
+/// An agent's initial in its colour.
+struct AgentTile: View {
+    let name: String, size: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(AgentStyle.color(name)).frame(width: size, height: size)
+            .overlay(Text(initials).font(.system(size: size * 0.46, weight: .bold)).foregroundStyle(.white))
+            .accessibilityHidden(true)
+    }
+
+    /// Two agents of Claude's would both be C.
+    private var initials: String { name == AgentKind.claudeDuet.agentName ? "D" : AgentStyle.initial(AgentStyle.name(name)) }
+}
+
+/// A name for an agent without a page of its own.
+private struct NameAgent: View {
+    let taken: Set<String>
+    let add: (String) -> Void
+    @State private var typed = ""
+
+    var body: some View {
+        let name = AgentName.make(typed)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("What’s it called?").font(.headline)
+            TextField("Name", text: $typed, prompt: Text("Codex")).textFieldStyle(.roundedBorder).labelsHidden()
+                .onSubmit { if isFree(name) { add(name) } }
+            Text(taken.contains(name) ? "There’s already one with that name." : "It signs what it adds with this name.")
+                .font(.callout).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Add") { add(name) }.keyboardShortcut(.defaultAction).disabled(!isFree(name))
+            }
+        }
+        .padding(16)
+        .frame(width: 270)
+    }
+
+    private func isFree(_ name: String) -> Bool { DeviceName.isValid(name) && !taken.contains(name) }
+}
+
+/// What goes for all of them: the house rules, and the day their limits go by.
+private struct EveryAgentPage: View {
+    let library: Library
+    let admin: DeviceAdmin
+
+    var body: some View {
+        Form {
+            Section {
+                HouseRules(library: library).disabled(!admin.canMakeAgents)
+            } header: {
+                Text("House Rules")
+            } footer: {
+                Text(admin.canMakeAgents ? "What you want every agent to know. Each gets it when it starts, so there’s no need to tell them one by one."
+                     : AgentPage.oldServer)
+            }
+            AgentTimeZoneSection(library: library)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// The rules as text, saved when editing ends.
+private struct HouseRules: View {
+    let library: Library
+    @State private var text = ""
+    /// As last read or saved, so only what I changed is written.
+    @State private var saved = ""
+    @State private var failed = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextEditor(text: $text)
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .focused($focused)
+                .frame(height: 170)
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text("No meetings on Fridays.\nAsk before you add anything to Personal.\nKeep notes short.").foregroundStyle(.tertiary).padding(.leading, 5).allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel("House rules")
+            if failed { Text("These couldn’t be saved. Try again.").font(.callout).foregroundStyle(.red) }
+        }
+        .onAppear { (text, saved) = (library.agentRules, library.agentRules) }
+        .onChange(of: library.agentRules) { _, new in
+            // Changed on another device, while I'm not changing it here.
+            if text == saved { text = new }
+            saved = new
+        }
+        .onChange(of: focused) { if !focused { save() } }
+        .onDisappear(perform: save)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in save() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in save() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in save() }
+    }
+
+    private func save() {
+        guard text != saved else { return }
+        failed = !library.setAgentRules(text)
+        if !failed { saved = text }
+    }
+}

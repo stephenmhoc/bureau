@@ -267,9 +267,9 @@ private struct NoteHeader: View {
     @ViewBuilder private func badges(_ note: Note) -> some View {
         let left = library.toReview(note)
         if left.edits + left.conflicts == 0 {
-            if let agent = note.agentName { AgentBadge(name: AgentTitle.of(agent)) }
+            if let agent = note.agentName { AgentBadge(name: AgentStyle.name(agent)) }
         } else {
-            let editor = (note.updatedBy.agentName ?? note.agentName).map(AgentTitle.of)
+            let editor = (note.updatedBy.agentName ?? note.agentName).map(AgentStyle.name)
             Button(action: review) {
                 FlowLayout(spacing: 10, minLineHeight: 22) {
                     if let editor { AgentBadge(name: editor, label: left.edits > 0 && note.updatedBy.agentName != nil ? "Edited by \(editor)" : nil) }

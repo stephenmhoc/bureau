@@ -13,6 +13,16 @@ public struct AgentSkill: Sendable, Identifiable, Hashable {
 
     public init(id: String, title: String, summary: String, text: String) { (self.id, self.title, self.summary, self.text) = (id, title, summary, text) }
 
+    /// The text without its front matter, for an agent that's given it rather than finding it as a file.
+    public var instructions: String {
+        guard text.hasPrefix("---\n"), let end = text.range(of: "\n---\n", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) else { return text }
+        return text[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Where the CLI is on a Mac with Bureau in Applications, and the agent the texts are written for. Installing one for
+    /// another agent, or from elsewhere, puts its own in their place.
+    public static let tool = "/Applications/Bureau.app/Contents/Helpers/bureau.app/Contents/MacOS/bureau", agent = "claude-code"
+
     /// `<id>.zip` with `<id>/SKILL.md` in it, which is how Claude's own settings take a skill.
     public var archive: Data { ZipArchive.stored([("\(id)/SKILL.md", Data(text.utf8))]) }
 }

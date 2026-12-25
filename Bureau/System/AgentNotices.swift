@@ -58,9 +58,9 @@ final class AgentNotices: NSObject, UNUserNotificationCenterDelegate {
         s.todos.compactMap { t in
             guard t.isOpen else { return nil }
             let title = t.title.isEmpty ? "New To-Do" : t.title
-            if case .asking(let question) = t.work, let agent = t.worker { return Ask(todo: t.id, agent: AgentTitle.of(agent), title: title, question: question) }
+            if case .asking(let question) = t.work, let agent = t.worker { return Ask(todo: t.id, agent: AgentStyle.name(agent), title: title, question: question) }
             guard t.needsYou, let agent = t.agentName else { return nil }
-            return Ask(todo: t.id, agent: AgentTitle.of(agent), title: title)
+            return Ask(todo: t.id, agent: AgentStyle.name(agent), title: title)
         }
     }
 

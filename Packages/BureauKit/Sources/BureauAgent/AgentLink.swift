@@ -10,6 +10,12 @@ import FoundationNetworking
 /// What an agent needs of the server. `SealedClient` is the real one.
 public protocol AgentTransport: SyncTransport, RevisionSource {
     func agentSelf() async throws -> AgentSelf
+    /// An attachment's encrypted bytes, checked against its id.
+    func download(attachment: UUID) async throws -> Data
+}
+
+public extension AgentTransport {
+    func download(attachment: UUID) async throws -> Data { throw ToolFailure("Images can't be fetched over this connection.") }
 }
 
 extension SealedClient: AgentTransport {}
@@ -18,7 +24,7 @@ extension SealedClient: AgentTransport {}
 /// changes sent straight to the server, so each one's result is known when the tool answers.
 @MainActor
 public final class AgentLink {
-    public let transport: any AgentTransport
+    public private(set) var transport: any AgentTransport
     public let session: String
     public private(set) var me: AgentSelf?
     public private(set) var library: Library
@@ -27,6 +33,9 @@ public final class AgentLink {
     /// itself: this only decides what's offered.
     private var knownUntil: ContinuousClock.Instant?
     var identityLife = Duration.seconds(60)
+    /// Asked when the key is refused: a connection with another one, if the owner has given this agent a new key since it
+    /// started. nil: there's none.
+    public var renew: (@MainActor () -> (any AgentTransport)?)?
 
     public init(transport: any AgentTransport, session: String) throws {
         #if os(Linux)
@@ -42,10 +51,10 @@ public final class AgentLink {
     /// One session to a process, which is one conversation in Claude Code.
     public static func newSession() -> String { "mcp-" + Connection.newNodeID() }
 
-    /// For one command of many: `BUREAU_SESSION`, or the conversation Claude Code runs it in, so that what a run did can
+    /// For one command of many: `BUREAU_SESSION`, or the conversation Claude Code or Codex runs it in, so that what a run did can
     /// be undone together. Otherwise a session of its own.
     public static func commandSession(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        for name in ["BUREAU_SESSION", "CLAUDE_CODE_SESSION_ID"] {
+        for name in ["BUREAU_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"] {
             guard let id = environment[name], (1...64).contains(id.utf8.count),
                   id.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0)) }) else { continue }
             return id
@@ -59,10 +68,19 @@ public final class AgentLink {
     @discardableResult
     public func identify() async throws -> AgentSelf {
         let now = try await reaching { try await self.transport.agentSelf() }
+        // What it may now see was never sent, and what it may no longer see is still here.
+        if let me, me.name != now.name || me.permissions != now.permissions || me.scope != now.scope { try startOver() }
         (me, knownUntil) = (now, .now + identityLife)
         // Its owner's day, wherever this runs, or UTC's if nobody has said, which is what the server goes by then.
         library.calendar.timeZone = now.timeZone.flatMap(TimeZone.init(identifier:)) ?? .gmt
         return now
+    }
+
+    /// An empty replica, which the next `refresh` fills with what the key may read now.
+    private func startOver() throws {
+        let old = library
+        library = Library(store: try ReplicaStore(actor: old.store.actor, node: clock.node), observes: false)
+        (library.calendar, library.now) = (old.calendar, old.now)
     }
 
     /// The same, asked at most once a minute. A refusal, or the owner's midnight, makes it ask again.
@@ -82,6 +100,7 @@ public final class AgentLink {
     }
 
     public func refresh() async throws {
+        let store = store
         var restarted = false, applied = false
         while true {
             let request = try store.nextPull(limit: 500)
@@ -102,22 +121,35 @@ public final class AgentLink {
         library.refreshDay()
     }
 
-    /// Sends one change and returns what became of it. Safe to repeat when the answer got lost: the server knows an op
-    /// it has had by its id.
-    public func send(_ kind: Op.Kind, on ref: RecordRef) async throws -> OpResult {
+    /// Sends one change and returns what became of it.
+    public func send(_ kind: Op.Kind, on ref: RecordRef) async throws -> OpResult { try await send([(kind, ref)])[0] }
+
+    /// Sends changes together, in order, and returns what became of each. Safe to repeat when the answer got lost: the
+    /// server knows an op it has had by its id.
+    public func send(_ changes: [(kind: Op.Kind, ref: RecordRef)]) async throws -> [OpResult] {
         let who: AgentSelf
         if let me { who = me } else { who = try await identify() }
-        for s in try store.record(ref).map({ [$0] }) ?? [] { for c in s.clocks.values { clock.observe(c) } }
-        let op = Op(actor: .agent(agent: who.name, session: session), record: ref, kind: kind, clock: clock.now())
-        let request = PushRequest(ops: [op])
+        let ops = try changes.map { change in
+            for c in try store.record(change.ref)?.clocks.values.map(\.self) ?? [] { clock.observe(c) }
+            return Op(actor: .agent(agent: who.name, session: session), record: change.ref, kind: change.kind, clock: clock.now())
+        }
+        let request = PushRequest(ops: ops)
         let response: PushResponse
         do { response = try await transport.push(request) } catch is URLError {
             response = try await reaching { try await self.transport.push(request) }
-        } catch { throw refusal(error) }
-        guard let result = response.results[op.id] else { throw ToolFailure("The server didn't say what became of the change. Read it again before retrying.") }
-        if case .rejected(let code, _) = result, ["agent_paused", "forbidden", "limit_reached"].contains(code) { knownUntil = nil }
-        return result
+        } catch {
+            guard Self.isUnknownKey(error), let new = renew?() else { throw refusal(error) }
+            transport = new
+            response = try await reaching { try await self.transport.push(request) }
+        }
+        return try ops.map { op in
+            guard let result = response.results[op.id] else { throw ToolFailure("The server didn't say what became of the change. Read it again before retrying.") }
+            if case .rejected(let code, _) = result, ["agent_paused", "forbidden", "limit_reached"].contains(code) { knownUntil = nil }
+            return result
+        }
     }
+
+    private static func isUnknownKey(_ error: any Error) -> Bool { if case SealedClient.Failure.server(401, _) = error { true } else { false } }
 
     /// A key that was refused may have been paused, replaced or revoked: whatever was known of it is asked again.
     private func refusal(_ error: any Error) -> any Error {
@@ -126,14 +158,18 @@ public final class AgentLink {
     }
 
     public func reaching<T: Sendable>(_ body: () async throws -> T) async throws -> T {
-        do { return try await body() } catch { throw refusal(error) }
+        do { return try await body() } catch {
+            guard Self.isUnknownKey(error), let new = renew?() else { throw refusal(error) }
+            (transport, knownUntil) = (new, nil)
+            do { return try await body() } catch { throw refusal(error) }
+        }
     }
 
     /// In fixed words: never content, and nothing about the server beyond what helps.
     static func failure(_ error: any Error) -> any Error {
         switch error {
         case is ToolFailure, is CancellationError: error
-        case SealedClient.Failure.server(401, _): ToolFailure("Bureau refused this agent's key: it may have expired or been revoked. The owner has to give it a new one.")
+        case SealedClient.Failure.server(401, _): ToolFailure("Bureau has no key for this agent, or no longer takes the one it has. The owner has to set it up again in Bureau's Settings › Agents. Tell them, and don't retry until they have.")
         case SealedClient.Failure.server(403, _): ToolFailure("This agent may not do that, or the owner has revoked it.")
         case SealedClient.Failure.server(423, _): ToolFailure("The owner has paused this agent. Stop, and don't retry.")
         case SealedClient.Failure.server(404, _): ToolFailure("Not found.")

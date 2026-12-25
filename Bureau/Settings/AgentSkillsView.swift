@@ -1,18 +1,6 @@
 import BureauKit
 import SwiftUI
 
-extension AgentKind {
-    /// How an agent of this kind comes by Bureau's skills, under the list of them.
-    var skillsNote: String {
-        switch self {
-        case .claudeCode: "Installed by the setup command on your Mac, and kept up to date. There’s nothing to do here."
-        case .claudeDuet: "To add one, open it here and share its file to Files. Then in Claude, open Customize › Skills and upload it."
-        case .muse: "To add one, open it here and copy it. Then paste it into a chat with Muse and ask it to save it as a skill."
-        case .other: "To add one, open it here and copy it to wherever the agent keeps its instructions."
-        }
-    }
-}
-
 /// The skills Bureau brings, on an agent's page.
 struct AgentSkillsSection: View {
     let kind: AgentKind
@@ -28,7 +16,18 @@ struct AgentSkillsSection: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-        } header: { Text("Skills") } footer: { Text(kind.skillsNote) }
+            Text(kind.aboutSkills).font(.subheadline).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            if kind == .claudeCode {
+                let command = "\(AgentKind.tool) skills install"
+                Text(verbatim: command).font(.footnote.monospaced()).foregroundStyle(Palette.muted).textSelection(.enabled)
+                HStack(spacing: 24) {
+                    CopyButton(title: "Copy", text: command)
+                    Spacer(minLength: 0)
+                    ShareLink(item: command) { Label("Share", systemImage: "square.and.arrow.up").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 28, alignment: .trailing) }
+                }
+                .buttonStyle(.borderless)
+            }
+        } header: { Text("Skills") }
     }
 }
 
@@ -36,6 +35,7 @@ struct AgentSkillsSection: View {
 private struct AgentSkillPage: View {
     let skill: AgentSkill
     let kind: AgentKind
+    @Environment(\.dynamicTypeSize) private var textSize
     /// The zip, for sharing.
     @State private var file: URL?
 
@@ -64,7 +64,7 @@ private struct AgentSkillPage: View {
                 ShareLink(item: skill.text) { Label("Share", systemImage: "square.and.arrow.up") }
             }
         }
-        .buttonStyle(.bordered).buttonBorderShape(.capsule)
+        .buttonStyle(.bordered).buttonBorderShape(textSize.isAccessibilitySize ? .roundedRectangle : .capsule)
     }
 
     /// Always at the same place, so there's only ever one.

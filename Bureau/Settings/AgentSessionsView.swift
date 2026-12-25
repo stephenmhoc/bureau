@@ -18,7 +18,7 @@ struct AgentSessionsView: View {
         }
         .overlay {
             if work?.isEmpty == true {
-                ContentUnavailableView("Nothing yet", systemImage: "sparkles", description: Text("What \(AgentTitle.of(agent)) adds and changes will be listed here."))
+                ContentUnavailableView("Nothing yet", systemImage: "sparkles", description: Text("What \(AgentStyle.name(agent)) adds and changes will be listed here."))
             }
         }
         .navigationTitle("What It Did").navigationBarTitleDisplayMode(.inline)
@@ -137,12 +137,13 @@ private struct ItemRow: View {
     let isChange: Bool
     let library: Library
     @Environment(\.showFromSettings) private var show
+    @ScaledMetric private var icon: CGFloat = 24
 
     var body: some View {
         if let item = SessionItem(ref, library) {
             Button { show(ref.id) } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: item.symbol).foregroundStyle(item.tint).frame(width: 24).accessibilityHidden(true)
+                    Image(systemName: item.symbol).foregroundStyle(item.tint).frame(width: icon).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.title).foregroundStyle(Palette.ink).lineLimit(3)
                         Text((isChange ? "Changed" : "Added") + (item.isDone ? ", now done" : "")).font(.subheadline).foregroundStyle(Palette.muted)

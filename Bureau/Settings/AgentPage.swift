@@ -17,19 +17,24 @@ struct AgentPage: View {
     @State private var access = AgentAccessEditor()
     @State private var limiting: AgentInfo?
     @State private var isRevoking = false
-    /// When the key last copied here leaves the clipboard. Kept here, as the steps move when it's made.
+    /// When the key last copied here leaves the clipboard.
     @State private var copied: Date?
+    /// For one with a key it hasn't used, the steps are what I'm here for; before that, what it may do goes into its key.
+    /// Settled when the page opens: they mustn't move away from under my finger when the key is made.
+    @State private var stepsFirst: Bool
     /// A step to change to that would do away with its own mix.
     @State private var replacingMix: AgentAccess?
 
     init(kind: AgentKind, name: String?, admin: DeviceAdmin, unsaved: Binding<String?>) {
         (self.kind, self.admin, _unsaved) = (kind, admin, unsaved)
         _name = State(initialValue: name)
+        let standing = AgentStanding(admin.agentList?.agents.first { $0.name == name })
+        _stepsFirst = State(initialValue: standing == .waiting || standing == .noKey)
     }
 
     /// Also one that another device has made meanwhile, whose key mustn't be replaced without asking.
     private var agent: AgentInfo? { admin.agentList?.agents.first { a in name.map { a.name == $0 } ?? (kind != .other && a.setupKind == kind) } }
-    private var title: String { (name ?? agent?.name).map(AgentTitle.of) ?? kind.title }
+    private var title: String { (name ?? agent?.name).map(AgentStyle.name) ?? kind.title }
 
     var body: some View {
         let agent = agent, standing = AgentStanding(agent), address = admin.agentList?.agentAddress
@@ -42,13 +47,11 @@ struct AgentPage: View {
             }
             if isOff {
                 Section("Not Available Yet") {
-                    Text("Your server’s address for agents on the web is off. \(kind.title) runs in the cloud, so it can’t reach Bureau until that’s turned on, on the server itself.")
+                    Text(kind.addressIsOff)
                 }
             } else if !admin.makesAgents, admin.agentList != nil {
                 Section { Text("Your server needs an update before this can be changed here.").foregroundStyle(Palette.muted) }
             }
-            // With a key on the clipboard the steps are what I'm here for; before that, what it may do goes into its key.
-            let stepsFirst = standing == .waiting || standing == .noKey
             if stepsFirst, admin.makesAgents, !isOff { setup(agent, standing, address) }
             // On the Mac the choice is made there, with the key.
             if agent != nil || kind.isRemote && !isOff { accessSections(agent) }
@@ -164,11 +167,13 @@ private struct AgentHeader: View {
     let title: String
     let about: String
     let standing: AgentStanding
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric private var size: CGFloat = 52
 
     var body: some View {
-        HStack(spacing: 16) {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
+        layout {
             AgentAvatar(name: title, size: size).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.title3.weight(.semibold)).foregroundStyle(Palette.ink)
@@ -302,8 +307,14 @@ private struct AgentSteps: View {
     let access: AgentAccessEditor
     let standing: AgentStanding
     @Binding var copied: Date?
-    @State private var showsAgain = false
+    /// On once it connects while I'm here: there may be steps left, and none may go from under my finger.
+    @State private var showsAgain: Bool
     @State private var answer: AgentAddressCheck.Answer?
+    init(kind: AgentKind, name: Binding<String?>, agent: AgentInfo?, address: String, admin: DeviceAdmin, access: AgentAccessEditor, standing: AgentStanding, copied: Binding<Date?>) {
+        (self.kind, _name, self.agent, self.address, self.admin, self.access, self.standing, _copied) = (kind, name, agent, address, admin, access, standing, copied)
+        _showsAgain = State(initialValue: !standing.isConnected)
+    }
+
     /// It has had the time that pasting two things takes.
     @State private var isLate = false
     @Environment(AppModel.self) private var app
@@ -437,8 +448,11 @@ private struct AgentKeyButton: View {
             .confirmationDialog("Replace \(kind.title)’s key?", isPresented: $isAsking, titleVisibility: .visible) {
                 Button("Replace and Copy", role: .destructive, action: make)
             } message: { Text("The key it has now stops working at once.") }
-            if let goes {
-                TimelineView(.explicit([goes])) { context in
+            if let goes, let used = agent?.lastUsed, used > goes.addingTimeInterval(-AgentKeyClipboard.life) {
+                Label("Connected. You won’t need the key again.", systemImage: "checkmark.circle.fill").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ink)
+                    .transition(.opacity)
+            } else if let goes {
+                TimelineView(.explicit([.distantPast, goes])) { context in
                     let isThere = context.date < goes
                     Label(isThere ? "Copied. Paste it within five minutes. Bureau doesn’t keep it." : "It’s no longer on the clipboard. If you didn’t paste it, copy a new one.",
                           systemImage: isThere ? "checkmark.circle.fill" : "clock")
@@ -452,6 +466,7 @@ private struct AgentKeyButton: View {
             if let error { Text(error).font(.subheadline).foregroundStyle(Palette.due) }
         }
         .padding(.vertical, 4)
+        .animation(EditMotion.rows, value: agent?.lastUsed)
         .sensoryFeedback(.success, trigger: goes) { _, new in new != nil }
     }
 

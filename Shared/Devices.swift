@@ -6,7 +6,7 @@ import Foundation
 import Observation
 
 /// The devices and agents that can reach the server, registrations waiting for approval, and what can be done about
-/// them, for Settings › Devices. Only an owner device (one with the whole library) may manage them; the server
+/// them, for Settings › Devices and Settings › Agents. Only an owner device (one with the whole library) may manage them; the server
 /// enforces that, and `error` says so when it refuses.
 @MainActor
 @Observable

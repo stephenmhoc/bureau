@@ -3,7 +3,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// Settings › Devices: the devices and agents that can reach the server, registrations waiting for approval, and
+/// Settings › Devices: the devices that can reach the server, registrations waiting for approval, and
 /// adding a device with a setup code. Only an owner device (one with the whole library) may manage them; the server
 /// enforces that, and this pane says so when it refuses.
 struct DevicesSettings: View {
@@ -12,8 +12,6 @@ struct DevicesSettings: View {
     @State private var adding = false
     @State private var approving: PendingDeviceInfo?
     @State private var revokingDevice: DeviceInfo?
-    @State private var revokingAgent: AgentInfo?
-    @State private var limiting: AgentInfo?
 
     var body: some View {
         Form {
@@ -47,17 +45,9 @@ struct DevicesSettings: View {
                             .disabled(admin.list == nil)
                     }
                 }
-                if let agents = admin.list?.agents, !agents.isEmpty {
-                    Section("Agents") {
-                        ForEach(agents) { a in AgentRow(agent: a, scopeText: DeviceAdmin.scopeText(a.scope, in: model.library), limit: { limiting = a }) { revokingAgent = a } }
-                    }
-                }
-                // With the list, since only a device that may see it can change this.
-                if admin.list != nil, let library = model.library { AgentTimeZoneSection(library: library) }
             }
         }
         .formStyle(.grouped)
-        .sheet(item: $limiting) { AgentLimitsSheet(agent: $0, admin: admin) }
         // Polls while the pane is open, so a device registering elsewhere shows up for approval.
         .task(id: model.connection?.token) {
             await admin.watch(model)
@@ -78,11 +68,6 @@ struct DevicesSettings: View {
             Button("Revoke", role: .destructive) { if let d = revokingDevice { admin.revoke(d, model) } }
         } message: {
             Text("It stops syncing at once. Its own copy stays on it until it's erased there; to use it again, add it again.")
-        }
-        .confirmationDialog("Revoke \(revokingAgent?.name ?? "")?", isPresented: present($revokingAgent)) {
-            Button("Revoke", role: .destructive) { if let a = revokingAgent { admin.revoke(a, model) } }
-        } message: {
-            Text("Its keys are deleted and it can't read or change anything. What it did stays in History.")
         }
     }
 
@@ -110,34 +95,6 @@ private struct DeviceRow: View {
                 Text("\(scopeText) · \(DeviceAdmin.lastSeen(isThisMac ? Date() : device.lastSeen))")
             } icon: {
                 Image(systemName: DeviceAdmin.symbol(device.platform))
-            }
-        }
-    }
-}
-
-private struct AgentRow: View {
-    let agent: AgentInfo
-    let scopeText: String
-    let limit: () -> Void
-    let revoke: () -> Void
-
-    var body: some View {
-        LabeledContent {
-            HStack {
-                // A server from before limits has none to set.
-                if agent.limits != nil { Button("Limits…", action: limit) }
-                Button("Revoke…", role: .destructive, action: revoke)
-            }
-            .controlSize(.small)
-        } label: {
-            Label {
-                HStack(spacing: 6) {
-                    Text(agent.name)
-                    if agent.paused { Text("Paused").font(.caption).foregroundStyle(.orange) }
-                }
-                Text("\(scopeText) · \(agent.permissions.count) permissions · \(DeviceAdmin.lastSeen(agent.lastUsed, prefix: "Last used"))")
-            } icon: {
-                Image(systemName: "sparkles")
             }
         }
     }
@@ -204,14 +161,7 @@ private struct AddDeviceSheet: View {
                     .textSelection(.enabled)
                 HStack {
                     Button(copied ? "Copied" : "Copy Link") {
-                        // Clipboard managers leave what's marked this way out of their history (nspasteboard.org).
-                        let item = NSPasteboardItem()
-                        item.setString(link, forType: .string)
-                        for mark in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
-                            item.setString("", forType: .init(mark))
-                        }
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.writeObjects([item])
+                        NSPasteboard.general.setSecret(link)
                         copied = true
                     }
                     TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -294,16 +244,8 @@ private struct ApproveSheet: View {
                     .pickerStyle(.radioGroup)
                     .labelsHidden()
                     if !choice.everything {
-                        let snapshot = library?.snapshot ?? LibrarySnapshot()
-                        ForEach(snapshot.areas) { area in
-                            Toggle(area.title.isEmpty ? "Untitled Area" : area.title, isOn: member(area.id, of: $choice.areas))
-                        }
-                        ForEach(choice.projects(in: snapshot)) { project in
-                            Toggle(project.title.isEmpty ? "Untitled Project" : project.title, isOn: member(project.id, of: $choice.projects))
-                                .padding(.leading, project.area == nil ? 0 : 16)
-                        }
+                        ScopeToggles(choice: $choice, snapshot: library?.snapshot ?? LibrarySnapshot())
                         Toggle("Journal", isOn: $choice.journal)
-                        Toggle("Unfiled notes and to-dos (Inbox, Today without a list)", isOn: $choice.unfiled)
                         if !choice.unfiled {
                             Text(choice.unfiledNote)
                                 .foregroundStyle(.secondary)
@@ -331,12 +273,6 @@ private struct ApproveSheet: View {
         }
         .frame(width: 460, height: choice.everything ? 360 : 560)
         .onAppear { name = pending.name }
-    }
-
-    private func member(_ id: UUID, of set: Binding<Set<UUID>>) -> Binding<Bool> {
-        Binding(get: { set.wrappedValue.contains(id) }, set: { on in
-            if on { set.wrappedValue.insert(id) } else { set.wrappedValue.remove(id) }
-        })
     }
 
     private func submit() {

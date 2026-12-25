@@ -4,15 +4,6 @@ import BureauKit
 import Foundation
 import Observation
 
-/// What agents are called where I see them: the server's `claude-code` is Claude Code.
-enum AgentTitle {
-    static func of(_ name: String) -> String {
-        if let kind = AgentKind(rawValue: name), kind != .other { return kind.title }
-        // Already a title, as in sample data, or in letters that have no capitals.
-        return name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
-    }
-}
-
 /// The agents a to-do can be given to. Only the server knows, and only a device with the whole library may ask, so
 /// their names (never their keys) are kept from the last time it said. A device it won't tell goes by whom to-dos
 /// were given to before.
@@ -64,7 +55,7 @@ final class AgentRoster {
 
 extension AgentInfo {
     var setupKind: AgentKind { AgentKind(kind: kind, name: name) }
-    var title: String { AgentTitle.of(name) }
+    var title: String { AgentStyle.name(name) }
 }
 
 /// Answers typed and not sent yet, so closing a card, or iOS closing the app, doesn't lose one.

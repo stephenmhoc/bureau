@@ -199,7 +199,7 @@ private struct NoteRow: View {
                 HStack(spacing: 8) {
                     if let place { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }
                     if note.kind == .handwritten, list != .handwritten { Label("Handwritten", systemImage: "pencil").labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }
-                    if let agent = note.agentName { if lit { Text(agent).fontWeight(.semibold) } else { AgentBadge(name: agent) } }
+                    if let agent = note.agentName { if lit { Text(AgentStyle.name(agent)).fontWeight(.semibold) } else { AgentBadge(name: agent) } }
                     ForEach(note.tags, id: \.self) { TagChip(tag: $0) }
                 }
                 .font(.system(size: 11))

@@ -20,8 +20,8 @@ final class AgentTests: XCTestCase {
 
     func testAnsweringTakesOneTapAndTyping() {
         launch()
-        XCTAssert(any("Compare three venues").waitForExistence(timeout: 10))
-        any("Compare three venues").tap()
+        XCTAssert(any("Book the hotel").waitForExistence(timeout: 10))
+        any("Book the hotel").tap()
         pause()
         // Straight into the field.
         app.typeText("One night\n")
@@ -31,7 +31,7 @@ final class AgentTests: XCTestCase {
 
     func testAResultOpensFromTodayAndGoesBack() {
         launch()
-        let row = any("Shortlist venues with parking")
+        let row = any("Sum up last quarter")
         for _ in 0..<5 where !row.exists || !row.isHittable { app.swipeUp(velocity: .slow) }
         row.press(forDuration: 1)
         app.buttons["Send Back…"].firstMatch.tap()
@@ -87,11 +87,11 @@ final class AgentTests: XCTestCase {
         func scroll(to text: String) { for _ in 0..<30 where !any(text).isHittable { app.swipeUp(velocity: .slow) } }
 
         rows("today", "today") {
-            scroll(to: "Shortlist venues")
+            scroll(to: "Sum up last quarter")
             shot("today-finished")
         }
-        for (name, title) in [("asks", "Compare three venues"), ("working", "Move the old posts"), ("given", "Find a quieter"), ("answered", "Book flights")] {
-            launch("today", mode: "work", more)
+        for (name, title, list) in [("asks", "Book the hotel", "today"), ("working", "Compare three venues", "today"), ("given", "Turn the launch notes", "project:Website Refresh"), ("answered", "Find a better photo", "project:Website Refresh")] {
+            launch(list, mode: "work", more)
             _ = any(title).waitForExistence(timeout: 10)
             scroll(to: title)
             any(title).tap()
@@ -101,9 +101,9 @@ final class AgentTests: XCTestCase {
         rows("inbox", "inbox")
         rows("project:Website Refresh", "project")
         rows("logbook", "logbook") {
-            app.staticTexts["Shortlist venues with parking"].firstMatch.tap()
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sum up last quarter")).firstMatch.tap()
             shot("card-done")
-            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Venue comparison")).firstMatch.tap()
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Feedback, summed up")).firstMatch.tap()
             shot("result")
         }
 

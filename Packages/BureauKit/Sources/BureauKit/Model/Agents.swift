@@ -82,8 +82,8 @@ public extension Todo {
         guard worker != nil else { return nil }
         if state == .completed { return completedBy?.isAgent == true || result != nil ? .done(result: result) : nil }
         guard isOpen else { return nil }
-        if let reply { return .answered(reply) }
-        if let question { return .asking(question) }
+        if let reply, !hasGoneOn { return .answered(reply) }
+        if let question, reply == nil { return .asking(question) }
         if let progress { return .working(progress) }
         return assignee == nil ? nil : .given
     }

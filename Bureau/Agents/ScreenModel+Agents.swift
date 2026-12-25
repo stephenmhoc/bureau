@@ -9,7 +9,7 @@ extension ScreenModel {
     func give(_ ids: [UUID], to agent: String?) {
         let ids = ids.filter { library.snapshot.todo($0).map { $0.isOpen && $0.assignee != agent } ?? false }
         guard !ids.isEmpty else { return }
-        agentStep(agent == nil ? "Take Back" : "Give to \(AgentTitle.of(agent!))") { for id in ids { library.give(id, to: agent, undo: undo) } }
+        agentStep(agent == nil ? "Take Back" : "Give to \(AgentStyle.name(agent!))") { for id in ids { library.give(id, to: agent, undo: undo) } }
         finished(with: ids)
     }
 

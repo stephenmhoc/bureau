@@ -133,10 +133,10 @@ struct TodoMeta: View {
         FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
             if todo.needsYou, !todo.isAsking { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
             if let agent = todo.worker, let work = todo.work {
-                AgentBadge(name: AgentTitle.of(agent), label: work.label(AgentTitle.of(agent)))
+                AgentBadge(name: AgentStyle.name(agent), label: work.label(AgentStyle.name(agent)))
                 if let detail = work.detail { Text(detail).lineLimit(textSize.isAccessibilitySize ? 3 : 1) }
             }
-            if todo.showsMaker, let agent = todo.agentName { AgentBadge(name: AgentTitle.of(agent)) }
+            if todo.showsMaker, let agent = todo.agentName { AgentBadge(name: AgentStyle.name(agent)) }
             if let r = todo.reminder { MetaItem(text: DayText.time(r), symbol: "clock") }
             if !list.usesTodayOrder, list != .logbook, let w = todo.when, w > library.today {
                 MetaItem(text: DayText.when(w, evening: todo.evening, today: library.today, calendar: library.calendar), symbol: "calendar")

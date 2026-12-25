@@ -41,7 +41,7 @@ struct AgentPanel: View {
 
     var body: some View {
         if let worker = todo.worker, let work = todo.work {
-            let agent = AgentTitle.of(worker)
+            let agent = AgentStyle.name(worker)
             VStack(alignment: .leading, spacing: 10) {
                 let isBig = textSize.isAccessibilitySize, layout = isBig ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
                 layout {
@@ -169,11 +169,11 @@ struct GiveChip: View {
             Menu {
                 GiveItems(ids: [todo.id], agents: agents, model: model)
                 if todo.assignee != nil { TakeBackButton(ids: [todo.id], model: model) }
-            } label: { ChipLabel(text: todo.assignee.map(AgentTitle.of) ?? "Give to", symbol: "sparkles", tint: todo.assignee.map { AgentStyle.text(AgentTitle.of($0)) } ?? Palette.ink) }
+            } label: { ChipLabel(text: todo.assignee.map(AgentStyle.name) ?? "Give to", symbol: "sparkles", tint: todo.assignee.map { AgentStyle.text(AgentStyle.name($0)) } ?? Palette.ink) }
                 .buttonStyle(ChipStyle())
                 .landing(todo.assignee)
                 .accessibilityLabel("Give to")
-                .accessibilityValue(todo.assignee.map(AgentTitle.of) ?? "None")
+                .accessibilityValue(todo.assignee.map(AgentStyle.name) ?? "None")
                 .transition(EditMotion.arrival)
         }
     }
@@ -209,7 +209,7 @@ private struct GiveItems: View {
     var body: some View {
         let given = Set(ids.map { model.library.snapshot.todo($0)?.assignee })
         ForEach(agents, id: \.self) { agent in
-            Toggle(AgentTitle.of(agent), isOn: Binding(get: { given == [agent] }, set: { _ in
+            Toggle(AgentStyle.name(agent), isOn: Binding(get: { given == [agent] }, set: { _ in
                 model.give(ids, to: agent)
                 // It may ask something while Bureau isn't open.
                 if let app { Task { await AgentNotices.allow(app) } }
@@ -256,7 +256,7 @@ private struct FinishedRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(todo.title.isEmpty ? "New To-Do" : todo.title).foregroundStyle(Palette.ink).multilineTextAlignment(.leading).lineLimit(3)
                     FlowLayout(spacing: 12, lineSpacing: 3, minLineHeight: 19) {
-                        if let agent = todo.worker { AgentBadge(name: AgentTitle.of(agent)) }
+                        if let agent = todo.worker { AgentBadge(name: AgentStyle.name(agent)) }
                         if let note {
                             HStack(spacing: 5) { Glyph("note.text", size: 14).foregroundStyle(Palette.note); Text(note.displayTitle) }
                         }

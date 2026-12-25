@@ -1,6 +1,6 @@
 # agents
 
-Prompts and config for the agents that work in Bureau.
+Prompts and config for the agents that work in Bureau. Its skills for agents are in `Packages/BureauKit/Sources/BureauKit/Model/AgentSkillTexts.swift`.
 
 ## Nightly
 

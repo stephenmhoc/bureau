@@ -46,7 +46,7 @@ struct NoteRow: View {
             let home = showsHome ? note.home(in: s) : nil
             if home != nil || note.agentName != nil || !note.tags.isEmpty {
                 FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
-                    if let agent = note.agentName { AgentBadge(name: AgentTitle.of(agent)) }
+                    if let agent = note.agentName { AgentBadge(name: AgentStyle.name(agent)) }
                     if let home {
                         HStack(spacing: 5) { Glyph(home.symbol, size: 14).foregroundStyle(Palette.metaIcon); Text(home.title) }
                     }
