@@ -92,7 +92,7 @@ extension AgentTools {
             throw ToolFailure("There's an open project with that name already (\(ShortID.of(other.id)), by \(who(other.createdBy))). Look at it with list, and add what's missing with add_todos. Nothing was added.")
         }
         if let new {
-            if let had = s.projects.last(where: { isRetried($0.createdBy, $0.id) && $0.isOpen && $0.title == new["title"]?.string && $0.area == area }) {
+            if let had = s.projects.last(where: { isRetried($0.createdBy, $0.id) && $0.isOpen && Self.same($0.title, new["title"]?.string ?? "") && $0.area == area }) {
                 (project, there) = (had.id, 1)
             } else {
                 let id = ids.next()
@@ -129,7 +129,7 @@ extension AgentTools {
         }
         var hadNotes = s.notes.filter { isRetried($0.createdBy, $0.id) && $0.project == project }
         for d in documents {
-            if let i = hadNotes.firstIndex(where: { $0.title == d["title"]?.string }) { hadNotes.remove(at: i); there += 1; continue }
+            if let i = hadNotes.firstIndex(where: { Self.same($0.title, d["title"]?.string ?? "") }) { hadNotes.remove(at: i); there += 1; continue }
             changes.append((.create(d.merging(place) { $1 }), RecordRef(.note, ids.next())))
         }
 

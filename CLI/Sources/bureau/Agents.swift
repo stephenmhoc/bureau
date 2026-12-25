@@ -16,7 +16,7 @@ let agentCommands: [any ParsableCommand.Type] = {
 
 @MainActor
 private func openOnlyAgent(_ common: Common) async throws -> AgentTools {
-    guard let agent = try await openAgent(common) else { throw CLIError.usage("That's for agents. Say which one with --agent <name>.") }
+    guard let agent = try await openAgent(common, refreshes: false) else { throw CLIError.usage("That's for agents. Say which one with --agent <name>.") }
     return agent
 }
 
@@ -175,7 +175,7 @@ struct Images: ParsableCommand, Runnable {
         let folder = URL(filePath: folder, directoryHint: .isDirectory)
         var files: [Value] = []
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             for picture in answer.pictures {
                 let end = ["image/png": "png", "image/gif": "gif", "image/webp": "webp"][picture.mime] ?? "jpg"
                 var n = 1

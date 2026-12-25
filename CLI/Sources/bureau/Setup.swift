@@ -8,7 +8,7 @@ import BureauKit
 import Foundation
 
 /// This copy of the CLI, where it really is: inside Bureau.app it only works in place.
-private let thisTool = (Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0])).resolvingSymlinksInPath().path
+let thisTool = (Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0])).resolvingSymlinksInPath().path
 
 private func skillFiles(_ agent: String) -> SkillFiles { SkillFiles(folder: ClaudeCode().skills, tool: thisTool, agent: agent) }
 
@@ -34,6 +34,7 @@ private func report(_ found: [(id: String, state: SkillFiles.State)]) -> [String
     say([.missing, .outdated], "Installed")
     say([.current], "Up to date already")
     say([.edited], "Left alone, as you changed them")
+    say([.failed], "Couldn't be written to that folder")
     say([.foreign], "Left alone, as something that isn't Bureau's has that name")
     return lines
 }
@@ -76,7 +77,9 @@ struct Setup: ParsableCommand, Runnable {
 
     /// Checks the key with the server and keeps it. The agent's name, which the server says.
     @MainActor private func save(_ kind: Kind, _ saved: SavedAgents) async throws -> String {
-        let had = kind == .claudeCode ? (try? saved.load(AgentSkill.agent)) : nil
+        var name = AgentSkill.agent
+        if case .ours(let agent?) = ClaudeCode().current() { name = agent }
+        let had = kind == .claudeCode ? (try? saved.load(name)) : nil
         var c: Connection
         do {
             let text = try SetupLinkInput.read(prompt: had == nil ? "Paste the agent's key (it isn't shown): " : "Paste the agent's key (it isn't shown), or press Return to keep the one it has: ", missing: "")
@@ -108,7 +111,7 @@ struct Setup: ParsableCommand, Runnable {
         let files = skillFiles(agent)
         var lines: [String] = [], isAdded = false
         // First, so that either way of working is there even if the other can't be set up.
-        let skills = AgentSkill.all.map { s in (id: s.id, state: (try? files.install(s)) ?? .foreign) }
+        let skills = AgentSkill.all.map { s in (id: s.id, state: (try? files.install(s)) ?? .failed) }
         if case .other = code.current() {
             lines.append("Claude Code already has a server called \(ClaudeCode.entry) that isn't this one, so it was left alone. To use this one, remove that with `claude mcp remove bureau --scope user` and run this again.")
         } else if let claude = code.command() {
@@ -183,8 +186,8 @@ struct Setup: ParsableCommand, Runnable {
                 lines.append("To take it out of Claude Code, run: claude mcp remove bureau --scope user")
             }
         }
-        if files.hasCore {
-            let states = AgentSkill.all.map { ($0.id, (try? files.remove($0.id)) ?? .foreign) }
+        do {
+            let states = AgentSkill.all.map { ($0.id, (try? files.remove($0.id)) ?? .failed) }
             if states.contains(where: { $0.1 == .current }) { lines.append("Removed its skills.") }
             let kept = states.filter { $0.1 == .edited }.map(\.0)
             if !kept.isEmpty { lines.append("Left alone, as you changed them: \(kept.joined(separator: ", ")).") }
@@ -208,6 +211,7 @@ struct SkillsCommand: ParsableCommand {
 
         func files(_ common: Common) throws -> SkillFiles {
             let names = SavedAgents(common.environment).names()
+            if common.agent == nil, folder != nil, names.count > 1 { throw CLIError.usage("Say which agent they're for with --agent: \(names.joined(separator: ", ")).") }
             let agent = common.agent ?? (names.count == 1 ? names[0] : AgentSkill.agent)
             return SkillFiles(folder: folder.map { URL(filePath: ($0 as NSString).expandingTildeInPath, directoryHint: .isDirectory) } ?? ClaudeCode().skills, tool: thisTool, agent: agent)
         }
@@ -232,7 +236,7 @@ struct SkillsCommand: ParsableCommand {
                 case .current: "installed"
                 case .outdated: "installed, an older version or for another agent"
                 case .edited: "installed, changed by you"
-                case .foreign: "something else has its name"
+                case .foreign, .failed: "something else has its name"
                 }
                 out("\(s.id) (\(state))\n  \(s.summary)")
             }

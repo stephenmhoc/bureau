@@ -13,8 +13,11 @@ public final class AgentTools: ToolHost {
 
     /// Whether to offer Bureau's skills: not where they're installed as files, so a model doesn't read of them twice.
     private let givesSkills: Bool
+    /// Where the CLI is, for a skill to name. nil: where it usually is.
+    private let tool: String?
+    private var last: Task<ToolAnswer, any Error>?
 
-    public init(_ link: AgentLink, givesSkills: Bool = true) { (self.link, self.givesSkills) = (link, givesSkills) }
+    public init(_ link: AgentLink, givesSkills: Bool = true, tool: String? = nil) { (self.link, self.givesSkills, self.tool) = (link, givesSkills, tool) }
 
     // MARK: Instructions
 
@@ -90,7 +93,10 @@ public final class AgentTools: ToolHost {
                 if Self.adding.contains(tool.name) { tool.description += " At most \(limits.suggestions) new to-dos and projects a day in all." }
                 else if let kind = Self.limited[tool.name] { tool.description += " At most \(limits[kind]) a day." }
             }
-            if tool.name == "finish_todo", !me.permissions.contains(.writeNotes) { tool.remove("note") }
+            if !me.permissions.contains(.writeNotes) {
+                if tool.name == "finish_todo" { tool.remove("note") }
+                if tool.name == "add_project" { tool.remove("documents") }
+            }
             return tool
         }
     }
@@ -102,13 +108,25 @@ public final class AgentTools: ToolHost {
 
     public func call(_ name: String, _ arguments: Fields) async throws -> Value { try await answer(name, arguments).value }
 
+    /// One at a time, in the order they came: two at once would fill the same replica, and neither would see what the other adds.
     public func answer(_ name: String, _ arguments: Fields) async throws -> ToolAnswer {
+        let before = last
+        let task = Task {
+            _ = await before?.result
+            try Task.checkCancellation()
+            return try await self.run(name, arguments)
+        }
+        last = task
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    private func run(_ name: String, _ arguments: Fields) async throws -> ToolAnswer {
         guard let entry = entries.first(where: { $0.tool.name == name }) else { throw ToolFailure("There's no such tool.") }
         let a = Arguments(arguments)
         try a.check(entry.tool.input, name)
         if link.me == nil { try await link.identify() }
         // A note looks nothing up, unless it's to go in a list or links to something. Sending it is what finds out about a pause.
-        if name == "skill" || Self.blind.contains(name), !a.has("list"), a.fields["body"]?.string?.contains(RecordLink.prefix) != true, let scope = link.me?.scope, scope.everything || scope.unfiled {
+        if name == "skill" {} else if Self.blind.contains(name), !a.has("list"), a.fields["body"]?.string?.contains(RecordLink.prefix) != true, let scope = link.me?.scope, scope.everything || scope.unfiled {
             library.refreshDay()
         } else { try await link.refresh() }
         return try await entry.run(self, a)
@@ -125,10 +143,10 @@ public final class AgentTools: ToolHost {
         let names = AgentSkill.all.map(\.id)
         return Entry(tool("skill", "Read a skill", .reads, "How to do something well here. Read the one that fits before you start: "
                           + AgentSkill.all.map { "\($0.id): \($0.summary)" }.joined(separator: " "),
-                          ["name": .object(["type": "string", "enum": .array(names.map(Value.string))])], required: ["name"]), { _ in true }) { _, a in
+                          ["name": .object(["type": "string", "enum": .array(names.map(Value.string))])], required: ["name"]), { _ in true }) { t, a in
             let name = try a.required("name")
             guard let skill = AgentSkill.all.first(where: { $0.id == name || $0.id == "bureau-" + name }) else { throw ToolFailure("There's no such skill. There are: \(names.joined(separator: ", ")).") }
-            return .object(["skill": .string(skill.instructions)])
+            return .object(["skill": .string(skill.instructions.replacing("--agent " + AgentSkill.agent, with: "--agent " + (t.link.me?.name ?? AgentSkill.agent)).replacing(AgentSkill.tool, with: t.tool ?? AgentSkill.tool))])
         }
     }()
 
@@ -218,7 +236,8 @@ public final class AgentTools: ToolHost {
         // Working
         Entry(tool("start_todo", "Start, or say how it's going", .sets, "Say you're working on a to-do the owner gave you, before you begin, and again when there's something new to say. "
                     + "Gives you the to-do in full, with their reply to your question.",
-                   ["id": id, "progress": text("One short line on what you're doing, for the owner, such as: Two of three checked.")], required: ["id", "progress"]),
+                   ["id": id, "progress": text("One short line on what you're doing, for the owner, such as: Two of three checked."),
+                    "take_over": .object(["type": "boolean", "description": "Go on although another conversation of yours was at it just now."])], required: ["id", "progress"]),
               Can.work) { t, a in try await t.startTodo(a) },
         Entry(tool("ask", "Ask the owner", .adds, "Ask the owner something you need to know to go on with a to-do they gave you. It notifies them. Put everything in one question they can answer in a line, "
                     + "with the choices you see. Their answer comes in catch_up, maybe much later: don't wait for it or guess it.",
@@ -313,10 +332,16 @@ public final class AgentTools: ToolHost {
             return first(scope.areas).map { ["area": .ref($0)] } ?? first(scope.projects).map { ["project": .ref($0)] } ?? [:]
         }
         return switch try target(name, builtins: false) {
+        case .project(let p) where type == .todo && !p.isOpen: throw ToolFailure("That project is finished, so a to-do in it would be out of sight. Use an open list, or ask the owner to open it again.")
         case .project(let p): ["project": .ref(p.id)]
         case .area(let a): ["area": .ref(a.id)]
         case .builtin: [:]
         }
+    }
+
+    /// An empty list would say there's nothing, when it's only that this agent may not look.
+    func needs(_ permission: Permission, _ what: String) throws {
+        guard link.me?.permissions.contains(permission) == true else { throw ToolFailure("The owner doesn't let this agent read \(what). It may well not be empty: tell them you can't see it.") }
     }
 
     /// A heading that's in a project already.
@@ -333,13 +358,14 @@ public final class AgentTools: ToolHost {
     func linked(_ text: String) throws -> String {
         guard text.contains(RecordLink.prefix) else { return text }
         let s = library.snapshot
-        var missing: String?
+        var missing: String?, isShared = false
         let out = text.replacing(/bureau:\/\/show\?id=([0-9a-fA-F]{8})(?![0-9a-fA-F-])/) { m -> String in
             let hex = m.output.1.lowercased()
             let found = Set((s.todos.map(\.id) + s.notes.map(\.id) + s.projects.map(\.id) + s.areas.map(\.id)).filter { ShortID.of($0) == hex })
-            guard found.count == 1 else { missing = hex; return String(m.output.0) }
+            guard found.count == 1 else { (missing, isShared) = (hex, !found.isEmpty); return String(m.output.0) }
             return RecordLink.url(found.first!)
         }
+        if isShared, let missing { throw ToolFailure("Several things have an id ending in \(missing). Use the whole id in the link. Nothing was written.") }
         if let missing { throw ToolFailure("The link to \(missing) goes nowhere. Use an id from find or list. Nothing was written.") }
         return out
     }

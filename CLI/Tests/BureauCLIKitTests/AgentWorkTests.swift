@@ -48,7 +48,9 @@ struct AgentWorkTests {
         try t.mac.perform(.set(["reply": "The centre", "needsYou": false]), on: RecordRef(.todo, id))
         try t.syncMac()
         #expect(try await t.call("catch_up")["given_to_you"]?[0]?["owner_reply"] == "The centre")
-        let on = try await t.call("start_todo", ["id": short, "progress": "Looking in the centre"])
+        // By the next check-in, which is another conversation.
+        #expect(try await other("scout", session: "s2").call("start_todo", ["id": short, "progress": "Back on it"])["owner_reply"] == "The centre")
+        let on = try await t.call("start_todo", ["id": short, "progress": "Looking in the centre", "take_over": true])
         #expect(on["owner_reply"] == "The centre" && on["your_question"] == "Near the station?")
         let later = try await t.call("catch_up")
         #expect(later["given_to_you"]?[0]?["status"] == "started" && later["given_to_you"]?[0]?["owner_reply"] == "The centre", "another conversation can still read it")
@@ -123,10 +125,35 @@ struct AgentWorkTests {
         let both = try give("Once only")
         #expect(try await t.call("start_todo", ["id": .ref(both), "progress": "On it"])["message"] == nil)
         #expect(try await t.call("start_todo", ["id": .ref(both), "progress": "Halfway"])["message"] == nil)
-        #expect(try await again.call("start_todo", ["id": .ref(both), "progress": "Me too"])["message"]?.string?.contains("Another conversation") == true)
+        let second = try await again.call("start_todo", ["id": .ref(both), "progress": "Me too"])
+        #expect(second["done"] == false && second["progress"] == "Halfway", "and the first one's line stays")
+        #expect(try await again.call("start_todo", ["id": .ref(both), "progress": "Me too", "take_over": true])["progress"] == "Me too")
+        // At the same moment.
+        let host = AgentTools(t.link)
+        async let x = host.call("add_todo", ["title": "Both at once"]), y = host.call("add_todo", ["title": "Both at once!"]), z = host.call("add_todo", ["title": "both at once"])
+        #expect(try await [x, y, z].count { $0["duplicate"] == true } == 1)
 
         #expect(try await t.call("add_project", ["title": "Trip"])["done"] == true)
         await #expect(throws: ToolFailure.self) { try await duet.call("add_project", ["title": "trip"]) }
+    }
+
+    @Test func whatItMayNotReadIsntSaidToBeEmpty() async throws {
+        t.server.policy.permissions = [.readTodos, .readNotes]
+        #expect(try await t.call("list", ["list": "Journal"])["error"]?.string?.contains("doesn't let this agent read the journal") == true)
+        #expect(try await t.call("find", ["query": "x", "type": "journal"])["error"] != nil)
+        #expect(try await t.call("list", ["list": "inbox"])["error"] == nil)
+        #expect(try await t.call("skill", ["name": "bureau"])["skill"]?.string?.contains("--agent scout") == true)
+    }
+
+    /// Checked in last night: what was planned for today is new this morning, though nobody touched it.
+    @Test func whatCameIntoTodayOvernightIsNew() async throws {
+        let today = t.link.library.today
+        try t.mac.perform(.create(["title": "Planned", "state": "open", "when": .string(today.description)]), on: RecordRef(.todo, .v7()))
+        try t.mac.perform(.create(["title": "Old", "state": "open", "when": .string(today.adding(days: -3).description)]), on: RecordRef(.todo, .v7()))
+        try t.syncMac()
+        let mark = try #require(try await t.call("catch_up")["next_since"]?.string?.split(separator: "#").last)
+        let later = try await t.call("catch_up", ["since": .string("\(today.adding(days: -1))T21:00:00Z#\(mark)")])
+        #expect(later["new_in_today"]?[0]?["title"] == "Planned" && later["new_in_today"]?[1] == nil)
     }
 
     // MARK: Projects

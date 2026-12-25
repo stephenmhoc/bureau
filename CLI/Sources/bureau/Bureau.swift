@@ -25,7 +25,10 @@ enum Main {
             exit(error.exitCode)
         } catch {
             if let refused = error as? ToolFailure {
-                report(CLIError.failure(refused.message), json: json)
+                // It may name lists, so it goes where content goes.
+                if !json { print("error: \(refused.message)") }
+                report(CLIError(.failure, json ? "That didn't work." : "That didn't work; the reason is in the output.", printedJSON: true), json: json)
+                if json { print(JSONOutput.string(["error": ["code": CLIError.Code.failure.rawValue, "message": refused.message]])) }
                 exit(1)
             }
             let code = Bureau.exitCode(for: error)
@@ -102,18 +105,24 @@ protocol Opened {
 }
 extension AgentLink: Opened {}
 
+#if canImport(CryptoKit)
+let toolPath: String? = thisTool
+#else
+let toolPath: String? = nil
+#endif
+
 /// The agent this command must act as, with what it can see up to date; nil when it acts as me.
 @MainActor
-func openAgent(_ common: Common) async throws -> AgentTools? {
+func openAgent(_ common: Common, refreshes: Bool = true) async throws -> AgentTools? {
     guard case .agent(let connection) = try Acting.now(common.environment, agent: common.agent) else { return nil }
     let session = AgentLink.commandSession()
     let link = try AgentLink(transport: try MCPServe.client(connection, session: session), session: session)
     warn("acting as the agent \(try await link.identify().name).")
-    try await link.refresh()
+    if refreshes { try await link.refresh() }   // a tool does it itself
     #if canImport(CryptoKit)
     refreshSkills(connection)
     #endif
-    return AgentTools(link)
+    return AgentTools(link, tool: toolPath)
 }
 
 /// For commands that only read.
@@ -125,12 +134,17 @@ func openToRead(_ common: Common) async throws -> any Opened {
 
 /// Prints what an agent's change made.
 func printResult(_ value: Value, json: Bool) {
-    if json { return out(JSONOutput.string(value)) }
     guard case .object(let f) = value else { return }
+    if json {
+        out(JSONOutput.string(value))
+        if f["done"] == false { exit(1) }
+        return
+    }
     if let id = f["id"]?.string { out(UUID(uuidString: id).map(ShortID.of) ?? id) }
     if let title = f["title"]?.string { out("  " + title) }
     if let message = f["message"]?.string { out("  " + message) }
     if let left = f["left_today"]?.int { out("  \(left) more today.") }
+    if f["done"] == false { exit(1) }
 }
 
 #if canImport(Security)
@@ -374,7 +388,7 @@ struct Find: ParsableCommand, Runnable {
     }
 
     @MainActor func execute() async throws {
-        if let agent = try await openAgent(common) {
+        if let agent = try await openAgent(common, refreshes: false) {
             var fields: Fields = ["query": .string(words.joined(separator: " ")), "limit": .int(Int64(limit))]
             (fields["type"], fields["list"]) = (type.map(Value.string), list.map(Value.string))
             return printAnswer(try await agent.call("find", fields), json: common.json)

@@ -53,7 +53,7 @@ cd CLI && swift build && swift test
 
 `bureau mcp` acts as that agent: its changes carry its name and a session id, one to a process. Several agents each have a
 key under their own name; `--agent <name>` says which. `bureau mcp key` still saves a single one for `bureau mcp` alone.
-`BUREAU_KEY` overrides the saved keys, and `BUREAU_SERVER` with `BUREAU_SERVER_KEY` (the key config, base64) the server. The
+`BUREAU_KEY` overrides the saved keys unless `--agent` names one, and `BUREAU_SERVER` with `BUREAU_SERVER_KEY` (the key config, base64) the server. The
 tools are listed in `docs/ARCHITECTURE.md`, "Agent interfaces".
 
 **Other commands act as you**, except:
@@ -81,7 +81,7 @@ tail of 4 or more digits, works anywhere an id does.
 The apps write the same, and `bureau mcp` tells agents of it; what an agent writes with a short id there is made whole. `--json` prints full ids.
 
 **Output.** Readable text by default. `--json` prints stable, pretty, key-sorted JSON with full ids; every key is
-always present (`null` when empty), except in what the agents' tools answer, which leave out what's empty and shorten ids. Errors go to stderr, and with `--json` also to stdout as
+always present (`null` when empty), except in what the agents' tools answer, which leave out what's empty and shorten ids. Errors go to stderr (what refused an agent goes to stdout, since it may name lists), and with `--json` also to stdout as
 `{"error": {"code", "message"}}`. Ambiguous matches print `{"error": …, "candidates": [...]}`. Error messages
 never contain to-do content; matches and lists go only to stdout.
 

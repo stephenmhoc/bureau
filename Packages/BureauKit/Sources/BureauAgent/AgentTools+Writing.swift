@@ -185,23 +185,26 @@ extension AgentTools {
     func startTodo(_ a: Arguments) async throws -> Value {
         let t = try own(a), progress = try a.required("progress").split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard progress.utf8.count <= AccessCheck.maxProgressBytes else { throw ToolFailure("progress is one short line, at most \(AccessCheck.maxProgressBytes) characters. Longer findings go in finish_todo's note.") }
-        let last = try link.store.record(t.ref)?.updatedBy
+        guard t.isOpen else { throw ToolFailure("The owner hasn't accepted that suggestion yet, so there's nothing to start.") }
+        // The same agent may be at it in two conversations. Then the first is left to it, with its own line in place. A command
+        // without a conversation has a session to itself, which says nothing.
+        if !isAnswered(t), let before = t.progress, let at = progressDate(t), library.now().timeIntervalSince(at) < 1800, a.fields["take_over"]?.bool != true,
+           case .agent(let name, let session)? = try link.store.record(t.ref)?.updatedBy, name == link.me?.name, session != link.session,
+           ![session, link.session].contains(where: { $0.hasPrefix("cli-") }) {
+            return .object(["id": short(t.id), "done": false, "progress": .string(before), "progress_at": .string(local(at)),
+                            "message": "Another conversation of yours was at this less than half an hour ago, so it was left as it is. If that has stopped, call this again with take_over."])
+        }
         // The reply stays: whoever goes on with this in another conversation needs it as much. The next question replaces it.
         try await set(["progress": .string(progress)], on: t.ref)
         var said: Fields = [:]
-        // The same agent may be at it in two conversations. A command without one of its own has a session to itself, which says nothing.
-        if let before = t.progress, let at = progressDate(t) {
-            said["started_before"] = .object(["progress": .string(before), "at": .string(local(at))])
-            if link.library.now().timeIntervalSince(at) < 1800, case .agent(let name, let session)? = last, name == link.me?.name, session != link.session, ![session, link.session].contains(where: { $0.hasPrefix("cli-") }) {
-                said["message"] = "Another conversation of yours said how this was going less than half an hour ago. If that may still be at work, leave it alone."
-            }
-        }
+        if let before = t.progress, let at = progressDate(t) { said["started_before"] = .object(["progress": .string(before), "at": .string(local(at))]) }
         return try await after(t.ref, said)
     }
 
     func ask(_ a: Arguments) async throws -> Value {
         let t = try own(a), question = try linked(a.required("question")).trimmingCharacters(in: .whitespacesAndNewlines)
         guard question.utf8.count <= AccessCheck.maxQuestionBytes else { throw ToolFailure("That question is too long. Ask it in a few lines, and put the rest in a note.") }
+        guard t.isOpen else { throw ToolFailure("The owner hasn't accepted that suggestion yet, so there's nothing to ask about.") }
         // Once is enough: a second would notify them again.
         if let asked = t.question, t.reply == nil {
             return .object(["id": short(t.id), "done": false, "your_question": .string(asked), "message": "Your question is still waiting for the owner, so this one wasn't sent. Do what you can without an answer, or stop here."])
@@ -272,7 +275,7 @@ extension AgentTools {
         f["tags"] = try tags(a)
         if let name = try a.string("list")?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
             if name.lowercased() == "inbox" {
-                guard f["when"] == nil else { throw ToolFailure("The Inbox is for what has no day. Leave when out, or move it to another list.") }
+                guard f["when"] ?? .null == .null else { throw ToolFailure("The Inbox is for what has no day. Leave when out, or move it to another list.") }
                 f.merge(["area": .null, "project": .null, "heading": .null, "when": .null]) { $1 }
                 (project, hasList) = (nil, false)
             } else {
@@ -319,7 +322,7 @@ extension AgentTools {
         let now = try link.store.record(n.ref)?.revision ?? 0
         let read: String
         if base == now { read = n.body } else if base > now { throw ToolFailure("base_seq is newer than the note. Read the note again.") } else {
-            do { read = try await link.transport.revision(RevisionRequest(note: n.id, id: base)).body } catch {
+            do { read = try await link.reaching { try await self.link.transport.revision(RevisionRequest(note: n.id, id: base)).body } } catch let e as ToolFailure where e.message == "Not found." {
                 throw ToolFailure("The note has changed since that seq. Read it again, then edit.")
             }
         }
@@ -346,6 +349,7 @@ extension AgentTools {
     /// For `bureau note edit`: the whole text, and the title, of a note as it was read a moment ago.
     public func edit(_ n: Note, text: String, title: String?) async throws -> Value {
         if let title, title != n.title { try await set(["title": .string(title)], on: n.ref) }
+        let text = try linked(text)
         return text == n.body ? try await after(n.ref) : try await write(text, to: n, base: try link.store.record(n.ref)?.revision ?? 0)
     }
 

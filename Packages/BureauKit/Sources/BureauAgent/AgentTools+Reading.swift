@@ -123,6 +123,12 @@ extension AgentTools {
 
     func list(_ a: Arguments) throws -> Value {
         let name = try a.required("list"), limit = try a.limit(100)
+        switch name.lowercased().trimmingCharacters(in: .whitespaces) {
+        case "journal": try needs(.readJournal, "the journal")
+        case "notes", "handwritten": try needs(.readNotes, "notes")
+        case let name where Resolve.builtins[name] != nil: try needs(.readTodos, "to-dos")
+        default: break
+        }
         if let id = ["notes": ListID.notes, "journal": .journal, "handwritten": .handwritten][name.lowercased().trimmingCharacters(in: .whitespaces)] {
             var out: Fields = ["list": .string(name.lowercased())]
             addNotes(in: id, limit, to: &out)
@@ -189,6 +195,12 @@ extension AgentTools {
     func find(_ a: Arguments) async throws -> Value {
         let query = try a.required("query"), limit = try a.limit(20), type = try a.string("type"), words = SearchWords(query)
         guard type == nil || ["todos", "notes", "handwritten", "journal"].contains(type) else { throw ToolFailure("type must be todos, notes, handwritten or journal.") }
+        switch type {
+        case "todos": try needs(.readTodos, "to-dos")
+        case "journal": try needs(.readJournal, "the journal")
+        case .some: try needs(.readNotes, "notes")
+        case nil: break
+        }
         let list = try a.string("list").map { try target($0, builtins: false).listID }, s = library.snapshot
         var out: Fields = [:]
         func add(_ key: String, _ rows: [Value]) {
@@ -273,7 +285,7 @@ extension AgentTools {
             guard let at = s.clocks.values.map(\.millis).max() else { return nil }
             let recent = s.clocks.filter { $0.value.millis >= min(from, at) }
             let made = s.clocks.values.map(\.millis).min() == at || recent.count == s.clocks.count
-            return Change(at: at, ref: s.ref, title: (s.ref.type == .note ? Note(s)?.displayTitle : s.fields["title"]?.string) ?? "", by: s.updatedBy,
+            return Change(at: at, ref: s.ref, title: (s.ref.type == .note ? Note(s)?.displayTitle : nil) ?? s.fields["title"]?.string ?? "", by: s.updatedBy,
                           what: s.deleted ? "deleted" : made ? "created" : s.fields["state"] == "completed" && recent["state"] != nil ? "completed" : "changed",
                           fields: s.deleted || made ? [] : recent.keys.filter { !$0.hasPrefix("_") && !Schema.placementFields.contains($0) }.sorted())
         }.sorted { $0.at > $1.at }
@@ -317,8 +329,9 @@ extension AgentTools {
             let given = mine.filter { !waitingIDs.contains($0.id) }.sorted { (order($0), $0.deadline?.description ?? "9") < (order($1), $1.deadline?.description ?? "9") }
             part("given_to_you", given.map(work), Most.given, &out)
             part("waiting_for_owner", waiting.map(work), Most.waiting, &out)
-            let today = library.list(.today), new = Set(changes.map(\.ref.id))
-            let shown = isLater ? today.allTodos.filter { new.contains($0.id) } : today.allTodos
+            let today = library.list(.today), new = Set(changes.map(\.ref.id)), seen = Day(since.date, calendar: library.calendar)
+            // What wasn't in it on the day of the last check-in is new too, though nobody touched it.
+            let shown = isLater ? today.allTodos.filter { t in new.contains(t.id) || [t.when, t.deadline].contains { $0.map { $0 > seen } ?? false } } : today.allTodos
             part(isLater ? "new_in_today" : "today", shown.prefix(Most.today).map { row($0, in: .builtin(.today)) }, Most.today, &out, of: shown.count)
             if !isLater {
                 let ids = Set(today.allTodos.map(\.id)), week = library.today.adding(days: 7, calendar: library.calendar)

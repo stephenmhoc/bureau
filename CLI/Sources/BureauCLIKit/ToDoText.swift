@@ -44,6 +44,7 @@ public enum ToDoText {
                 let had: [Value] = if case .array(let a)? = t[key] { a } else { [] }
                 t[key] = .array(had + v.map(Value.string))
             }
+            if bare.lowercased().hasPrefix("- [x] ") { throw CLIError.usage("Line \(i + 1) is done already. Leave it out.") }
             if let step = after(bare, bullets) { add("checklist", [step]) } else if let when = after(bare, ["when: "]) { t["when"] = .string(when) } else if let due = after(bare, ["due: ", "deadline: "]) {
                 t["deadline"] = .string(due)
             } else if let tags = after(bare, ["tags: "]) { add("tags", tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) } else {

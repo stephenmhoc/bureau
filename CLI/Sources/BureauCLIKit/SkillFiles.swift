@@ -6,7 +6,7 @@ import Foundation
 /// Bureau's skills as files, where an agent on this Mac looks for them. The last line of each says who put it there and
 /// what it held, so one that was changed, or isn't Bureau's, is left alone.
 public struct SkillFiles: Sendable {
-    public enum State: String, Sendable { case missing, current, outdated, edited, foreign }
+    public enum State: String, Sendable { case missing, current, outdated, edited, foreign, failed }
 
     public let folder: URL, tool: String, agent: String
 
@@ -18,7 +18,7 @@ public struct SkillFiles: Sendable {
 
     /// The text as it's written here: with this CLI's own path and the agent's own name.
     func text(_ skill: AgentSkill) -> String {
-        let path = tool.contains(" ") ? "\"\(tool)\"" : tool
+        let path = ClaudeCode.quoted([tool])
         let body = skill.text.replacing(AgentSkill.tool, with: path).replacing("--agent " + AgentSkill.agent, with: "--agent " + agent)
         let whole = body.hasSuffix("\n") ? body : body + "\n"
         return whole + Self.start + "\(agent) \(Self.sum(whole)) \(tool) -->\n"
@@ -39,7 +39,9 @@ public struct SkillFiles: Sendable {
 
     public func state(_ skill: AgentSkill) -> State {
         let file = file(skill.id)
-        guard FileManager.default.fileExists(atPath: file.path) || (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true else { return .missing }
+        // A link leads to where the owner keeps it, and writing would put a file in its place.
+        if (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return .foreign }
+        guard FileManager.default.fileExists(atPath: file.path) else { return .missing }
         guard let now = try? String(contentsOf: file, encoding: .utf8), let was = Self.read(now) else { return .foreign }
         if was.isEdited { return .edited }
         return now == text(skill) ? .current : .outdated
@@ -58,7 +60,7 @@ public struct SkillFiles: Sendable {
     public func remove(_ id: String) throws -> State {
         let file = file(id)
         guard FileManager.default.fileExists(atPath: file.path) else { return .missing }
-        guard let now = try? String(contentsOf: file, encoding: .utf8), let was = Self.read(now) else { return .foreign }
+        guard let now = try? String(contentsOf: file, encoding: .utf8), let was = Self.read(now), was.agent == agent else { return .foreign }
         if was.isEdited { return .edited }
         try FileManager.default.removeItem(at: file)
         let parent = file.deletingLastPathComponent()

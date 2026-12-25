@@ -135,9 +135,13 @@ public final class AgentLink {
         }
         let request = PushRequest(ops: ops)
         let response: PushResponse
-        do { response = try await transport.push(request) } catch let error where error is URLError || Self.isUnknownKey(error) {
+        do { response = try await transport.push(request) } catch is URLError {
             response = try await reaching { try await self.transport.push(request) }
-        } catch { throw refusal(error) }
+        } catch {
+            guard Self.isUnknownKey(error), let new = renew?() else { throw refusal(error) }
+            transport = new
+            response = try await reaching { try await self.transport.push(request) }
+        }
         return try ops.map { op in
             guard let result = response.results[op.id] else { throw ToolFailure("The server didn't say what became of the change. Read it again before retrying.") }
             if case .rejected(let code, _) = result, ["agent_paused", "forbidden", "limit_reached"].contains(code) { knownUntil = nil }

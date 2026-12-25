@@ -1,6 +1,7 @@
 #if canImport(Security)
 import BureauKit
 import Foundation
+import LocalAuthentication
 import Security
 
 /// The agents whose keys are saved on this Mac, each under its own name, and the one that was saved before there could be
@@ -15,22 +16,31 @@ public struct SavedAgents {
     /// Reads names only, which never asks the person for anything.
     public func names() -> [String] {
         var found: Set<String> = []
-        for isDataProtection in [true, false] {
-            var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+        // As `ConnectionKeychain` does: a signed build never looks in the login keychain, where anything of this user's could
+        // have put one, and a build that isn't has only that.
+        let probe: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service + ".probe",
+                                    kSecAttrAccount as String: UUID().uuidString, kSecUseDataProtectionKeychain as String: true]
+        let isDataProtection = SecItemDelete(probe as CFDictionary) != errSecMissingEntitlement
+        do {
+            let quiet = LAContext()
+            quiet.interactionNotAllowed = true
+            var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrSynchronizable as String: false,
                                     kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
-            if isDataProtection { q[kSecUseDataProtectionKeychain as String] = true }
+            if isDataProtection { q[kSecUseDataProtectionKeychain as String] = true } else { q[kSecUseAuthenticationContext as String] = quiet }
             var out: CFTypeRef?
-            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { continue }
+            guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
             found.formUnion(items.compactMap { $0[kSecAttrAccount as String] as? String })
-            break
         }
-        if found.remove(env.agentKeychain.account) != nil, let first = try? env.agentKeychain.load() { found.insert(first.deviceName) }
+        if found.remove(env.agentKeychain.account) != nil, let account = Optional(env.agentKeychain.account) {
+            // One that can't be read is still there, and loading it says why it can't.
+            found.insert((try? env.agentKeychain.load())?.deviceName ?? account)
+        }
         return found.sorted()
     }
 
     public func load(_ name: String) throws -> Connection {
         do {
-            if name != env.agentKeychain.account, let saved = try item(name).load() { return saved }
+            if let saved = try item(name).load() { return saved }
             if let first = try env.agentKeychain.load(), first.deviceName == name { return first }
         } catch { throw CLIError.failure("The key of \(name) couldn't be read from the Keychain (\(error)). Run `bureau setup` for it again.") }
         let all = names()

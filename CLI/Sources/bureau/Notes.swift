@@ -311,7 +311,7 @@ struct MCPServe: ParsableCommand, Runnable {
         #endif
         // Writing to a client that's gone ends the process quietly.
         signal(SIGPIPE, SIG_DFL)
-        await MCPServer(host: AgentTools(link, givesSkills: !hasSkills)).serve(MCPServer.standardInput()) { line in
+        await MCPServer(host: AgentTools(link, givesSkills: !hasSkills, tool: toolPath)).serve(MCPServer.standardInput()) { line in
             FileHandle.standardOutput.write(Data((line + "\n").utf8))
         }
     }
