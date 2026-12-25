@@ -606,12 +606,14 @@ public final class ServerStore: Sendable {
 
         try refuseRepeat(op, now: now, db)
         try refuseSameFromAnother(op, as: principal, now: now, db)
-        if op.actor.isAgent { op = try placedLast(op, db) }
+        if op.actor.isAgent {
+            op = try placedLast(op, db)
+            op = Self.finished(op, existing?.fields, now: now)
+        }
         let limited = AgentLimits.kind(of: op, existing: existing?.fields, isTidying: isTidying)
         if let limited, case .agent(let policy, _) = principal {
             guard try usage(of: policy.name, now: now, db)[limited] < policy.limits[limited] else { throw OpError.limitReached(limited.rawValue) }
         }
-        op = op.sayingWhoFinished(existing)
         switch op.kind {
         case .review:
             guard let existing else { throw OpError.notFound }
@@ -893,14 +895,6 @@ public final class ServerStore: Sendable {
 }
 
 private extension Op {
-    /// Agents only say that a to-do is done, and may not write when or by whom. Without those it has no day in the Logbook,
-    /// and nothing shows that an agent did it.
-    func sayingWhoFinished(_ existing: RecordState?) -> Op {
-        guard actor.isAgent, record.type == .todo, case .set(var f) = kind, f["state"]?.string == "completed", existing?.fields["state"]?.string != "completed" else { return self }
-        (f["completedAt"], f["completedBy"]) = (.string(clock.date.ISO8601Format()), .string(actor.description))
-        return Op(id: id, actor: actor, record: record, kind: .set(f), clock: clock, protocolVersion: protocolVersion)
-    }
-
     /// After a restore: a text or an edit the server had before it.
     var isSentBack: Bool {
         guard case .noteEdit = kind else { return false }

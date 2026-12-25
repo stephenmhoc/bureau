@@ -112,7 +112,8 @@ public extension Library {
     /// Gives a to-do to an agent, or takes it back with nil. What an earlier one said about it goes.
     func give(_ id: UUID, to agent: String?, undo: UndoManager? = nil) {
         guard let t = snapshot.todo(id), t.assignee != agent else { return }
-        var f: Fields = ["assignee": agent.map(Value.string) ?? .null, "progress": .null, "question": .null, "reply": .null, "result": .null]
+        var f: Fields = ["assignee": agent.map(Value.string) ?? .null]
+        for (key, had) in [("progress", t.progress), ("question", t.question), ("reply", t.reply), ("result", t.result?.uuidString)] where had != nil { f[key] = .null }
         if t.question != nil || t.needsYou { f["needsYou"] = false }
         set(t.ref, f, undo: undo, action: agent == nil ? "Take Back" : "Give to Agent")
     }

@@ -19,6 +19,12 @@ public struct AgentSkill: Sendable, Identifiable, Hashable {
         return text[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// For one that has only the tools: without how to run the command, which it can't.
+    public var instructionsForTools: String {
+        guard let start = instructions.range(of: "## How to reach it\n"), let end = instructions.range(of: "## Habits\n", range: start.upperBound..<instructions.endIndex) else { return instructions }
+        return instructions.replacingCharacters(in: start.lowerBound..<end.lowerBound, with: "")
+    }
+
     /// Where the CLI is on a Mac with Bureau in Applications, and the agent the texts are written for. Installing one for
     /// another agent, or from elsewhere, puts its own in their place.
     public static let tool = "/Applications/Bureau.app/Contents/Helpers/bureau.app/Contents/MacOS/bureau", agent = "claude-code"

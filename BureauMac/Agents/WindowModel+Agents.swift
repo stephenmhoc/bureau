@@ -15,7 +15,11 @@ extension WindowModel {
         let ids = commandTargets().filter { library.snapshot.todo($0)?.isOpen ?? false }
         guard !ids.isEmpty else { return }
         groupUndo(agent.map { "Give to \(AgentStyle.name($0))" } ?? "Take Back") {
-            session.perform { for id in ids { library.give(id, to: agent, undo: undo) } }
+            session.perform { for id in ids {
+                // What I had begun to say was for another.
+                if library.snapshot.todo(id)?.worker != agent { agentWords[id] = nil }
+                library.give(id, to: agent, undo: undo)
+            } }
         }
         // It may ask something.
         if agent != nil, let app { Task { await AgentNotices.allow(app) } }

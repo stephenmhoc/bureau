@@ -32,7 +32,7 @@ public final class AgentLink {
     /// Until when `me` is good enough. What the key allows can change at any time, but the server checks every request
     /// itself: this only decides what's offered.
     private var knownUntil: ContinuousClock.Instant?
-    var identityLife = Duration.seconds(60)
+    var identityLife = Duration.seconds(10)
     /// Asked when the key is refused: a connection with another one, if the owner has given this agent a new key since it
     /// started. nil: there's none.
     public var renew: (@MainActor () -> (any AgentTransport)?)?
@@ -83,7 +83,7 @@ public final class AgentLink {
         (library.calendar, library.now) = (old.calendar, old.now)
     }
 
-    /// The same, asked at most once a minute. A refusal, or the owner's midnight, makes it ask again.
+    /// The same, asked at most every few seconds. A refusal, or the owner's midnight, makes it ask again.
     public func identity() async throws -> AgentSelf {
         guard let me, let knownUntil, .now < knownUntil,
               me.today.map({ $0.day == LocalDay.of(library.now(), in: library.calendar.timeZone) }) ?? true else { return try await identify() }
@@ -134,13 +134,30 @@ public final class AgentLink {
             for c in try store.record(change.ref)?.clocks.values.map(\.self) ?? [] { clock.observe(c) }
             return Op(actor: .agent(agent: who.name, session: session), record: change.ref, kind: change.kind, clock: clock.now())
         }
+        // The server takes no more than 8 MB at once. Each part is sent once the one before it is in, so the order holds.
+        var results: [OpResult] = [], part: [Op] = [], size = 0
+        for op in ops {
+            let bytes = (try? JSONEncoder().encode(op).count) ?? 0
+            if !part.isEmpty, size + bytes > Self.maxPushBytes {
+                results += try await push(part)
+                (part, size) = ([], 0)
+            }
+            part.append(op)
+            size += bytes
+        }
+        return try await results + push(part)
+    }
+
+    private static let maxPushBytes = 4 << 20
+
+    private func push(_ ops: [Op]) async throws -> [OpResult] {
         let request = PushRequest(ops: ops)
         let response: PushResponse
         do { response = try await transport.push(request) } catch is URLError {
             response = try await reaching { try await self.transport.push(request) }
         } catch {
             guard Self.isUnknownKey(error), let new = renew?() else { throw refusal(error) }
-            transport = new
+            (transport, knownUntil) = (new, nil)
             response = try await reaching { try await self.transport.push(request) }
         }
         return try ops.map { op in
@@ -173,6 +190,7 @@ public final class AgentLink {
         case SealedClient.Failure.server(401, _): ToolFailure("Bureau has no key for this agent, or no longer takes the one it has. The owner has to set it up again in Bureau's Settings › Agents. Tell them, and don't retry until they have.")
         case SealedClient.Failure.server(403, _): ToolFailure("This agent may not do that, or the owner has revoked it.")
         case SealedClient.Failure.server(423, _): ToolFailure("The owner has paused this agent. Stop, and don't retry.")
+        case SealedClient.Failure.server(412, _): ToolFailure("The owner has just changed what this agent may do. Try again.")
         case SealedClient.Failure.server(404, _): ToolFailure("Not found.")
         case SealedClient.Failure.rateLimited(let after): ToolFailure("Bureau is limiting requests. Try again in \(after ?? 60) seconds.")
         default: ToolFailure("Can't reach Bureau's server right now.")
