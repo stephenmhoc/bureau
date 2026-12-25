@@ -157,13 +157,14 @@ struct ListScreen: View {
                 }
             }
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .containerCornerOffset(.leading, sizeToFit: true)
         .overlay {
             Text(model.session.list.title(in: library.snapshot)).font(.headline).foregroundStyle(Palette.ink)
                 .opacity(showsTitle ? 1 : 0).offset(y: showsTitle ? 0 : 8).blur(radius: showsTitle ? 0 : 4)
                 .accessibilityHidden(true).allowsHitTesting(false)
         }
+        // The title too, or it runs over the buttons.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, fillsWindow ? 16 : 18)
         .offset(y: fillsWindow ? -4 : 3)
         .frame(height: fillsWindow ? 62 : 56, alignment: .top)

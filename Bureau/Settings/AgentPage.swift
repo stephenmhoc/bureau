@@ -22,6 +22,11 @@ struct AgentPage: View {
     /// For one with a key it hasn't used, the steps are what I'm here for; before that, what it may do goes into its key.
     /// Settled when the page opens: they mustn't move away from under my finger when the key is made.
     @State private var stepsFirst: Bool
+    /// What the address for agents on the web said when asked. Asked for as the page opens, so what's wrong is known
+    /// before anything is copied.
+    @State private var answer: AgentAddressCheck.Answer?
+    /// It has had the time that pasting two things takes.
+    @State private var isLate = false
     /// A step to change to that would do away with its own mix.
     @State private var replacingMix: AgentAccess?
 
@@ -52,6 +57,7 @@ struct AgentPage: View {
             } else if !admin.makesAgents, admin.agentList != nil {
                 Section { Text("Your server needs an update before this can be changed here.").foregroundStyle(Palette.muted) }
             }
+            if kind.isRemote, admin.makesAgents, let address { trouble(standing, address) }
             if stepsFirst, admin.makesAgents, !isOff { setup(agent, standing, address) }
             // On the Mac the choice is made there, with the key.
             if agent != nil || kind.isRemote && !isOff { accessSections(agent) }
@@ -62,6 +68,10 @@ struct AgentPage: View {
         .animation(Motion.rows(reduce: reduceMotion), value: standing.isConnected)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .task(id: phase == .active ? app.connection?.token : nil) { if phase == .active { await admin.keepFresh(app) } }
+        // Again each time I come back from the agent's own app.
+        .task(id: AddressMoment(address: address, isActive: phase == .active, standing: standing)) {
+            if kind.isRemote, let address, phase == .active, !standing.isConnected { await check(address, isWaiting: standing == .waiting) }
+        }
         .refreshable { await admin.reload(app) }
         .onChange(of: agent, initial: true) { _, new in
             guard let new else { access.send = nil; return }
@@ -80,6 +90,35 @@ struct AgentPage: View {
 
     @ViewBuilder private func setup(_ agent: AgentInfo?, _ standing: AgentStanding, _ address: String?) -> some View {
         if kind.isRemote { AgentSteps(kind: kind, name: $name, agent: agent, address: address ?? "", admin: admin, access: access, standing: standing, copied: $copied) } else { macSection(agent) }
+    }
+
+    /// What keeps it from getting through, as far as that can be told from here.
+    @ViewBuilder private func trouble(_ standing: AgentStanding, _ address: String) -> some View {
+        if !standing.isConnected, let problem = AgentAddressCheck.problem(answer) {
+            Section { Label { Text(problem) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.star) } }
+        } else if standing == .waiting, isLate {
+            Section("Not Connecting?") {
+                hint("Its first call comes when it’s first used, so ask \(kind.title) what’s on your list.")
+                hint("The address has to be the whole one below, ending in \(URL(string: address)?.path() ?? "/mcp").")
+                hint(kind == .muse ? "The key goes only into Muse’s secure prompt. There’s nowhere to sign in." : "The key goes in as an API key, sent as “Authorization: Bearer”. There’s nowhere to sign in.")
+                hint("If you’re not sure the key was pasted, copy a new one below and use that instead.")
+            }
+        }
+    }
+
+    private func hint(_ text: String) -> some View { Text(text).font(.subheadline).foregroundStyle(Palette.ink) }
+
+    private func check(_ address: String, isWaiting: Bool) async {
+        guard app.connection != nil else {
+            #if DEBUG
+            isLate = SampleAgents.mode == .waiting
+            #endif
+            return
+        }
+        if let new = await AgentAddressCheck.ask(address) { withAnimation { answer = new } }
+        guard isWaiting else { return }
+        try? await Task.sleep(for: .seconds(20))
+        if !Task.isCancelled { withAnimation { isLate = true } }
     }
 
     // MARK: What it may do
@@ -295,7 +334,7 @@ private struct AgentListsPage: View {
 
 // MARK: Setting it up
 
-private struct AddressMoment: Equatable { var isActive: Bool, isWaiting: Bool }
+private struct AddressMoment: Equatable { var address: String?, isActive: Bool, standing: AgentStanding }
 
 /// The steps for an agent in the cloud, all of which can be done from here.
 private struct AgentSteps: View {
@@ -309,30 +348,15 @@ private struct AgentSteps: View {
     @Binding var copied: Date?
     /// On once it connects while I'm here: there may be steps left, and none may go from under my finger.
     @State private var showsAgain: Bool
-    @State private var answer: AgentAddressCheck.Answer?
+
     init(kind: AgentKind, name: Binding<String?>, agent: AgentInfo?, address: String, admin: DeviceAdmin, access: AgentAccessEditor, standing: AgentStanding, copied: Binding<Date?>) {
         (self.kind, _name, self.agent, self.address, self.admin, self.access, self.standing, _copied) = (kind, name, agent, address, admin, access, standing, copied)
         _showsAgain = State(initialValue: !standing.isConnected)
     }
 
-    /// It has had the time that pasting two things takes.
-    @State private var isLate = false
-    @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var phase
-
     var body: some View {
         // Once it has got through, the steps are only for doing it again.
         let steps = kind.steps(address: address), isConnected = standing.isConnected
-        if !isConnected, let problem = AgentAddressCheck.problem(answer) {
-            Section { Label { Text(problem) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.star) } }
-        } else if standing == .waiting, isLate {
-            Section("Not Connecting?") {
-                hint("Its first call comes when it’s first used, so ask \(kind.title) what’s on your list.")
-                hint("The address has to be the whole one below, ending in \(URL(string: address)?.path() ?? "/mcp").")
-                hint(kind == .muse ? "The key goes only into Muse’s secure prompt. There’s nowhere to sign in." : "The key goes in as an API key, sent as “Authorization: Bearer”. There’s nowhere to sign in.")
-                hint("If you’re not sure the key was pasted, copy a new one below and use that instead.")
-            }
-        }
         if isConnected {
             Section { Toggle("Show the Setup Steps", isOn: $showsAgain.animation()) }
         }
@@ -342,25 +366,8 @@ private struct AgentSteps: View {
                     Text(step.text.replacingOccurrences(of: "click ", with: "tap ")).foregroundStyle(Palette.ink).fixedSize(horizontal: false, vertical: true)
                     ForEach(step.contents.indices, id: \.self) { content(step.contents[$0]) }
                 } header: { Text("\(i + 1). \(step.title)") }
-                .task(id: AddressMoment(isActive: i == 0 && phase == .active, isWaiting: standing == .waiting)) { if i == 0, phase == .active { await check() } }
             }
         }
-    }
-
-    private func hint(_ text: String) -> some View { Text(text).font(.subheadline).foregroundStyle(Palette.ink) }
-
-    /// Again each time I come back from the agent's own app.
-    private func check() async {
-        guard app.connection != nil else {
-            #if DEBUG
-            isLate = SampleAgents.mode == .waiting
-            #endif
-            return
-        }
-        if let new = await AgentAddressCheck.ask(address) { withAnimation { answer = new } }
-        guard standing == .waiting else { return }
-        try? await Task.sleep(for: .seconds(20))
-        if !Task.isCancelled { withAnimation { isLate = true } }
     }
 
     @ViewBuilder private func content(_ content: AgentSetupStep.Content) -> some View {
