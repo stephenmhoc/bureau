@@ -260,14 +260,17 @@ struct RouteTests {
         #expect(library.snapshot.todos.map(\.title) == ["Mine now"])
     }
 
-    @Test func recordsAndMissingOnes() throws {
+    @Test func recordsAndMissingOnes() async throws {
         let project = try #require(library.addProject("Garden", area: nil))
         let todo = try #require(library.addTodo("Dig", at: .project(project)))
         model.follow(.record(project))
         #expect(model.shown == .project(project))
         model.follow(.list(.today))
         model.follow(.record(todo))
-        #expect(model.shown == .project(project) && model.openTodo == todo)
+        #expect(model.shown == .project(project))
+        // Its card opens once the list is up.
+        for _ in 0..<100 where model.openTodo == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.openTodo == todo)
         model.follow(.list(.project(UUID())))
         model.follow(.record(UUID()))
         #expect(model.shown == .project(project))

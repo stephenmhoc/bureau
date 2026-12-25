@@ -91,6 +91,23 @@ final class AgentJourneyTests: XCTestCase {
         finished.tap()
         XCTAssert(text("Harbour House").waitForExistence(timeout: 5))
         shoot("7 result")
+
+        // What it did is all there, and can be undone from here: the server does it and says so.
+        app.buttons.matching(NSPredicate(format: "label IN {'Inbox', 'Back'}")).firstMatch.tap()
+        openAgents()
+        button("Claude Duet").tap()
+        XCTAssert(app.navigationBars["Claude Duet"].waitForExistence(timeout: 5))
+        for _ in 0..<12 where !button("What It Did").isHittable { app.swipeUp(velocity: .slow) }
+        button("What It Did").tap()
+        XCTAssert(button("Hotels near the station").waitForExistence(timeout: 5))
+        shoot("8 what it did")
+        button("Undo Session…").tap()
+        let undo = app.buttons["Undo Session"].firstMatch
+        XCTAssert(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssert(text("You undid").waitForExistence(timeout: 15))
+        XCTAssertFalse(button("Hotels near the station").exists)
+        shoot("9 undone")
     }
 
     private func openAgents() {
