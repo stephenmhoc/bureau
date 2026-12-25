@@ -44,6 +44,7 @@ scripts/deploy.sh up|status|logs|new-token <device> [--print] [--replace]|key-co
 scripts/deploy.sh up --tag v1.2.3|rollback|backup-now|setup-code   # deploy GHCR images; undo the last up; back up now; docs/BACKUPS.md
 scripts/restore-drill.sh --env-file <f>  # monthly: restore the newest backup into a throwaway server and check it
 scripts/test-connect.sh      # a new iPhone and iPad set up in simulators against the test server
+scripts/test-agents.sh       # the agents journey on an iPhone and an iPad, against a throwaway server here; scripts/test-notices.sh likewise for notifications
 scripts/release-ios.sh check|build|upload   # TestFlight, internal testers only; docs/RELEASING.md
 scripts/release-mac.sh check|profiles|<version>|publish <version>   # Developer ID DMG + Sparkle feed, public on GitHub; docs/RELEASING.md
 ```

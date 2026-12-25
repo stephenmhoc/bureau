@@ -288,8 +288,14 @@ struct WebAgentsService: Service {
     let logger: Logger
 
     func run() async throws {
-        do { try await app.run() } catch is CancellationError {} catch {
-            logger.error("agents on the web can't connect: that port isn't being served", metadata: ["error": "\(type(of: error))"])
+        // The port may still be held by the server this one replaces.
+        await cancelWhenGracefulShutdown {
+            while !Task.isCancelled {
+                do { return try await app.run() } catch is CancellationError { return } catch {
+                    logger.error("agents on the web can't connect: that port isn't being served. Trying again soon", metadata: ["error": "\(type(of: error))"])
+                }
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
         try? await gracefulShutdown()
     }
