@@ -17,7 +17,7 @@ struct AgentWorkSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("What \(AgentStyle.name(agent)) Did").font(.headline)
-                Text("Each time it ran, and what’s still there from it.").foregroundStyle(Palette.muted)
+                Text("Each time it ran, and what’s still there from it. For an agent on the web, chats less than 30 minutes apart count as one.").foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
             Divider()

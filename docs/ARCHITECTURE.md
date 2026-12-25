@@ -405,9 +405,9 @@ Rules on top of the list:
 
 ### Limits
 
-- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for suggestions, for Needs you flags, and for new notes and journal entries together.
-- **What counts.** A new suggestion, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. Edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
-- **Defaults.** 20 suggestions, 5 Needs you flags and 20 notes a day. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
+- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for new to-dos (suggested or not), for Needs you flags, for new notes and journal entries together, and for tidying.
+- **What counts.** A new to-do, project or heading, suggested or not, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. So does each change to the dates, tags or list of a to-do that's neither the agent's nor given to it (`tidy_lists`, only on open ones, and never the day of one with a reminder). Other edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
+- **Defaults.** 20 to-dos, 5 Needs you flags, 20 notes and 200 changes a day; an agent set up in Settings starts with 100, 10, 40 and 200. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
 - An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
 - **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.
 - **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. The apps set it in Settings › Devices, under Agents' Days (`Library.setHomeTimeZone`).
@@ -425,7 +425,7 @@ Both are equally easy to reach, in the Activity popover and in Settings.
   - `bureau mcp` starts one per process, and Claude Code runs one process per conversation.
   - CLI and REST callers can pass a session id. The CLI takes `BUREAU_SESSION`, or else Claude Code's own conversation id, when it acts as an agent.
   - If there isn't one, the server gives it one: `default-` and when it began. It goes on until the agent has changed nothing for 30 minutes, or I undo it; what it does next is a new session.
-- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries. A to-do with the title of one that another agent added to the same list in the last 10 minutes, still open, is a `duplicate` of that one too: both may have heard the same thing, and neither had the other's when it looked.
+- **Duplicates.** Within a session, the server ignores a suggestion that repeats an identical one made in the previous 10 minutes: it's rejected as `duplicate`, naming the first, which `bureau mcp` answers with. This guards against LLM retries. A to-do with the title of one that another agent added to the same list in the last 10 minutes, still open, is a `duplicate` of that one too: both may have heard the same thing, and neither had the other's when it looked. One that says something the first doesn't (notes, a date, a tag, a checklist item) is added.
 
 ### Undo session
 
@@ -504,7 +504,7 @@ There are no MCP resources, because few clients support them; everything goes th
 
 `AgentSkill.all` in BureauKit is their one source, for the CLI, the apps and the `skill` tool. `bureau setup claude-code` and `bureau skills install` write each as `<id>/SKILL.md`, with this CLI's path and the agent's name in it. Its last line says who wrote it and holds a SHA-256 of the rest, so one I've changed, or that isn't Bureau's, is left alone and named. `bureau mcp`, and each command run as an agent, brings those the same copy of the CLI wrote for that agent up to its version. It never adds one, so what I delete stays deleted.
 
-**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can.  What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
+**This isn't a security boundary.** It stops an agent from acting as me by just running `bureau`. An agent with a shell on my Mac runs as my user: it can clear those variables, or read what my own programs can. Nor does each agent's own access hold between agents on one Mac, since `--agent` takes any saved one. What would be a boundary is not giving it a shell as my user, or the CLI asking me (Touch ID) before it uses my key; I haven't decided on either.
 
 ### Plain `/mcp` (optional, off by default)
 
