@@ -18,32 +18,52 @@ struct AgentAccessDraft {
         }
     }
 
+    /// As chosen before, for one with no key yet.
+    init(_ kept: AgentDrafts.Draft) { (permissions, choice) = (kept.permissions, ScopeChoice(kept.scope)) }
+
+    var kept: AgentDrafts.Draft { .init(permissions: permissions, scope: choice.scope) }
+
     /// nil: a mix of its own, which stays as it is until a step is chosen.
     var step: AgentAccess? { AgentAccess(permissions) }
 
-    mutating func choose(_ step: AgentAccess) { permissions = step.permissions(journal: readsJournal) }
+    mutating func choose(_ step: AgentAccess) {
+        if !choice.everything, !choice.journal { permissions.subtract(AgentAccess.journal) }
+        permissions = step.permissions(keepingJournalOf: permissions)
+    }
 
     /// It takes both the permission and, with only some lists, a scope that has the journal.
     var readsJournal: Bool {
-        get { permissions.contains(.readJournal) && (choice.everything || choice.journal) }
-        set {
-            if newValue { permissions.insert(.readJournal) } else { permissions.remove(.readJournal) }
-            // One that writes the journal still has to reach it.
-            choice.journal = newValue || permissions.contains(.writeJournal)
-        }
+        get { may(.readJournal) }
+        set { setJournal(.readJournal, newValue) }
+    }
+
+    /// Adding entries of its own, and changing those. Never anyone else's.
+    var writesJournal: Bool {
+        get { may(.writeJournal) }
+        set { setJournal(.writeJournal, newValue) }
+    }
+
+    private func may(_ p: Permission) -> Bool { permissions.contains(p) && (choice.everything || choice.journal) }
+
+    private mutating func setJournal(_ p: Permission, _ on: Bool) {
+        // Out of its reach until now, the other mustn't come on with this one.
+        if !choice.everything, !choice.journal { permissions.subtract(AgentAccess.journal) }
+        if on { permissions.insert(p) } else { permissions.remove(p) }
+        choice.journal = !permissions.isDisjoint(with: AgentAccess.journal)
     }
 
     /// Choosing "only some lists" starts from all of them, to leave some out, rather than from none.
     mutating func seesEverything(_ all: Bool, in s: LibrarySnapshot) {
         guard all != choice.everything else { return }
-        let journal = readsJournal
+        let (reads, writes) = (readsJournal, writesJournal)
         choice.everything = all
         if !all, choice.areas.isEmpty, choice.projects.isEmpty, !choice.unfiled {
             choice.areas = Set(s.areas.map(\.id))
             choice.projects = Set(s.projects.filter { $0.isOpen && $0.area == nil }.map(\.id))
             choice.unfiled = true
         }
-        readsJournal = journal
+        choice.journal = true
+        (readsJournal, writesJournal) = (reads, writes)
     }
 
     func matches(_ agent: AgentInfo) -> Bool { permissions == Set(agent.permissions) && choice.scope == agent.scope }

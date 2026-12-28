@@ -25,7 +25,12 @@ struct AgentPage: View {
 
     init(entry: AgentsSettings.Entry, admin: DeviceAdmin, library: Library) {
         (self.entry, self.admin, self.library) = (entry, admin, library)
-        _access = State(initialValue: AgentAccessDraft(entry.info, kind: entry.kind))
+        _access = State(initialValue: Self.access(entry.name, entry.info, entry.kind))
+    }
+
+    /// As the server has it, or as I'd left it before there was a key.
+    static func access(_ name: String, _ info: AgentInfo?, _ kind: AgentKind) -> AgentAccessDraft {
+        if info == nil, let kept = AgentDrafts.shared[name] { AgentAccessDraft(kept) } else { AgentAccessDraft(info, kind: kind) }
     }
 
     private var info: AgentInfo? { entry.info }
@@ -60,7 +65,7 @@ struct AgentPage: View {
         #if DEBUG
         .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "BureauSampleEnd") ? .bottom : .top)
         #endif
-        .onChange(of: info) { _, new in if !sender.isSending { access = AgentAccessDraft(new, kind: entry.kind) } }
+        .onChange(of: info) { _, new in if !sender.isSending { access = Self.access(entry.name, new, entry.kind) } }
         .sheet(isPresented: $isLimiting) { if let info { AgentLimitsSheet(agent: info, admin: admin) } }
         .sheet(isPresented: $showsWork) { AgentWorkSheet(agent: entry.name, library: library) }
         #if DEBUG
@@ -127,8 +132,12 @@ struct AgentPage: View {
                 if let why = nothingSeen { Text(why).foregroundStyle(.secondary).font(.callout) }
             }
             Toggle(isOn: Binding(get: { access.readsJournal }, set: { access.readsJournal = $0; save() })) {
-                Text("Journal")
-                Text("What Nightly writes about your days.")
+                Text("Reads the journal")
+                Text("What your agents write about your days.")
+            }
+            Toggle(isOn: Binding(get: { access.writesJournal }, set: { access.writesJournal = $0; save() })) {
+                Text("Writes in the journal")
+                Text("Adds entries of its own, and can change only those.")
             }
         }
     }
@@ -153,9 +162,9 @@ struct AgentPage: View {
         if access.step == nil, info != nil { asksToReplaceMix = step } else { access.choose(step); save() }
     }
 
-    /// One change at a time, the latest last, so quick clicks can't arrive out of order. A new agent's waits for its key.
+    /// One change at a time, the latest last, so quick clicks can't arrive out of order. A new agent's is kept until its key is made.
     private func save() {
-        guard info != nil else { return }
+        guard info != nil else { return AgentDrafts.shared.keep(entry.name, access.kept) }
         (sender.unsent, error) = (access, nil)
         guard !sender.isSending else { return }
         sender.isSending = true
@@ -168,7 +177,7 @@ struct AgentPage: View {
             }
             (sender.isSending, sender.unsent) = (false, nil)
             // What the server has now, whatever came of it.
-            access = AgentAccessDraft(admin.list?.agents.first { $0.name == entry.name }, kind: entry.kind)
+            access = Self.access(entry.name, admin.list?.agents.first { $0.name == entry.name }, entry.kind)
         }
     }
 

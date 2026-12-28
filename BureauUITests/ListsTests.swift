@@ -20,13 +20,20 @@ final class ListsTests: XCTestCase {
     private func pause(_ s: TimeInterval = 0.8) { Thread.sleep(forTimeInterval: s) }
 
     func testAddingAToDoFromTheLists() {
-        app.buttons["Add"].tap()
-        app.buttons["New To-Do"].tap()
+        app.buttons["New To-Do"].firstMatch.tap()
         XCTAssert(app.textViews["Title"].firstMatch.waitForExistence(timeout: 3), "no new to-do opened")
         pause()
         app.typeText("Buy bulbs\n")
         XCTAssert(row("Buy bulbs").waitForExistence(timeout: 3))
         XCTAssert(app.staticTexts["Inbox"].firstMatch.exists)
+    }
+
+    func testHoldingTheAddButtonMakesAnArea() {
+        app.buttons["New To-Do"].firstMatch.press(forDuration: 1)
+        XCTAssert(app.buttons["New Project"].waitForExistence(timeout: 3), "holding offered nothing")
+        XCTAssert(app.buttons["New Note"].exists)
+        app.buttons["New Area"].tap()
+        XCTAssert(app.textFields["New Area"].waitForExistence(timeout: 3), "no new area to name")
     }
 
     func testTappingAnAreaHidesAndShowsItsProjects() {

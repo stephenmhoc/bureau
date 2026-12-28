@@ -1,8 +1,8 @@
 import BureauKit
 import SwiftUI
 
-/// The add button (.add), after Things' Magic Plus: tap for a new to-do in this list, or drag it between two rows to
-/// put one exactly there, or onto the Inbox that appears in the other corner.
+/// The add button (.add), after Things' Magic Plus: tap for a new to-do in this list, drag it between two rows to put
+/// one exactly there, or onto the Inbox that appears in the other corner, or hold it for a note or a new list.
 struct AddButton: View {
     let model: ScreenModel
     @State private var offset: CGSize = .zero
@@ -19,28 +19,20 @@ struct AddButton: View {
     static let size: CGFloat = 62
 
     var body: some View {
-        Circle()
-            .fill(Palette.blue)
-            .overlay { Glyph("plus", size: 30).foregroundStyle(.white) }
-            .frame(width: Self.size, height: Self.size)
+        AddMenu(model: model) { taps += 1 }
             .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: dragging ? 18 : 12, y: dragging ? 14 : 8)
             .scaleEffect(dragging && !reduceMotion ? 1.12 : 1)
-            .contentShape(Circle())
             .offset(offset)
             // Where it is gets read as it's tapped: the lists under this one on an iPhone have a button too.
             .background { GeometryReader { geo in Color.clear.onChange(of: taps) { add(from: geo.frame(in: .global)) } } }
-            .gesture(drag)
+            // Over the menu's own touches: moving at once drags, and only staying put opens it.
+            .highPriorityGesture(drag)
             // The system can take the drag away, and then it never ends by itself.
             .onChange(of: holding) { _, on in if !on, dragging, !landing { cancel() } }
             .onDisappear { if dragging { model.dragEnded() } }
-            .onTapGesture { taps += 1 }
             .overlay(alignment: .bottomTrailing) { inboxTarget }
             .sensoryFeedback(.impact, trigger: dragging)
             .sensoryFeedback(.selection, trigger: overInbox) { _, over in over }
-            .accessibilityElement()
-            .accessibilityLabel("New To-Do")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { taps += 1 }
     }
 
     private func cancel() {
@@ -109,31 +101,37 @@ struct AddButton: View {
     }
 }
 
-/// The add button on the iPhone's lists: a new to-do, which goes in the Inbox, a new note or a new list.
-struct NewMenu: View {
+/// The blue circle itself: `add` when tapped, and everything else there is to make when held.
+private struct AddMenu: View {
     let model: ScreenModel
-    let newProject: () -> Void
-    let newArea: () -> Void
-    @State private var frame: CGRect = .zero
+    let add: () -> Void
 
     var body: some View {
         Menu {
-            Button("New To-Do", systemImage: "checkmark.square") { model.addButtonFrame = frame; model.newTodo() }
             Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
-            Button("New Project", systemImage: "circle", action: newProject)
-            Button("New Area", systemImage: "square.stack", action: newArea)
+            Button("New Project", systemImage: "circle") { model.newProject() }
+            Button("New Area", systemImage: "square.stack") { model.newArea() }
         } label: {
             Circle().fill(Palette.blue)
                 .overlay { Glyph("plus", size: 30).foregroundStyle(.white) }
                 .frame(width: AddButton.size, height: AddButton.size)
                 .contentShape(Circle())
-        }
-        // New To-Do nearest the finger, though the menu opens upwards.
-        .menuOrder(.priority)
-        .buttonStyle(.plain)
-        .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: 12, y: 8)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
-        .accessibilityLabel("Add")
+        } primaryAction: { add() }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New To-Do")
+            .accessibilityHint("Hold for a note, a project or an area")
+    }
+}
+
+/// The add button on the iPhone's lists. Its to-do goes in the Inbox.
+struct ListsAddButton: View {
+    let model: ScreenModel
+    @State private var frame: CGRect = .zero
+
+    var body: some View {
+        AddMenu(model: model) { model.addButtonFrame = frame; model.newTodo() }
+            .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: 12, y: 8)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
     }
 }
 

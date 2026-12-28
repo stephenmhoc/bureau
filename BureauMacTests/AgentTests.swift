@@ -150,8 +150,47 @@ struct AgentTests {
         #expect(draft.step == .help && draft.readsJournal)
     }
 
+    @Test func anyAgentMayBeLetIntoTheJournal() throws {
+        let work = try #require(library.addArea("Work"))
+        var draft = AgentAccessDraft(agent("muse", AgentAccess.help.permissions(journal: false)), kind: .muse)
+        draft.writesJournal = true
+        #expect(draft.step == .help && draft.writesJournal && !draft.readsJournal)
+        draft.choose(.work)
+        draft.seesEverything(false, in: library.snapshot)
+        #expect(draft.step == .work && draft.writesJournal && draft.choice.scope == Scope(areas: [work], journal: true, unfiled: true))
+        draft.writesJournal = false
+        #expect(!draft.choice.scope.journal)
+        // Out of its reach, neither comes on with the other.
+        draft = AgentAccessDraft(agent("muse", AgentAccess.help.permissions(journal: true).union([.writeJournal]), scope: Scope(areas: [work])), kind: .muse)
+        draft.readsJournal = true
+        #expect(draft.readsJournal && !draft.writesJournal)
+    }
+
+    @Test func whatANewOneMayDoIsKeptUntilItsKey() throws {
+        let suite = "drafts-\(UUID().uuidString)", store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let drafts = AgentDrafts(defaults: store)
+        drafts.use(server: "https://a")
+        var access = AgentAccessDraft(nil, kind: .muse)
+        access.choose(.work)
+        access.writesJournal = true
+        drafts.keep("muse", access.kept)
+        drafts.add("codex")
+        let later = AgentDrafts(defaults: store)
+        later.use(server: "https://a")
+        #expect(later.names == ["codex", "muse"] && later["codex"] == nil)
+        let again = AgentAccessDraft(try #require(later["muse"]))
+        #expect(again.step == .work && again.writesJournal)
+        later.add("muse")
+        #expect(later["muse"] != nil, "naming it again keeps what it has")
+        later.drop(["muse"])
+        #expect(AgentDrafts(defaults: store).names == ["codex"])
+        later.use(server: "https://b")
+        #expect(later.names.isEmpty, "another server's")
+    }
+
     @Test func settingsListsEveryAgentOnce() {
-        let e = AgentsSettings.entries([agent("nightly"), agent("claude-code", kind: "claude-code"), agent("laptop", kind: "claude-code")], added: ["codex", "nightly"])
+        let e = AgentsSettings.entries([agent("nightly"), agent("claude-code", kind: "claude-code"), agent("laptop", kind: "claude-code")], added: ["codex", "muse", "nightly"])
         #expect(e.map(\.name) == ["claude-code", "laptop", "claude-duet", "muse", "codex", "nightly"])
         #expect(e.map { $0.info != nil } == [true, true, false, false, false, true])
         #expect(AgentName.make("  My Códex 2! ") == "my-codex-2" && DeviceName.isValid(AgentName.make("Cursor")) && AgentName.make("—").isEmpty)

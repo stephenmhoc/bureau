@@ -91,7 +91,7 @@ struct ListsView: View {
             .frame(height: AddButton.size)
             .modifier(MockupGlass(shape: .capsule))
             Spacer()
-            NewMenu(model: model, newProject: newProject, newArea: newArea)
+            ListsAddButton(model: model)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.leading, 22).padding(.trailing, 26)
@@ -110,8 +110,8 @@ struct ListsView: View {
         HStack(spacing: 4) {
             Menu {
                 Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
-                Button("New Project", systemImage: "circle") { newProject() }
-                Button("New Area", systemImage: "square.stack") { newArea() }
+                Button("New Project", systemImage: "circle") { model.newProject() }
+                Button("New Area", systemImage: "square.stack") { model.newArea() }
             } label: { footerIcon("plus") }
                 .accessibilityLabel("Add")
             Spacer()
@@ -219,23 +219,6 @@ struct ListsView: View {
             collapsedAreas = collapsed.symmetricDifference([area]).intersection(library.snapshot.areas.map(\.id))
                 .map(\.uuidString).sorted().joined(separator: ",")
         }
-    }
-
-    private func newProject() {
-        let area: UUID? = switch model.shown {
-        case .area(let a): a
-        case .project(let p): library.snapshot.project(p)?.area
-        default: nil
-        }
-        guard let id = library.addProject("", area: area, undo: model.undo) else { return }
-        model.renaming = RecordRef(.project, id)
-        model.go(to: .project(id))
-    }
-
-    private func newArea() {
-        guard let id = library.addArea("", undo: model.undo) else { return }
-        model.renaming = RecordRef(.area, id)
-        model.go(to: .area(id))
     }
 }
 

@@ -15,7 +15,7 @@ final class DeviceAdmin {
     private(set) var error: String?
     /// While a new device is being added, its registration should show up soon.
     @ObservationIgnored var isAdding = false
-    /// Times the switch for cloud agents was changed here.
+    /// Times something was changed from here, so an answer from before a change isn't taken for what there is now.
     @ObservationIgnored private var changes = 0
 
     var pending: [PendingDeviceInfo] { list?.pending ?? [] }
@@ -37,8 +37,10 @@ final class DeviceAdmin {
         #endif
         do {
             let before = changes, fresh = try await app.adminClient().devices()
-            if before == changes, fresh != list { list = fresh }
             error = nil
+            // Something changed meanwhile, and this may be from before it.
+            guard before == changes else { return .zero }
+            if fresh != list { list = fresh }
             return .zero
         } catch is CancellationError {
             return nil
@@ -56,20 +58,29 @@ final class DeviceAdmin {
 
     func approve(_ p: PendingDeviceInfo, name: String, scope: Scope, _ app: AppModel) async throws {
         try await app.adminClient().approve(ApproveRequest(registration: p.id, scope: scope, name: name))
+        changes += 1
         await reload(app)
     }
 
     func decline(_ p: PendingDeviceInfo, _ app: AppModel) async throws {
         try await app.adminClient().deny(registration: p.id)
+        changes += 1
         await reload(app)
     }
 
-    func decline(_ p: PendingDeviceInfo, _ app: AppModel) { run(app) { try await $0.deny(registration: p.id) } }
-    func revoke(_ d: DeviceInfo, _ app: AppModel) { run(app) { try await $0.revoke(device: d.id) } }
-    func revoke(_ a: AgentInfo, _ app: AppModel) { run(app) { try await $0.revoke(agent: a.name) } }
+    func decline(_ p: PendingDeviceInfo, _ app: AppModel) {
+        run(app) { try await $0.deny(registration: p.id); self.list?.pending.removeAll { $0.id == p.id } }
+    }
+    func revoke(_ d: DeviceInfo, _ app: AppModel) {
+        run(app) { try await $0.revoke(device: d.id); self.list?.devices.removeAll { $0.id == d.id } }
+    }
+    func revoke(_ a: AgentInfo, _ app: AppModel) {
+        run(app) { try await $0.revoke(agent: a.name); self.list?.agents.removeAll { $0.name == a.name } }
+    }
 
     func setLimits(_ limits: AgentLimits, of a: AgentInfo, _ app: AppModel) async throws {
         try await app.adminClient().setLimits(agent: a.name, limits)
+        changed(a) { $0.limits = limits }
         await reload(app)
     }
 
@@ -82,30 +93,45 @@ final class DeviceAdmin {
         let made = try await app.adminClient().createAgentKey(CreateAgentKeyRequest(
             name: name, permissions: old?.permissions ?? permissions.sorted { $0.rawValue < $1.rawValue }, scope: old?.scope ?? scope,
             limits: old == nil ? AgentAccess.limits : nil, kind: kind.rawValue, remote: old?.remote ?? kind.isRemote, replaces: true))
+        // There from now on, so a choice made next is sent to it and not kept for later.
+        if let old { changed(old) { ($0.keys, $0.expiresAt, $0.lastUsed) = (1, nil, nil) } } else {
+            changes += 1
+            list?.agents.append(AgentInfo(name: name, scope: scope, permissions: permissions.sorted { $0.rawValue < $1.rawValue }, paused: false, createdAt: .now,
+                                          lastUsed: nil, keys: 1, expiresAt: nil, limits: AgentAccess.limits, kind: kind.rawValue, remote: kind.isRemote))
+        }
         await reload(app)
         return made.key
     }
 
     func setAccess(_ permissions: Set<Permission>, scope: Scope, of a: AgentInfo, _ app: AppModel) async throws {
         try await app.adminClient().setAccess(agent: a.name, permissions: permissions.sorted { $0.rawValue < $1.rawValue }, scope: scope)
+        changed(a) { ($0.permissions, $0.scope) = (permissions.sorted { $0.rawValue < $1.rawValue }, scope) }
         await reload(app)
+    }
+
+    /// The server has it, so it shows, even if asking again fails just now or an answer from before is still on its way.
+    private func changed(_ a: AgentInfo, _ change: (inout AgentInfo) -> Void) {
+        changes += 1
+        if let i = list?.agents.firstIndex(where: { $0.name == a.name }) { change(&list!.agents[i]) }
     }
 
     /// Lets agents on the web in, or none of them, at once.
     func setWeb(_ on: Bool, _ app: AppModel) async throws {
         try await app.adminClient().setAgentWeb(on)
-        // Even if asking again fails just now, or an answer from before this is still on its way.
+        // As in `changed`.
         changes += 1
         list?.agentWeb = on
         if !on { list?.agentAddress = nil }
         await reload(app)
     }
 
-    func setPaused(_ paused: Bool, _ a: AgentInfo, _ app: AppModel) { run(app) { try await $0.setPaused(agent: a.name, paused) } }
+    func setPaused(_ paused: Bool, _ a: AgentInfo, _ app: AppModel) {
+        run(app) { try await $0.setPaused(agent: a.name, paused); self.changed(a) { $0.paused = paused } }
+    }
 
     private func run(_ app: AppModel, _ action: @escaping (SealedClient) async throws -> Void) {
         Task {
-            do { try await action(app.adminClient()); await reload(app) } catch { self.error = Self.describe(error) }
+            do { try await action(app.adminClient()); changes += 1; await reload(app) } catch { self.error = Self.describe(error) }
         }
     }
 

@@ -81,6 +81,28 @@ final class GestureTests: XCTestCase {
         XCTAssert(add.isHittable)
     }
 
+    func testHoldingTheAddButtonMakesAProject() {
+        add.press(forDuration: 1)
+        XCTAssert(app.buttons["New Area"].waitForExistence(timeout: 3), "holding offered nothing")
+        XCTAssertFalse(app.textViews["Title"].firstMatch.exists, "it added a to-do too")
+        app.buttons["New Project"].tap()
+        XCTAssert(app.textFields["New Project"].waitForExistence(timeout: 3), "no new project to name")
+    }
+
+    /// As menus are used everywhere: held, slid to one and let go. The button mustn't take that as being dragged.
+    func testHoldingTheAddButtonAndSlidingToOne() {
+        let start = add.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        add.press(forDuration: 1)
+        let area = app.buttons["New Area"]
+        XCTAssert(area.waitForExistence(timeout: 3))
+        let to = CGVector(dx: area.frame.midX - add.frame.midX, dy: area.frame.midY - add.frame.midY)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)).tap()
+        pause()
+        start.press(forDuration: 1, thenDragTo: start.withOffset(to), withVelocity: 250, thenHoldForDuration: 0.3)
+        XCTAssert(app.textFields["New Area"].waitForExistence(timeout: 3), "no new area to name")
+        XCTAssertFalse(app.textViews["Title"].firstMatch.exists, "it added a to-do too")
+    }
+
     func testDraggingARowReordersIt() {
         let first = row("Rotate the staging"), later = row("Expense report")
         first.press(forDuration: 0.7, thenDragTo: later, withVelocity: 300, thenHoldForDuration: 0.5)

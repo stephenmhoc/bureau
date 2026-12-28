@@ -179,6 +179,7 @@ private struct SyncSettings: View {
     private func disconnect(erase: Bool) { 
         guard app.disconnect(eraseLocalData: erase) else { problem = app.disconnectProblem; return }
         AgentRoster.shared.forget()
+        AgentDrafts.shared.forget()
         if erase { AgentReplies.forget(); HouseRulesDraft.kept = nil }
     }
 

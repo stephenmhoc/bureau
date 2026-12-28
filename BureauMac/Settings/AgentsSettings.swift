@@ -19,8 +19,6 @@ struct AgentsSettings: View {
     @Environment(AppModel.self) private var model
     @State private var admin = DeviceAdmin()
     @State private var page = Page.agent(AgentKind.claudeCode.agentName)
-    /// Named here, with no key made yet.
-    @State private var added: [String] = []
     @State private var isNaming = false
 
     var body: some View {
@@ -28,7 +26,7 @@ struct AgentsSettings: View {
             if !model.hasDevices {
                 ContentUnavailableView("Not Connected", systemImage: "sparkles", description: Text("Connect this Mac to your server in the Sync tab first."))
             } else if let list = admin.list, let library = model.library {
-                let entries = Self.entries(list.agents, added: added)
+                let entries = Self.entries(list.agents, added: AgentDrafts.shared.names)
                 HStack(spacing: 0) {
                     sidebar(entries)
                     Divider()
@@ -41,12 +39,14 @@ struct AgentsSettings: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Before there's a list, and so before a page takes in what was kept.
+        .onChange(of: model.connection?.serverURL, initial: true) { _, url in if let url { AgentDrafts.shared.use(server: url.absoluteString) } }
         .task(id: model.connection?.token) { await admin.watch(model) }
         .onChange(of: admin.list?.agents, initial: true) { _, agents in
             guard let agents else { return }
             // Or one revoked again would come back as not set up.
-            added.removeAll { name in agents.contains { $0.name == name } }
             if let c = model.connection { AgentRoster.shared.use(server: c.serverURL.absoluteString, device: c.deviceName) }
+            AgentDrafts.shared.drop(agents.map(\.name))
             AgentRoster.shared.take(agents)
         }
         // It gets through soon after its key is pasted.
@@ -69,7 +69,8 @@ struct AgentsSettings: View {
             out += mine.isEmpty ? [Entry(name: kind.agentName, kind: kind, info: nil)] : mine.map { Entry(name: $0.name, kind: kind, info: $0) }
         }
         let others = agents.filter { AgentKind(kind: $0.kind, name: $0.name) == .other }.map { Entry(name: $0.name, kind: .other, info: $0) }
-        let new = added.filter { name in !agents.contains { $0.name == name } }.map { Entry(name: $0, kind: .other, info: nil) }
+        let shown = Set(out.map(\.name))
+        let new = added.filter { name in !shown.contains(name) && !agents.contains { $0.name == name } }.map { Entry(name: $0, kind: .other, info: nil) }
         return out + (others + new).sorted { $0.name < $1.name }
     }
 
@@ -98,7 +99,7 @@ struct AgentsSettings: View {
                     .popover(isPresented: $isNaming, arrowEdge: .top) {
                         NameAgent(taken: Set(entries.map(\.name))) { name in
                             isNaming = false
-                            added.append(name)
+                            AgentDrafts.shared.add(name)
                             page = .agent(name)
                         }
                     }
@@ -240,6 +241,11 @@ private struct HouseRules: View {
             saved = new
         }
         .onChange(of: focused) { if !focused { save() } }
+        // And whenever I stop for a moment, in case the Mac sleeps or Bureau quits badly.
+        .task(id: text) {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { save() }
+        }
         .onDisappear(perform: save)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in save() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in save() }

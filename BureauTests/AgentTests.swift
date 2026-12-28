@@ -174,12 +174,51 @@ struct AgentTests {
         editor.send = { sent.append(($0, $1)) }
         editor.follow(info(mix))
         #expect(editor.step == nil)
-        editor.setJournal(true)
+        editor.setJournal(.readJournal, true)
         editor.choose(Scope(areas: [area]))
         await editor.settle()
         #expect(sent.count == 1, "quick changes go together")
         #expect(sent.last?.0 == mix.union([.readJournal]))
         #expect(sent.last?.1 == Scope(areas: [area], journal: true))
+    }
+
+    @Test func anyAgentMayBeLetIntoTheJournal() async throws {
+        let area = try #require(library.addArea("Work"))
+        var sent: [(Set<Permission>, Scope)] = []
+        let editor = AgentAccessEditor()
+        editor.send = { sent.append(($0, $1)) }
+        editor.follow(info(AgentAccess.help.permissions(journal: false)))
+        editor.setJournal(.writeJournal, true)
+        #expect(editor.step == .help && editor.writesJournal && !editor.readsJournal)
+        editor.choose(.work)
+        editor.choose(Scope(areas: [area]))
+        await editor.settle()
+        #expect(sent.last?.0 == AgentAccess.work.permissions(journal: false).union([.writeJournal]))
+        #expect(sent.last?.1 == Scope(areas: [area], journal: true))
+        // Out of its reach, neither comes on with the other.
+        editor.follow(info(AgentAccess.work.permissions(journal: true).union([.writeJournal]), Scope(areas: [area])))
+        #expect(!editor.writesJournal && !editor.readsJournal)
+        editor.setJournal(.readJournal, true)
+        #expect(editor.readsJournal && !editor.writesJournal)
+    }
+
+    @Test func whatANewOneMayDoIsKeptUntilItsKey() throws {
+        let store = defaults(), drafts = AgentDrafts(defaults: store)
+        drafts.use(server: "https://a")
+        let editor = AgentAccessEditor()
+        editor.kept = { drafts.keep("muse", $0) }
+        editor.choose(.work)
+        editor.setJournal(.writeJournal, true)
+        let later = AgentAccessEditor(), kept = AgentDrafts(defaults: store)
+        later.resume(try #require(kept["muse"]))
+        #expect(later.step == .work && later.writesJournal)
+        // Emptying the lists and leaving isn't choosing all of them.
+        later.choose(Scope(unfiled: true))
+        later.choose(Scope())
+        later.leaveLists()
+        #expect(later.scope == Scope(journal: true, unfiled: true))
+        kept.drop(["muse"])
+        #expect(AgentDrafts(defaults: store)["muse"] == nil)
     }
 
     @Test func choosingListsDoesntShutItOut() async throws {
@@ -195,6 +234,12 @@ struct AgentTests {
         #expect(editor.isMissingLists)
         editor.leaveLists()
         #expect(editor.scope == .all && editor.readsJournal)
+        // What else was chosen just before isn't dropped with them.
+        editor.setJournal(.readJournal, false)
+        editor.choose(Scope())
+        editor.leaveLists()
+        await editor.settle()
+        #expect(sent == [.all] && !editor.readsJournal)
     }
 
     @Test func aRefusedChangeGoesBack() async {

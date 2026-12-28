@@ -41,20 +41,26 @@ public enum AgentAccess: String, Sendable, CaseIterable, Identifiable {
     }
     public var explanation: String {
         switch self {
-        case .look: "Reads your to-dos and notes. Changes nothing."
+        case .look: "Reads your to-dos and notes, and changes none of them."
         case .help: "Also adds to-dos, projects and notes, does the to-dos you give it, and can ask you things."
         case .work: "Also edits your notes, and dates, tags and files your to-dos. It can never delete them."
         }
     }
 
-    private static let journal: Set<Permission> = [.readJournal]
+    /// What it may do with the journal, which has switches of its own whatever the step.
+    public static let journal: Set<Permission> = [.readJournal, .writeJournal]
 
-    /// - Parameter journal: whether it may read the journal too, which has a switch of its own.
+    /// - Parameter journal: whether it may read the journal too.
     public func permissions(journal: Bool) -> Set<Permission> {
         var p: Set<Permission> = [.readTodos, .readNotes]
         if self != .look { p.formUnion([.addTodos, .flagNeedsYou, .completeTodos, .writeNotes]) }
         if self == .work { p.formUnion([.editMyNotes, .tidyLists]) }
-        return journal ? p.union(Self.journal) : p
+        return journal ? p.union([.readJournal]) : p
+    }
+
+    /// The step's own, with what it may do in the journal left as it is.
+    public func permissions(keepingJournalOf old: Set<Permission>) -> Set<Permission> {
+        permissions(journal: false).union(old.intersection(Self.journal))
     }
 
     /// The step these permissions are, or nil for an agent with its own mix, such as Nightly.

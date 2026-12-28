@@ -73,7 +73,14 @@ struct AgentPage: View {
         }
         .refreshable { await admin.reload(app) }
         .onChange(of: agent, initial: true) { _, new in
-            guard let new else { access.send = nil; return }
+            guard let new else {
+                access.send = nil
+                access.kept = { AgentDrafts.shared.keep(draftName, $0) }
+                if let c = app.connection { AgentDrafts.shared.use(server: c.serverURL.absoluteString) }
+                if let draft = AgentDrafts.shared[draftName] { access.resume(draft) }
+                return
+            }
+            AgentDrafts.shared.drop([draftName])
             access.send = admin.makesAgents ? { [admin, app] in try await admin.setAccess($0, scope: $1, of: new, app) } : nil
             access.follow(new)
         }
@@ -88,6 +95,9 @@ struct AgentPage: View {
         .sensoryFeedback(.success, trigger: standing.isConnected) { was, now in !was && now && agent?.createdAt.timeIntervalSinceNow ?? -.infinity > -3600 }
         .sheet(item: $limiting) { AgentLimitsSheet(agent: $0, admin: admin) }
     }
+
+    /// Another agent has no name until its key is made, and there can be one of those at a time.
+    private var draftName: String { kind == .other ? "" : kind.agentName }
 
     @ViewBuilder private func setup(_ agent: AgentInfo?, _ standing: AgentStanding, _ address: String?) -> some View {
         if kind.isRemote { AgentSteps(kind: kind, name: $name, agent: agent, address: address ?? "", admin: admin, access: access, standing: standing, copied: $copied) } else { macSection(agent) }
@@ -145,10 +155,14 @@ struct AgentPage: View {
             NavigationLink { AgentListsPage(title: title, access: access) } label: {
                 LabeledContent("Lists") { Text(access.scope.everything ? "All" : DeviceAdmin.scopeText(access.scope.withoutJournal, in: app.library)).lineLimit(2) }
             }
-            Toggle("Agent Journal", isOn: Binding(get: { access.readsJournal }, set: { access.setJournal($0) }))
+            Toggle("Reads the Journal", isOn: Binding(get: { access.readsJournal }, set: { access.setJournal(.readJournal, $0) }))
         } header: { Text("What It Sees") } footer: {
             if let who = kind.whoCanRead { Text(who + " It only gets what you let it see here.") }
         }
+        .disabled(!canChange)
+        Section {
+            Toggle("Writes in the Journal", isOn: Binding(get: { access.writesJournal }, set: { access.setJournal(.writeJournal, $0) }))
+        } footer: { Text("It adds entries of its own to the Agent Journal, and can change only those.") }
         .disabled(!canChange)
     }
 
@@ -194,7 +208,7 @@ enum AgentMix {
         let words: [(Permission, String)] = [
             (.readTodos, "reads your to-dos"), (.readNotes, "reads your notes"), (.suggestTodos, "suggests to-dos"), (.addTodos, "adds to-dos and projects"),
             (.completeTodos, "does the to-dos you give it"), (.flagNeedsYou, "can ask you things"), (.tidyLists, "dates, tags and files your to-dos"),
-            (.writeNotes, "writes notes"), (.editMyNotes, "edits your notes"), (.writeJournal, "writes the journal"), (.publish, "publishes"),
+            (.writeNotes, "writes notes"), (.editMyNotes, "edits your notes"), (.publish, "publishes"),
         ]
         let has = words.filter { p.contains($0.0) }.map(\.1)
         guard !has.isEmpty else { return "Nothing." }

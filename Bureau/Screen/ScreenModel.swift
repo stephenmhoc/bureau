@@ -315,6 +315,24 @@ final class ScreenModel {
         start(d.placement, d.section)
     }
 
+    /// In the area I'm in, or the one of the project I'm in.
+    func newProject() {
+        let area: UUID? = switch shown {
+        case .area(let a): a
+        case .project(let p): library.snapshot.project(p)?.area
+        default: nil
+        }
+        guard let id = library.addProject("", area: area, undo: undo) else { return }
+        renaming = RecordRef(.project, id)
+        go(to: .project(id))
+    }
+
+    func newArea() {
+        guard let id = library.addArea("", undo: undo) else { return }
+        renaming = RecordRef(.area, id)
+        go(to: .area(id))
+    }
+
     func newTodo(below id: UUID) {
         guard let t = library.snapshot.todo(id), session.defaultPlacement != nil else { return }
         let p = session.placement(beside: t)

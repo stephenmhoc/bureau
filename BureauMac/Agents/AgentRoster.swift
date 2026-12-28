@@ -53,7 +53,11 @@ final class AgentRoster {
         asked = Date()
         do {
             let list = try await app.adminClient().devices()
-            if app.connection?.token == c.token { take(list.agents) }
+            if app.connection?.token == c.token {
+                take(list.agents)
+                // Set up on another device meanwhile.
+                AgentDrafts.shared.drop(list.agents.map(\.name))
+            }
         } catch SealedClient.Failure.server {
             // Told no, so there's no use in asking again soon.
         } catch { if app.connection?.token == c.token { asked = nil } }
