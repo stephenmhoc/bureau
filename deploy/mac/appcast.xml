@@ -6,6 +6,17 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.5.1</title>
+      <pubDate>Mon, 28 Dec 2026 18:36:33 GMT</pubDate>
+      <sparkle:version>387</sparkle:version>
+      <sparkle:shortVersionString>0.5.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;&lt;b&gt;Allow Cloud Agents&lt;/b&gt;, in Settings › Agents › Every Agent, turns access on and off for agents that run in the cloud, such as Claude Duet and Muse. It’s off until you turn it on, and each agent still needs its own key.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.5.1-mac/Bureau-0.5.1.dmg" length="22069471" type="application/octet-stream" sparkle:edSignature="AZat7X+gFV6E/hax0DisWrBqlTWo071Nzw1oIZ4gUgJEKuLF0+kTIh1tRBYRydpHMwZkVjtGABgBi7B35rf8Ag==" />
+    </item>
+    <item>
       <title>Version 0.5.0</title>
       <pubDate>Fri, 25 Dec 2026 13:41:29 GMT</pubDate>
       <sparkle:version>384</sparkle:version>
