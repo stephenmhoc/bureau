@@ -28,6 +28,8 @@ public struct ServerParts: Sendable {
         for name in skipped {
             logger.warning("devices file entry ignored: the database already has this device", metadata: ["device": "\(name)"])
         }
+        // Without an address there's no switch in Settings, so one set up again later starts off, as the first did.
+        if config.webAgents?.url == nil, auth.webIsOn { try auth.setWeb(false) }
         notifier = SeqNotifier(seq: try store.currentSeq())
         limiters = Limiters(config.rateLimits)
         blobs = if let directory = config.blobsDirectory {

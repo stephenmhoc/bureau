@@ -15,6 +15,8 @@ final class DeviceAdmin {
     private(set) var error: String?
     /// While a new device is being added, its registration should show up soon.
     @ObservationIgnored var isAdding = false
+    /// Times the switch for cloud agents was changed here.
+    @ObservationIgnored private var changes = 0
 
     var pending: [PendingDeviceInfo] { list?.pending ?? [] }
 
@@ -34,8 +36,8 @@ final class DeviceAdmin {
         if app.connection == nil, app.hasDevices { list = list ?? SampleData.devices; return nil }
         #endif
         do {
-            let fresh = try await app.adminClient().devices()
-            if fresh != list { list = fresh }
+            let before = changes, fresh = try await app.adminClient().devices()
+            if before == changes, fresh != list { list = fresh }
             error = nil
             return .zero
         } catch is CancellationError {
@@ -86,6 +88,16 @@ final class DeviceAdmin {
 
     func setAccess(_ permissions: Set<Permission>, scope: Scope, of a: AgentInfo, _ app: AppModel) async throws {
         try await app.adminClient().setAccess(agent: a.name, permissions: permissions.sorted { $0.rawValue < $1.rawValue }, scope: scope)
+        await reload(app)
+    }
+
+    /// Lets agents on the web in, or none of them, at once.
+    func setWeb(_ on: Bool, _ app: AppModel) async throws {
+        try await app.adminClient().setAgentWeb(on)
+        // Even if asking again fails just now, or an answer from before this is still on its way.
+        changes += 1
+        list?.agentWeb = on
+        if !on { list?.agentAddress = nil }
         await reload(app)
     }
 

@@ -20,8 +20,8 @@ import Foundation
 /// - `BUREAU_REMARKABLE`: the folder another job fills with a reMarkable's pages, which become handwritten notes. It's only
 ///   read. Unset or empty: off. `BUREAU_REMARKABLE_READER` is who's shown as having read the handwriting, and
 ///   `BUREAU_REMARKABLE_SKIP` the notebooks and folders on the tablet to leave out, such as `Work,Journal/Private`.
-/// - `BUREAU_MCP_PORT`: a port of its own for agents on the web, which can only call a plain MCP server (`POST /mcp`). Unset or
-///   empty: off. It isn't sealed, so never lead the Cloudflare tunnel to it. `BUREAU_MCP_URL` is the public address that
+/// - `BUREAU_AGENTS_PORT`: a port of its own for agents on the web, which can only call a plain MCP server (`POST /mcp`). Unset or
+///   empty: off. It isn't sealed, so never lead the Cloudflare tunnel to it. `BUREAU_AGENTS_URL` is the public address that
 ///   leads there, such as `https://example.com/mcp`, for Settings to show.
 /// - `PORT` (default 8080), `BUREAU_HOST` (default 0.0.0.0), `BUREAU_WAIT_SECONDS` (default 50).
 public struct ServerConfig: Sendable {

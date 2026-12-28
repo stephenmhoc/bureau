@@ -50,10 +50,8 @@ struct AgentPage: View {
                 AgentHeader(title: title, about: kind == .other && agent != nil ? "Uses a key made for it." : kind.whereItRuns, standing: standing)
                 if let error = admin.error ?? access.error { Text(error).foregroundStyle(Palette.due) }
             }
-            if isOff {
-                Section("Not Available Yet") {
-                    Text(kind.addressIsOff)
-                }
+            if isOff, admin.makesAgents, let list = admin.agentList {
+                CloudAgentsSection(list: list, admin: admin, about: kind.addressIsOff)
             } else if !admin.makesAgents, admin.agentList != nil {
                 Section { Text("Your server needs an update before this can be changed here.").foregroundStyle(Palette.muted) }
             }
@@ -70,6 +68,7 @@ struct AgentPage: View {
         .task(id: phase == .active ? app.connection?.token : nil) { if phase == .active { await admin.keepFresh(app) } }
         // Again each time I come back from the agent's own app.
         .task(id: AddressMoment(address: address, isActive: phase == .active, standing: standing)) {
+            if address == nil { answer = nil }
             if kind.isRemote, let address, phase == .active, !standing.isConnected { await check(address, isWaiting: standing == .waiting) }
         }
         .refreshable { await admin.reload(app) }

@@ -47,7 +47,9 @@ struct AgentPage: View {
             if !canChange { Section { Label(Self.oldServer, systemImage: "arrow.down.circle") } }
             accessSection.disabled(!canChange || isMakingKey)
             if canChange {
-                if isOff { offSection } else {
+                if isOff {
+                    if let list = admin.list { CloudAgentsSection(list: list, admin: admin, about: entry.kind.addressIsOff) }
+                } else {
                     ForEach(Array(entry.kind.steps(address: admin.list?.agentAddress).enumerated()), id: \.element.id) { i, step in stepSection(i + 1, step) }
                 }
             }
@@ -171,16 +173,6 @@ struct AgentPage: View {
     }
 
     // MARK: Setting it up
-
-    private var offSection: some View {
-        Section {
-            Label {
-                Text("Cloud agents can’t reach your server")
-                Text(entry.kind.addressIsOff)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: { Image(systemName: "network.slash") }
-        } header: { Text("Connect It") }
-    }
 
     private func stepSection(_ number: Int, _ step: AgentSetupStep) -> some View {
         Section {

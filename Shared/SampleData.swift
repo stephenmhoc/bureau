@@ -200,7 +200,7 @@ enum SampleData {
         return out
     }
 
-    /// For Settings › Devices and Settings › Agents. `-BureauSampleServer off`: with cloud agents off; `old`: from before agents could be set up.
+    /// For Settings › Devices and Settings › Agents. `-BureauSampleServer off`: with cloud agents off; `none`: with no address for them; `old`: from before agents could be set up.
     static let devices: DeviceListResponse = {
         let now = Date(), server = UserDefaults.standard.string(forKey: "BureauSampleServer"), day = LocalDay.of(now, in: .current), me = UUID()
         return DeviceListResponse(
@@ -212,7 +212,7 @@ enum SampleData {
                                limits: .standard, today: AgentUsage(day: day), kind: "muse"),
                      AgentInfo(name: "nightly", scope: .all, permissions: [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
                                limits: AgentLimits(suggestions: 0, needsYou: 3), today: AgentUsage(day: day))],
-            pending: [], you: me, agentAddress: server == nil ? "https://your-server.your-tailnet.ts.net/mcp" : nil, agentFeatures: server == "old" ? nil : 1)
+            pending: [], you: me, agentAddress: server == nil ? "https://your-server.your-tailnet.ts.net/mcp" : nil, agentWeb: server == nil ? true : server == "off" ? false : nil, agentFeatures: server == "old" ? nil : 1)
     }()
 }
 #endif

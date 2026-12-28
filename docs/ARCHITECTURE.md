@@ -510,7 +510,7 @@ There are no MCP resources, because few clients support them; everything goes th
 
 This is for agents that run in someone's cloud and can only call a public HTTPS MCP server, such as Claude through a custom connector on claude.ai, or Muse. It isn't sealed, so whoever runs the agent sees what it reads and writes, as they would anyway.
 
-- **A port of its own.** `BUREAU_MCP_PORT` starts a second listener in the server; unset, there is none. It serves `POST /mcp` and nothing else, and the sealed port has no such route. The Cloudflare tunnel must never lead to it: a request that came through Cloudflare (`CF-Connecting-IP`, `CF-Ray`) gets a 404 even if it did. If the listener fails, sync goes on. `BUREAU_MCP_URL` is the public address, which Settings shows (`agentAddress`).
+- **A port of its own.** `BUREAU_AGENTS_PORT` starts a second listener in the server; unset, there is none. It serves `POST /mcp` and nothing else, and the sealed port has no such route. The Cloudflare tunnel must never lead to it: a request that came through Cloudflare (`CF-Connecting-IP`, `CF-Ray`) gets a 404 even if it did. If the listener fails, sync goes on. `BUREAU_AGENTS_URL` is the public address, which Settings shows (`agentAddress`).
 - **I turn it on per agent.** Only a key (`Authorization: Bearer bur_…`) of an agent made for the web (`remote`) works. Anything else gets a 401. It says what to check, and the same to everyone, a device's token included; only a key that is an agent's, but expired or made for a computer, hears that. A paused agent connects, and its calls say it's paused. The 401's `WWW-Authenticate` is a bare `Bearer`, with no `resource_metadata`, and the `/.well-known/` paths are 404s: there's no OAuth, and nothing says there is.
 - **The same tools and checks as `bureau mcp`** (`BureauAgent`). A tool call becomes the requests a sealed client would send, handled by the same `InnerRouter` with the agent's own key, so permissions, limits, pausing, attribution and undo are the same.
 - **Protocol.** MCP's Streamable HTTP, with one JSON answer to each POST, no event streams and no protocol sessions. 2026-07-28, whose headers must agree with the body, and the `initialize` versions 2025-11-25 and 2025-06-18. GET and DELETE get a 405, a notification a 202. An `Origin`, which only browsers send, must be this address's or Claude's.
@@ -519,21 +519,24 @@ This is for agents that run in someone's cloud and can only call a public HTTPS 
 - **Turns.** An agent's requests run one at a time, in order, with at most 8 waiting; at most 2 agents run at once. This work is on the main actor, which sync never uses. Measured in the container's limits with 7,500 records: `catch_up` takes about 30 ms, an agent's first read of the library 7 seconds, about 70 MB is kept for each agent, and while such reads run without a break a sync request takes 17 ms (median; 84 ms at the 95th percentile, 70 when it's quiet).
 - **Strangers.** Without a key that works, no body is read. Something that isn't shaped like a key is refused without a lookup; lookups of unknown keys share one small allowance (20, then 2 a second), which keys that have worked, or were there when the server started, don't need. So nobody can use up an agent's turn, even though everyone may come through one proxy with one address. Each agent has its own rate, the same one as over the sealed path. Bodies stop at 1 MB and 20 seconds, at most 12 requests are read or answered at once, there are at most 256 connections, and each carries one request. The log has route, status and agent, and how many were refused, at most once a minute.
 
-**Turning it on** is mine to do, on purpose. The way in is [Tailscale Funnel](https://tailscale.com/kb/1223/funnel): TLS ends on my own machine and Tailscale's relays see only ciphertext.
+- **The switch.** Settings › Agents has "Allow Cloud Agents", off until I first turn it on (`AuthStore.webIsOn`, kept in the database). While it's off, every request to this port gets the same 503 before anything of it is looked at, so no key gets in. It takes effect at once, and only a device with the whole library can change it. The server can't open or close the Funnel itself: that would take control of Tailscale on the host, which is far more than it should have. So after setup the address stays reachable, and the switch decides whether anyone is let in.
 
-1. In the Tailscale admin console, turn on MagicDNS and HTTPS certificates, and give the machine the `funnel` node attribute in the policy file. Certificates make the machine's name public (in certificate transparency logs).
-2. `scripts/deploy.sh agents-web on`. It stops before changing anything if Tailscale or anything else already uses the public port (443) or the local one (8790, loopback only). Then it adds three lines to `/opt/bureau/.env`, restarts the server, opens the Funnel for that one port, and checks through public DNS that `/mcp` answers, that it wants a key, and that nothing else is there. If the server or the Funnel doesn't come up, it undoes what it did. The three lines:
+**Setting it up** is mine to do once, on purpose. The way in is [Tailscale Funnel](https://tailscale.com/kb/1223/funnel): TLS ends on my own machine and Tailscale's relays see only ciphertext.
+
+1. In the Tailscale admin console, turn on MagicDNS and HTTPS certificates, and give the machine the `funnel` node attribute in the policy file (`nodeAttrs`; the target can be its own Tailscale address, so no other machine gets it). Certificates make the machine's name public (in certificate transparency logs).
+2. `scripts/deploy.sh agents-web setup`. It stops before changing anything if Tailscale or anything else already uses the public port (443) or the local one (8790, loopback only). Then it adds three lines to `/opt/bureau/.env`, restarts the server, opens the Funnel for that one port, and checks through public DNS that `/mcp` answers, that it wants a key, and that nothing else is there (or, while the switch is off, that nobody is let in). If the server or the Funnel doesn't come up, it undoes what it did. The three lines:
 
    ```sh
    COMPOSE_FILE=docker-compose.yml:docker-compose.agents.yml
-   BUREAU_MCP_PORT=8790
-   BUREAU_MCP_URL=https://<machine>.<tailnet>.ts.net/mcp
+   BUREAU_AGENTS_PORT=8790
+   BUREAU_AGENTS_URL=https://<machine>.<tailnet>.ts.net/mcp
    ```
 
    Funnel also has 8443 and 10000 (`--public-port`), but claude.ai's documentation asks for a server on 443, so another port may not work there. DNS can take 10 minutes the first time.
-3. Make the agent in Settings, with a narrow scope, and give it the address and its key. On claude.ai: Settings › Connectors › Add custom connector, sign-in "API key" sent as "Authorization: Bearer", or, where the dialog has only request headers, `authorization` with the value `Bearer bur_…`.
+3. Turn on "Allow Cloud Agents" in Settings › Agents.
+4. Make the agent in Settings, with a narrow scope, and give it the address and its key. On claude.ai: Settings › Connectors › Add custom connector, sign-in "API key" sent as "Authorization: Bearer", or, where the dialog has only request headers, `authorization` with the value `Bearer bur_…`.
 
-`scripts/deploy.sh agents-web status` says what's on and makes the same check from outside. `agents-web off` closes the Funnel for that port first, then takes the lines out and restarts the server. Neither prints the address, which names my tailnet. Pausing or revoking an agent stops it at once either way.
+`scripts/deploy.sh agents-web status` says what's set up, whether the switch is on, and makes the same check from outside. `agents-web remove` closes the Funnel for that port first, then takes the lines out and restarts the server. Neither prints the address, which names my tailnet. Pausing or revoking an agent stops it at once either way.
 
 OAuth is out of scope for v1: an agent that can only sign in that way can't connect.
 

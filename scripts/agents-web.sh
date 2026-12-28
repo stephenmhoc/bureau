@@ -2,11 +2,11 @@
 # The address for agents that run in someone's cloud and can only call a public MCP server (docs/ARCHITECTURE.md,
 # "Plain /mcp"): bureau-server's own port for them, made public by Tailscale Funnel. Run it as `scripts/deploy.sh agents-web`.
 #
-#   on [--public-port 443|8443|10000] [--local-port N]   checks that both ports are free, puts three lines in the host's
-#             .env, restarts the server, opens the Funnel for that port, and checks from outside that only /mcp answers.
-#             Again: puts right whatever isn't
-#   off       closes the Funnel for that port, takes the lines out again and restarts the server
-#   status    what's on, and the check from outside
+#   setup [--public-port 443|8443|10000] [--local-port N]   once: checks that both ports are free, puts three lines in the
+#             host's .env, restarts the server, opens the Funnel for that port, and checks from outside that only /mcp
+#             answers. Again: puts right whatever isn't. It lets nobody in: that's the switch in Settings › Agents, off at first
+#   remove    closes the Funnel for that port, takes the lines out again and restarts the server
+#   status    what's set up, whether the switch is on, and the check from outside
 #
 # It never prints the address, which names the tailnet: Settings shows it. It changes no other Funnel or Serve port.
 # Before the first time, in Tailscale's admin console: MagicDNS and HTTPS certificates on, and the `funnel` node
@@ -61,12 +61,19 @@ listening() {
   awk 'NF && $4 !~ /^(127\.|\[::1\])/ && $0 !~ /"tailscaled"/ { found = 1 } END { exit !found }' <<< "$all"
 }
 
-# The status of a request to the server's own port, on the host.
-local_answer() { ssh "$HOST" "curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:$1$2" </dev/null || true; }
+# A body and then a status, as `curl -w '\n%{http_code}'` prints them, in a word: the status, or `off` when it's the server
+# saying that it's off in Settings. A 503 from anything else isn't that.
+word() { python3 -c '
+import sys
+body, _, code = sys.stdin.read().rpartition("\n")
+print("off" if code == "503" and "\"error\":\"off\"" in body else code)'; }
+
+# What the server's own port answers, on the host: 405 to GET /mcp when agents may come in, or `off`.
+local_answer() { { ssh "$HOST" "curl -s -m 5 -w '\n%{http_code}' http://127.0.0.1:$1$2" </dev/null || true; } | word; }
 
 wait_local() {
   for _ in {1..20}; do
-    [[ $(local_answer "$1" /mcp) == 405 ]] && return
+    [[ $(local_answer "$1" /mcp) =~ ^(405|off)$ ]] && return
     sleep 2
   done
   return 1
@@ -79,7 +86,7 @@ write_env() {
   local line add=""
   for line in "$@"; do add+="echo '$line' >> .env.new; "; done
   remote "set -e; touch .env; cp -p .env .env.new
-    sed '/^BUREAU_MCP_PORT=/d; /^BUREAU_MCP_URL=/d; /^COMPOSE_FILE=$FILES\$/d' .env > .env.new
+    sed '/^BUREAU_AGENTS_PORT=/d; /^BUREAU_AGENTS_URL=/d; /^COMPOSE_FILE=$FILES\$/d' .env > .env.new
     if [ -n \"\$(tail -c 1 .env.new)\" ]; then echo >> .env.new; fi
     ${add}mv .env.new .env" </dev/null
 }
@@ -87,22 +94,27 @@ write_env() {
 # From outside: this Mac is on the tailnet, where the name leads straight to the machine, so it asks public DNS for the
 # address the internet uses and goes in through that. Says what each path answered, never where.
 check_outside() {
-  local name=$1 port=$2 ip="" tries=${3:-1} bad=0 got want method path
+  local name=$1 port=$2 lport=$3 ip="" tries=${4:-1} bad=0 got want method path ready
   command -v dig >/dev/null || fail "dig is needed for the check from outside"
   while :; do
+    # Each time: it may be turned on or off meanwhile.
+    ready=$(local_answer "$lport" /mcp)
+    [[ $ready =~ ^(405|off)$ ]] || { echo "outside: not checked, since the server itself doesn't answer"; return 1; }
     ip=$(dig +short +time=5 +tries=1 A "$name" @1.1.1.1 | grep -E '^[0-9.]+$' | head -1 || true)
     # A tailnet address (100.64.0.0/10) isn't the way in from outside.
     if [[ $ip =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\. ]]; then ip=""; fi
-    if [[ -n $ip && $(ask GET /mcp) == 405 ]]; then break; fi
+    if [[ -n $ip && $(ask GET /mcp) == "$ready" ]]; then break; fi
     tries=$((tries - 1))
     if (( tries <= 0 )); then
       if [[ -z $ip ]]; then echo "outside: public DNS doesn't have the address yet, which can take 10 minutes"
-      else echo "outside: /mcp doesn't answer as it should ($(ask GET /mcp), not 405)"; fi
+      else echo "outside: /mcp doesn't answer as it should ($(ask GET /mcp), not $ready)"; fi
       return 1
     fi
     sleep "${BUREAU_CHECK_PAUSE:-10}"
   done
   while read -r want method path; do
+    # Off, nothing is looked at, so everything is told the same.
+    [[ $ready == 405 ]] || want=off
     got=$(ask "$method" "$path")
     if [[ $got != "$want" ]]; then echo "outside: $method $path answered $got, not $want"; bad=1; fi
   done <<'PATHS'
@@ -117,22 +129,22 @@ check_outside() {
 404 GET /.well-known/oauth-protected-resource
 PATHS
   (( bad == 0 )) || return 1
-  echo "outside: only /mcp answers, and not without a key"
+  if [[ $ready == 405 ]]; then echo "outside: only /mcp answers, and not without a key"; else echo "outside: it reaches the server, which lets nobody in"; fi
 }
 ask() {
-  curl -s -m 15 -o /dev/null -w '%{http_code}' -X "$1" --resolve "$name:$port:$ip" -H 'Content-Type: application/json' "https://$name:$port$2" </dev/null || true
+  { curl -s -m 15 -w '\n%{http_code}' -X "$1" --resolve "$name:$port:$ip" -H 'Content-Type: application/json' "https://$name:$port$2" </dev/null || true; } | word
 }
 
 # The public port in the address the server shows, and the local one. Nothing if it's off.
 current() {
   local url
-  url=$(setting BUREAU_MCP_URL)
-  LOCAL=$(setting BUREAU_MCP_PORT)
+  url=$(setting BUREAU_AGENTS_URL)
+  LOCAL=$(setting BUREAU_AGENTS_PORT)
   PUBLIC=""
   if [[ $url =~ ^https://[^/]+:([0-9]+)(/|$) ]]; then PUBLIC=${BASH_REMATCH[1]}; elif [[ -n $url ]]; then PUBLIC=443; fi
 }
 
-on() {
+setup() {
   local public="" lport="" name state files url used
   while (( $# )); do
     case $1 in
@@ -145,7 +157,7 @@ on() {
   public=${public:-${PUBLIC:-443}} lport=${lport:-${LOCAL:-8790}}
   [[ $public =~ ^(443|8443|10000)$ ]] || fail "Funnel only has the ports 443, 8443 and 10000"
   [[ $lport =~ ^[1-9][0-9]{3,4}$ ]] && (( lport >= 1024 && lport <= 65535 && lport != public )) || fail "the local port must be 1024–65535, and not the public one"
-  if [[ -n $PUBLIC && -n $LOCAL && ( $PUBLIC != "$public" || $LOCAL != "$lport" ) ]]; then fail "it's on with other ports; turn it off first"; fi
+  if [[ -n $PUBLIC && -n $LOCAL && ( $PUBLIC != "$public" || $LOCAL != "$lport" ) ]]; then fail "it's set up with other ports; remove it first"; fi
   [[ $public == 443 ]] || echo "claude.ai asks for a server on port 443, so its connectors may not reach $public"
 
   # Everything that could be in the way, before anything changes.
@@ -164,11 +176,11 @@ on() {
   scp -q deploy/docker-compose.agents.yml "$HOST:$DIR/docker-compose.agents.yml"
   url=https://$name/mcp
   [[ $public == 443 ]] || url=https://$name:$public/mcp
-  write_env "COMPOSE_FILE=$FILES" "BUREAU_MCP_PORT=$lport" "BUREAU_MCP_URL=$url"
+  write_env "COMPOSE_FILE=$FILES" "BUREAU_AGENTS_PORT=$lport" "BUREAU_AGENTS_URL=$url"
   # A server from before this knows nothing of the port.
   if ! restart || ! wait_local "$lport"; then
     undo
-    fail "the server doesn't answer on that port, so it's off again. Is this version deployed? scripts/deploy.sh up"
+    fail "the server doesn't answer on that port, so it's undone. Is this version deployed? scripts/deploy.sh up"
   fi
   # Without the node attribute it prints a page to visit and waits there.
   if ! ssh "$HOST" "timeout 60 tailscale funnel --bg --yes --https=$public http://127.0.0.1:$lport" </dev/null 2>&1 | private || [[ $(funnel_state "$public" "$lport") != ours ]]; then
@@ -176,14 +188,14 @@ on() {
     undo
     exit 1
   fi
-  echo "on: port $public is public and leads to the server's port for agents. Settings shows the address"
-  check_outside "$name" "$public" 12 || fail "it's on, but the check from outside failed. Look again in a while with: scripts/deploy.sh agents-web status. Or turn it off: scripts/deploy.sh agents-web off"
+  echo "set up: port $public is public and leads to the server's port for agents. Settings › Agents turns it on and off"
+  check_outside "$name" "$public" "$lport" 12 || fail "it's set up, but the check from outside failed. Look again in a while with: scripts/deploy.sh agents-web status. Or undo it: scripts/deploy.sh agents-web remove"
 }
 
-# In a process of its own, or bash would go on past a step of it that failed, and say it's off.
-undo() { scripts/agents-web.sh off || fail "and undoing it failed too, so it may still be on. Run: scripts/deploy.sh agents-web off"; }
+# In a process of its own, or bash would go on past a step of it that failed, and say it's removed.
+undo() { scripts/agents-web.sh remove || fail "and undoing it failed too, so it may still be open. Run: scripts/deploy.sh agents-web remove"; }
 
-off() {
+remove() {
   local files
   current
   # Public first, so it's closed whatever happens next.
@@ -199,18 +211,22 @@ off() {
     esac
   fi
   files=$(setting COMPOSE_FILE)
-  if [[ -z $PUBLIC$LOCAL && $files != "$FILES" ]]; then echo "off already"; return; fi
+  if [[ -z $PUBLIC$LOCAL && $files != "$FILES" ]]; then echo "not set up"; return; fi
   write_env
   restart
-  echo "off"
+  echo "removed"
 }
 
 status() {
   local name state
   current
-  if [[ -z $PUBLIC$LOCAL ]]; then echo "off"; return; fi
-  if [[ -z $PUBLIC || -z $LOCAL ]]; then echo "half set up: turn it on again, or off"; return 1; fi
-  if [[ $(local_answer "$LOCAL" /mcp) == 405 ]]; then echo "server: answers on port $LOCAL of the host"; else echo "server: doesn't answer on port $LOCAL of the host"; fi
+  if [[ -z $PUBLIC$LOCAL ]]; then echo "not set up"; return; fi
+  if [[ -z $PUBLIC || -z $LOCAL ]]; then echo "half set up: run setup again, or remove"; return 1; fi
+  case $(local_answer "$LOCAL" /mcp) in
+    405) echo "server: on, so agents with a key get in (port $LOCAL of the host)" ;;
+    off) echo "server: off in Settings › Agents, so nobody gets in (port $LOCAL of the host)" ;;
+    *) echo "server: doesn't answer on port $LOCAL of the host" ;;
+  esac
   state=$(funnel_state "$PUBLIC" "$LOCAL")
   case $state in
     ours) echo "funnel: port $PUBLIC is public" ;;
@@ -220,12 +236,12 @@ status() {
   esac
   [[ $state == ours ]] || return 1
   name=$(machine) || return 1
-  check_outside "$name" "$PUBLIC"
+  check_outside "$name" "$PUBLIC" "$LOCAL"
 }
 
 case "${1:-}" in
-  on) shift; on "$@" ;;
-  off) off ;;
+  setup) shift; setup "$@" ;;
+  remove) remove ;;
   status) status ;;
   *) sed -n '2,13p' "$0"; exit 1 ;;
 esac

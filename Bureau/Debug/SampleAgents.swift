@@ -22,7 +22,7 @@ enum SampleAgents {
             list.agents.append(AgentInfo(name: "claude-duet", scope: .all, permissions: Array(AgentAccess.help.permissions(journal: false)), paused: false, createdAt: .now,
                                          lastUsed: nil, keys: 1, expiresAt: nil, limits: AgentAccess.limits, today: nil, kind: "claude-duet", remote: true))
         case .off:
-            list.agentAddress = nil
+            (list.agentAddress, list.agentWeb) = (nil, false)
             list.agents.removeAll { $0.kind == "muse" }
         case .old: list.agentFeatures = nil
         case .none: list.agents = []

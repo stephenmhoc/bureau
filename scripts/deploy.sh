@@ -16,7 +16,7 @@
 #                                 the clipboard (--print leaves that alone). A name in use gets a number, so
 #                                 every device keeps working; --replace gives that device a new token instead
 #   scripts/deploy.sh setup-code  print a one-time bureau://connect setup link (first device, or recovery)
-#   scripts/deploy.sh agents-web on|off|status   the address for agents in someone's cloud, through Tailscale Funnel
+#   scripts/deploy.sh agents-web setup|remove|status   the address for agents in someone's cloud, through Tailscale Funnel
 #                                 (scripts/agents-web.sh; docs/ARCHITECTURE.md, "Plain /mcp")
 #   scripts/deploy.sh key-config  the server's key config (base64) and fingerprint, read over SSH, for pinning
 #

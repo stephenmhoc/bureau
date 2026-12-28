@@ -33,7 +33,7 @@ func usage() -> Never {
                    [--project <uuid>]… [--journal] [--unfiled] [--expires-days N] [--remote]
                    [--suggestions-a-day N] [--needs-you-a-day N] [--notes-a-day N]
                    another key for an existing agent needs the same permissions and lists, and keeps its limits
-                   --remote: from the web too, at the address in $BUREAU_MCP_URL, which isn't sealed
+                   --remote: from the web too, at the address in $BUREAU_AGENTS_URL, which isn't sealed
                    permissions: \(Permission.allCases.map(\.rawValue).joined(separator: ", "))
                BureauServer admin agent-limits <agent> --suggestions-a-day N --needs-you-a-day N --notes-a-day N
                BureauServer admin agents
@@ -80,7 +80,7 @@ do {
             "port": "\(config.port)", "devices": "\(config.devices.count)", "fingerprint": "\(config.keys.config.fingerprint)",
         ])
         if let web = config.webAgents {
-            logger.info("agents on the web may connect", metadata: ["port": "\(web.port)", "address": "\(web.url == nil ? "BUREAU_MCP_URL isn't set, so Settings says it's off" : "set")"])
+            logger.info("a port for agents on the web, once it's turned on in Settings", metadata: ["port": "\(web.port)", "address": "\(web.url == nil ? "BUREAU_AGENTS_URL isn't set, so it can't be turned on" : "set")", "on": "\(parts.auth.webIsOn)"])
         }
         let tidying = Task { await parts.tidyDaily(logger: logger) }
         let watching = Task { await parts.watchNightly(logger: logger) }

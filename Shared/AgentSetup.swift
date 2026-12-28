@@ -45,9 +45,9 @@ extension AgentKind {
         }
     }
 
-    /// Instead of the steps, for one that runs in a cloud while the server's address for them is off.
+    /// Instead of the steps, over the switch, for one that runs in a cloud while the server's address for them is off.
     var addressIsOff: String {
-        "\(title) isn’t on your Mac, so it needs a web address for your server. That address is off, so nothing outside your own devices can get in. You turn it on at the server, through Tailscale, and then the steps show here."
+        "\(title) runs in the cloud, so it can’t connect until you allow that here."
     }
 
     /// Under the skills on its page: how it gets them.

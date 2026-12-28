@@ -32,6 +32,15 @@ final class AgentJourneyTests: XCTestCase {
         openAgents()
         button("Claude Duet").tap()
         XCTAssert(app.navigationBars["Claude Duet"].waitForExistence(timeout: 5))
+        // Off until it's turned on, right here, and then its steps show.
+        let cloud = app.switches["Allow Cloud Agents"].firstMatch
+        XCTAssert(cloud.waitForExistence(timeout: 10), "nothing to turn on")
+        XCTAssertFalse(app.buttons["Copy Its Key"].exists)
+        let before = try await owner.devices()
+        XCTAssert(before.agentWeb == false && before.agentAddress == nil)
+        shoot("0 off")
+        cloud.switches.firstMatch.exists ? cloud.switches.firstMatch.tap() : cloud.tap()
+        _ = try await until { try await owner.devices().agentAddress }
         // The address this server gives has nothing behind it, and the page says so. The agent below uses the real one.
         XCTAssert(text("isn’t answering").waitForExistence(timeout: 20), "the page didn't say what's wrong")
         shoot("0 what's wrong")

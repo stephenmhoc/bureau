@@ -53,7 +53,10 @@ struct AgentsView: View {
             if let unsaved { Section { Text(unsaved).foregroundStyle(Palette.due) } }
             if let list = admin.agentList, !isLimited {
                 made(sorted(list.agents))
-                if admin.makesAgents { unmade(list.agents) }
+                if admin.makesAgents {
+                    unmade(list.agents)
+                    if list.hasSwitch { CloudAgentsSection(list: list, admin: admin) }
+                }
             } else if admin.error == nil, !isLimited {
                 HStack(spacing: 10) { ProgressView(); Text("Loading…").foregroundStyle(.secondary) }
             }

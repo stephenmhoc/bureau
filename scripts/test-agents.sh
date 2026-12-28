@@ -23,16 +23,16 @@ failed=0
 run() {
   local type=$1 d="$out/${1// /-}" n
   mkdir -p "$d"
-  export BUREAU_DB=$d/b.sqlite BUREAU_KEY_FILE=$d/server.key BUREAU_HOST=127.0.0.1 PORT=2391 BUREAU_MCP_PORT=2392 \
-    BUREAU_MCP_URL=https://localhost:2393/mcp BUREAU_WAIT_SECONDS=10
-  for n in $PORT $BUREAU_MCP_PORT; do ! nc -z 127.0.0.1 "$n" 2>/dev/null || { echo "port $n is taken" >&2; exit 1; }; done
+  export BUREAU_DB=$d/b.sqlite BUREAU_KEY_FILE=$d/server.key BUREAU_HOST=127.0.0.1 PORT=2391 BUREAU_AGENTS_PORT=2392 \
+    BUREAU_AGENTS_URL=https://localhost:2393/mcp BUREAU_WAIT_SECONDS=10
+  for n in $PORT $BUREAU_AGENTS_PORT; do ! nc -z 127.0.0.1 "$n" 2>/dev/null || { echo "port $n is taken" >&2; exit 1; }; done
   "$server" keygen "$BUREAU_KEY_FILE" >/dev/null
   TEST_RUNNER_BUREAU_TEST_DEVICE_TOKEN=$("$server" admin new-token testenv)
   "$server" > "$d/server.log" 2>&1 & srv=$!
   for n in $(seq 40); do curl -sf -o /dev/null "http://localhost:$PORT/healthz" && break; sleep 0.25; done
   TEST_RUNNER_BUREAU_TEST_KEY_CONFIG=$(curl -sf "http://localhost:$PORT/key-config" | base64 | tr -d '\n')
   export TEST_RUNNER_BUREAU_TEST_DEVICE_TOKEN TEST_RUNNER_BUREAU_TEST_KEY_CONFIG TEST_RUNNER_BUREAU_TEST_URL=http://localhost:$PORT \
-    TEST_RUNNER_BUREAU_TEST_MCP=http://localhost:$BUREAU_MCP_PORT/mcp
+    TEST_RUNNER_BUREAU_TEST_MCP=http://localhost:$BUREAU_AGENTS_PORT/mcp
   sim=$(xcrun simctl create "Bureau agents" "$type")
   xcrun simctl bootstatus "$sim" -b >/dev/null
   xcodebuild test-without-building -project Bureau.xcodeproj -scheme BureauUITests -destination "id=$sim" -derivedDataPath build/ios-signed \

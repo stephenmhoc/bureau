@@ -27,6 +27,7 @@ import FoundationNetworking
             self.config = config
             parts = try ServerParts(config: ServerConfig(keys: keys, devices: DeviceRegistry([.init(name: "mac", tokenSHA256: DeviceRegistry.hash(token: "token-for-mac"))]),
                                                          databasePath: path, host: "127.0.0.1", port: 0, waitTimeout: .seconds(2), rateLimits: rateLimits, webAgents: config))
+            try parts.auth.setWeb(true)
         }
 
         func run(_ body: @Sendable @escaping (Client) async throws -> Void) async throws {
@@ -424,6 +425,7 @@ import FoundationNetworking
 
     @Test func aPictureIsForWhoMaySeeItsNote() async throws {
         let blobs = Blobs(), parts = try blobs.parts()
+        try parts.auth.setWeb(true)
         try await blobs.run(parts) { url in
             let mac = try Harness.replica("mac"), macClient = Blobs.client(parts, url, "token-for-mac")
             let picture = Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }), blob = try Blob.seal(picture)
@@ -464,11 +466,11 @@ import FoundationNetworking
     @Test func offUnlessThereIsAPort() throws {
         func config(_ env: [String: String]) throws -> WebAgentsConfig? { try WebAgentsConfig.fromEnvironment(env, sealedPort: 8080) }
         #expect(try config([:]) == nil)
-        #expect(try config(["BUREAU_MCP_PORT": "", "BUREAU_MCP_URL": "https://a.example/mcp"]) == nil)
-        #expect(try config(["BUREAU_MCP_PORT": "8081"])?.url == nil)
-        #expect(try config(["BUREAU_MCP_PORT": "8081", "BUREAU_MCP_URL": "https://a.example:8443"])?.url?.absoluteString == "https://a.example:8443/mcp")
-        for bad in [["BUREAU_MCP_PORT": "8080"], ["BUREAU_MCP_PORT": "x"], ["BUREAU_MCP_PORT": "8081", "BUREAU_MCP_URL": "http://a.example/mcp"],
-                    ["BUREAU_MCP_PORT": "8081", "BUREAU_MCP_URL": "https://a.example/mcp?key=1"]] {
+        #expect(try config(["BUREAU_AGENTS_PORT": "", "BUREAU_AGENTS_URL": "https://a.example/mcp"]) == nil)
+        #expect(try config(["BUREAU_AGENTS_PORT": "8081"])?.url == nil)
+        #expect(try config(["BUREAU_AGENTS_PORT": "8081", "BUREAU_AGENTS_URL": "https://a.example:8443"])?.url?.absoluteString == "https://a.example:8443/mcp")
+        for bad in [["BUREAU_AGENTS_PORT": "8080"], ["BUREAU_AGENTS_PORT": "x"], ["BUREAU_AGENTS_PORT": "8081", "BUREAU_AGENTS_URL": "http://a.example/mcp"],
+                    ["BUREAU_AGENTS_PORT": "8081", "BUREAU_AGENTS_URL": "https://a.example/mcp?key=1"]] {
             #expect(throws: ConfigError.self) { try config(bad) }
         }
     }
@@ -481,8 +483,100 @@ import FoundationNetworking
             #expect(try await Client(port: port).modern("tools/list", key: key).status == 404)
             let mac = SealedClient(baseURL: URL(string: "http://localhost:\(port)")!, keyConfig: web.parts.config.keys.config, token: "token-for-mac")
             let list = try await mac.devices()
-            #expect(list.agentAddress == "https://agents.example.com/mcp" && list.agents.first?.remote == true)
+            #expect(list.agentAddress == "https://agents.example.com/mcp" && list.agentWeb == true && list.agents.first?.remote == true)
         }
+    }
+
+    /// The switch in Settings: from then on nobody gets in, whatever they have, and all are told the same.
+    @Test func offAndOnAgainFromSettings() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "b.sqlite").path, web = try Web(path: path), key = try web.key()
+        try await buildApplication(web.parts).test(.live) { sealed in
+            let url = URL(string: "http://localhost:\(try #require(sealed.port))")!, config = web.parts.config.keys.config
+            let mac = SealedClient(baseURL: url, keyConfig: config, token: "token-for-mac")
+            try await web.run { agent in
+                #expect(try await agent.modern("tools/list", key: key).status == 200)
+                try await mac.setAgentWeb(false)
+                for k in [key, "bur_" + String(repeating: "x", count: 43), nil] {
+                    let answer = try await agent.modern("tools/list", key: k)
+                    #expect(answer.status == 503 && answer.json["error"] == "off")
+                }
+                #expect(try await agent.send("", key: nil, method: "GET").status == 503)
+                let list = try await mac.devices()
+                #expect(list.agentWeb == false && list.agentAddress == nil && list.agents.first?.remote == true)
+                #expect(try AuthStore(db: web.parts.store.db).webIsOn == false, "after a restart too")
+
+                try await mac.setAgentWeb(true)
+                #expect(try await agent.modern("tools/list", key: key).status == 200)
+                #expect(try await mac.devices().agentAddress != nil)
+                #expect(try AuthStore(db: web.parts.store.db).webIsOn)
+            }
+            // Not an agent's to change, its own way in least of all.
+            await #expect(throws: SealedClient.Failure.self) { try await SealedClient(baseURL: url, keyConfig: config, token: key).setAgentWeb(false) }
+            // Nor a device's that has only some of the library.
+            let scoped = try web.parts.auth.newDeviceToken(name: "work-laptop", scope: Scope(areas: [UUID()]))
+            await #expect(throws: SealedClient.Failure.self) { try await SealedClient(baseURL: url, keyConfig: config, token: scoped).setAgentWeb(false) }
+            #expect(web.parts.auth.webIsOn)
+        }
+    }
+
+    /// An agent's request takes several steps, and none of them is taken once it's off.
+    @Test func offInTheMiddleOfARequest() async throws {
+        let web = try Web(), key = try web.key("muse", [.readTodos, .addTodos])
+        guard case .agent(let policy, _)? = try web.parts.auth.caller(forToken: key, web: true)?.principal else {
+            Issue.record("no agent")
+            return
+        }
+        let transport = InProcessTransport(web.parts, policy: policy)
+        transport.use(key: key)
+        _ = try await transport.pull(PullRequest(since: 0))
+        #expect(!transport.isStale)
+        try web.parts.auth.setWeb(false)
+        await #expect(throws: SealedClient.Failure.self) { try await transport.pull(PullRequest(since: 0)) }
+        let op = Op(actor: .agent(agent: "muse", session: "default"), record: RecordRef(.todo, .v7()), kind: .create(["title": "x"]),
+                    clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: 0, node: "a"))
+        await #expect(throws: SealedClient.Failure.self) { try await transport.push(PushRequest(ops: [op])) }
+        #expect(transport.isStale)
+        #expect(try web.parts.store.record(op.record) == nil)
+    }
+
+    @Test func nothingIsReadAheadWhileOff() async throws {
+        let web = try Web(), key = try web.key(), responder = try WebAgents(web.parts, web.config, logger: Logger(label: "test"))
+        // Used lately, which is what would have it read.
+        #expect(try web.parts.auth.caller(forToken: key, web: true) != nil)
+        try web.parts.auth.setWeb(false)
+        await responder.prepare()
+        #expect(await responder.agents.kept.isEmpty, "nothing is read ahead for an address nobody can use")
+        try web.parts.auth.setWeb(true)
+        await responder.prepare()
+        #expect(await responder.agents.kept == ["muse"])
+    }
+
+    @Test func offUntilItIsTurnedOn() async throws {
+        let keys = try KeyRing(current: (id: 7, privateKey: Curve25519.KeyAgreement.PrivateKey().rawRepresentation))
+        func parts(_ web: WebAgentsConfig?) throws -> ServerParts {
+            try ServerParts(config: ServerConfig(keys: keys, devices: DeviceRegistry([.init(name: "mac", tokenSHA256: DeviceRegistry.hash(token: "token-for-mac"))]), host: "127.0.0.1", port: 0, webAgents: web))
+        }
+        #expect(try parts(WebAgentsConfig(port: 0, url: URL(string: "https://a.example/mcp"))).auth.webIsOn == false)
+        // Without an address there's nothing to turn on, which Settings hears as "not set up".
+        let none = try parts(nil)
+        try await buildApplication(none).test(.live) { client in
+            let mac = SealedClient(baseURL: URL(string: "http://localhost:\(try #require(client.port))")!, keyConfig: keys.config, token: "token-for-mac")
+            #expect(try await mac.devices().agentWeb == nil)
+            await #expect(throws: SealedClient.Failure.self) { try await mac.setAgentWeb(true) }
+            #expect(!none.auth.webIsOn)
+            try await mac.setAgentWeb(false)
+        }
+        // Set up, turned on, taken away and set up again: off, as the first time.
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "b.sqlite").path
+        #expect(try Web(path: path).parts.auth.webIsOn)
+        _ = try ServerParts(config: ServerConfig(keys: keys, devices: DeviceRegistry([]), databasePath: path, host: "127.0.0.1", port: 0))
+        #expect(try AuthStore(db: ServerStore(path: path).db).webIsOn == false)
     }
 }
 

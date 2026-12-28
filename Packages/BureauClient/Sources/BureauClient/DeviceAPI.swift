@@ -56,4 +56,9 @@ extension SealedClient {
     public func setPaused(agent name: String, _ paused: Bool) async throws {
         let _: Acknowledged = try await call(Wire.Route.pauseAgent, PauseAgentRequest(name: name, paused: paused))
     }
+
+    /// Whether agents on the web can get in at all, from now on.
+    public func setAgentWeb(_ on: Bool) async throws {
+        let _: Acknowledged = try await call(Wire.Route.agentWeb, AgentWebRequest(on: on))
+    }
 }

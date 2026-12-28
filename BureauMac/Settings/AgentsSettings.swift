@@ -81,7 +81,7 @@ struct AgentsSettings: View {
                 }
             }
             Section {
-                row("Every Agent", "House rules, time zone") {
+                row("Every Agent", "House rules, cloud access") {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.pill).frame(width: 28, height: 28)
                         .overlay(Image(systemName: "person.2").font(.system(size: 12)).foregroundStyle(Palette.muted))
                 }
@@ -187,7 +187,7 @@ private struct NameAgent: View {
     private func isFree(_ name: String) -> Bool { DeviceName.isValid(name) && !taken.contains(name) }
 }
 
-/// What goes for all of them: the house rules, and the day their limits go by.
+/// What goes for all of them: the house rules, whether those in a cloud get in, and the day their limits go by.
 private struct EveryAgentPage: View {
     let library: Library
     let admin: DeviceAdmin
@@ -202,6 +202,7 @@ private struct EveryAgentPage: View {
                 Text(admin.canMakeAgents ? "What you want every agent to know. Each gets it when it starts, so there’s no need to tell them one by one."
                      : AgentPage.oldServer)
             }
+            if admin.canMakeAgents, let list = admin.list, list.hasSwitch { CloudAgentsSection(list: list, admin: admin) }
             AgentTimeZoneSection(library: library)
         }
         .formStyle(.grouped)

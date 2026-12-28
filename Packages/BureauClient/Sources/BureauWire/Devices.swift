@@ -229,10 +229,12 @@ public struct DeviceListResponse: Codable, Sendable, Equatable {
     public var you: UUID
     /// Where agents on the web reach this server, such as `https://…/mcp`. nil: that's off.
     public var agentAddress: String?
+    /// Whether that address is on, which `AgentWebRequest` changes. nil: the server has none to turn on, or is from before it could be.
+    public var agentWeb: Bool?
     /// What the server can do for agents. nil from one before 0.5, which can't make the agents this version's Settings does.
     public var agentFeatures: Int?
-    public init(devices: [DeviceInfo], agents: [AgentInfo], pending: [PendingDeviceInfo], you: UUID, agentAddress: String? = nil, agentFeatures: Int? = nil) {
-        (self.agentAddress, self.agentFeatures) = (agentAddress, agentFeatures)
+    public init(devices: [DeviceInfo], agents: [AgentInfo], pending: [PendingDeviceInfo], you: UUID, agentAddress: String? = nil, agentWeb: Bool? = nil, agentFeatures: Int? = nil) {
+        (self.agentAddress, self.agentWeb, self.agentFeatures) = (agentAddress, agentWeb, agentFeatures)
         self.devices = devices
         self.agents = agents
         self.pending = pending
@@ -311,6 +313,11 @@ public struct PauseAgentRequest: Codable, Sendable, Equatable {
     public var name: String
     public var paused: Bool
     public init(name: String, paused: Bool) { self.name = name; self.paused = paused }
+}
+
+public struct AgentWebRequest: Codable, Sendable, Equatable {
+    public var on: Bool
+    public init(on: Bool) { self.on = on }
 }
 
 /// An empty success body.

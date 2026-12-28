@@ -4,6 +4,7 @@ import BureauWire
 import Crypto
 import Foundation
 import GRDB
+import Synchronization
 
 /// Who may call the server: devices with their tokens and scopes, agents with their keys, setup codes and
 /// registrations waiting for approval. It lives in the server's database next to the records, so a token made by
@@ -20,10 +21,25 @@ public final class AuthStore: Sendable {
     public static let maxPending = 3
     /// Last-seen times are written at most this often per device or key.
     static let touchInterval: TimeInterval = 60
+    /// As the database has it: it's asked for every request a stranger makes.
+    private let web = Mutex(false)
 
     public init(db: DatabaseQueue) throws {
         self.db = db
         try Self.migrator.migrate(db)
+        let on = try db.read { try Bool.fetchOne($0, sql: "SELECT is_on FROM agent_web") ?? false }
+        web.withLock { $0 = on }
+    }
+
+    /// Whether agents on the web get in at all. Off until I turn it on, and kept over a restart.
+    public var webIsOn: Bool { web.withLock { $0 } }
+
+    public func setWeb(_ on: Bool) throws {
+        try db.write { db in
+            try db.execute(sql: "INSERT INTO agent_web (id, is_on) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET is_on = excluded.is_on", arguments: [on])
+            // Once it's saved, and in the order the changes were.
+            db.afterNextTransaction { _ in self.web.withLock { $0 = on } }
+        }
     }
 
     static var migrator: DatabaseMigrator {
@@ -95,6 +111,10 @@ public final class AuthStore: Sendable {
             try db.execute(sql: "ALTER TABLE agent ADD COLUMN kind TEXT")
             // Whether its keys work at the address for agents on the web, which isn't sealed.
             try db.execute(sql: "ALTER TABLE agent ADD COLUMN remote BOOLEAN NOT NULL DEFAULT 0")
+        }
+        m.registerMigration("auth-v5 agents on the web") { db in
+            // One row, or none until it's first turned on.
+            try db.execute(sql: "CREATE TABLE agent_web (id INTEGER PRIMARY KEY CHECK (id = 1), is_on BOOLEAN NOT NULL)")
         }
         return m
     }

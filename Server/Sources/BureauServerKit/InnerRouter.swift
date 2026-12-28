@@ -16,7 +16,7 @@ public struct InnerRouter: Sendable {
     let openReplay: ReplayGuard
     let waitTimeout: Duration
     let logger: Logger
-    /// Where agents on the web reach this server, for Settings to show. nil: that's off.
+    /// Where agents on the web reach this server while that's turned on, for Settings to show. nil: there's nothing to turn on.
     let agentAddress: String?
     let notices: Notices?
     let presence: Presence
@@ -234,7 +234,7 @@ public struct InnerRouter: Sendable {
     private func routeAdmin(_ request: BinaryHTTP.Request, caller: AuthStore.Caller) async throws -> BinaryHTTP.Response {
         let adminRoutes: Set<String> = [Wire.Route.invite, Wire.Route.devices, Wire.Route.approve, Wire.Route.deny,
                                         Wire.Route.revokeDevice, Wire.Route.createAgentKey, Wire.Route.revokeAgent, Wire.Route.pauseAgent,
-                                        Wire.Route.agentLimits, Wire.Route.agentAccess]
+                                        Wire.Route.agentLimits, Wire.Route.agentAccess, Wire.Route.agentWeb]
         guard adminRoutes.contains(request.path) else { return Self.error(404, "not found") }
         guard caller.isOwner, let me = caller.deviceID else {
             return Self.error(403, "only a device with the whole library can manage devices")
@@ -248,7 +248,8 @@ public struct InnerRouter: Sendable {
             return try Self.json(try await blocking {
                 var all = try auth.list(caller: me)
                 for i in all.agents.indices { all.agents[i].today = try store.usage(of: all.agents[i].name) }
-                (all.agentFeatures, all.agentAddress) = (1, agentAddress)
+                let isOn = auth.webIsOn
+                (all.agentFeatures, all.agentWeb, all.agentAddress) = (1, agentAddress.map { _ in isOn }, isOn ? agentAddress : nil)
                 return all
             })
         case Wire.Route.approve:
@@ -278,6 +279,11 @@ public struct InnerRouter: Sendable {
             let r = try decoder.decode(AgentAccessRequest.self, from: body)
             try await blocking { try auth.setAccess(agent: r.name, permissions: r.permissions, scope: r.scope) }
             logger.info("agent access changed", metadata: ["agent": "\(r.name)"])
+        case Wire.Route.agentWeb:
+            let r = try decoder.decode(AgentWebRequest.self, from: body)
+            guard agentAddress != nil || !r.on else { return Self.error(409, "this server has no address for agents on the web") }
+            try await blocking { try auth.setWeb(r.on) }
+            logger.notice("agents on the web: \(r.on ? "turned on" : "turned off")")
         case Wire.Route.pauseAgent:
             let r = try decoder.decode(PauseAgentRequest.self, from: body)
             try await blocking { try auth.setPaused(agent: r.name, r.paused) }

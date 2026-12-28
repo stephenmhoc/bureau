@@ -14,7 +14,7 @@ import Synchronization
 
 /// The address for agents on the web, which can call an MCP server over HTTPS and nothing else: `POST /mcp`. It isn't
 /// sealed, so it has a port of its own that the Cloudflare tunnel never leads to, and only agents I've said may use it
-/// (`remote`) are let in. Off unless there's a port. See "Plain `/mcp`" in docs/ARCHITECTURE.md.
+/// (`remote`) are let in. Off unless there's a port, and until I turn it on in Settings (`AuthStore.webIsOn`). See "Plain `/mcp`" in docs/ARCHITECTURE.md.
 public struct WebAgentsConfig: Sendable {
     public var port: Int
     /// Where agents reach it, for Settings to show.
@@ -31,13 +31,13 @@ public struct WebAgentsConfig: Sendable {
     public init(port: Int, url: URL? = nil) { (self.port, self.url) = (port, url) }
 
     static func fromEnvironment(_ env: [String: String], sealedPort: Int) throws -> WebAgentsConfig? {
-        guard let text = env["BUREAU_MCP_PORT"], !text.isEmpty else { return nil }
+        guard let text = env["BUREAU_AGENTS_PORT"], !text.isEmpty else { return nil }
         guard let port = Int(text), (1...65535).contains(port), port != sealedPort else {
-            throw ConfigError("BUREAU_MCP_PORT must be 1–65535, and not PORT: Cloudflare can see what's on that one")
+            throw ConfigError("BUREAU_AGENTS_PORT must be 1–65535, and not PORT: Cloudflare can see what's on that one")
         }
-        guard let address = env["BUREAU_MCP_URL"], !address.isEmpty else { return WebAgentsConfig(port: port) }
+        guard let address = env["BUREAU_AGENTS_URL"], !address.isEmpty else { return WebAgentsConfig(port: port) }
         guard var url = URL(string: address), url.scheme == "https", url.host?.isEmpty == false, url.user == nil, url.query == nil, url.fragment == nil else {
-            throw ConfigError("BUREAU_MCP_URL must be an address like https://example.com/mcp")
+            throw ConfigError("BUREAU_AGENTS_URL must be an address like https://example.com/mcp")
         }
         if url.path.isEmpty || url.path == "/" { url = url.appending(path: "mcp") }
         return WebAgentsConfig(port: port, url: url)
@@ -87,12 +87,13 @@ final class WebAgents: HTTPResponder {
     /// Reads the library again for the agents of the last few days, so none waits for it because the server restarted.
     func prepare() async {
         let auth = self.auth
-        guard let policies = try? await blocking({ try auth.remotePolicies(usedSince: Date(timeIntervalSinceNow: -3 * 86_400)) }) else { return }
+        guard auth.webIsOn, let policies = try? await blocking({ try auth.remotePolicies(usedSince: Date(timeIntervalSinceNow: -3 * 86_400)) }) else { return }
         await agents.prepare(policies)
     }
 
     func respond(to request: Request, context: Context) async throws -> Response {
-        let (reply, agent, more) = await reply(to: request)
+        // First of all, so that while it's off nothing of anyone's request is looked at.
+        let (reply, agent, more) = auth.webIsOn ? await reply(to: request) : Self.off
         logger.debug("web agent request", metadata: ["route": "\(request.uri.path == "/mcp" ? "/mcp" : "other")", "status": "\(reply.status)", "agent": "\(agent ?? "none")"])
         // A connection to a request: the proxy is next door, and nobody gets to hold one.
         var headers: HTTPFields = [.cacheControl: "no-store", .connection: "close"]
@@ -102,6 +103,8 @@ final class WebAgents: HTTPResponder {
         if reply.status >= 400 { context.channel.eventLoop.scheduleTask(in: .milliseconds(200)) { context.channel.close(promise: nil) } }
         return Response(status: .init(code: reply.status), headers: headers, body: reply.body.map { .init(byteBuffer: ByteBuffer(string: $0)) } ?? .init())
     }
+
+    private static let off: (MCPHTTP.Reply, agent: String?, HTTPFields) = (reply(503, "off", "This address is turned off."), nil, [:])
 
     private func reply(to request: Request) async -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
         // The tunnel has no way here, but if its settings ever gave it one, Cloudflare still wouldn't get to see anything.
@@ -127,13 +130,14 @@ final class WebAgents: HTTPResponder {
         }
         let access: @Sendable () async throws -> AgentPolicy? = {
             try await blocking {
-                guard let caller = try auth.caller(forToken: key, web: true), case .agent(let policy, _) = caller.principal else { return nil }
+                guard auth.webIsOn, let caller = try auth.caller(forToken: key, web: true), case .agent(let policy, _) = caller.principal else { return nil }
                 return policy
             }
         }
         let name: String
         do {
             guard let policy = try await access() else {
+                guard auth.webIsOn else { return Self.off }
                 state.withLock { _ = $0.known.remove(hash) }
                 return unauthorized(try await blocking { try auth.trouble(withKey: key) })
             }
@@ -167,7 +171,8 @@ final class WebAgents: HTTPResponder {
         case .answer(let reply): return (reply, name, [:])
         case .request(let message):
             do {
-                guard let reply = try await agents.answer(message, for: name, key: key, access: access) else { return unauthorized() }
+                guard let reply = try await agents.answer(message, for: name, key: key, access: access) else { return auth.webIsOn ? unauthorized() : Self.off }
+                guard auth.webIsOn else { return Self.off }
                 return (reply, name, [:])
             } catch is MCPHTTPAgents.Busy {
                 return slowDown(5, name)
@@ -237,11 +242,11 @@ final class WebAgents: HTTPResponder {
 /// Everything an agent on the web does goes through the same routes as a sealed request, with its own key, so it's
 /// allowed, counted, recorded and undone the same way.
 final class InProcessTransport: MCPHTTPTransport {
-    private let inner: InnerRouter, store: ServerStore, blobs: BlobService?, policy: AgentPolicy
+    private let inner: InnerRouter, auth: AuthStore, store: ServerStore, blobs: BlobService?, policy: AgentPolicy
     /// No key until the agent itself has asked for something.
     private let state = Mutex((key: "", isStale: false))
 
-    init(_ parts: ServerParts, policy: AgentPolicy) { (inner, store, blobs, self.policy) = (parts.inner, parts.store, parts.blobs, policy) }
+    init(_ parts: ServerParts, policy: AgentPolicy) { (inner, auth, store, blobs, self.policy) = (parts.inner, parts.auth, parts.store, parts.blobs, policy) }
 
     func use(key: String) { state.withLock { $0.key = key } }
     var isStale: Bool { state.withLock { $0.isStale } }
@@ -249,6 +254,7 @@ final class InProcessTransport: MCPHTTPTransport {
     func push(_ request: PushRequest) async throws -> PushResponse { try await call(Wire.Route.push, request) }
     func pull(_ request: PullRequest) async throws -> PullResponse {
         guard state.withLock({ $0.key.isEmpty }) else { return try await call(Wire.Route.pull, request) }
+        try stillOn()
         // Before the agent asks (`prepare`): under the same rules, which are looked at again before it gets any of it.
         return try await blocking { [store, policy] in try store.pull(request, as: .agent(policy, session: ServerStore.noSession)) }
     }
@@ -265,7 +271,15 @@ final class InProcessTransport: MCPHTTPTransport {
         return data
     }
 
+    /// Turned off in the middle of an agent's request, it stops there, and what was read for it is let go.
+    private func stillOn() throws {
+        guard !auth.webIsOn else { return }
+        state.withLock { $0.isStale = true }
+        throw SealedClient.Failure.server(status: 503, error: nil)
+    }
+
     private func call<Out: Decodable>(_ path: String, _ body: some Encodable) async throws -> Out {
+        try stillOn()
         let response = await inner.handle(BinaryHTTP.Request(method: "POST", authority: Wire.innerAuthority, path: path, headers: [
             (Wire.Header.authorization, "Bearer \(state.withLock { $0.key })"),
             (Wire.Header.time, String(Int64(Date().timeIntervalSince1970 * 1000))),

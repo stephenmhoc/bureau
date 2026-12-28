@@ -1,3 +1,4 @@
+import BureauClient
 import BureauCore
 import BureauKit
 import SwiftUI
@@ -112,6 +113,50 @@ private struct LimitField: View {
             }
             .onChange(of: value) { before = value; if Int(text) != value, !(focused && text.isEmpty) { text = String(value) } }
             .onChange(of: focused) { if !focused { text = String(value) } }
+    }
+}
+
+extension DeviceListResponse {
+    /// Not on a server from before it (0.5.0) whose address is on: it has nothing here to turn that off.
+    var hasSwitch: Bool { agentWeb != nil || agentAddress == nil }
+}
+
+/// Whether agents in someone's cloud get in at all, in Settings › Agents and on the page of one that needs it.
+struct CloudAgentsSection: View {
+    /// What the server said last.
+    let list: DeviceListResponse
+    let admin: DeviceAdmin
+    /// Said first, on an agent's own page.
+    var about: String?
+    @Environment(AppModel.self) private var app
+    /// What it's being changed to, until the server has.
+    @State private var wanted: Bool?
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            if let about { Text(about).fixedSize(horizontal: false, vertical: true) }
+            if let isOn = list.agentWeb {
+                Toggle("Allow Cloud Agents", isOn: Binding { wanted ?? isOn } set: { set($0) }).disabled(wanted != nil)
+            } else {
+                LabeledContent("Allow Cloud Agents", value: "Not set up")
+            }
+            if let error { Text(error).foregroundStyle(Palette.due) }
+        } header: {
+            Text("Cloud Agents")
+        } footer: {
+            Text(list.agentWeb == nil
+                 ? "Your server needs a web address for them first, which is set up once. On your Mac, in Bureau’s folder, run scripts/deploy.sh agents-web setup. Then you turn it on and off here."
+                 : "Claude Duet and Muse reach your server at a web address. Anyone can find it, but only an agent with a key you made gets in. While this is off, nobody gets in that way.")
+        }
+    }
+
+    private func set(_ on: Bool) {
+        (wanted, error) = (on, nil)
+        Task {
+            do { try await admin.setWeb(on, app) } catch { self.error = "That wasn’t changed. " + DeviceAdmin.describe(error) }
+            wanted = nil
+        }
     }
 }
 

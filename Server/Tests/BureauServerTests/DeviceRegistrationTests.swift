@@ -403,7 +403,10 @@ import FoundationNetworking
         try await h.run { url in
             let mac = h.client(url, device: "mac")
             for _ in 0..<3 { _ = try await mac.pull(PullRequest(since: 0)) }
-            await #expect(throws: SealedClient.Failure.rateLimited(retryAfter: 100)) { try await mac.pull(PullRequest(since: 0)) }
+            do { _ = try await mac.pull(PullRequest(since: 0)); Issue.record("not held up") } catch SealedClient.Failure.rateLimited(let after) {
+                // 100 seconds from the first, some of which have gone by on a slow machine.
+                #expect((80...100).contains(try #require(after)))
+            }
         }
     }
 
