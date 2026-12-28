@@ -8,7 +8,7 @@
 #   scripts/release-mac.sh publish <version>  put that DMG and the feed in a public GitHub release (docs/RELEASING.md, "Hosting")
 #
 # One-time setup is in docs/RELEASING.md. Settings, all optional:
-#   .dev/appstore.env       ASC_KEY_ID and ASC_ISSUER_ID, the App Store Connect key release-ios.sh uses; notarizes too
+#   ~/.appstoreconnect/appstore.env  ASC_KEY_ID and ASC_ISSUER_ID, the App Store Connect key release-ios.sh uses; notarizes too
 #   BUREAU_NOTARY_PROFILE   a notarytool keychain profile to notarize with instead of that key
 #   BUREAU_SPARKLE_ACCOUNT  login Keychain account of the Sparkle EdDSA key (bureau)
 #   BUREAU_MAC_PROFILE      Developer ID profile for com.merimerimeri.bureau.mac (.dev/profiles/Bureau_Mac.provisionprofile)
@@ -28,7 +28,8 @@ readonly APP_ID=com.merimerimeri.bureau.mac
 readonly CLI_ID=com.merimerimeri.bureau.cli
 readonly MIN_MACOS=26.0
 readonly REPO=stephenmhoc/bureau
-[[ ! -f .dev/appstore.env ]] || { set -a; . .dev/appstore.env; set +a; }
+SETTINGS=$HOME/.appstoreconnect/appstore.env
+[[ ! -f $SETTINGS ]] || { set -a; . "$SETTINGS"; set +a; }
 export ASC_KEY_PATH=${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID:-}.p8}
 if [[ -n ${BUREAU_NOTARY_PROFILE:-} ]]; then NOTARY=(--keychain-profile "$BUREAU_NOTARY_PROFILE")
 else NOTARY=(--key "$ASC_KEY_PATH" --key-id "${ASC_KEY_ID:-}" --issuer "${ASC_ISSUER_ID:-}"); fi
@@ -71,7 +72,7 @@ $(sed 's/^/    /' <<< "$found")"
 check_notary() {
   # Asks Apple, so a revoked key shows up now, not after a 20 minute build.
   if ! xcrun notarytool history "${NOTARY[@]}" --output-format json >/dev/null 2>&1; then
-    problem "Apple didn't accept the notarization credentials. Check ASC_KEY_ID and ASC_ISSUER_ID in .dev/appstore.env, the
+    problem "Apple didn't accept the notarization credentials. Check ASC_KEY_ID and ASC_ISSUER_ID in $SETTINGS, the
   key at $ASC_KEY_PATH, and that this Mac is online. (docs/RELEASING.md, iPhone and iPad, step 1)"
   fi
 }

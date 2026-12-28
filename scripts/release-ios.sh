@@ -6,7 +6,7 @@
 #   scripts/release-ios.sh upload      the same, then upload it
 #
 # One-time setup is in docs/RELEASING.md, "iPhone and iPad". Settings:
-#   .dev/appstore.env (gitignored)     ASC_KEY_ID and ASC_ISSUER_ID, one per line; or set them in the environment
+#   ~/.appstoreconnect/appstore.env    ASC_KEY_ID and ASC_ISSUER_ID, one per line, for every app; or set them in the environment
 #   ASC_KEY_PATH                       the key's .p8 (~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8)
 #   BUREAU_BUILD_NUMBER                CFBundleVersion (default: the commit count of HEAD); each upload needs a new one
 #   BUREAU_ALLOW_DIRTY=1               release from a checkout with uncommitted changes
@@ -24,11 +24,12 @@ ARCHIVE=$OUT/Bureau.xcarchive
 die() { echo "release-ios: $*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
 
-[[ ! -f .dev/appstore.env ]] || { set -a; . .dev/appstore.env; set +a; }
+SETTINGS=$HOME/.appstoreconnect/appstore.env
+[[ ! -f $SETTINGS ]] || { set -a; . "$SETTINGS"; set +a; }
 
 check() {
-  [[ ${ASC_KEY_ID:-} =~ ^[A-Z0-9]{8,14}$ ]] || die "ASC_KEY_ID isn't set in .dev/appstore.env (docs/RELEASING.md, iPhone and iPad, step 1)"
-  [[ ${ASC_ISSUER_ID:-} =~ ^[0-9a-fA-F-]{36}$ ]] || die "ASC_ISSUER_ID isn't set in .dev/appstore.env (docs/RELEASING.md, iPhone and iPad, step 1)"
+  [[ ${ASC_KEY_ID:-} =~ ^[A-Z0-9]{8,14}$ ]] || die "ASC_KEY_ID isn't set in $SETTINGS (docs/RELEASING.md, iPhone and iPad, step 1)"
+  [[ ${ASC_ISSUER_ID:-} =~ ^[0-9a-fA-F-]{36}$ ]] || die "ASC_ISSUER_ID isn't set in $SETTINGS (docs/RELEASING.md, iPhone and iPad, step 1)"
   KEY=${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8}
   [[ -f $KEY ]] || die "the API key isn't at $KEY (docs/RELEASING.md, iPhone and iPad, step 1)"
   AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")

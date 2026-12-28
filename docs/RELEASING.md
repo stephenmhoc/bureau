@@ -23,8 +23,11 @@ One-time setup:
    ```sh
    mkdir -p ~/.appstoreconnect/private_keys && mv ~/Downloads/AuthKey_*.p8 ~/.appstoreconnect/private_keys/
    chmod 600 ~/.appstoreconnect/private_keys/*.p8
-   printf 'ASC_KEY_ID=%s\nASC_ISSUER_ID=%s\n' <Key ID> <Issuer ID> > .dev/appstore.env
+   printf 'ASC_KEY_ID=%s\nASC_ISSUER_ID=%s\n' <Key ID> <Issuer ID> > ~/.appstoreconnect/appstore.env
+   chmod 600 ~/.appstoreconnect/appstore.env
    ```
+
+   Bench and Beanie Baby release with the same file.
 
 2. **The app's record.** Run `scripts/release-ios.sh build` first, which registers the App IDs. Then in App Store Connect →
    Apps → + → New App: iOS, bundle ID `com.merimerimeri.bureau`, any SKU, and a name nobody else in the App Store has,
