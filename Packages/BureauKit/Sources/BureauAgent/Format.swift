@@ -261,9 +261,11 @@ public struct Printer {
             case .journal: "Agent Notes"
             case .project(let p): snapshot.project(p)?.title ?? "Project"
             case .area(let a), .areaTodos(let a), .areaNotes(let a), .areaBlog(let a): snapshot.area(a)?.title ?? "Area"
+            case .folder(let f): snapshot.folder(f)?.title ?? "Folder"
             }
         case .project(let p): p.title
         case .area(let a): a.title
+        case .folder(let f): f.title
         }
     }
 
@@ -271,6 +273,7 @@ public struct Printer {
         switch target {
         case .project: "project"
         case .area: "area"
+        case .folder: "folder"
         case .builtin(let id):
             switch id {
             case .inbox: "inbox"
@@ -287,6 +290,7 @@ public struct Printer {
             case .journal: "journal"
             case .project: "project"
             case .area, .areaTodos, .areaNotes, .areaBlog: "area"
+            case .folder: "folder"
             }
         }
     }
@@ -312,6 +316,7 @@ public struct Printer {
         switch target {
         case .project(let p): result.id = ShortID.full(p.id)
         case .area(let a): result.id = ShortID.full(a.id)
+        case .folder(let f): result.id = ShortID.full(f.id)
         case .builtin: break
         }
 

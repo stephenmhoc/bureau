@@ -12,7 +12,7 @@ extension ServerStore {
     static let historyPageBytes = 1 << 20
 
     /// The fields that name the list a record is in.
-    private static let places: [String: RecordType] = ["area": .area, "project": .project, "heading": .heading]
+    private static let places: [String: RecordType] = ["area": .area, "project": .project, "folder": .folder, "heading": .heading]
 
     /// Throws `OpError.outOfScope` for a record that doesn't exist or that the caller can't read, exactly alike.
     public func history(_ request: HistoryRequest, as principal: Principal) throws -> HistoryResponse {
@@ -73,13 +73,20 @@ extension ServerStore {
     /// Where a scoped caller's view of a record's history begins. The record may have come into scope from somewhere
     /// private, and what it said there stays there: only changes since it was last out of scope are shown, and not
     /// ones made (by their clock) before it came in. A project or heading it has been in counts too, since those move.
-    func historyFloor(_ ref: RecordRef, scope: Scope, _ db: Database, depth: Int = 0) throws -> HistoryFloor {
+    func historyFloor(_ ref: RecordRef, scope: Scope, _ db: Database) throws -> HistoryFloor {
+        var known: [RecordRef: HistoryFloor] = [:]
+        return try historyFloor(ref, scope: scope, db, depth: 0, &known)
+    }
+
+    /// - Parameter known: those worked out already: folders that moved about have often been in the same ones.
+    private func historyFloor(_ ref: RecordRef, scope: Scope, _ db: Database, depth: Int, _ known: inout [RecordRef: HistoryFloor]) throws -> HistoryFloor {
+        if let floor = known[ref] { return floor }
         // Where a purged project or heading was filed is gone too, so all of a record's time in it counts as private.
-        guard depth < 4, let record = try load(ref, db), !record.purged else { return .never }
+        guard depth < Placing.maxDepth, let record = try load(ref, db), !record.purged else { return .never }
         let lookup = { (ref: RecordRef) in self.current(ref, db)?.fields }
         var floor = HistoryFloor()
         var fields: Fields = [:], wasOut = false
-        /// The projects and headings it has been in: since which op, and until which if it has left.
+        /// The projects, folders and headings it has been in: since which op, and until which if it has left.
         var parents: [RecordRef: Int64] = [:], stays: [(ref: RecordRef, from: Int64, until: HistoryFloor?)] = []
         let rows = try Row.fetchCursor(db, sql: "SELECT seq, op, before FROM oplog WHERE record_type = ? AND record_id = ? ORDER BY seq",
                                        arguments: [ref.type.rawValue, ref.id.uuidString])
@@ -94,7 +101,7 @@ extension ServerStore {
             let isOut = !Placing.placements(of: ref, fields: fields, lookup: lookup).allSatisfy(scope.contains)
             if wasOut || isOut { floor.raise(to: here) }
             wasOut = isOut
-            let now = Set([("project", RecordType.project), ("heading", .heading)].compactMap { key, type in
+            let now = Set([("project", RecordType.project), ("folder", .folder), ("heading", .heading)].compactMap { key, type in
                 fields[key]?.string.flatMap(UUID.init(uuidString:)).map { RecordRef(type, $0) }
             })
             for (gone, from) in parents where !now.contains(gone) { stays.append((gone, from, here)); parents[gone] = nil }
@@ -103,11 +110,12 @@ extension ServerStore {
         stays += parents.map { ($0.key, $0.value, nil) }
         for stay in stays {
             // Only the time it was there counts: not what that project was before it came, or did after it left.
-            let theirs = try historyFloor(stay.ref, scope: scope, db, depth: depth + 1)
+            let theirs = try historyFloor(stay.ref, scope: scope, db, depth: depth + 1, &known)
             guard stay.from < theirs.seq else { continue }
             guard let until = stay.until else { floor.raise(to: theirs); continue }
             floor.raise(to: HistoryFloor(seq: min(theirs.seq, until.seq), clock: min(theirs.clock, until.clock)))
         }
+        known[ref] = floor
         return floor
     }
 }

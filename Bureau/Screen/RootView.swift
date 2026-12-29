@@ -40,6 +40,8 @@ private struct AgentRosterMoment: Equatable { var isActive: Bool, isConnected: B
 /// Lists and the list shown. The iPhone and small windows push one onto the other; the iPad has the lists in a panel
 /// beside the list, or over it when it's held upright.
 struct MainView: View {
+    /// A new one makes the iPhone's stack anew.
+    @State private var stackID = 0
     @State private var model: ScreenModel
     @Environment(AppModel.self) private var app
     @Environment(\.undoManager) private var undoManager
@@ -70,16 +72,16 @@ struct MainView: View {
                                                                  set: { if !$0 { model.session.lastError = nil } })) {
         } message: { Text(model.session.lastError ?? "") }
         .alert("Complete Project?", isPresented: Binding(get: { model.completingProject != nil },
-                                                         set: { if !$0 { model.completingProject = nil } })) {
-            Button("Mark as Completed") { model.finishCompletingProject(cancelRemaining: false) }
-            Button("Mark as Canceled") { model.finishCompletingProject(cancelRemaining: true) }
+                                                         set: { if !$0 { model.completingProject = nil } }), presenting: model.completingProject) { id in
+            Button("Mark as Completed") { afterQuestion { model.finishCompletingProject(id, cancelRemaining: false) } }
+            Button("Mark as Canceled") { afterQuestion { model.finishCompletingProject(id, cancelRemaining: true) } }
             Button("Cancel", role: .cancel) { model.completingProject = nil }
-        } message: {
+        } message: { _ in
             let n = model.completingProject.map { model.library.openTodos(inProject: $0).count } ?? 0
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
         .alert("That Link Can’t Be Opened", isPresented: Binding(get: { model.missingLink != nil }, set: { if !$0 { model.missingLink = nil } })) {} message: { Text(model.missingLink ?? "") }
-        .modifier(DeleteListAlert(library: model.library, deleting: $model.deletingList) { model.deleteList($0, keepingContents: $1) })
+        .modifier(DeleteListAlert(library: model.library, deleting: $model.deletingList) { ref, keeps in afterQuestion { model.deleteList(ref, keepingContents: keeps) } })
         .focusedSceneValue(\.screen, model)
         .modifier(RouteHandler(model: model, isRestored: restored))
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
@@ -107,6 +109,19 @@ struct MainView: View {
         }
     }
 
+    /// The iPhone's stack ignores going back while a question is still on its way out, and would stay on a list that's gone.
+    /// So an answer that may take the list shown away waits until it is, and a stack that stayed all the same is made anew.
+    private func afterQuestion(_ answer: @escaping () -> Void) {
+        guard sizeClass == .compact else { return answer() }
+        Task {
+            // It takes under half a second.
+            for _ in 0..<40 where UIApplication.isShowingQuestion { try? await Task.sleep(for: .milliseconds(25)) }
+            answer()
+            try? await Task.sleep(for: .milliseconds(700))
+            if let depth = UIApplication.stackDepth, depth > path.count + 1 { stackID += 1 }
+        }
+    }
+
     private var stack: some View {
         NavigationStack(path: Binding(get: { path }, set: { go(back: $0) })) {
             ListsView(model: model, fillsWindow: true).environment(app).environment(model.library)
@@ -123,21 +138,24 @@ struct MainView: View {
                     .environment(app).environment(model.library)
                 }
         }
+        .id(stackID)
     }
 
-    /// What the iPhone's stack holds: a list, a note over it, and any it links to that were followed, one over the other.
+    /// What the iPhone's stack holds: a list, folders opened from it, a note over it, and any it links to that were followed, one over the other.
     private enum Place: Hashable { case list(ListID), note(UUID, depth: Int) }
 
     private var path: [Place] {
         guard let list = model.shown else { return [] }
-        guard model.note != nil else { return [.list(list)] }
-        return [.list(list)] + model.noteStack.map(\.id).enumerated().map { .note($1, depth: $0) }
+        let lists = (model.listTrail + [list]).map(Place.list)
+        guard model.note != nil else { return lists }
+        return lists + model.noteStack.map(\.id).enumerated().map { .note($1, depth: $0) }
     }
 
     private func go(back new: [Place]) {
         let notes = new.count { if case .note = $0 { true } else { false } }
         if notes == 0 { model.closeNote() } else if notes <= model.trail.count { model.leaveNote(to: notes - 1) }
-        if new.isEmpty { model.shown = nil }
+        // Swiped back from a list, to the one under it or to all of them.
+        if new.count - notes <= model.listTrail.count { model.leaveList(to: new.count - notes - 1) }
     }
 
     private func columns(isWide: Bool) -> some View {
@@ -234,5 +252,25 @@ private struct NoteDestination: View {
 
     var body: some View {
         if let editor { NoteScreen(model: model, editor: editor, back: back, fillsWindow: true) } else { Palette.pane.ignoresSafeArea() }
+    }
+}
+
+private extension UIApplication {
+    private static var front: UIViewController? {
+        let scenes = shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?.keyWindow?.rootViewController
+    }
+
+    /// Whether an alert is up in the window in front, or still on its way out.
+    static var isShowingQuestion: Bool {
+        var top = front
+        while let next = top?.presentedViewController { top = next }
+        return top is UIAlertController
+    }
+
+    /// How many screens the window's stack really has, whatever it was told.
+    static var stackDepth: Int? {
+        func find(_ c: UIViewController) -> UINavigationController? { c as? UINavigationController ?? c.children.lazy.compactMap(find).first }
+        return front.flatMap(find)?.viewControllers.count
     }
 }

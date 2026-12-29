@@ -12,7 +12,7 @@ extension LibrarySnapshot {
         var isEmpty: Bool { todos.isEmpty && notes.isEmpty && links.isEmpty }
     }
 
-    /// What's different about `new` and `gone`, or nil when it's an area, project or heading: those decide where everything
+    /// What's different about `new` and `gone`, or nil when it's an area, project, folder or heading: those decide where everything
     /// else shows.
     func changes(from new: [RecordState], gone: [RecordRef]) -> Changes? {
         var out = Changes()
@@ -41,6 +41,7 @@ extension LibrarySnapshot {
                 guard var p = Project(s) else { return nil }
                 if area(p.area) == nil { p.area = nil }
                 if p != projectsByID[id] { return nil }
+            case .folder: if Folder(s) != foldersByID[id] { return nil }
             case .heading: if Heading(s) != headingsByID[id] { return nil }
             default: break
             }

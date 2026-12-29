@@ -22,12 +22,15 @@ enum JSON {
 /// and a caller must be able to see every one of them.
 enum Placing {
     /// Fields that decide placement. A change to one of these can move other records in or out of scope too.
-    static let placementKeys: Set<String> = ["area", "project", "heading", "owner", "from", "to", "kind"]
+    static let placementKeys: Set<String> = ["area", "project", "folder", "heading", "owner", "from", "to", "kind"]
+
+    /// More than an attachment of a note in the deepest folder takes.
+    static let maxDepth = Schema.maxFolderDepth * 2
 
     /// - Parameter lookup: the current fields of another record, to follow headings, projects and owners. nil for one
     ///   that's missing or was purged, which says nothing about where it was.
     static func placements(of ref: RecordRef, fields: Fields, lookup: (RecordRef) -> Fields?, depth: Int = 0) -> [Scope.Placement] {
-        guard depth < 4 else { return [.unknown] }   // a cycle
+        guard depth < maxDepth else { return [.unknown] }   // a cycle
         func uuid(_ f: Fields, _ key: String) -> UUID? { f[key]?.string.flatMap(UUID.init(uuidString:)) }
         func follow(_ key: String) -> [Scope.Placement] {
             guard let target = fields[key]?.string.flatMap(Schema.parseRef), let parent = lookup(target) else { return [.unknown] }
@@ -54,15 +57,25 @@ enum Placing {
         default:
             // Normally one of these at most, but nothing stops a record from having several: every one must be in scope.
             var places = uuid(fields, "project").map { [inProject($0)] } ?? []
-            if fields["heading"]?.string != nil { places += follow(heading: uuid(fields, "heading")) }
+            if fields["heading"]?.string != nil { places += follow(.heading, uuid(fields, "heading")) }
+            // A folder has no scope of its own: it's as private as where it is.
+            if [.note, .folder].contains(ref.type), fields[Schema.folder]?.string != nil { places += follow(.folder, uuid(fields, Schema.folder)) }
             if let area = uuid(fields, "area") { places.append(.init(area: area)) }
             return places.isEmpty ? [.init()] : places
         }
 
-        func follow(heading id: UUID?) -> [Scope.Placement] {
-            guard let id, let heading = lookup(RecordRef(.heading, id)) else { return [.unknown] }
-            return placements(of: RecordRef(.heading, id), fields: heading, lookup: lookup, depth: depth + 1)
+        func follow(_ type: RecordType, _ id: UUID?) -> [Scope.Placement] {
+            guard let id, let list = lookup(RecordRef(type, id)) else { return [.unknown] }
+            return placements(of: RecordRef(type, id), fields: list, lookup: lookup, depth: depth + 1)
         }
+    }
+
+    /// The area or project that something filed in a folder is in through it, as the fields that would file it there itself.
+    /// Everything else is where it says.
+    static func home(of fields: Fields, lookup: (RecordRef) -> Fields?) -> Fields {
+        var at = fields, left = Schema.maxFolderDepth
+        while let id = at[Schema.folder]?.string.flatMap(UUID.init(uuidString:)), left > 0, let folder = lookup(RecordRef(.folder, id)) { (at, left) = (folder, left - 1) }
+        return at.filter { ["area", "project"].contains($0.key) }
     }
 
     /// Whether every scope that has something at `there` also has what's at `here`, so whoever sees the one could see the other.

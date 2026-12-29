@@ -70,7 +70,7 @@ struct QuickFindResult: Identifiable, Equatable {
         }
     }
 
-    /// Lists first (built-in, then areas and projects), then to-dos, notes, then "Search for…". Names starting with the
+    /// Lists first (built-in, then areas, projects and folders), then to-dos, notes, then "Search for…". Names starting with the
     /// text come before names that only contain it.
     static func make(_ text: String, library: Library) -> [QuickFindResult] {
         let q = text.trimmingCharacters(in: .whitespaces)
@@ -97,6 +97,11 @@ struct QuickFindResult: Identifiable, Equatable {
             if let r = rank(p.title) {
                 lists.append((r, QuickFindResult(target: .list(.project(p.id)), title: p.title, symbol: "circle", tint: Palette.blue,
                                                  context: s.area(p.area)?.title)))
+            }
+        }
+        for f in s.folders {
+            if let r = rank(f.title) {
+                lists.append((r, QuickFindResult(target: .list(.folder(f.id)), title: f.name, symbol: "folder", tint: Palette.note, context: s.inside(f))))
             }
         }
         var out = lists.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.map(\.element.1)

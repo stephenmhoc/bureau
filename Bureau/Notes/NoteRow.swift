@@ -87,10 +87,45 @@ struct NoteMenu: View {
     }
 }
 
-/// An area's or project's notes, after its to-dos.
+/// A folder as a row: in its area or project, or in the folder it's in.
+struct FolderRow: View {
+    let folder: Folder
+    let model: ScreenModel
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let n = library.snapshot.noteCount(in: .folder(folder.id))
+        Button { model.openFolder(folder.id) } label: {
+            HStack(spacing: 14) {
+                Glyph("folder", size: 21).foregroundStyle(Palette.note).frame(width: 23)
+                Text(folder.name).fontWeight(.semibold).foregroundStyle(Palette.ink).lineLimit(1)
+                Spacer(minLength: 8)
+                if n > 0 { Text("\(n)").foregroundStyle(Palette.muted).monospacedDigit().accessibilityLabel("\(n) note\(n == 1 ? "" : "s")") }
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted).accessibilityHidden(true)
+            }
+            .padding(10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NoteRowStyle())
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contextMenu { model.menu(for: folder) }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("folder")
+    }
+}
+
+extension ScreenModel {
+    func menu(for folder: Folder) -> FolderMenu {
+        FolderMenu(folder: folder, library: library, undo: undo) { self.newFolder(in: $0) } rename: { self.renameFolder(folder.id) }
+            delete: { self.askToDeleteList(folder.ref) }
+    }
+}
+
+/// An area's or project's folders and its notes, after its to-dos.
 struct ListNotes: View {
     var title = "Notes"
     let notes: [Note]
+    var folders: [Folder] = []
     let model: ScreenModel
 
     var body: some View {
@@ -101,6 +136,7 @@ struct ListNotes: View {
         }
         .padding(.horizontal, 10).padding(.top, 22).padding(.bottom, 6)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+        ForEach(folders) { FolderRow(folder: $0, model: model).transition(.opacity) }
         ForEach(notes) { note in
             Button { model.openNote(note.id) } label: { NoteRow(note: note, showsHome: false).padding(10) }
                 .buttonStyle(NoteRowStyle())

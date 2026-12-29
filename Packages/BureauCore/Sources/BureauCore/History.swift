@@ -20,7 +20,7 @@ public struct HistoryRequest: Codable, Sendable, Equatable {
     }
 
     /// The types with a history to ask for. A note's is its revisions, which are read another way.
-    public static let types: Set<RecordType> = [.area, .project, .heading, .todo]
+    public static let types: Set<RecordType> = [.area, .project, .folder, .heading, .todo]
     /// The sealed error for a record that doesn't exist or that the caller can't see; the two look the same.
     /// It differs from the answer of a server too old to know the route.
     public static let noRecord = "no such record"

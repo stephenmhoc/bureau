@@ -67,6 +67,7 @@ final class RecordText {
         case .todo: s.todo(ref.id).map { Content($0) }
         case .project: s.project(ref.id).map { Content(title: oneLine($0.title), notes: $0.notes) }
         case .area: s.homeTitle(project: nil, area: ref.id).map { Content(title: oneLine($0)) }
+        case .folder: s.folder(ref.id).map { Content(title: oneLine($0.title)) }
         default: nil
         }
     }

@@ -84,6 +84,47 @@ struct SidebarOutlineTests {
         #expect(library.snapshot.project(loose)?.area == nil && outline().rows.first?.list == .project(loose))
     }
 
+    @Test func foldersAreUnderTheirAreasNotes() throws {
+        let a = try #require(library.addFolder("A", in: NotePlace(area: work))), b = try #require(library.addFolder("B", in: NotePlace(area: work)))
+        let inA = try #require(library.addFolder("In A", in: NotePlace(folder: a))), own = try #require(library.addFolder("Own", in: NotePlace()))
+        library.addFolder("In a project", in: NotePlace(project: w1))
+        func under(_ folders: UUID..., collapsed: Set<ListID> = []) -> [ListID?] {
+            Array(outline(collapsed).rows.map(\.list).drop { $0 != .areaNotes(self.work) }.dropFirst().prefix(folders.count + 1))
+        }
+        #expect(under(a, inA, b) == [.folder(a), .folder(inA), .folder(b), .project(w1)])
+        #expect([a, inA, b, own].map { outline().depth(of: .folder($0)) } == [1, 2, 1, 0])
+        #expect(Array(outline().rows.map(\.list).prefix(8)) == top + [.project(loose), nil, .folder(own), nil])
+        #expect(under(a, b, collapsed: [.folder(a)]) == [.folder(a), .folder(b), .project(w1)] && outline([.folder(a)]).hasFolded(.folder(a)) == true)
+        #expect(under(collapsed: [.areaNotes(self.work)]) == [.project(w1)] && outline().hasFolded(.areaNotes(self.work)) == false)
+        #expect(outline().hasFolded(.folder(b)) == nil && outline().hasFolded(.areaNotes(home)) == nil)
+    }
+
+    @Test func aFolderGoesWhereItIsDropped() throws {
+        let a = try #require(library.addFolder("A", in: NotePlace(area: work))), b = try #require(library.addFolder("B", in: NotePlace(area: work)))
+        let inA = try #require(library.addFolder("In A", in: NotePlace(folder: a)))
+        func place(_ id: UUID) -> NotePlace? { library.snapshot.folder(id)?.place }
+        func order(_ place: NotePlace) -> [UUID] { library.snapshot.folders(in: place).map(\.id) }
+        // Among those in one that shows them, or first in its area.
+        try drag(.folder(b), before: .folder(inA))
+        #expect(place(b) == NotePlace(folder: a) && order(NotePlace(folder: a)) == [b, inA])
+        try drag(.folder(b), before: .folder(a))
+        #expect(order(NotePlace(area: work)) == [b, a])
+        // Never into itself, though it's right there.
+        try drag(.folder(a), before: .folder(inA))
+        #expect(place(a) == NotePlace(area: work) && place(inA) == NotePlace(folder: a) && order(NotePlace(area: work)) == [b, a])
+        // To another area, with what's in it, and out of them all.
+        try drag(.folder(a), before: .project(h1))
+        #expect(place(a) == NotePlace(area: home) && outline().depth(of: .folder(inA)) == 2)
+        let rows = try drag(.folder(a), before: .project(loose))
+        #expect(place(a) == NotePlace() && place(inA) == NotePlace(folder: a) && Array(rows.prefix(8)) == top + [.folder(a), .folder(inA), nil, .project(loose)])
+        // Not out of them all on a device limited to some, which couldn't see it there.
+        let limited = SidebarOutline(library.snapshot, inbox: false, trash: false), lists = limited.rows.map(\.list)
+        #expect(limited.move(from: try #require(lists.firstIndex(of: .folder(b))), to: 0) == nil)
+        // A project dropped among folders is after them.
+        try drag(.project(loose), before: .project(w1))
+        #expect(library.snapshot.project(loose)?.area == work && place(b) == NotePlace(area: work))
+    }
+
     /// The spaces follow from what's beside what.
     @Test func theSpacesAreTheSameWhateverTheOrder() {
         let saved: [ListID] = [.today, .journal, .area(home), .upcoming, .inbox, .area(work), .logbook]

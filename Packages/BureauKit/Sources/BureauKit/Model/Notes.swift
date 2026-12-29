@@ -10,6 +10,7 @@ public struct Note: Hashable, Sendable, Identifiable {
     public var kind: NoteKind
     public var area: UUID?
     public var project: UUID?
+    public var folder: UUID?
     public var pinned: Bool
     /// When I read it, for journal entries.
     public var readAt: Date?
@@ -46,6 +47,7 @@ public struct Note: Hashable, Sendable, Identifiable {
         kind = f["kind"]?.string.flatMap(NoteKind.init(rawValue:)) ?? .note
         area = f["area"]?.string.flatMap(UUID.init(uuidString:))
         project = f["project"]?.string.flatMap(UUID.init(uuidString:))
+        folder = f[Schema.folder]?.string.flatMap(UUID.init(uuidString:))
         pinned = f["pinned"]?.bool ?? false
         readAt = f["readAt"]?.string.flatMap(ISO.date)
         tags = (f["tags"].flatMap { if case .array(let a) = $0 { a.compactMap(\.string) } else { nil } }) ?? []
@@ -71,10 +73,11 @@ public struct Note: Hashable, Sendable, Identifiable {
     /// What its text links to.
     public var links: [UUID] { words.links(of: self) }
 
-    /// Filed in the Inbox, an area or a project, which the journal and what I leave Nightly aren't.
+    /// Filed in the Inbox, an area, a project or a folder, which the journal and what I leave Nightly aren't.
     public var isFiled: Bool { kind == .note || kind == .handwritten }
-    /// In no area or project, by the same rule as a to-do.
-    public var inInbox: Bool { isFiled && area == nil && project == nil }
+    /// In no area, project or folder, by the same rule as a to-do.
+    public var inInbox: Bool { isFiled && place.isInbox }
+    public var place: NotePlace { NotePlace(area: area, project: project, folder: folder) }
     /// For its area's blog: marked so, or published somewhere already.
     public var isPost: Bool { isFiled && (isMarkedPost || !published.isEmpty) }
 
@@ -84,10 +87,11 @@ public struct Note: Hashable, Sendable, Identifiable {
         case .notes: isFiled
         case .handwritten: kind == .handwritten
         case .journal: kind == .journal
-        case .area(let id): isFiled && area == id && project == nil
+        case .area(let id): isFiled && s.projectID(of: self) == nil && s.areaID(of: self) == id
         case .areaNotes(let id): isFiled && s.areaID(of: self) == id
         case .areaBlog(let id): isPost && s.areaID(of: self) == id
-        case .project(let id): isFiled && project == id
+        case .project(let id): isFiled && s.projectID(of: self) == id
+        case .folder(let id): isFiled && folder != nil && s.isFolder(folder, within: id)
         default: false
         }
     }
@@ -202,21 +206,7 @@ public struct NoteSection: Identifiable, Hashable, Sendable {
 
 public extension LibrarySnapshot {
     /// Where a to-do made from a note goes: beside it.
-    func todoPlace(beside n: Note) -> TodoPlacement { n.project.map { .project($0) } ?? area(n.area).map { .area($0.id) } ?? .inbox }
-}
-
-/// Where a new note goes, or an old one moves to: a project, an area, or with neither the Inbox.
-public struct NotePlace: Hashable, Sendable {
-    public var area: UUID?
-    public var project: UUID?
-    public init(area: UUID? = nil, project: UUID? = nil) { (self.area, self.project) = (area, project) }
-
-    /// The place a list stands for: an area or project, or else the Inbox.
-    public init(_ list: ListID) {
-        if case .project(let id) = list { self.init(project: id) } else { self.init(area: list.area) }
-    }
-
-    public var isInbox: Bool { self == NotePlace() }
+    func todoPlace(beside n: Note) -> TodoPlacement { projectID(of: n).map { .project($0) } ?? areaID(of: n).map { .area($0) } ?? .inbox }
 }
 
 public extension LibrarySnapshot {
@@ -227,12 +217,15 @@ public extension LibrarySnapshot {
     }
 
     /// For a sidebar, which only says how many or whether there are any.
-    func noteCount(in list: ListID) -> Int { notes.count { $0.isIn(list, of: self) } }
+    func noteCount(in list: ListID) -> Int {
+        if case .folder(let id) = list { return noteCounts[id] ?? 0 }
+        return notes.count { $0.isIn(list, of: self) }
+    }
     func hasNotes(in list: ListID) -> Bool { notes.contains { $0.isIn(list, of: self) } }
 
-    /// A list's notes as its page shows them under its to-dos: in the Inbox, what agents wrote is apart from my own.
+    /// A list's notes as its page shows them under its to-dos and folders: in the Inbox, what agents wrote is apart from my own.
     func notesUnderTodos(in list: ListID) -> [NoteSection] {
-        let all = notes(in: list), agents = list == .inbox ? all.filter { $0.agentName != nil } : []
+        let all = looseNotes(in: list), agents = list == .inbox ? all.filter { $0.agentName != nil } : []
         let mine = agents.isEmpty ? all : all.filter { $0.agentName == nil }
         return [NoteSection(id: "notes", title: "Notes", notes: mine), NoteSection(id: "agents", title: "Notes From Agents", notes: agents)].filter { !$0.notes.isEmpty }
     }
@@ -244,7 +237,7 @@ public extension LibrarySnapshot {
     /// Notes grouped by when they were edited, as Apple Notes does: Pinned first, then Today, Yesterday, and so on back.
     /// - Parameter order: how I've chosen to see the list. The journal is always by day.
     func noteSections(in list: ListID, today: Day, calendar: Calendar = .current, order: NoteOrder = NoteOrder()) -> [NoteSection] {
-        noteSections(of: notes(in: list), in: list, today: today, calendar: calendar, order: order)
+        noteSections(of: looseNotes(in: list), in: list, today: today, calendar: calendar, order: order)
     }
 
     internal func noteSections(of all: [Note], in list: ListID, today: Day, calendar: Calendar, order: NoteOrder) -> [NoteSection] {
@@ -331,7 +324,7 @@ public extension Library {
     @discardableResult
     func addNote(_ title: String = "", body: String = "", tags: [String] = [], in place: NotePlace = NotePlace(), isPost: Bool = false, undo: UndoManager? = nil) -> UUID? {
         var f: Fields = ["title": .string(title), Schema.body: .string(body), "kind": .string(NoteKind.note.rawValue)]
-        if let p = place.project { f["project"] = .ref(p) } else if let a = place.area { f["area"] = .ref(a) }
+        f.merge(place.fields.filter { !$0.value.isNull }) { $1 }
         if !tags.isEmpty { f["tags"] = .array(tags.map { .string($0) }) }
         f.merge(homeFields(for: .note, f)) { _, new in new }
         // A blank one can wait to be sent until something is, so one left blank can go without anyone having seen it.
@@ -402,8 +395,7 @@ public extension Library {
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Move Note") }
         for id in ids {
-            set(RecordRef(.note, id), ["project": place.project.map { .ref($0) } ?? .null,
-                                       "area": place.project == nil ? place.area.map { .ref($0) } ?? .null : .null], undo: undo)
+            set(RecordRef(.note, id), place.fields, undo: undo)
         }
     }
 

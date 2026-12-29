@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// Moves notes to the Inbox, an area or a project. Type to filter.
+/// Moves notes to the Inbox, an area, a project or a folder. Type to filter.
 struct NotePlacePicker: View {
     let ids: [UUID]
     let library: Library
@@ -12,26 +12,8 @@ struct NotePlacePicker: View {
     @State private var highlighted: Int?
     @FocusState private var focused: Bool
 
-    struct Destination: Identifiable {
-        var id: String { "\(place)" }
-        var title: String
-        var symbol: String
-        var indent: CGFloat
-        var place: NotePlace
-    }
-
-    static func destinations(in library: Library) -> [Destination] {
-        let s = library.snapshot
-        func project(_ p: Project, _ indent: CGFloat) -> Destination {
-            Destination(title: p.title.isEmpty ? "New Project" : p.title, symbol: "circle", indent: indent, place: NotePlace(project: p.id))
-        }
-        var out = library.syncsInbox ? [Destination(title: "Inbox", symbol: "tray.fill", indent: 0, place: NotePlace())] : []
-        out += s.projects.filter { $0.area == nil && $0.isOpen }.map { project($0, 0) }
-        for a in s.areas {
-            out.append(Destination(title: a.title.isEmpty ? "New Area" : a.title, symbol: areaSymbol(a.title), indent: 0, place: NotePlace(area: a.id)))
-            out += s.projects.filter { $0.area == a.id && $0.isOpen }.map { project($0, 16) }
-        }
-        return out
+    static func destinations(in library: Library) -> [FilingPlace] {
+        (library.syncsInbox ? [FilingPlace(place: NotePlace(), title: "Inbox", symbol: "tray.fill")] : []) + library.snapshot.filingPlaces()
     }
 
     var body: some View {
@@ -41,7 +23,7 @@ struct NotePlacePicker: View {
             library.moveNotes(ids, to: list[i].place, undo: undo)
             done()
         } row: { i, highlighted, choose in
-            PickerRow(title: list[i].title, symbol: list[i].symbol, highlighted: highlighted, action: choose).padding(.leading, q.isEmpty ? list[i].indent : 0)
+            PickerRow(title: list[i].title, symbol: list[i].symbol, detail: q.isEmpty ? nil : list[i].inside, highlighted: highlighted, action: choose).padding(.leading, q.isEmpty ? CGFloat(list[i].level) * 16 : 0)
         }
     }
 }

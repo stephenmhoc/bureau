@@ -101,7 +101,7 @@ struct NoteCaptureTests {
         _ = try store.perform(.create(["title": "Garden at night", "body": "", "kind": .string(NoteKind.journal.rawValue)]), on: RecordRef(.note, .v7()))
         let all = try NoteSummary.notes(in: store)
         #expect(all.map(\.id) == [untitled, old], "edited last first")
-        #expect(all.map(\.title) == ["Roses", "Garden plans"] && all[1].area == area && abs(all[0].editedAt.timeIntervalSinceNow) < 60)
+        #expect(all.map(\.title) == ["Roses", "Garden plans"] && all[1].place == NotePlace(area: area) && abs(all[0].editedAt.timeIntervalSinceNow) < 60)
         #expect(Set(try NoteSummary.notes(in: store, matching: "gard").map(\.id)) == [old, untitled])
         #expect(try NoteSummary.notes(in: store, matching: "gard").first?.id == old, "its title says so")
         #expect(try NoteSummary.notes(in: store, matching: "zebra").isEmpty)

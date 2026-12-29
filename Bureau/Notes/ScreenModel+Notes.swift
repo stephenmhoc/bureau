@@ -29,7 +29,7 @@ extension ScreenModel {
 
     func editTags(ofNotes ids: [UUID]) { noteRequest = NoteRequest(kind: .tags, notes: ids) }
 
-    /// A new note where I am: in the area or project shown, or else the Inbox. In a blog it's a post.
+    /// A new note where I am: in the area, project or folder shown, or else the Inbox. In a blog it's a post.
     func newNote() {
         let place = shown.map(NotePlace.init) ?? NotePlace()
         if place.isInbox, shown != .notes { go(to: library.inboxOrHome) }
@@ -45,7 +45,7 @@ extension ScreenModel {
     func reveal(note id: UUID, finding words: SearchWords? = nil) {
         guard let n = library.snapshot.note(id) else { return }
         isSearching = false
-        let s = library.snapshot, home: ListID = n.kind == .journal ? .journal : s.areaID(of: n).map(ListID.areaNotes) ?? (n.inInbox ? .inbox : .notes)
+        let s = library.snapshot, home = s.page(of: n)
         if let shown {
             if shown != home, !s.notes(in: shown).contains(where: { $0.id == id }) { go(to: home) }
         } else { go(to: home) }
@@ -81,8 +81,9 @@ extension ScreenModel {
 }
 
 extension Note {
-    /// The project or area it's in.
+    /// The folder, project or area it's in.
     func home(in s: LibrarySnapshot) -> (title: String, symbol: String, list: ListID)? {
+        if let f = s.folder(folder) { return (f.name, "folder", .folder(f.id)) }
         if let p = s.project(project) { return (p.title.isEmpty ? "New Project" : p.title, "circle", .project(p.id)) }
         if let a = s.area(area) { return (a.title.isEmpty ? "New Area" : a.title, areaSymbol(a.title), .area(a.id)) }
         return nil

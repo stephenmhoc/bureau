@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// An area's notes or blog, All Notes, Handwritten or Agent Notes: notes grouped by when they were edited, with search and a new note along the bottom.
+/// An area's notes or blog, a folder, All Notes, Handwritten or Agent Notes: its folders, then notes grouped by when they were edited, with search and a new note along the bottom.
 /// A real `List`, for its swipes and arrow keys.
 struct NoteListScreen: View {
     let model: ScreenModel
@@ -29,10 +29,13 @@ struct NoteListScreen: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let sections = q.isEmpty ? model.noteSections(in: list) : search.found.isEmpty ? [] : [NoteSection(id: "found", title: "", notes: search.found.map(\.note))]
         let tags = isNight || !q.isEmpty ? [] : library.noteTags(in: list)
+        // A tag's notes are from all of them.
+        let folders = q.isEmpty && model.activeNoteTag == nil ? library.snapshot.folders(in: list) : []
         List(selection: Binding(get: { isBeside ? model.noteID : nil }, set: { if isBeside, let id = $0 { open(id) } })) {
             ListHeader(model: model, list: list).padding(.top, fillsWindow ? 0 : 8).modifier(PlainRow()).selectionDisabled()
             if !tags.isEmpty { NoteTagFilter(tags: tags, selection: Binding(get: { model.activeNoteTag }, set: { model.noteTag = $0 })).modifier(PlainRow()).selectionDisabled() }
             if isNight, q.isEmpty { NightlyNoteRow { isLeavingNote = true }.padding(.top, 10).modifier(PlainRow()).selectionDisabled() }
+            ForEach(folders) { FolderRow(folder: $0, model: model).modifier(PlainRow()).selectionDisabled() }
             ForEach(sections) { section in
                 if !section.title.isEmpty {
                     Text(section.title).font(.body.bold()).foregroundStyle(Palette.ink)
@@ -42,7 +45,7 @@ struct NoteListScreen: View {
                 }
                 ForEach(section.notes) { row($0) }
             }
-            if sections.isEmpty, q.isEmpty || search.query == q { empty(q).modifier(PlainRow()).selectionDisabled() }
+            if sections.isEmpty, folders.isEmpty, q.isEmpty || search.query == q { empty(q).modifier(PlainRow()).selectionDisabled() }
         }
         #if DEBUG
         .onAppear { if query.isEmpty { query = SampleLaunchOptions.query } }
@@ -54,6 +57,7 @@ struct NoteListScreen: View {
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 110, for: .scrollContent)
         .animation(Motion.rows(reduce: reduceMotion), value: sections.map(\.rows))
+        .animation(Motion.rows(reduce: reduceMotion), value: folders.map(\.id))
         .scrollDismissesKeyboard(.immediately)
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 40 } action: { _, new in
             withAnimation(.smooth(duration: 0.16)) { showsTitle = new }
@@ -131,20 +135,22 @@ struct NoteListScreen: View {
         Menu {
             NoteOrderItems(library: library, list: list)
             if case .areaBlog(let id) = list, let area = library.snapshot.area(id) { AreaBlogMenu(area: area, undo: model.undo) }
+            if case .folder(let id) = list, let folder = library.snapshot.folder(id) { Divider(); model.menu(for: folder) }
         } label: { label() }
             .buttonStyle(.plain)
-            .accessibilityLabel("Sort Notes")
+            .accessibilityLabel(NotePlace(list).folder == nil ? "Sort Notes" : "More")
     }
 
     private var bar: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
                 if fillsWindow {
-                    BackButton(title: "Lists") { model.shown = nil }
+                    BackButton(title: model.backTitle(from: list)) { model.leaveList() }
                 } else if hidesSidebar {
                     GlassButton(title: "Lists", symbol: "sidebar.left") { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = true } }
                 }
                 Spacer(minLength: 0)
+                if !NotePlace(list).isInbox, list.partTitle != "Blog" { GlassButton(title: "New Folder", symbol: "folder.badge.plus") { model.newFolder() } }
                 if !isNight { sortMenu { GlassCircle(symbol: "ellipsis") } }
             }
             .frame(minHeight: 46)

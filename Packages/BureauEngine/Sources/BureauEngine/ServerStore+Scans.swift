@@ -311,7 +311,7 @@ extension ServerStore {
                     var f: Fields = ["title": .string(item.title), "state": .string(TodoState.suggested.rawValue),
                                      "source": .string("scan:\(note.ref.id.uuidString.lowercased())#\(item.hash)")]
                     // Filed with its page, so whoever sees one sees the other.
-                    for key in ["area", "project"] { f[key] = note.fields[key] }
+                    f.merge(Placing.home(of: note.fields) { self.current($0, db)?.fields }) { $1 }
                     try perform(.create(f), on: ref, nil, job: Self.scanJob, clock: clock, now: now, db)
                     try link(ref, kind: nil)
                     try count(Self.scanUsage, .suggestions, blocked: false, now: now, db)

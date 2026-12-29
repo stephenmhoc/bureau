@@ -223,6 +223,7 @@ final class WindowModel {
         switch list {
         case .project(let id): ref = RecordRef(.project, id)
         case .area(let id): ref = RecordRef(.area, id)
+        case .folder(let id): ref = RecordRef(.folder, id)
         default: return nil
         }
         guard let content = RecordText.content(of: ref, in: library.snapshot) else { return nil }
@@ -369,7 +370,7 @@ final class WindowModel {
         openLastNote()
     }
 
-    /// Goes to Today once the project or area shown is deleted, in another window or on another device.
+    /// Goes to Today once the project, area or folder shown is deleted, in another window or on another device.
     func leaveIfListIsGone() {
         if !list.exists(in: library) { go(to: .today) }
     }
@@ -675,10 +676,8 @@ final class WindowModel {
 
     // MARK: Projects, areas, headings
 
-    /// The area a new project goes in: the one shown, or the shown project's.
-    private var currentArea: UUID? {
-        if case .project(let p) = list { library.snapshot.project(p)?.area } else { list.area }
-    }
+    /// The area a new project goes in: the one shown, or the shown project's or folder's.
+    private var currentArea: UUID? { library.snapshot.area(of: NotePlace(list)) }
 
     /// - Parameter area: nil for the one shown, or else the default area: every project is in one.
     func newProject(in area: UUID? = nil) {
@@ -691,6 +690,24 @@ final class WindowModel {
         guard let id = session.perform({ library.addArea("New Area", undo: undo) }) else { return }
         go(to: .area(id))
         renaming = RecordRef(.area, id)
+    }
+
+    /// - Parameter place: nil for the list shown, or else the default area.
+    func newFolder(in place: NotePlace? = nil) {
+        let here = NotePlace(list), place = place ?? (here.isInbox ? NotePlace(area: library.defaultArea) : here)
+        guard let id = session.perform({ library.addFolder("New Folder", in: place, undo: undo) }) else { return }
+        renameFolder(id)
+    }
+
+    /// Goes to a folder with the cursor in its name.
+    func renameFolder(_ id: UUID) {
+        go(to: .folder(id))
+        renaming = RecordRef(.folder, id)
+    }
+
+    func menu(for folder: Folder, undo: UndoManager?) -> FolderMenu {
+        FolderMenu(folder: folder, library: library, undo: undo) { self.newFolder(in: $0) } rename: { self.renameFolder(folder.id) }
+            delete: { self.askToDeleteList(folder.ref) }
     }
 
     var canAddHeading: Bool { if case .project = list, !isSearching, noteEditor == nil { true } else { false } }
@@ -718,7 +735,7 @@ final class WindowModel {
         if library.questionBeforeDeleting(ref) == nil { deleteList(ref) } else { deletingList = ref }
     }
 
-    /// Deletes an area or project and everything in it, to the Trash, or an area alone.
+    /// Deletes an area, project or folder and everything in it, to the Trash, or an area or folder alone.
     func deleteList(_ ref: RecordRef, keepingContents: Bool = false) {
         followingSession { session.deleteList(ref, keepingContents: keepingContents) }
     }

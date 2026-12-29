@@ -21,6 +21,7 @@ extension WindowModel {
         switch list {
         case .project(let id): return RecordRef(.project, id)
         case .area(let id): return RecordRef(.area, id)
+        case .folder(let id): return RecordRef(.folder, id)
         default: return nil
         }
     }

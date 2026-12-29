@@ -87,6 +87,12 @@ struct ShareForm: View {
             note = NewNote(capture: capture, files: files)
             isNote = !files.isEmpty || isOnlyFiles || defaults.bool(forKey: Self.lastWasNote)
         }
+        // A to-do goes where the folder is.
+        .onChange(of: isNote) {
+            guard !isNote, case .folder(let id) = list, let s = choices?.snapshot else { return }
+            let place = NotePlace(folder: id)
+            list = (s.project(of: place).map { .project($0) } ?? s.area(of: place).map { .area($0) }) ?? choices?.home ?? .inbox
+        }
         .alert(isNote ? "Couldn’t save the note" : "Couldn’t add the to-do", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
         } message: { Text(failure ?? "") }
         .sheet(isPresented: $picksDate) { DatePick(when: $when) }
@@ -228,14 +234,30 @@ struct ShareForm: View {
         Picker("List", selection: $list) {
             if choices?.hasInbox != false { Label("Inbox", systemImage: "tray").tag(ListID.inbox) }
             // Laid out as the lists are: projects in no area, then each area with its own.
-            ForEach(open.filter { s.area($0.area) == nil }) { Label($0.title, systemImage: "circle").tag(ListID.project($0.id)) }
+            folderItems(in: NotePlace(), s)
+            ForEach(open.filter { s.area($0.area) == nil }) { projectItems($0, s) }
         }
         ForEach(s.areas) { area in
             Section {
                 Picker(area.title, selection: $list) {
                     Label(area.title, systemImage: areaSymbol(area.title)).tag(ListID.area(area.id))
-                    ForEach(open.filter { $0.area == area.id }) { Label($0.title, systemImage: "circle").tag(ListID.project($0.id)) }
+                    folderItems(in: NotePlace(area: area.id), s)
+                    ForEach(open.filter { $0.area == area.id }) { projectItems($0, s) }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func projectItems(_ p: Project, _ s: LibrarySnapshot) -> some View {
+        Label(p.title, systemImage: "circle").tag(ListID.project(p.id))
+        folderItems(in: NotePlace(project: p.id), s)
+    }
+
+    /// Only a note goes in a folder.
+    @ViewBuilder private func folderItems(in place: NotePlace, _ s: LibrarySnapshot) -> some View {
+        if isNote {
+            ForEach(s.folderTree(in: place).map(\.folder)) { f in
+                Label(s.path(of: f.id).map(\.name).joined(separator: " › "), systemImage: "folder").tag(ListID.folder(f.id))
             }
         }
     }
@@ -446,7 +468,7 @@ private struct NotePick: View {
     }
 
     private func detail(_ n: NoteSummary) -> String {
-        let when = DayText.edited(n.editedAt, today: .today(), calendar: .current), place = snapshot.homeTitle(project: n.project, area: n.area)
+        let when = DayText.edited(n.editedAt, today: .today(), calendar: .current), place = snapshot.homeTitle(of: n.place)
         return [place, when].compactMap(\.self).joined(separator: " · ")
     }
 }

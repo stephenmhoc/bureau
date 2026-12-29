@@ -118,11 +118,11 @@ private struct AddMenu: View {
         } primaryAction: { add() }
             .buttonStyle(.plain)
             .accessibilityLabel("New To-Do")
-            .accessibilityHint("Hold for a note, a project or an area")
+            .accessibilityHint("Hold for a note, a project, a folder or an area")
     }
 }
 
-/// Makes a project or an area. With several areas and none of them shown, there's a project for each. They aren't in a menu
+/// Makes a project, a folder for notes or an area. With several areas and none of them shown, there's a project for each. They aren't in a menu
 /// of their own unless there are many: sliding past one opens it.
 struct NewListItems: View {
     let model: ScreenModel
@@ -138,6 +138,7 @@ struct NewListItems: View {
                 ForEach(areas) { a in Button(a.title.isEmpty ? "New Area" : a.title, systemImage: areaSymbol(a.title)) { model.newProject(in: a.id) } }
             }
         }
+        Button("New Folder", systemImage: "folder.badge.plus") { model.newFolder() }
         Button("New Area", systemImage: "square.stack") { model.newArea() }
     }
 }

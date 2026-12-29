@@ -316,6 +316,9 @@ struct NotePlaceName {
 
 extension LibrarySnapshot {
     func place(of note: Note) -> NotePlaceName? {
+        if let f = folder(note.folder) {
+            return NotePlaceName(list: .folder(f.id), path: (inside(f).map { $0 + " › " } ?? "") + f.name, name: f.name, symbol: "folder", tint: Palette.note)
+        }
         if let p = project(note.project) {
             let name = p.title.isEmpty ? "New Project" : p.title
             return NotePlaceName(list: .project(p.id), path: (area(p.area).map { $0.title + " › " } ?? "") + name, name: name, symbol: "circle", tint: Palette.blue)

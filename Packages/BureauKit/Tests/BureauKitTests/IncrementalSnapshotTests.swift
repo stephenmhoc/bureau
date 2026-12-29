@@ -46,8 +46,9 @@ struct IncrementalSnapshotTests {
         let s = l.snapshot, words = ["Milk", "# Plan", "**Bold** words", "- [ ] item", "", "日本"]
         let word = words.randomElement(using: &random)!
         let areas = s.areas.map(\.ref), projects = s.projects.map(\.ref), headings = s.headings.map(\.ref)
-        let all = areas + projects + headings + s.todos.map(\.ref) + s.notes.map(\.ref)
-        switch Int.random(in: 0..<19, using: &random) {
+        let folders = s.folders.map(\.ref)
+        let all = areas + projects + folders + headings + s.todos.map(\.ref) + s.notes.map(\.ref)
+        switch Int.random(in: 0..<23, using: &random) {
         case 0: l.addArea("Area \(word)", undo: undo); return "add area"
         case 1: l.addProject("Project \(word)", area: areas.randomElement(using: &random)?.id, undo: undo); return "add project"
         case 2:
@@ -79,7 +80,7 @@ struct IncrementalSnapshotTests {
             l.delete(r, undo: undo)
             return "delete a \(r.type)"
         case 13:
-            let gone = [RecordType.todo, .note, .project, .heading, .area].flatMap { l.trashedStates($0) }
+            let gone = [RecordType.todo, .note, .project, .folder, .heading, .area].flatMap { l.trashedStates($0) }
             guard let r = gone.randomElement(using: &random)?.ref else { return "nothing" }
             l.restore(r, undo: undo)
             return "restore a \(r.type)"
@@ -95,7 +96,20 @@ struct IncrementalSnapshotTests {
             guard let link = s.links.randomElement(using: &random) else { return "nothing" }
             l.unlink(link.from, link.to, undo: undo)
             return "unlink"
-        case 17: if undo.canUndo { undo.undo() }; return "undo"
+        case 17, 18:
+            let places = [NotePlace(), areas.randomElement(using: &random).map { NotePlace(area: $0.id) }, projects.randomElement(using: &random).map { NotePlace(project: $0.id) },
+                          folders.randomElement(using: &random).map { NotePlace(folder: $0.id) }].compactMap(\.self)
+            l.addFolder("Folder \(word)", in: places.randomElement(using: &random)!, undo: undo)
+            return "add folder"
+        case 19:
+            guard let n = s.notes.randomElement(using: &random), let f = folders.randomElement(using: &random) else { return "nothing" }
+            l.moveNotes([n.id], to: NotePlace(folder: f.id), undo: undo)
+            return "move a note to a folder"
+        case 20, 21:
+            guard let f = folders.randomElement(using: &random), let to = folders.randomElement(using: &random) else { return "nothing" }
+            l.moveFolder(f.id, to: Bool.random(using: &random) ? NotePlace(folder: to.id) : NotePlace(area: areas.randomElement(using: &random)?.id), undo: undo)
+            return "move a folder"
+        case 22: if undo.canUndo { undo.undo() }; return "undo"
         default: if undo.canRedo { undo.redo() }; return "redo"
         }
     }

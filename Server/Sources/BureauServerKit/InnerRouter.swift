@@ -139,7 +139,8 @@ public struct InnerRouter: Sendable {
                 let body = try JSONDecoder().decode(PullRequest.self, from: request.body)
                 let store = self.store
                 presence.pulls(caller.deviceID)
-                return try Self.json(try await blocking { try store.pull(body, as: principal) })
+                let version = request.header(Wire.Header.protocolVersion).flatMap { Int($0) } ?? ProtocolVersion.minimumSupported
+                return try Self.json(try await blocking { try store.pull(body, as: principal, version: version) })
             case Wire.Route.wait:
                 if case .agent(let policy, _) = principal, policy.paused { throw PullError.agentPaused }
                 let body = try JSONDecoder().decode(WaitRequest.self, from: request.body)

@@ -329,7 +329,8 @@ extension ServerStore {
         }
         var fields: Fields = [:]
         if !isGiven(note, was), isGiven(kept, keptWas) { fields["title"] = note.fields["title"] }
-        if kept.fields["area"]?.string == nil, kept.fields["project"]?.string == nil { for key in ["area", "project"] { if let v = note.fields[key], v != .null { fields[key] = v } } }
+        let places = ["area", "project", Schema.folder]
+        if places.allSatisfy({ kept.fields[$0]?.string == nil }) { for key in places { if let v = note.fields[key], v != .null { fields[key] = v } } }
         if note.fields["pinned"]?.bool == true, kept.fields["pinned"]?.bool != true { fields["pinned"] = .bool(true) }
         if case .array(let tags)? = note.fields["tags"], !tags.isEmpty {
             var all: [Value] = []

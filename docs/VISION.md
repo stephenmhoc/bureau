@@ -20,7 +20,7 @@ I want one app for all three. Agents should reach it as easily as they reach Not
 
 A native Mac and iPhone app (SwiftUI) that combines:
 
-- **Areas on top:** Work, Personal or whatever else there is. Each has its to-dos, notes, projects and blog, and links go across them. A to-do or a note can start in the Inbox, be given an area, and be put back.
+- **Areas on top:** Work, Personal or whatever else there is. Each has its to-dos, notes in folders, projects and blog, and links go across them. A to-do or a note can start in the Inbox, be given an area, and be put back.
 - **To-dos like Things 3:** Today, Upcoming and Logbook, with Projects inside areas. Today is home. To-dos are always visible.
 - **Notes like Apple Notes:** Markdown, images and tables. Notes agents write sit alongside mine. Any note can be pinned to Today.
 - **Blogging like Quill:** any note can be published to Ghost or Micro.blog, reusing Quill's publishing code.

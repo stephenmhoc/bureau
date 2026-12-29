@@ -80,7 +80,12 @@ enum SampleData {
         lib.addTodo("Learn to play the piano", at: .anytime)
         lib.addTodo("Get three quotes", at: .project(kitchen))
 
-        lib.addNote("Lentil soup", body: "Red lentils, cumin, a lemon at the end.", in: NotePlace(area: personal))
+        if let recipes = lib.addFolder("Recipes", in: NotePlace(area: personal)), let baking = lib.addFolder("Baking", in: NotePlace(folder: recipes)),
+           let clients = lib.addFolder("Clients", in: NotePlace(area: work)) {
+            lib.addNote("Lentil soup", body: "Red lentils, cumin, a lemon at the end.", in: NotePlace(folder: recipes))
+            lib.addNote("Rye loaf", body: "Dark rye, treacle, a long wait.", in: NotePlace(folder: baking))
+            lib.addNote("Northwind kickoff", body: "They want it before the spring sale.", in: NotePlace(folder: clients))
+        }
         lib.addNote("Lisbon", body: "- Tram 28 early\n- The tile museum", in: NotePlace(area: personal))
         lib.addNote("Why I plan on paper first", body: "A page has edges, and a list on a screen doesn’t.", in: NotePlace(project: blog), isPost: true)
         lib.addNote("Names for the boat", body: "Heron. Second Wind. Not Second Wind.")

@@ -86,11 +86,21 @@ struct DeleteListAlert: ViewModifier {
             if keeps(ref) { Button("Delete, Keep What’s in It") { deleting = nil; delete(ref, true) } }
             Button("Cancel", role: .cancel) { deleting = nil }
         } message: { ref in
-            Text((question?.message ?? "There’s nothing in it any more.") + (keeps(ref) ? " Or keep it: to-dos and notes move to the Inbox, and projects stay in the sidebar." : ""))
+            Text((question?.message ?? "There’s nothing in it any more.") + (keeps(ref) ? " " + kept(ref) : ""))
         }
     }
 
-    private func keeps(_ ref: RecordRef) -> Bool { ref.type == .area && library.syncsInbox && library.questionBeforeDeleting(ref) != nil }
+    /// A project always goes whole.
+    private func keeps(_ ref: RecordRef) -> Bool {
+        let hasPlace = ref.type == .folder ? library.syncsInbox || library.snapshot.folder(ref.id)?.place.isInbox == false : ref.type == .area && library.syncsInbox
+        return hasPlace && library.questionBeforeDeleting(ref) != nil
+    }
+
+    private func kept(_ ref: RecordRef) -> String {
+        guard ref.type == .folder else { return "Or keep it: to-dos and notes move to the Inbox, and projects and folders stay in the sidebar." }
+        let s = library.snapshot, place = s.folder(ref.id)?.place ?? NotePlace()
+        return place.isInbox ? "Or keep it: notes move to the Inbox, and folders stay in the sidebar." : "Or keep it: it moves to “\(place.list.title(in: s))”."
+    }
 }
 
 extension RejectedChange {
@@ -103,6 +113,7 @@ extension RejectedChange {
         case .note: "note"
         case .project: "project"
         case .area: "area"
+        case .folder: "folder"
         case .heading: "heading"
         case .attachment: "attachment"
         case .link: "link"

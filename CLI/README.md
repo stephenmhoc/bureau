@@ -31,9 +31,9 @@ cd CLI && swift build && swift test
 | `bureau add "<text>"` | Quick Entry text: `bureau add "Call the bank tomorrow 9am #Personal @errand !fri"`. `--notes`, `--list <project/area/inbox>`, `--when <date/anytime>`, `--deadline <day/none>` override what the text says; `--repeat "every 2 weeks on mon"` makes it come round; `--tag t` (repeatable) adds tags. Prints the new short id. |
 | `bureau done <id or words>` | Completes one to-do: by id or short id, or by words that match exactly one open to-do. Several matches are listed and nothing changes (exit 1). |
 | `bureau find <words>` | Full-text search, every word a prefix, open to-dos first. `--limit N` (50). |
-| `bureau note list` | Notes, most recently edited first. `--list <project/area>`, `--limit N` (50). |
+| `bureau note list` | Notes, most recently edited first. `--list <project/area/folder>`, `--limit N` (50). |
 | `bureau note show <id, title or words>` | A note's text. |
-| `bureau note new "<title>"` | A new note, its text from `--body` or stdin; `--list <project/area>`. |
+| `bureau note new "<title>"` | A new note, its text from `--body` or stdin; `--list <project/area/folder>`. |
 | `bureau note edit <id, title or words>` | `--old` with `--new` (the old text must be in the note exactly once), `--append`, `--stdin` for the whole text, `--title`; with none, opens `$EDITOR`. Changes made elsewhere meanwhile are merged. |
 | `bureau journal [id or title]` | The latest journal entry, or one of them. `--list` lists them. |
 | `bureau nightly ["<note>"]` | Leaves Nightly a note for tonight, in place of any before it; alone, shows it; `--clear` takes it back. |

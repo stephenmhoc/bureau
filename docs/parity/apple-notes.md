@@ -44,8 +44,8 @@ Bureau notes are stored as Markdown (CommonMark + GFM tables and task lists). Fo
 
 ## 2. Organisation
 
-- [x] Folders, including nested folders (drag a folder onto another) — deliberate difference: a note is in the Inbox, an area or a project, the same as a to-do. There are no folders (0.7)
-- [ ] Move note to folder via drag to sidebar or Move menu — not yet compared
+- [x] Folders, including nested folders (drag a folder onto another) — matches, with one difference: folders are in an area or a project, whose own page shows them beside its to-dos (0.8)
+- [ ] Move note to folder via drag to sidebar or Move menu — built (0.8), not yet compared
 - [ ] Smart Folders built from rules (tags, dates, attachments, checklists, etc.) — not yet compared
 - [ ] Tags: typing #tag in a note body creates a tag; tag browser in sidebar — not yet compared
 - [ ] Tag browser: select multiple tags to filter (any/all) — not yet compared
@@ -54,7 +54,7 @@ Bureau notes are stored as Markdown (CommonMark + GFM tables and task lists). Fo
 - [ ] Group notes by date (Today, Previous 7 Days, …) in list view — not yet compared
 - [ ] List view vs Gallery view (thumbnails) toggle — not yet compared
 - [ ] Note list preview shows title, date and first line of body; attachment thumbnail — not yet compared
-- [ ] Folder note counts in sidebar — not yet compared
+- [x] Folder note counts in sidebar — deliberate difference: the count is on the folder's row in its area and in Notes; the sidebar only counts what's to do
 - [ ] "All iCloud" / account-level views across folders — not yet compared
 - [ ] Open a note in a separate window (double-click) — not yet compared
 

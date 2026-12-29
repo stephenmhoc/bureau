@@ -21,7 +21,7 @@ struct TodoListView: View {
         let content = dated.content
         let tags = model.filterTags
         let trashedLists = model.list == .trash ? library.trashedLists() : []
-        let noteSections = library.snapshot.notesUnderTodos(in: model.list), notes = noteSections.flatMap(\.notes), pinned = model.list == .today ? library.snapshot.pinnedNotes : []
+        let noteSections = library.snapshot.notesUnderTodos(in: model.list), folders = library.snapshot.folders(in: model.list), notes = noteSections.flatMap(\.notes), pinned = model.list == .today ? library.snapshot.pinnedNotes : []
         let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
         GeometryReader { geo in
             // The mockups' column: 44pt in from the pane, checkboxes 8pt further, at most ~620pt wide.
@@ -92,7 +92,7 @@ struct TodoListView: View {
                 }
 
                 // The notes in an area, a project or the Inbox, after its to-dos.
-                ForEach(noteSections) { section in
+                ForEach(noteSections.isEmpty && !folders.isEmpty ? [NoteSection(id: "notes", title: "Notes", notes: [])] : noteSections) { section in
                     Text(section.title)
                         .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -101,6 +101,11 @@ struct TodoListView: View {
                         .padding(.top, 24).padding(.bottom, 4)
                         .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                         .plainRow()
+                    ForEach(folders) { folder in
+                        FolderRow(folder: folder, model: model)
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
+                            .plainRow()
+                    }
                     ForEach(section.notes) { note in
                         ListNoteRow(note: note, model: model)
                             .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
@@ -112,7 +117,7 @@ struct TodoListView: View {
                     projectEnd(projectID, inset: inset, trail: trail)
                 }
 
-                if isEmpty(content) && notes.isEmpty && trashedLists.isEmpty && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
+                if isEmpty(content) && notes.isEmpty && folders.isEmpty && trashedLists.isEmpty && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
                     EmptyListView(list: model.list)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 70)
@@ -488,6 +493,10 @@ struct ListHeader: View {
                 }
                 Spacer()
                 if case .project(let p) = model.list { projectMenu(p) }
+                if case .area = model.list {
+                    Button { model.newFolder() } label: { Image(systemName: "folder.badge.plus") }
+                        .buttonStyle(.borderless).help("New Folder").accessibilityLabel("New Folder")
+                }
                 if model.list == .trash {
                     // As in Things: the Trash's header has its Empty Trash button.
                     Button("Empty Trash") { model.askToEmptyTrash() }
@@ -533,6 +542,7 @@ struct ListHeader: View {
         Menu {
             Button("Complete Project") { model.completeProject(id) }
             Button("New Heading") { model.newHeading() }
+            Button("New Folder") { model.newFolder() }
             Divider()
             Button("Anytime") { library.set(RecordRef(.project, id), ["when": nil], undo: undoManager, action: "Change When") }
             Divider()
@@ -797,6 +807,7 @@ private struct TrashedListRow: View {
     private var kind: String {
         switch list.ref.type {
         case .area: "Area"
+        case .folder: "Folder"
         case .heading: "Heading"
         case .note: "Note"
         default: "Project"
@@ -806,6 +817,7 @@ private struct TrashedListRow: View {
     private var symbol: String {
         switch list.ref.type {
         case .area: areaSymbol(list.title)
+        case .folder: "folder"
         case .heading: "text.line.first.and.arrowtriangle.forward"
         case .note: "note.text"
         default: "circle"
@@ -938,6 +950,7 @@ private extension ListID {
         case .repeating: "repeat"
         case .notes, .handwritten, .journal, .areaNotes: "note.text"
         case .areaBlog: "newspaper"
+        case .folder: "folder"
         case .area: "square.stack"
         case .areaTodos: "checkmark.square"
         case .project: "circle.dashed"
@@ -957,6 +970,7 @@ private extension ListID {
         case .repeating: "No repeating to-dos."
         case .notes, .handwritten, .areaNotes: "No notes yet."
         case .areaBlog: "No posts yet. A new note here is one."
+        case .folder: "Nothing in this folder yet."
         case .journal: "Nothing from your agents yet."
         case .area: "Nothing in this area yet."
         case .areaTodos: "No to-dos in this area yet."

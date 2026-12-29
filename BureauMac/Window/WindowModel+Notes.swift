@@ -162,10 +162,11 @@ extension WindowModel: NoteHost {
         listFocusRequest += 1
     }
 
-    /// Shows a note in its area's notes, the journal, or for one in the Inbox over that.
+    /// Shows a note in its folder, its area's notes, the journal, or for one in the Inbox over that.
     func revealNote(_ id: UUID, finding words: SearchWords? = nil) {
         guard let note = library.snapshot.note(id) else { return }
-        guard let home: ListID = note.kind == .journal ? .journal : library.snapshot.areaID(of: note).map(ListID.areaNotes) ?? (note.inInbox ? nil : .notes) else {
+        let home = library.snapshot.page(of: note)
+        if home == .inbox {
             if isSearching || list.isNotes && !orderedNotes.contains(where: { $0.id == id }) { go(to: library.inboxOrHome) }
             if list.isNotes { noteSelection = [id] } else { openNoteOverList(id) }
             if let words, noteEditor?.id == id { noteEditor?.find(words) }
@@ -201,7 +202,7 @@ extension WindowModel: NoteHost {
 
     // MARK: Commands
 
-    /// A new note, in the area or project shown or else the Inbox, with the cursor in its title. In a blog it's a post.
+    /// A new note, in the area, project or folder shown or else the Inbox, with the cursor in its title. In a blog it's a post.
     func newNote() {
         saveEdits()
         let isBlog = if case .areaBlog = list { true } else { false }
@@ -257,14 +258,14 @@ extension WindowModel: NoteHost {
         board.setMarkdown(text { RichText([RichText.Block(.heading(1), [RichText.Run($0)])]).markdown() }, plain: text { $0 }, html: RichText(blocks).html())
     }
 
-    /// Notes dropped on a list in the sidebar: an area, one of its lists or a project takes them, its blog makes posts of
+    /// Notes dropped on a list in the sidebar: an area, one of its lists, a project or a folder takes them, its blog makes posts of
     /// them, the Inbox takes them out of theirs, and the Trash deletes them.
     func dropNotes(_ ids: [UUID], onSidebar target: ListID) -> Bool {
         let notes = ids.compactMap { library.snapshot.note($0) }
         guard !notes.isEmpty else { return false }
         switch target {
         case .trash: deleteNotes(notes.map(\.id))
-        case .area, .areaTodos, .areaNotes, .areaBlog, .project, .inbox:
+        case .area, .areaTodos, .areaNotes, .areaBlog, .project, .folder, .inbox:
             let mine = notes.filter { $0.kind != .journal }.map(\.id)
             guard !mine.isEmpty else { return false }
             Self.animated { session.perform {

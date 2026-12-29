@@ -65,7 +65,7 @@ public enum Schema {
     /// The pseudo-clock a purge leaves: once a record has it, its fields are gone and no op writes to it again.
     public static let purged = "_purged"
     /// The types that go to the Trash, and so can be purged from it. An attachment goes with what it belongs to.
-    public static let purgeable: Set<RecordType> = [.area, .project, .heading, .todo, .note, .attachment]
+    public static let purgeable: Set<RecordType> = [.area, .project, .folder, .heading, .todo, .note, .attachment]
 
     /// Set when an attachment is made, and never again.
     public static let fixedAttachmentFields: Set<String> = ["owner", "blob", "key", "mime", "size"]
@@ -126,6 +126,16 @@ public enum Schema {
             FieldSpec("source", .string),
             FieldSpec(discarded, .bool),
         ],
+        /// Holds notes, and other folders. Like a note it's in an area, a project or a folder, or in none of them, and what's in
+        /// it is wherever it is.
+        .folder: [
+            FieldSpec("title", .string, required: true),
+            FieldSpec("area", .ref(.area)),
+            FieldSpec("project", .ref(.project)),
+            FieldSpec(folder, .ref(.folder)),
+            FieldSpec("sortKey", .sortKey),
+            FieldSpec(discarded, .bool),
+        ],
         .note: [
             FieldSpec("title", .string),
             FieldSpec(body, .text),
@@ -135,6 +145,7 @@ public enum Schema {
             FieldSpec("kind", .oneOf(NoteKind.allCases.map(\.rawValue)), required: true),
             FieldSpec("area", .ref(.area)),
             FieldSpec("project", .ref(.project)),
+            FieldSpec(folder, .ref(.folder)),
             FieldSpec("pinned", .bool),
             FieldSpec("readAt", .timestamp),
             FieldSpec("tags", .strings),
@@ -202,6 +213,10 @@ public enum Schema {
 
     public static let agentRules = "agentRules", defaultArea = "defaultArea", handwrittenArea = "handwrittenArea"
     public static let blog = "blog", post = "post"
+    /// The folder a note or another folder is in. One that names a folder is there, whatever area or project it names too.
+    public static let folder = "folder"
+    /// How deep folders may go, one inside another.
+    public static let maxFolderDepth = 20
 
     /// The one settings record's id.
     public static let settings = RecordRef(.settings, UUID(uuidString: "5E771465-0000-4000-8000-000000000001")!)

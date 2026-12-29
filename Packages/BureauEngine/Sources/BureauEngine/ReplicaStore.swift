@@ -400,7 +400,7 @@ public final class ReplicaStore: @unchecked Sendable {
         guard try snapshot(ref, db) == nil, let refused = try refusedCreates(db).first(where: { $0.op.record == ref }) else { return }
         try resend(ref, code: refused.code, reason: refused.reason, db)
         switch ref.type {
-        case .area, .project, .heading:
+        case .area, .project, .folder, .heading:
             try resendAllRefused(db)
             try requeue(db) { $0.record != ref }
         // What belongs to it: its images, and links to and from it. One already waiting to go again goes after it.
@@ -423,19 +423,26 @@ public final class ReplicaStore: @unchecked Sendable {
             SELECT op FROM outbox o WHERE sent = 0 AND NOT EXISTS (SELECT 1 FROM outbox s WHERE s.type = o.type AND s.id = o.id AND (s.sent = 1 OR s.acked_seq IS NOT NULL))
             ORDER BY local
             """).map { try JSON.decode(Op.self, $0) }.filter { $0.kind.isCreate && matching($0) }
-        for op in creates.sorted(by: Self.listsFirst) where try viewState(op.record, db)?.deleted == false {
+        for op in try listsFirst(creates, \.self, db) where try viewState(op.record, db)?.deleted == false {
             try resend(op.record, code: "", reason: "", db)
         }
     }
 
-    private static func listsFirst(_ a: Op, _ b: Op) -> Bool {
-        func rank(_ op: Op) -> Int { RecordType.allCases.firstIndex(of: op.record.type) ?? 0 }
-        return (rank(a), a.clock) < (rank(b), b.clock)
+    /// Lists before what's in them, and a folder before those in it, whichever was made first.
+    private func listsFirst<T>(_ all: [T], _ op: (T) -> Op, _ db: Database) throws -> [T] {
+        func depth(_ ref: RecordRef) throws -> Int {
+            guard ref.type == .folder else { return 0 }
+            var at = try viewState(ref, db), depth = 0
+            while depth < Placing.maxDepth, let id = at?.fields[Schema.folder]?.string.flatMap(UUID.init(uuidString:)) { (at, depth) = (try viewState(RecordRef(.folder, id), db), depth + 1) }
+            return depth
+        }
+        return try all.map { x in (x, RecordType.allCases.firstIndex(of: op(x).record.type) ?? 0, try depth(op(x).record), op(x).clock) }
+            .sorted { ($0.1, $0.2, $0.3) < ($1.1, $1.2, $1.3) }.map(\.0)
     }
 
     /// Sends every record the server refused to create again, or those `matching`, lists before what's in them.
     private func resendAllRefused(_ db: Database, matching: (Op) -> Bool = { _ in true }) throws {
-        let refused = try refusedCreates(db).filter { matching($0.op) }.sorted { Self.listsFirst($0.op, $1.op) }
+        let refused = try listsFirst(refusedCreates(db).filter { matching($0.op) }, { $0.op }, db)
         for r in refused { try resend(r.op.record, code: r.code, reason: r.reason, db) }
     }
 
@@ -558,7 +565,14 @@ public final class ReplicaStore: @unchecked Sendable {
         for row in try Row.fetchAll(db, sql: "SELECT state, restore FROM lost") { held.append((try JSON.decode(RecordState.self, row["state"]), row["restore"])) }
         // Lists before what's in them.
         let order = Dictionary(uniqueKeysWithValues: RecordType.allCases.enumerated().map { ($1, $0) })
-        held.sort { (order[$0.was.ref.type]!, $0.was.ref.id.uuidString) < (order[$1.was.ref.type]!, $1.was.ref.id.uuidString) }
+        let folders = Dictionary(uniqueKeysWithValues: held.filter { $0.was.ref.type == .folder }.map { ($0.was.ref.id, $0.was) })
+        func depth(_ s: RecordState) -> Int {
+            var at = s, depth = 0
+            while depth < Placing.maxDepth, let id = at.fields[Schema.folder]?.string.flatMap(UUID.init(uuidString:)), let next = folders[id] { (at, depth) = (next, depth + 1) }
+            return depth
+        }
+        let depths = folders.mapValues(depth)
+        held.sort { (order[$0.was.ref.type]!, depths[$0.was.ref.id] ?? 0, $0.was.ref.id.uuidString) < (order[$1.was.ref.type]!, depths[$1.was.ref.id] ?? 0, $1.was.ref.id.uuidString) }
         let ops = try held.flatMap { try missing($0.was, restore: $0.restore, db) }
         let first = min(try Int64.fetchOne(db, sql: "SELECT MIN(local) FROM outbox") ?? 0, 0) - Int64(ops.count)
         for (i, op) in ops.enumerated() {
@@ -631,6 +645,7 @@ public final class ReplicaStore: @unchecked Sendable {
         return switch type {
         case .todo: place.merging(["title": "", "state": "canceled"]) { $1 }
         case .note: place.merging(["kind": "note"]) { $1 }
+        case .folder: place.merging(["title": ""]) { $1 }
         case .heading: ["title": "", "project": .ref(project ?? .v7())]
         case .project: place.filter { $0.key == "area" }.merging(["title": ""]) { $1 }
         default: ["title": ""]
@@ -1077,7 +1092,7 @@ public struct RejectedChange: Sendable, Hashable, Identifiable {
         let fields = kept ? shown?.fields ?? written : written
         title = (shown?.fields["title"] ?? written["title"])?.string.flatMap { $0.isEmpty ? nil : $0 }
         let state = RecordState(ref: op.record, fields: fields, clocks: [:], deleted: false, createdBy: op.actor, updatedBy: op.actor, seq: 0)
-        let parts = ReplicaStore.searchText(state)
+        let parts = op.record.type == .folder ? (title: title ?? "", body: "") : ReplicaStore.searchText(state)
         text = [parts?.title, parts?.body].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

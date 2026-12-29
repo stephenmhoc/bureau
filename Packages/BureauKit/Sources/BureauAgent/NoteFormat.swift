@@ -11,6 +11,8 @@ public struct NoteJSON: Codable, Equatable, Sendable {
     public var kind: String
     public var project: RefJSON?
     public var area: RefJSON?
+    /// The folder it's in, which may be in others.
+    public var folder: RefJSON?
     public var tags: [String]
     public var pinned: Bool
     public var createdBy: String
@@ -29,8 +31,9 @@ public struct NoteJSON: Codable, Equatable, Sendable {
         shortId = ShortID.of(n.id)
         title = n.displayTitle
         kind = n.kind.rawValue
-        project = s.project(n.project).map { RefJSON(id: ShortID.full($0.id), title: $0.title) }
-        area = s.area(n.area ?? s.project(n.project)?.area).map { RefJSON(id: ShortID.full($0.id), title: $0.title) }
+        project = s.project(s.projectID(of: n)).map { RefJSON(id: ShortID.full($0.id), title: $0.title) }
+        area = s.area(s.areaID(of: n)).map { RefJSON(id: ShortID.full($0.id), title: $0.title) }
+        folder = s.folder(n.folder).map { RefJSON(id: ShortID.full($0.id), title: $0.title) }
         tags = n.tags
         pinned = n.pinned
         createdBy = n.createdBy.description
@@ -50,6 +53,7 @@ public struct NoteJSON: Codable, Equatable, Sendable {
         try c.encode(kind, forKey: .kind)
         try c.encode(project, forKey: .project)
         try c.encode(area, forKey: .area)
+        try c.encode(folder, forKey: .folder)
         try c.encode(tags, forKey: .tags)
         try c.encode(pinned, forKey: .pinned)
         try c.encode(createdBy, forKey: .createdBy)
@@ -94,7 +98,7 @@ public extension Printer {
     /// `2e3f4a5b  Title  (Yesterday · Garden · from claude-code)`
     func line(_ n: Note) -> String {
         var details = [day(n.kind == .journal ? n.createdAt : n.editedAt)]
-        if let p = snapshot.project(n.project) { details.append(p.title) } else if let a = snapshot.area(n.area) { details.append(a.title) }
+        if let home = snapshot.homeTitle(of: n) { details.append(home) }
         if let s = n.scan { details.append("\(s.from): \(s.document), page \(s.page) of \(s.pages)") }
         details += n.tags.map { "@" + $0 }
         if let agent = n.agentName { details.append("from " + agent) }

@@ -2,7 +2,8 @@ import Foundation
 
 /// The protocol version every request carries. The server refuses clients below its minimum.
 public enum ProtocolVersion {
-    public static let current = 1
+    /// 2 has folders.
+    public static let current = 2
     public static let minimumSupported = 1
 }
 

@@ -34,7 +34,7 @@ struct NotePresenter: ViewModifier {
     }
 }
 
-/// Moves notes to the Inbox, an area or a project.
+/// Moves notes to the Inbox, an area, a project or a folder.
 private struct NoteMovePicker: View {
     let notes: [UUID]
     let model: ScreenModel
@@ -42,38 +42,20 @@ private struct NoteMovePicker: View {
     @State private var query = ""
     @State private var highlight: Int?
 
-    private struct Destination: Identifiable {
-        var title: String
-        var symbol: String
-        var tint: Color
-        var level = 0
-        var place: NotePlace
-        var id: NotePlace { place }
-    }
-
-    private var all: [Destination] {
-        let s = model.library.snapshot
-        func project(_ p: Project, _ level: Int) -> Destination {
-            Destination(title: p.title.isEmpty ? "New Project" : p.title, symbol: "circle", tint: Palette.blue, level: level, place: NotePlace(project: p.id))
-        }
-        return (model.library.syncsInbox ? [Destination(title: "Inbox", symbol: "tray", tint: Palette.blue, place: NotePlace())] : [])
-            + s.projects.filter { $0.area == nil && $0.isOpen }.map { project($0, 0) }
-            + s.areas.flatMap { a in
-                [Destination(title: a.title.isEmpty ? "New Area" : a.title, symbol: areaSymbol(a.title), tint: Palette.metaIcon, place: NotePlace(area: a.id))]
-                    + s.projects.filter { $0.area == a.id && $0.isOpen }.map { project($0, 1) }
-            }
+    private var all: [FilingPlace] {
+        (model.library.syncsInbox ? [FilingPlace(place: NotePlace(), title: "Inbox", symbol: "tray")] : []) + model.library.snapshot.filingPlaces()
     }
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let list = q.isEmpty ? all : all.filter { $0.title.localizedStandardContains(q) }
-        let places = Set(notes.compactMap(model.library.snapshot.note).map { NotePlace(area: $0.project == nil ? $0.area : nil, project: $0.project) })
+        let places = Set(notes.compactMap(model.library.snapshot.note).map(\.place))
         PickerFrame(title: notes.count == 1 ? "Move Note" : "Move Notes", prompt: "Search lists", query: $query, inPopover: false, isLong: true,
                     highlighted: highlight.flatMap { list.indices.contains($0) ? AnyHashable(list[$0].id) : nil }, onKey: { key in
             if key == .enter { if let highlight, list.indices.contains(highlight) { move(list[highlight].place) } } else { highlight = highlight.moved(key, of: list.count) }
         }) {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, d in
-                PickerRow(title: d.title, symbol: d.symbol, tint: d.tint, isOn: places == [d.place], isHighlighted: i == highlight) { move(d.place) }
+                PickerRow(title: q.isEmpty ? d.title : d.inside.map { "\(d.title) (\($0))" } ?? d.title, symbol: d.symbol, tint: d.tint, isOn: places == [d.place], isHighlighted: i == highlight) { move(d.place) }
                     .padding(.leading, q.isEmpty ? CGFloat(d.level) * 22 : 0)
                     .id(d.id)
             }

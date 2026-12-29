@@ -41,6 +41,9 @@ public enum Principal: Sendable {
             switch state.ref.type {
             case .area, .project, .heading, .todo:
                 return p.contains(.readTodos)
+            case .folder:
+                // Only what it's called: see `mayName`.
+                return false
             case .note:
                 // Whether a purged note was in the journal is gone.
                 if state.purged { return p.contains(.readJournal) && p.contains(.readNotes) }
@@ -56,10 +59,10 @@ public enum Principal: Sendable {
         }
     }
 
-    /// Whether the caller may know what an area or project is called, though not what's to do in it: an agent that works on
-    /// notes only has to file them somewhere.
+    /// Whether the caller may know what an area, project or folder is called, though not what's to do in it or how it came to be
+    /// so: an agent that works on notes has to file them somewhere.
     func mayName(_ state: RecordState) -> Bool {
-        guard case .agent(let policy, _) = self, [.area, .project].contains(state.ref.type), !state.purged else { return false }
+        guard case .agent(let policy, _) = self, [.area, .project, .folder].contains(state.ref.type), !state.purged else { return false }
         return !policy.permissions.isDisjoint(with: Self.notesPermissions)
     }
     private static let notesPermissions: Set<Permission> = [.readNotes, .writeNotes, .editMyNotes]
@@ -74,6 +77,7 @@ public enum Principal: Sendable {
             let p = policy.permissions, notes = p.contains(.readNotes) || p.contains(.readJournal)
             switch type {
             case .area, .project: return p.contains(.readTodos) || !p.isDisjoint(with: Self.notesPermissions)
+            case .folder: return !p.isDisjoint(with: Self.notesPermissions)
             case .heading, .todo: return p.contains(.readTodos)
             case .note: return notes
             default: return !wholeLibrary && (notes || p.contains(.readTodos))
@@ -85,7 +89,8 @@ public enum Principal: Sendable {
 public enum PullError: Error, Equatable {
     case agentPaused
     case revoked
-    /// An app that doesn't know what to do about a restore may hold what this server lost. It keeps that until it's updated.
+    /// An app that doesn't know what to do about a restore may hold what this server lost, and one from before a type of record
+    /// can't read an answer with one in it. It keeps what it has until it's updated.
     case updateRequired
 }
 
@@ -200,7 +205,7 @@ public final class ServerStore: Sendable {
         }
         m.registerMigration("v5 references") { db in
             // What each record refers to, for finding what refers to one. Without these, every new record reads them all.
-            for key in Self.referenceKeys {
+            for key in ["project", "heading", "owner", "from", "to"] {
                 try db.execute(sql: "CREATE INDEX record_\(key) ON record(\(Self.reference(key))) WHERE \(Self.reference(key)) IS NOT NULL")
             }
             // What agents and the server's own jobs did lately, which every note I ever wrote would otherwise be read for.
@@ -261,6 +266,9 @@ public final class ServerStore: Sendable {
             // Handwritten notes that a device with the whole library made here after a restore, which is sending them back. What
             // another says a page's note is called, or where it's filed, could be a way to that page.
             try db.execute(sql: "CREATE TABLE scan_sent (note TEXT NOT NULL PRIMARY KEY) WITHOUT ROWID")
+        }
+        m.registerMigration("v11 folders") { db in
+            try db.execute(sql: "CREATE INDEX record_folder ON record(\(Self.reference(Schema.folder))) WHERE \(Self.reference(Schema.folder)) IS NOT NULL")
         }
         return m
     }
@@ -491,7 +499,7 @@ public final class ServerStore: Sendable {
         }
     }
 
-    static let referenceKeys = ["project", "heading", "owner", "from", "to"]
+    static let referenceKeys = ["project", "folder", "heading", "owner", "from", "to"]
     /// A reference as it's indexed: written in lowercase, compared that way whatever wrote it. A query finds the index
     /// only by the same expression.
     static func reference(_ key: String) -> String { "lower(json_extract(fields, '$.\(key)'))" }
@@ -499,7 +507,7 @@ public final class ServerStore: Sendable {
     static let refersTo = "(" + referenceKeys.map { "\(reference($0)) = ?" }.joined(separator: " OR ") + ")"
     static func referenceArguments(_ ref: RecordRef) -> StatementArguments {
         let id = ref.id.uuidString.lowercased(), text = ref.description.lowercased()
-        return [id, id, text, text, text]
+        return [id, id, id, text, text, text]
     }
 
     /// Rejections that may succeed later, so they aren't remembered against the op id.
@@ -558,7 +566,7 @@ public final class ServerStore: Sendable {
     private func apply(_ sent: Op, as principal: Principal, now: Date, _ db: Database) throws -> OpResult {
         try OpValidator.validate(sent)
         // What an agent read is what the server gave it, so it's looked up, not taken from the agent.
-        var op = sent.actor.isAgent ? sent.withoutBaseBody : sent
+        var op = Self.outOfItsFolder(sent.actor.isAgent ? sent.withoutBaseBody : sent)
         guard principal.owns(op.actor) else { throw OpError.forbidden("ops must be signed as yourself") }
         let nowMillis = UInt64(max(0, now.timeIntervalSince1970 * 1000))
         guard op.clock.millis <= nowMillis + HybridClock.maxSkewMillis, op.clock.counter < UInt32.max / 2 else {
@@ -633,6 +641,7 @@ public final class ServerStore: Sendable {
             guard rev >= 0, let row = try? Self.revisionRow(note: op.record.id.uuidString, id: rev, db), (try? Self.revision(row, floor)) != nil else { return nil }
             return row["body"]
         } }
+        if op.record.type == .folder, outcome.before[Schema.folder] != nil || existing == nil { try checkNesting(outcome.state, db) }
         if case .noteEdit = op.kind, op.actor.isAgent, !outcome.state.purged {
             try AccessCheck.checkMerged(outcome.state.fields[Schema.body]?.string ?? "", was: existing?.fields[Schema.body]?.string ?? "")
         }
@@ -652,6 +661,36 @@ public final class ServerStore: Sendable {
             try purgeAttachment(committed.state, clock: op.clock, now: now, db)
         }
         return committed.result
+    }
+
+    /// An app from before folders says only which area and project a note goes to. That takes it out of any folder too, or the
+    /// note would stay where it was, and be in two places at once.
+    private static func outOfItsFolder(_ op: Op) -> Op {
+        guard op.protocolVersion < RecordType.folder.since, op.record.type == .note, case .set(var f) = op.kind, f["area"] != nil || f["project"] != nil,
+              f[Schema.folder] == nil else { return op }
+        f[Schema.folder] = .null
+        return Op(id: op.id, actor: op.actor, record: op.record, kind: .set(f), clock: op.clock, protocolVersion: op.protocolVersion)
+    }
+
+    /// Two devices can each move a folder into the other's while offline. The second of those is refused, or both would be nowhere.
+    /// So is one that would put what's in it too deep.
+    private func checkNesting(_ folder: RecordState, _ db: Database) throws {
+        var at = folder, depth = 1
+        while let id = at.fields[Schema.folder]?.string.flatMap(UUID.init(uuidString:)) {
+            guard id != folder.ref.id else { throw OpError.invalid("a folder can't be inside itself") }
+            depth += 1
+            guard depth <= Schema.maxFolderDepth else { throw OpError.invalid("folders can't go that deep") }
+            guard let next = try load(RecordRef(.folder, id), db) else { break }
+            at = next
+        }
+        var level = [folder.ref.id]
+        while true {
+            level = try level.flatMap { try String.fetchAll(db, sql: "SELECT id FROM record WHERE type = 'folder' AND \(Self.reference(Schema.folder)) = ?", arguments: [$0.uuidString.lowercased()]) }
+                .compactMap(UUID.init(uuidString:))
+            guard !level.isEmpty else { return }
+            depth += 1
+            guard depth <= Schema.maxFolderDepth else { throw OpError.invalid("folders can't go that deep") }
+        }
     }
 
     /// Writes what the reducer made of an op: the record, its revision, and the op log entry.
@@ -742,7 +781,8 @@ public final class ServerStore: Sendable {
 
     // MARK: Pull
 
-    public func pull(_ request: PullRequest, as principal: Principal) throws -> PullResponse {
+    /// - Parameter version: the protocol version the caller speaks.
+    public func pull(_ request: PullRequest, as principal: Principal, version: Int = ProtocolVersion.current) throws -> PullResponse {
         if case .agent(let policy, _) = principal {
             if policy.revoked { throw PullError.revoked }
             if policy.paused { throw PullError.agentPaused }
@@ -751,6 +791,17 @@ public final class ServerStore: Sendable {
         if let answer = try checkOldPull(request, as: principal) { return answer }
         guard try notePull(request, as: principal) else { return PullResponse(records: [], cursor: request.since, more: false, resyncRequired: true) }
         return try db.read { db in
+            let lookup = { (ref: RecordRef) in self.current(ref, db) }
+            func isPlaced(_ state: RecordState) -> Bool {
+                Placing.placements(of: state.ref, fields: state.fields, lookup: { lookup($0)?.fields }).allSatisfy(principal.scope.contains)
+            }
+            // One it may not see is no reason to stop, and would say that it's there.
+            for type in RecordType.allCases where type.since > version {
+                for row in try Row.fetchAll(db, sql: "SELECT * FROM record WHERE type = ? AND seq > ?", arguments: [type.rawValue, request.since]) {
+                    let state = try Self.state(row)
+                    if !state.purged, isPlaced(state), principal.mayRead(state, lookup: lookup) || principal.mayName(state) { throw PullError.updateRequired }
+                }
+            }
             let limit = max(1, min(request.limit, 1000))
             var rows = try Row.fetchAll(db, sql: "SELECT * FROM record WHERE seq > ? ORDER BY seq, type, id LIMIT ?",
                                         arguments: [request.since, limit + 1])
@@ -764,14 +815,13 @@ public final class ServerStore: Sendable {
                 rows += rest.filter { !page.contains("\($0["type"] as String)/\($0["id"] as String)") }
                 more = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM record WHERE seq > ?)", arguments: [last]) ?? false
             }
-            let lookup = { (ref: RecordRef) in self.current(ref, db) }
             var visible: [RecordState] = [], hidden: [RecordRef] = [], purged: [RecordRef] = []
             for row in rows {
                 let state = try Self.state(row)
+                if state.ref.type.since > version { continue }
                 // Nothing is left to say where a purged record was filed, so a caller who doesn't see everything is only
                 // told to drop it.
-                let placed = state.purged ? principal.scope.everything
-                    : Placing.placements(of: state.ref, fields: state.fields, lookup: { lookup($0)?.fields }).allSatisfy(principal.scope.contains)
+                let placed = state.purged ? principal.scope.everything : isPlaced(state)
                 if placed && principal.mayRead(state, lookup: lookup) {
                     visible.append(state)
                 } else if placed && principal.mayName(state) {
@@ -916,7 +966,7 @@ private extension Op {
 private extension RecordState {
     /// What it's called and where it is, and whether it's done with: nothing of what's in it.
     var named: RecordState {
-        let keep: Set<String> = ["title", "area", "status", "sortKey", "holds"]
+        let keep: Set<String> = ["title", "area", "project", Schema.folder, "status", "sortKey", "holds"]
         var state = self
         state.fields = fields.filter { keep.contains($0.key) }
         state.clocks = clocks.filter { keep.contains($0.key) || $0.key == Schema.deleted }

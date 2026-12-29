@@ -3,10 +3,10 @@ import BureauKit
 import SwiftUI
 
 /// The sidebar: the system's, laid out by area: Inbox, Today and Upcoming, then each area in bold with its to-dos, notes and
-/// blog and then its projects lined up under it, and at the foot what belongs to no area: Agent Notes, Logbook and Trash.
+/// blog and then its projects lined up under it, folders under the notes they're for, and at the foot what belongs to no area: Agent Notes, Logbook and Trash.
 /// What's under an area is hidden and shown by the chevron at its right. Rows take dropped to-dos and notes, and all but an
-/// area's own lists can be dragged to another place, which only this Mac remembers; a project dragged under another area
-/// moves there. The sync status and a New List button sit at the bottom.
+/// area's own lists can be dragged to another place, which only this Mac remembers; a project or folder dragged under another area
+/// moves there, and a folder's place is the same on every device. The sync status and a New List button sit at the bottom.
 struct SidebarView: View {
     let model: WindowModel
     @Environment(Library.self) private var library
@@ -37,7 +37,7 @@ struct SidebarView: View {
         List(selection: selection) {
             ForEach(outline.rows, id: \.self) { r in
                 if case .list(let id, _) = r {
-                    row(id, in: s, folds: outline.hasFolded(id)).moveDisabled(!outline.canMove(id))
+                    row(id, in: s, folds: outline.hasFolded(id)).padding(.leading, CGFloat(outline.depth(of: id)) * 14).moveDisabled(!outline.canMove(id))
                 } else {
                     // The system makes it a full row high.
                     Color.clear.frame(height: 1).selectionDisabled().moveDisabled(true).accessibilityHidden(true)
@@ -70,14 +70,15 @@ struct SidebarView: View {
         switch id {
         case .project(let p): if let p = s.project(p) { projectRow(p) }
         case .area(let a): if let a = s.area(a) { areaRow(a, folds) }
-        default: row(id)
+        case .folder(let f): if let f = s.folder(f) { folderRow(f, folds) }
+        default: row(id, folds)
         }
     }
 
     // MARK: Rows
 
-    private func row(_ id: ListID) -> some View {
-        SidebarRow(title: id.partTitle ?? id.title(in: library.snapshot), spoken: id.title(in: library.snapshot)) { icon(id) } trailing: { counts(id) }
+    private func row(_ id: ListID, _ folds: Bool?) -> some View {
+        FoldingRow(title: id.partTitle ?? id.title(in: library.snapshot), spoken: id.title(in: library.snapshot), what: "Folders", folds: folds) { fold(id, $0) } icon: { icon(id) } trailing: { counts(id) }
             .tag(id)
             .modifier(SidebarDrop(model: model, target: id))
     }
@@ -132,6 +133,13 @@ struct SidebarView: View {
         .modifier(SidebarDrop(model: model, target: .project(p.id)))
     }
 
+    private func folderRow(_ f: Folder, _ folds: Bool?) -> some View {
+        let id = ListID.folder(f.id)
+        return FoldingRow(title: f.name, what: "Folders", folds: folds) { fold(id, $0) } icon: { icon(id) } trailing: { EmptyView() }
+            .tag(id)
+            .modifier(SidebarDrop(model: model, target: id))
+    }
+
     private func areaRow(_ a: Area, _ folds: Bool?) -> some View {
         FoldingRow(title: a.title.isEmpty ? "New Area" : a.title, weight: .bold, folds: folds) { fold(.area(a.id), $0) } icon: {
             Image(systemName: areaSymbol(a.title))
@@ -163,6 +171,7 @@ struct SidebarView: View {
                         Button(a.title) { library.set(p.ref, ["area": .ref(a.id)], undo: undoManager, action: "Move Project") }
                     }
                 }
+                Button("New Folder in \(p.title.isEmpty ? "New Project" : p.title)") { model.newFolder(in: NotePlace(project: p.id)) }
                 Button("History…") { model.showHistory(of: p.ref) }
                 Divider()
                 Button("Delete Project", role: .destructive) { model.askToDeleteList(p.ref) }
@@ -175,10 +184,19 @@ struct SidebarView: View {
                 Button("New Project in \(a.title)") {
                     model.newProject(in: a.id)
                 }
+                Button("New Folder in \(a.title)") { model.newFolder(in: NotePlace(area: a.id)) }
                 AreaBlogMenu(area: a, undo: undoManager)
                 Button("History…") { model.showHistory(of: a.ref) }
                 Divider()
                 Button("Delete Area", role: .destructive) { model.askToDeleteList(a.ref) }
+            }
+        case .areaNotes(let aid):
+            Divider()
+            Button("New Folder") { model.newFolder(in: NotePlace(area: aid)) }
+        case .folder(let fid):
+            if let f = library.snapshot.folder(fid) {
+                Divider()
+                model.menu(for: f, undo: undoManager)
             }
         case .areaBlog(let aid):
             if let a = library.snapshot.area(aid) {
@@ -202,6 +220,7 @@ struct SidebarView: View {
                     ForEach(areas) { a in Button("New Project in \(a.title.isEmpty ? "New Area" : a.title)", systemImage: "circle") { model.newProject(in: a.id) } }
                     Divider()
                 }
+                Button("New Folder", systemImage: "folder.badge.plus") { model.newFolder() }
                 Button("New Area", systemImage: "square.stack") { model.newArea() }
             } label: {
                 Image(systemName: "plus")
@@ -248,7 +267,10 @@ private struct SidebarRow<Icon: View, Trailing: View>: View {
 /// row, and always while they're hidden.
 private struct FoldingRow<Icon: View, Trailing: View>: View {
     let title: String
+    var spoken: String?
     var weight: Font.Weight?
+    /// What they are.
+    var what = "Lists"
     /// Whether they're hidden. Nil when there are none.
     let folds: Bool?
     let fold: (Bool) -> Void
@@ -257,7 +279,7 @@ private struct FoldingRow<Icon: View, Trailing: View>: View {
     @State private var hovering = false
 
     var body: some View {
-        SidebarRow(title: title, weight: weight) {
+        SidebarRow(title: title, spoken: spoken, weight: weight) {
             icon
         } trailing: {
             if let folds {
@@ -271,8 +293,8 @@ private struct FoldingRow<Icon: View, Trailing: View>: View {
                 }
                 .buttonStyle(.plain)
                 .opacity(hovering || folds ? 1 : 0)
-                .help(folds ? "Show Lists" : "Hide Lists")
-                .accessibilityLabel("\(folds ? "Show" : "Hide") Lists in \(title)")
+                .help("\(folds ? "Show" : "Hide") \(what)")
+                .accessibilityLabel("\(folds ? "Show" : "Hide") \(what) in \(spoken ?? title)")
             }
             trailing
         }
@@ -280,13 +302,13 @@ private struct FoldingRow<Icon: View, Trailing: View>: View {
         .onHover { hovering = $0 }
         // The chevron can't be reached while it's invisible.
         .accessibilityActions {
-            if let folds { Button(folds ? "Show Lists" : "Hide Lists") { fold(!folds) } }
+            if let folds { Button("\(folds ? "Show" : "Hide") \(what)") { fold(!folds) } }
         }
     }
 }
 
-/// Lets a sidebar row take dragged to-dos and notes, with the row lit while one hovers.
-private struct SidebarDrop: ViewModifier {
+/// Lets a sidebar row, or a folder's in a list, take dragged to-dos and notes, with the row lit while one hovers.
+struct SidebarDrop: ViewModifier {
     let model: WindowModel
     let target: ListID
     @State private var targeted = false

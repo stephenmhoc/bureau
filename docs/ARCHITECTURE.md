@@ -141,8 +141,18 @@ Notes on the fields:
 - **An area's blog** is a view, not a record: the notes marked `post` that are filed under it. `Area.blog` is the id of the site its
   posts start with in the publish sheet (as in `Note.published`, never a key). An area with a site never starts with another, even on a
   device where that one hasn't been added.
-- **Folders of notes** (0.6) were areas with `holds: "notes"`. They're areas like any other now: a device with the whole
-  library takes the mark off after a sync, and an empty one named like an ordinary area goes to the Trash.
+- **Folders** (0.8) are records of their own, for notes only: `title`, `sortKey`, and what the folder is in, which is an area, a
+  project, another folder or nothing (`area`, `project`, `folder`).
+  - A note's `folder` says more than its `project`, and that more than its `area`. A move writes all three, so a note is only ever
+    in one place, whichever of two moves wins. A note in a folder is in the folder's area and project too: their Notes count it,
+    and an agent or device that sees the area sees it.
+  - Their pages show the folders first and then the notes in none of them. A tag or a search looks through them all.
+  - At most 20 deep, with what's in it. The server refuses a folder put deeper, or inside itself. Two devices offline can still make a loop between them, so
+    each breaks one at the same place: the folder with the smallest id counts as being in nothing.
+  - Deleting one takes what's in it to the Trash with it, to be put back together, or moves it to what the folder was in.
+  - Agents see folders' names and file notes in them, and can't make, rename, move or delete any.
+  - In 0.6 a folder was an area with `holds: "notes"`. Those are areas like any other now: a device with the whole library takes
+    the mark off after a sync, and an empty one named like an ordinary area goes to the Trash.
 - **The sidebar's order** is each device's own (`SidebarOrder`, in its defaults) and never syncs. Only dragging a project
   into or out of an area changes a record.
 - **`Todo.when`** is a day or null. `anytime`, and `someday` from before 0.6, are what older apps wrote for "sorted out of the
@@ -349,6 +359,9 @@ sequence numbers out again: a device whose cursor is past the backup's last one 
 Every request carries the protocol version.
 
 - **Too old.** The server refuses clients below the minimum version, and the app shows "Update Bureau".
+- **New kinds of record.** `RecordType.since` is the version that brought one. An app from before it is told to update once there's
+  a record of that kind that it may see, and not before. It can still send its changes. Version 2 brought folders: a note that an
+  older app moves comes out of the folder it's in, which the app doesn't know to say.
 - **Unknown fields.** Clients keep fields they don't recognise and send them back unchanged, so mixed app versions can't drop data.
 
 ### Client side

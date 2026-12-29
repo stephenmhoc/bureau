@@ -188,7 +188,7 @@ public final class ListSession {
         case .area(let a), .areaTodos(let a): (.area(a), .plain)
         case .project(let p): (.project(p), .plain)
         // Deadlines and Repeating gather to-dos by a field a new one wouldn't have; All Projects lists projects.
-        case .logbook, .trash, .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .areaNotes, .areaBlog: nil
+        case .logbook, .trash, .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .areaNotes, .areaBlog, .folder: nil
         }
     }
 
@@ -529,7 +529,7 @@ public final class ListSession {
             case .trash: group("Delete") { for t in todos { library.delete(t.ref, undo: undo) } }
             case .area(let a), .areaTodos(let a): library.move(ids, to: .area(a), undo: undo)
             case .project(let p): library.move(ids, to: .project(p), undo: undo)
-            case .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .areaNotes, .areaBlog: break
+            case .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .areaNotes, .areaBlog, .folder: break
             }
         }
         return true
@@ -551,12 +551,17 @@ public final class ListSession {
         leave(project: id)
     }
 
-    /// Deletes an area or project with what's in it, or `keepingContents` an area alone, leaving it if it's shown.
+    /// Deletes an area, project or folder with what's in it, or `keepingContents` an area or folder alone, leaving it if it's shown.
     public func deleteList(_ ref: RecordRef, keepingContents: Bool = false) {
+        // Out of a folder, to the nearest thing it was in that's still there.
+        let around: [NotePlace] = if case .folder(let f) = list { library.snapshot.path(of: f).reversed().map(\.place) } else { [] }
         perform { library.deleteList(ref, keepingContents: keepingContents, undo: undo) }
         // The list shown may have gone with it: the area or project itself, or a project in the area.
         switch list {
         case .project(let p) where library.snapshot.project(p) == nil: list = .today
+        case .folder(let f) where library.snapshot.folder(f) == nil:
+            let s = library.snapshot
+            list = around.first { s.folder($0.folder) != nil || s.project($0.project) != nil || s.area($0.area) != nil }?.list ?? .today
         case _ where list.area.map({ library.snapshot.area($0) == nil }) ?? false: list = .today
         default: break
         }

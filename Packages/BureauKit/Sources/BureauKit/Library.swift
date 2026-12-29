@@ -495,11 +495,11 @@ public final class Library {
         undo?.registerUndo(withTarget: self) { lib in lib.setDeleted(!deleted, changing, undo: undo) }
     }
 
-    /// Put Back: takes things out of the Trash, given their ids. A project or area comes back with what was deleted
+    /// Put Back: takes things out of the Trash, given their ids. A project, area or folder comes back with what was deleted
     /// along with it, but not what had been deleted before it. A heading brings back its project, without which it
     /// would show nowhere. A to-do whose project is still in the Trash shows as in none until that's put back too.
     public func putBack(_ ids: [UUID], undo: UndoManager? = nil) {
-        let trash = [RecordType.area, .project, .heading, .todo, .note].flatMap(trashedStates)
+        let trash = [RecordType.area, .project, .folder, .heading, .todo, .note].flatMap(trashedStates)
         var back: [RecordRef: HLC] = [:]
         func add(_ s: RecordState) {
             guard let deletion = s.clocks[Schema.deleted], back[s.ref] == nil else { return }
@@ -508,7 +508,7 @@ public final class Library {
             if s.ref.type == .heading, project == nil, !snapshot.projects.contains(where: { s.refers(to: $0.ref) }) { return }
             back[s.ref] = deletion
             if let project { add(project) }
-            guard s.ref.type == .project || s.ref.type == .area else { return }
+            guard [.project, .area, .folder].contains(s.ref.type) else { return }
             // `deleteList` deletes the list, then what's in it, in one go: the same device's next deletions, up to a pause.
             // After one, something put back on its own was deleted again on its own.
             var last = deletion.millis
@@ -531,11 +531,11 @@ public final class Library {
         setDeleted(false, back.sorted { $0.value < $1.value }.map(\.key), undo: undo)
     }
 
-    /// Deletes an area or project with everything in it, to the Trash, as Things does: an area's projects and
-    /// to-dos, a project's headings and to-dos, done ones included. One undo brings them all back, and so does putting
+    /// Deletes an area, project or folder with everything in it, to the Trash, as Things does: an area's projects and
+    /// to-dos, a project's headings and to-dos, done ones included, and the folders and notes in any of them. One undo brings them all back, and so does putting
     /// the area or project back from the Trash, which needs each list deleted before what's in it.
-    /// - Parameter keepingContents: for an area, only it goes: its to-dos and notes move to the Inbox, and its projects stay,
-    ///   in no area.
+    /// - Parameter keepingContents: only it goes. An area's to-dos and notes move to the Inbox, and its projects and folders stay,
+    ///   in no area; what's in a folder moves to where the folder was. A project always goes whole.
     public func deleteList(_ ref: RecordRef, keepingContents: Bool = false, undo: UndoManager? = nil) {
         saveNotes()
         let s = snapshot
@@ -544,35 +544,53 @@ public final class Library {
             defer { undo?.endUndoGrouping(); undo?.setActionName("Delete Area") }
             let todos = s.todos.filter { $0.area == ref.id && s.projectID(of: $0) == nil }.map(\.id)
             move(todos, to: .inbox, undo: undo)
-            moveNotes(s.notes.filter { $0.area == ref.id && $0.project == nil }.map(\.id), to: NotePlace(), undo: undo)
+            moveNotes(s.notes.filter { $0.area == ref.id }.map(\.id), to: NotePlace(), undo: undo)
             for p in s.projects where p.area == ref.id { set(p.ref, ["area": .null], undo: undo) }
+            for f in s.folders(in: NotePlace(area: ref.id)) { set(f.ref, NotePlace().fields, undo: undo) }
+            return setDeleted(true, [ref], undo: undo)
+        }
+        if keepingContents, let folder = s.folder(ref.id) {
+            undo?.beginUndoGrouping()
+            defer { undo?.endUndoGrouping(); undo?.setActionName("Delete Folder") }
+            moveNotes(s.notes.filter { $0.folder == ref.id }.map(\.id), to: folder.place, undo: undo)
+            for f in s.folders(in: NotePlace(folder: ref.id)) { moveFolder(f.id, to: folder.place, undo: undo) }
             return setDeleted(true, [ref], undo: undo)
         }
         var refs = [ref]
         var projects: Set<UUID> = []
+        // Each before what's in it: see `putBack`.
+        var folders: [Folder] = [], notes: [Note] = []
+        func add(foldersIn place: NotePlace) { folders += s.folderTree(in: place).map(\.folder) }
         switch ref.type {
         case .area:
             projects = Set(s.projects.filter { $0.area == ref.id }.map(\.id))
             refs += projects.map { RecordRef(.project, $0) }
             refs += s.todos.filter { $0.area == ref.id && s.projectID(of: $0) == nil }.map(\.ref)
-            refs += s.notes.filter { $0.area == ref.id && $0.project == nil }.map(\.ref)
+            add(foldersIn: NotePlace(area: ref.id))
+            notes = s.notes.filter { $0.area == ref.id }
         case .project:
             projects = [ref.id]
+        case .folder:
+            add(foldersIn: NotePlace(folder: ref.id))
+            notes = s.notes.filter { $0.folder == ref.id }
         default:
             break
         }
+        for p in projects { add(foldersIn: NotePlace(project: p)) }
+        let inside = Set(folders.map(\.id))
+        refs += folders.map(\.ref)
         refs += s.headings.filter { projects.contains($0.project) }.map(\.ref)
         refs += s.todos.filter { s.projectID(of: $0).map(projects.contains) ?? false }.map(\.ref)
-        refs += s.notes.filter { $0.project.map(projects.contains) ?? false }.map(\.ref)
+        refs += (notes + s.notes.filter { $0.project.map(projects.contains) ?? $0.folder.map(inside.contains) ?? false }).map(\.ref)
         undo?.beginUndoGrouping()
-        defer { undo?.endUndoGrouping(); undo?.setActionName(ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : "Delete") }
+        defer { undo?.endUndoGrouping(); undo?.setActionName(ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : ref.type == .folder ? "Delete Folder" : "Delete") }
         setDeleted(true, refs, undo: undo)
     }
 
-    /// Deletes everything in the Trash for good: deleted to-dos, notes, projects, areas and headings, on every device. It
+    /// Deletes everything in the Trash for good: deleted to-dos, notes, projects, areas, folders and headings, on every device. It
     /// can't be undone, so it registers no undo; ask first.
     public func emptyTrash() {
-        let refs = [RecordType.todo, .note, .heading, .project, .area].flatMap { trashedStates($0).map(\.ref) }
+        let refs = [RecordType.todo, .note, .heading, .folder, .project, .area].flatMap { trashedStates($0).map(\.ref) }
         deleteImmediately(refs)
     }
 
@@ -581,7 +599,7 @@ public final class Library {
     public var trashCount: Int {
         _ = loadedVersion
         return (try? store.db.read { db in
-            let whole = "FROM view WHERE deleted = 1 AND type IN ('todo', 'note', 'heading', 'project', 'area') AND json_extract(state, '$.clocks._purged') IS NULL"
+            let whole = "FROM view WHERE deleted = 1 AND type IN ('todo', 'note', 'heading', 'folder', 'project', 'area') AND json_extract(state, '$.clocks._purged') IS NULL"
             let kept = try Int.fetchOne(db, sql: "SELECT COUNT(*) \(whole) AND COALESCE(json_extract(state, '$.fields.discarded'), 0) != 1") ?? 0
             // Of those taken away, only the few that may have something in them are read.
             let taken = try String.fetchAll(db, sql: """
@@ -596,7 +614,7 @@ public final class Library {
     /// Delete Immediately: deletes things in the Trash for good, given their ids. A project takes its headings along,
     /// which could show nowhere without it; its to-dos stay in the Trash.
     public func deleteImmediately(ids: [UUID]) {
-        let trash = [RecordType.todo, .note, .heading, .project, .area].flatMap(trashedStates)
+        let trash = [RecordType.todo, .note, .heading, .folder, .project, .area].flatMap(trashedStates)
         let projects = trash.filter { $0.ref.type == .project && ids.contains($0.ref.id) }
         deleteImmediately(trash.filter { s in
             ids.contains(s.ref.id) || s.ref.type == .heading && projects.contains { s.refers(to: $0.ref) }
@@ -922,10 +940,10 @@ extension RecordState {
 }
 
 private extension RecordState {
-    /// Whether this names a project, heading or area as the one it's in.
+    /// Whether this names a project, heading, folder or area as the one it's in.
     func refers(to list: RecordRef) -> Bool {
         switch list.type {
-        case .project, .heading, .area: fields[list.type.rawValue]?.string.flatMap(UUID.init(uuidString:)) == list.id
+        case .project, .heading, .folder, .area: fields[list.type.rawValue]?.string.flatMap(UUID.init(uuidString:)) == list.id
         default: false
         }
     }

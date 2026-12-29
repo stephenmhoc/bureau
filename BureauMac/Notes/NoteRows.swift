@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
-    /// Notes dragged within Bureau: onto an area, a project or the Trash. Declared in project.yml.
+    /// Notes dragged within Bureau: onto an area, a project, a folder or the Trash. Declared in project.yml.
     nonisolated static let bureauNotes = UTType(exportedAs: "com.merimerimeri.bureau.note-ids")
 }
 
@@ -80,13 +80,46 @@ struct NoteContextMenu: View {
                 BlogMarkButton(notes: mine, library: library, undo: model.undo)
                 Menu("Move to") {
                     ForEach(NotePlacePicker.destinations(in: library)) { d in
-                        Button { library.moveNotes(mine.map(\.id), to: d.place, undo: model.undo) } label: { Label(d.title, systemImage: d.symbol) }
+                        Button { library.moveNotes(mine.map(\.id), to: d.place, undo: model.undo) } label: { Label { Text(d.title); if let inside = d.inside { Text(inside) } } icon: { Image(systemName: d.symbol) } }
                     }
                 }
             }
             Divider()
             Button(notes.count == 1 ? "Delete Note" : "Delete \(notes.count) Notes", role: .destructive) { model.deleteNotes(notes.map(\.id)) }
         }
+    }
+}
+
+/// A folder as a row: in its area's or project's list, among an area's notes, or in the folder it's in.
+struct FolderRow: View {
+    let folder: Folder
+    let model: WindowModel
+    /// Beside a note, where rows are smaller.
+    var isInColumn = false
+    @Environment(Library.self) private var library
+    @State private var hovering = false
+
+    var body: some View {
+        let n = library.snapshot.noteCount(in: .folder(folder.id))
+        Button { model.go(to: .folder(folder.id)) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "folder").font(.system(size: 13)).foregroundStyle(Palette.note).frame(width: 18)
+                Text(folder.name).font(.system(size: isInColumn ? 13 : 14, weight: .medium)).foregroundStyle(Palette.ink)
+                Spacer(minLength: 8)
+                if n > 0 { Text("\(n)").font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Palette.muted) }
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.metaIcon)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, isInColumn ? 12 : 8)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Palette.pill.opacity(0.6) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .modifier(SidebarDrop(model: model, target: .folder(folder.id)))
+        .contextMenu { model.menu(for: folder, undo: model.undo) }
+        .accessibilityLabel("Folder, \(folder.name), \(n) note\(n == 1 ? "" : "s")")
     }
 }
 

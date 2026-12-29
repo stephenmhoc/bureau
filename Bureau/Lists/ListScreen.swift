@@ -24,10 +24,12 @@ struct ListScreen: View {
     @Namespace private var glass
 
     var body: some View {
-        let dated = library.addingDatedProjects(to: model.content, of: model.session.list)
+        // Under a folder opened from it, it stays as it was.
+        let isUnder = model.listTrail.contains(list)
+        let dated = library.addingDatedProjects(to: isUnder ? library.list(list) : model.content, of: shownList)
         let content = dated.content
         let trashed = model.session.list == .trash ? library.trashedLists() : []
-        let noteSections = library.snapshot.notesUnderTodos(in: model.session.list)
+        let noteSections = library.snapshot.notesUnderTodos(in: shownList), folders = library.snapshot.folders(in: shownList)
         let notes = model.session.list == .today ? library.snapshot.pinnedNotes : noteSections.flatMap(\.notes)
         let finished = model.finishedByAgents(besides: content)
         ScrollViewReader { scroller in
@@ -37,7 +39,7 @@ struct ListScreen: View {
                     ForEach(content.projects) { ProjectRow(project: $0, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
                     ForEach(trashed) { TrashedListRow(list: $0, model: model).transition(.opacity) }
                     ForEach(content.sections) { section in
-                        if let title = SectionTitle(section, list: model.session.list, library: library) {
+                        if let title = SectionTitle(section, list: shownList, library: library) {
                             SectionHeader(title: title, model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
                         }
                         ForEach(dated.projects[section.kind] ?? []) { ProjectRow(project: $0, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
@@ -56,18 +58,20 @@ struct ListScreen: View {
                         SuggestionsTray(todos: content.suggested, model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
                     if !finished.isEmpty { FinishedByAgents(todos: finished, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
-                    if !notes.isEmpty {
+                    if !notes.isEmpty || !folders.isEmpty {
                         Group {
-                            if model.session.list == .today { PinnedNotes(notes: notes, model: model) } else {
-                                ForEach(noteSections) { ListNotes(title: $0.title, notes: $0.notes, model: model) }
+                            if model.session.list == .today { PinnedNotes(notes: notes, model: model) } else if noteSections.isEmpty {
+                                ListNotes(notes: [], folders: folders, model: model)
+                            } else {
+                                ForEach(noteSections) { ListNotes(title: $0.title, notes: $0.notes, folders: folders, model: model) }
                             }
                         }
                         .modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
-                    if isEmpty(content), dated.projects.isEmpty, trashed.isEmpty, notes.isEmpty, finished.isEmpty { EmptyList(list: model.session.list).transition(.opacity) }
+                    if isEmpty(content), dated.projects.isEmpty, trashed.isEmpty, notes.isEmpty, folders.isEmpty, finished.isEmpty { EmptyList(list: shownList).transition(.opacity) }
                 }
                 .animation(Motion.rows(reduce: reduceMotion), value: ListLayoutKey(content))
-                .animation(Motion.rows(reduce: reduceMotion), value: trashed.map(\.id) + notes.map(\.id) + finished.map(\.id))
+                .animation(Motion.rows(reduce: reduceMotion), value: trashed.map(\.id) + folders.map(\.id) + notes.map(\.id) + finished.map(\.id))
                 .background { RowDrag(model: model) }
                 .gesture(CirclesPan(isEnabled: model.isSelecting, width: 46) { model.slideSelection(to: $0, began: $1) })
                 .frame(maxWidth: 640)
@@ -128,6 +132,9 @@ struct ListScreen: View {
         .sensoryFeedback(.selection, trigger: model.insertion?.spot)
     }
 
+    /// The list on this screen: the model's, except while folders are open over this one.
+    private var shownList: ListID { model.listTrail.contains(list) ? list : model.session.list }
+
     /// In the largest text a card is taller than the screen, so its bottom would come into view without what matters.
     private func show(_ id: UUID, _ scroller: ScrollViewProxy) {
         if !textSize.isAccessibilitySize { scroller.scrollTo(id) }
@@ -144,7 +151,7 @@ struct ListScreen: View {
                 if model.isSelecting {
                     GlassPill { model.stopSelecting() } label: { Text("Done") }.glassEffectID("leading", in: glass)
                 } else if fillsWindow {
-                    BackButton(title: "Lists") { model.shown = nil }.glassEffectID("leading", in: glass)
+                    BackButton(title: model.backTitle(from: list)) { model.leaveList() }.glassEffectID("leading", in: glass)
                 } else if hidesSidebar {
                     GlassButton(title: "Lists", symbol: "sidebar.left") { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = true } }
                         .glassEffectID("leading", in: glass)
@@ -162,7 +169,7 @@ struct ListScreen: View {
         }
         .containerCornerOffset(.leading, sizeToFit: true)
         .overlay {
-            Text(model.session.list.title(in: library.snapshot)).font(.headline).foregroundStyle(Palette.ink)
+            Text(shownList.title(in: library.snapshot)).font(.headline).foregroundStyle(Palette.ink)
                 .opacity(showsTitle ? 1 : 0).offset(y: showsTitle ? 0 : 8).blur(radius: showsTitle ? 0 : 4)
                 .accessibilityHidden(true).allowsHitTesting(false)
         }
@@ -297,7 +304,7 @@ private struct TodoDropDelegate: DropDelegate {
     }
 }
 
-/// The list's icon and name, and a project's or area's editable title.
+/// The list's icon and name, and a project's, area's or folder's editable title.
 struct ListHeader: View {
     let model: ScreenModel
     let list: ListID
@@ -312,25 +319,32 @@ struct ListHeader: View {
         switch list {
         case .project(let id): RecordRef(.project, id)
         case .area(let id): RecordRef(.area, id)
+        case .folder(let id): RecordRef(.folder, id)
         default: nil
         }
+    }
+
+    /// Its name as it's kept: a new folder's is empty, and only shown as New Folder.
+    private var named: String {
+        if case .folder(let id) = list { library.snapshot.folder(id)?.title ?? "" } else { list.title(in: library.snapshot) }
     }
 
     var body: some View {
         HStack(spacing: 12) {
             icon(list).frame(minWidth: 30, minHeight: 30)
             if let record {
-                TextField(record.type == .project ? "New Project" : "New Area", text: $title)
+                TextField(record.type == .project ? "New Project" : record.type == .folder ? "New Folder" : "New Area", text: $title)
                     .focused($focused)
                     .submitLabel(.done)
                     .onChange(of: focused) { _, on in if on { before = title } else { save(record) } }
                     .onChange(of: scenePhase) { _, phase in if phase != .active { save(record) } }
                     .onDisappear { save(record) }
                     .onAppear {
-                        title = list.title(in: library.snapshot)
+                        title = named
                         if model.renaming == record { model.renaming = nil; focused = true }
                     }
-                    .onChange(of: list.title(in: library.snapshot)) { _, new in if !focused { title = new } }
+                    .onChange(of: named) { _, new in if !focused { title = new } }
+                    .onChange(of: model.renaming) { _, new in if new == record { model.renaming = nil; focused = true } }
             } else {
                 Text(list.title(in: library.snapshot))
             }
@@ -363,7 +377,7 @@ struct ListHeader: View {
         guard let before, title != before else { return }
         self.before = title
         let new = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if new != list.title(in: library.snapshot) { library.rename(record, new, undo: model.undo) }
+        if new != named { library.rename(record, new, undo: model.undo) }
     }
 }
 
@@ -446,7 +460,7 @@ struct ProjectRow: View {
     }
 }
 
-/// A deleted project, area or heading in the Trash, and its way back.
+/// A deleted project, area, folder or heading in the Trash, and its way back.
 private struct TrashedListRow: View {
     let list: TrashedList
     let model: ScreenModel
@@ -455,6 +469,7 @@ private struct TrashedListRow: View {
     var body: some View {
         let (kind, symbol) = switch list.ref.type {
         case .area: ("Area", areaSymbol(list.title))
+        case .folder: ("Folder", "folder")
         case .heading: ("Heading", "list.bullet")
         case .note: ("Note", "note.text")
         default: ("Project", "circle")
@@ -500,6 +515,7 @@ private struct ListMenu: View {
             if model.session.list == .inbox || !NotePlace(model.session.list).isInbox {
                 Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
             }
+            if !NotePlace(model.session.list).isInbox { Button("New Folder", systemImage: "folder.badge.plus") { model.newFolder() } }
             if case .project(let id) = model.session.list {
                 Button("New Heading", systemImage: "text.line.first.and.arrowtriangle.forward") {
                     _ = library.addHeading("New Heading", project: id, undo: model.undo)

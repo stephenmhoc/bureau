@@ -110,7 +110,7 @@ struct ScreenModelTests {
         type("Pack")
         model.completeProject(project)
         #expect(model.completingProject == project)
-        model.finishCompletingProject(cancelRemaining: true)
+        model.finishCompletingProject(project, cancelRemaining: true)
         #expect(library.snapshot.todos.first?.state == .canceled && library.openTodos(inProject: project).isEmpty)
     }
 
@@ -140,6 +140,40 @@ struct ScreenModelTests {
         model.go(to: .today)
         model.followSession(isCompact: true)
         #expect(model.shown == .today)
+    }
+
+    /// On an iPhone: through the folders to the area they were opened from.
+    @Test func backGoesUpThroughTheFolders() throws {
+        let area = try #require(library.addArea("Home")), outer = try #require(library.addFolder("Rooms", in: NotePlace(area: area)))
+        let inner = try #require(library.addFolder("Hall", in: NotePlace(folder: outer)))
+        model.go(to: .area(area))
+        model.openFolder(outer)
+        model.openFolder(inner)
+        #expect(model.listTrail == [.area(area), .folder(outer)] && model.backTitle(from: model.shown) == "Rooms")
+        model.leaveList()
+        #expect(model.shown == .folder(outer) && model.backTitle(from: model.shown) == "Home")
+        model.openFolder(inner)
+        #expect(model.backTitle(from: .folder(outer)) == "Home" && model.backTitle(from: .area(area)) == "Lists")
+        // On an iPad it's the same, and nothing is left under the list shown.
+        model.session.deleteList(RecordRef(.folder, inner))
+        model.followSession(isCompact: false)
+        #expect(model.shown == .folder(outer) && model.listTrail == [.area(area)])
+        library.putBack([inner])
+        // Deleted, it's left the same way.
+        model.openFolder(inner)
+        model.deleteList(RecordRef(.folder, outer))
+        model.followSession(isCompact: true)
+        #expect(model.shown == .area(area) && model.listTrail.isEmpty && model.backTitle(from: model.shown) == "Lists")
+        // Made where I am, over the list I'm in, with nothing left behind by going elsewhere.
+        model.newFolder()
+        guard case .folder(let made) = model.shown else { Issue.record("it isn't shown"); return }
+        #expect(library.snapshot.folder(made)?.area == area && model.listTrail == [.area(area)] && model.renaming == RecordRef(.folder, made))
+        model.leaveList(to: -1)
+        #expect(model.shown == nil && model.listTrail.isEmpty)
+        // From a list that holds none, it goes in the default area.
+        model.go(to: .today)
+        model.newFolder()
+        #expect(library.snapshot.folders.count == 2 && library.snapshot.folders.allSatisfy { $0.area == area } && model.listTrail.isEmpty)
     }
 
     @Test func selectingEndsWithTheLastOne() throws {

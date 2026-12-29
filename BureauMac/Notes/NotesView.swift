@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// An area's notes or blog, All Notes, Handwritten or Agent Notes: the notes in a column, by when they were last edited, and the chosen
+/// An area's notes or blog, a folder, All Notes, Handwritten or Agent Notes: its folders and notes in a column, by when they were last edited, and the chosen
 /// one open beside it.
 struct NotesView: View {
     let model: WindowModel
@@ -61,33 +61,21 @@ private struct NotesColumn: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
     @FocusState private var focused: Bool
+    @FocusState private var titleFocused: Bool
     @State private var isLeavingNote = false
 
     var body: some View {
         let sections = model.noteSections, tags = model.list == .journal ? [] : library.noteTags(in: model.list)
+        // A tag's notes are from all of them.
+        let folders = model.activeNoteTag == nil ? library.snapshot.folders(in: model.list) : []
         let chosen = sections.flatMap(\.notes).map(\.id).filter(model.noteSelection.contains)
         ScrollViewReader { proxy in
             List(selection: $model.noteSelection) {
-                HStack(spacing: 8) {
-                    Image(systemName: model.list.titleSymbol).font(.system(size: 16, weight: .medium)).foregroundStyle(model.list == .journal ? Palette.evening : model.list.tint)
-                    Text(model.list.title(in: library.snapshot)).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if model.list != .journal {
-                        Menu {
-                            NoteOrderItems(library: library, list: model.list)
-                            if case .areaBlog(let id) = model.list, let area = library.snapshot.area(id) { AreaBlogMenu(area: area, undo: model.undo) }
-                        } label: {
-                            Label("Sort Notes", systemImage: "ellipsis").labelStyle(.iconOnly).font(.system(size: 13, weight: .medium)).frame(width: 24, height: 24).contentShape(Rectangle())
-                        }
-                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                        .foregroundStyle(Palette.muted)
-                        .help("Sort Notes")
-                    }
-                }
-                .background(TableHighlightOff())
-                .padding(.top, 12).padding(.bottom, 2)
-                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
-                .plainRow()
+                header
+                    .background(TableHighlightOff())
+                    .padding(.top, 12).padding(.bottom, 2)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
+                    .plainRow()
 
                 if model.list == .journal {
                     NightlyNoteRow { isLeavingNote = true }
@@ -103,7 +91,13 @@ private struct NotesColumn: View {
                         .listRowInsets(EdgeInsets())
                         .plainRow()
                 }
-                if sections.isEmpty {
+                ForEach(folders) { folder in
+                    FolderRow(folder: folder, model: model, isInColumn: true)
+                        .padding(.top, folder.id == folders.first?.id ? 8 : 0)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                        .plainRow()
+                }
+                if sections.isEmpty, folders.isEmpty {
                     EmptyListView(list: model.list).frame(maxWidth: .infinity).padding(.top, 90).plainRow()
                 }
                 ForEach(sections) { section in
@@ -114,22 +108,7 @@ private struct NotesColumn: View {
                         .padding(.top, 14).padding(.bottom, 3)
                         .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
                         .plainRow()
-                    ForEach(section.notes) { note in
-                        NoteRow(note: note, list: model.list, selected: model.noteSelection.contains(note.id), strong: focused && appearsActive)
-                            .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .noteDrag(model.noteSelection.contains(note.id) ? chosen : [note.id], model)
-                            .swipeActions(edge: .leading) {
-                                if note.kind != .journal {
-                                    Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { library.setPinned([note.id], !note.pinned, undo: model.undo) }
-                                        .tint(Palette.note)
-                                }
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button("Delete", systemImage: "trash", role: .destructive) { model.deleteNotes([note.id]) }
-                            }
-                    }
+                    rows(section.notes, chosen)
                 }
                 Color.clear.frame(height: 20).plainRow()
             }
@@ -146,16 +125,84 @@ private struct NotesColumn: View {
             .onDeleteCommand { model.deleteNotes(model.noteTargets) }
             .onCopyCommand { model.copyNotes(); return [] }
             .animation(Motion.rows(reduce: reduceMotion), value: sections.map(\.rows))
+            .animation(Motion.rows(reduce: reduceMotion), value: folders.map(\.id))
             .onChange(of: model.noteSelection) { _, new in
                 if new.count == 1, let id = new.first { proxy.scrollTo(id) }
             }
             .onChange(of: model.noteListFocusRequest) { focused = true }
             .onChange(of: model.list) { isLeavingNote = false }
+            .onChange(of: library.snapshot) { model.headerText?.follow() }
+            .onChange(of: model.renaming) { focusIfRenaming() }
+            .task { focusIfRenaming() }
             .onAppear {
-                if !model.wantsNoteFocus { focused = true }
+                if !model.wantsNoteFocus, model.renaming == nil { focused = true }
                 if let id = model.noteSelection.first { proxy.scrollTo(id) }
             }
         }
+    }
+}
+
+private extension NotesColumn {
+    /// - Parameter chosen: those selected, which are dragged together.
+    func rows(_ notes: [Note], _ chosen: [UUID]) -> some View {
+        ForEach(notes) { note in
+            NoteRow(note: note, list: model.list, selected: model.noteSelection.contains(note.id), strong: focused && appearsActive)
+                .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .noteDrag(model.noteSelection.contains(note.id) ? chosen : [note.id], model)
+                .swipeActions(edge: .leading) {
+                    if note.kind != .journal {
+                        Button(note.pinned ? "Unpin" : "Pin", systemImage: note.pinned ? "pin.slash" : "pin") { library.setPinned([note.id], !note.pinned, undo: model.undo) }
+                            .tint(Palette.note)
+                    }
+                }
+                .swipeActions(edge: .trailing) {
+                    Button("Delete", systemImage: "trash", role: .destructive) { model.deleteNotes([note.id]) }
+                }
+        }
+    }
+
+    var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: model.list.titleSymbol).font(.system(size: 16, weight: .medium)).foregroundStyle(model.list == .journal ? Palette.evening : model.list.tint)
+            if let text = model.headerText {
+                TextField("New Folder", text: Bindable(text).shown.title).textFieldStyle(.plain).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink)
+                    .focused($titleFocused)
+                    .onSubmit { text.finish([.title]); focused = true }
+                    .onChange(of: titleFocused) { _, on in if !on { text.finish([.title]) } }
+                    .accessibilityLabel("Folder Name")
+            } else {
+                Text(model.list.title(in: library.snapshot)).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if takesFolders {
+                Button { model.newFolder() } label: {
+                    Label("New Folder", systemImage: "folder.badge.plus").labelStyle(.iconOnly).font(.system(size: 13, weight: .medium)).frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Palette.muted).help("New Folder")
+            }
+            if model.list != .journal {
+                Menu {
+                    NoteOrderItems(library: library, list: model.list)
+                    if case .areaBlog(let id) = model.list, let area = library.snapshot.area(id) { AreaBlogMenu(area: area, undo: model.undo) }
+                    if case .folder(let id) = model.list, let folder = library.snapshot.folder(id) { Divider(); model.menu(for: folder, undo: model.undo) }
+                } label: {
+                    Label("Sort Notes", systemImage: "ellipsis").labelStyle(.iconOnly).font(.system(size: 13, weight: .medium)).frame(width: 24, height: 24).contentShape(Rectangle())
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .foregroundStyle(Palette.muted)
+                .help("Sort Notes")
+            }
+        }
+    }
+
+    var takesFolders: Bool { switch model.list { case .areaNotes, .folder: true; default: false } }
+
+    func focusIfRenaming() {
+        guard let r = model.renaming, r == model.headerText?.ref else { return }
+        model.renaming = nil
+        titleFocused = true
     }
 }
 

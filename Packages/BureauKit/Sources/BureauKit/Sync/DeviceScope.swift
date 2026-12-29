@@ -69,6 +69,7 @@ public extension Library {
         _ = run {
             for f in folders {
                 let isEmpty = !s.todos.contains { $0.area == f.id } && !s.projects.contains { $0.area == f.id } && !s.notes.contains { $0.area == f.id }
+                    && s.folders(in: NotePlace(area: f.id)).isEmpty
                 try store.perform(.set(["holds": .null]), on: f.ref)
                 let isTwin = s.areas.contains { !$0.wasFolder && $0.title.localizedCaseInsensitiveCompare(f.title) == .orderedSame }
                 if isEmpty, isTwin { try store.perform(.delete, on: f.ref) }
@@ -87,7 +88,7 @@ public extension Library {
 
     /// The fields that file a new to-do or project with no list under `unfiledHome`.
     internal func homeFields(for type: RecordType, _ fields: Fields) -> Fields {
-        guard ["area", "project", "heading"].allSatisfy({ (fields[$0] ?? .null).isNull }) else { return [:] }
+        guard ["area", "project", "heading", Schema.folder].allSatisfy({ (fields[$0] ?? .null).isNull }) else { return [:] }
         switch unfiledHome {
         case .area(let id): return ["area": .ref(id)]
         case .project(let id) where type != .project: return ["project": .ref(id)]
@@ -97,7 +98,7 @@ public extension Library {
 
     /// The lists a record of `type` can move to and sync, areas, then open projects.
     func syncedLists(for type: RecordType = .todo) -> [(title: String, placement: TodoPlacement)] {
-        guard [.todo, .note, .project].contains(type) else { return [] }
+        guard [.todo, .note, .project, .folder].contains(type) else { return [] }
         let scope = scope ?? .all
         let areas = snapshot.areas.filter { scope.contains(.init(area: $0.id)) }.map { (title: $0.title, placement: TodoPlacement.area($0.id)) }
         if type == .project { return areas }
@@ -109,8 +110,8 @@ public extension Library {
     func refile(_ ref: RecordRef, to placement: TodoPlacement) {
         if ref.type == .todo { return move([ref.id], to: placement) }
         switch placement {
-        case .area(let id): set(ref, ref.type == .project ? ["area": .ref(id)] : ["area": .ref(id), "project": .null])
-        case .project(let id, _): set(ref, ["area": .null, "project": .ref(id)])
+        case .area(let id): set(ref, ref.type == .project ? ["area": .ref(id)] : NotePlace(area: id).fields)
+        case .project(let id, _): set(ref, NotePlace(project: id).fields)
         default: break
         }
     }

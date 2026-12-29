@@ -32,7 +32,7 @@ extension SampleData {
             }
 
             var first: Fields = ["title": .string("Draft: " + title)]
-            for key in ["project", "area", "heading"] { first[key] = state.fields[key] }
+            for key in ["project", "area", "folder", "heading"] { first[key] = state.fields[key] }
             if isTodo { first["state"] = "open" }
             try mac(.create(first), 9)
             if isTodo {

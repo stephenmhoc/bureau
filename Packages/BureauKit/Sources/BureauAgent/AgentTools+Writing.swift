@@ -331,7 +331,7 @@ extension AgentTools {
                     f.merge(["area": .null, "project": .ref(p.id)]) { $1 }
                     if p.id != project { f["heading"] = .null }
                     project = p.id
-                case .builtin: break
+                case .builtin, .folder: break
                 }
             }
         }

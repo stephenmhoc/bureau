@@ -20,16 +20,19 @@ extension ServerStore {
 
     func timeZone(_ db: Database) throws -> TimeZone { try knownZone(db) ?? .gmt }
 
-    /// An agent names records by id, and nothing stops it from making one up: a heading has to be in the to-do's project, and
-    /// what it hands over a note that it may read, or wrote.
+    /// An agent names records by id, and nothing stops it from making one up: a heading has to be in the to-do's project, a
+    /// folder has to be there, and what it hands over is a note that it may read, or wrote.
     func checkPointers(_ op: Op, _ after: Fields, by agent: String, as principal: Principal, _ db: Database) throws {
         let written: Fields
         switch op.kind {
         case .create(let f), .set(let f): written = f
         default: return
         }
-        guard op.record.type == .todo else { return }
         func id(_ key: String) -> UUID? { after[key]?.string.flatMap(UUID.init(uuidString:)) }
+        if op.record.type == .note, written[Schema.folder] != nil, let folder = id(Schema.folder) {
+            guard try load(RecordRef(.folder, folder), db)?.deleted == false else { throw OpError.invalid("that folder isn't there") }
+        }
+        guard op.record.type == .todo else { return }
         if written["heading"] != nil || written["project"] != nil, let heading = id("heading") {
             guard let h = try load(RecordRef(.heading, heading), db), !h.deleted, let its = h.fields["project"]?.string.flatMap(UUID.init(uuidString:)),
                   id("project").map({ $0 == its }) ?? true else { throw OpError.invalid("that heading isn't in that project") }

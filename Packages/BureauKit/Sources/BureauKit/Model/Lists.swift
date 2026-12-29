@@ -6,6 +6,7 @@ import Foundation
 public struct LibrarySnapshot: Sendable, Equatable {
     public var areas: [Area] = []
     public var projects: [Project] = []
+    public var folders: [Folder] = []
     public var headings: [Heading] = []
     public var todos: [Todo] = []
     /// Most recently edited first.
@@ -22,6 +23,7 @@ public struct LibrarySnapshot: Sendable, Equatable {
             switch s.ref.type {
             case .area: if let a = Area(s) { areas.append(a) }
             case .project: if let p = Project(s) { projects.append(p) }
+            case .folder: if let f = Folder(s) { folders.append(f) }
             case .heading: if let h = Heading(s) { headings.append(h) }
             case .todo: if let t = Todo(s) { todos.append(t) }
             case .note: if let n = Note(s) { notes.append(n) }
@@ -34,6 +36,14 @@ public struct LibrarySnapshot: Sendable, Equatable {
         for i in projects.indices where area(projects[i].area) == nil { projects[i].area = nil }
         projects.sort(by: byKey(\.sortKey, \.id))
         projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
+        folders = Folder.settled(folders, in: self).sorted(by: byKey(\.sortKey, \.id))
+        foldersByID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
+        foldersByPlace = Dictionary(grouping: folders, by: \.place)
+        for f in folders {
+            var path = [f]
+            while let up = folder(path[0].folder) { path.insert(up, at: 0) }
+            pathsByFolder[f.id] = path
+        }
         headings.sort(by: byKey(\.sortKey, \.id))
         headingsByID = Dictionary(uniqueKeysWithValues: headings.map { ($0.id, $0) })
         for i in todos.indices { placeInWhatExists(&todos[i]) }
@@ -44,6 +54,7 @@ public struct LibrarySnapshot: Sendable, Equatable {
         notes.sort(by: Self.noteOrder)
         self.notes = notes
         notesByID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for n in notes { count(n, by: 1) }
         links.sort(by: Self.linkOrder)
     }
 
@@ -57,19 +68,31 @@ public struct LibrarySnapshot: Sendable, Equatable {
         return t
     }
 
-    /// A note whose project or area is gone is in the Inbox.
+    /// In one place that's there: the folder it names, or else the project, or else the area. With none of them left it's in the Inbox.
     func placed(_ n: Note) -> Note {
-        let hasArea = area(n.area) != nil
-        guard n.project != nil && project(n.project) == nil || n.area != nil && !hasArea else { return n }
+        let place = NotePlace(area: area(n.area)?.id, project: project(n.project)?.id, folder: folder(n.folder)?.id)
+        guard place.area != n.area || place.project != n.project || place.folder != n.folder else { return n }
         var n = n
-        if project(n.project) == nil { n.project = nil }
-        if !hasArea { n.area = nil }
+        (n.area, n.project, n.folder) = (place.area, place.project, place.folder)
         return n
     }
 
     mutating func remember(_ changes: Changes) {
         for (id, new) in changes.todos { todosByID[id] = new }
-        for (id, new) in changes.notes { notesByID[id] = new }
+        for (id, new) in changes.notes {
+            if let old = notesByID[id] { count(old, by: -1) }
+            if let new { count(new, by: 1) }
+            notesByID[id] = new
+        }
+    }
+
+    /// Counts a note in the folder it's in and those around it.
+    private mutating func count(_ n: Note, by change: Int) {
+        guard n.folder != nil, n.isIn(.notes, of: self) else { return }
+        for f in path(of: n.folder) {
+            let now = noteCounts[f.id, default: 0] + change
+            noteCounts[f.id] = now == 0 ? nil : now
+        }
     }
 
     /// Takes a to-do out of a project, heading or area that isn't there (deleted on another device while this one was
@@ -89,6 +112,11 @@ public struct LibrarySnapshot: Sendable, Equatable {
     public private(set) var todosByID: [UUID: Todo] = [:]
     public private(set) var projectsByID: [UUID: Project] = [:]
     public private(set) var areasByID: [UUID: Area] = [:]
+    public private(set) var foldersByID: [UUID: Folder] = [:]
+    /// Worked out once, since every note and folder row asks: what's in each place, what each folder is in and how many notes it has.
+    private(set) var foldersByPlace: [NotePlace: [Folder]] = [:]
+    private(set) var pathsByFolder: [UUID: [Folder]] = [:]
+    private(set) var noteCounts: [UUID: Int] = [:]
     public private(set) var headingsByID: [UUID: Heading] = [:]
 
     public private(set) var notesByID: [UUID: Note] = [:]
@@ -97,6 +125,7 @@ public struct LibrarySnapshot: Sendable, Equatable {
     public func note(_ id: UUID?) -> Note? { id.flatMap { notesByID[$0] } }
     public func project(_ id: UUID?) -> Project? { id.flatMap { projectsByID[$0] } }
     public func area(_ id: UUID?) -> Area? { id.flatMap { areasByID[$0] } }
+    public func folder(_ id: UUID?) -> Folder? { id.flatMap { foldersByID[$0] } }
     /// What the project or area something is in is called.
     public func homeTitle(project id: UUID?, area: UUID?) -> String? { project(id)?.title ?? self.area(area)?.title }
     public func heading(_ id: UUID?) -> Heading? { id.flatMap { headingsByID[$0] } }
@@ -106,7 +135,6 @@ public struct LibrarySnapshot: Sendable, Equatable {
 
     /// The area a to-do belongs to, directly or through its project.
     public func areaID(of t: Todo) -> UUID? { t.area ?? project(projectID(of: t))?.area }
-    public func areaID(of n: Note) -> UUID? { n.project != nil ? project(n.project)?.area : n.area }
 
     /// A to-do's project is finished or starts later, which hides it from Today and Anytime as in Things.
     func parentHidden(_ t: Todo, today: Day) -> Bool {
@@ -127,11 +155,13 @@ public enum ListID: Hashable, Sendable, Codable {
     /// One kind of thing in an area, with those in its projects. Its blog is the notes that are posts.
     case areaTodos(UUID), areaNotes(UUID), areaBlog(UUID)
     case project(UUID)
+    /// A folder of notes, with those in the folders in it.
+    case folder(UUID)
 
     /// The lists that hold notes and nothing else.
     public var isNotes: Bool {
         switch self {
-        case .notes, .handwritten, .journal, .areaNotes, .areaBlog: true
+        case .notes, .handwritten, .journal, .areaNotes, .areaBlog, .folder: true
         default: false
         }
     }
@@ -260,7 +290,7 @@ public extension LibrarySnapshot {
             let sections = byDay.keys.sorted(by: >).map { ListSection(kind: .day($0), title: nil, todos: byDay[$0]!) }
             return ListContent(sections: sections, suggested: [], projects: [])
 
-        case .trash, .notes, .handwritten, .journal, .areaNotes, .areaBlog:
+        case .trash, .notes, .handwritten, .journal, .areaNotes, .areaBlog, .folder:
             // Notes aren't to-dos: `notes(in:)`.
             return ListContent(sections: [], suggested: [], projects: [])
 

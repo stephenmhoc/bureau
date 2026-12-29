@@ -39,6 +39,8 @@ struct BureauCommands: Commands {
             Button("New Project") { run { $0.newProject() } }
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(!canOpen)
+            Button("New Folder") { run { $0.newFolder() } }
+                .disabled(!canOpen)
             Button("New Area") { run { $0.newArea() } }
                 .disabled(!canOpen)
             Divider()

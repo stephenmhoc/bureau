@@ -30,12 +30,28 @@ extension AgentTools {
         let s = library.snapshot
         var f: Fields = ["id": short(n.id), "title": .string(Self.cut(n.displayTitle, 200)), "edited": .string(Day(n.editedAt, calendar: library.calendar).description)]
         if n.kind != .note { f["kind"] = .string(n.kind.rawValue) }
-        f["project"] = s.project(n.project).map { .string($0.title) }
-        if n.project == nil { f["area"] = s.area(n.area).map { .string($0.title) } }
+        let project = s.projectID(of: n)
+        f["project"] = s.project(project).map { .string($0.title) }
+        if project == nil { f["area"] = s.area(s.areaID(of: n)).map { .string($0.title) } }
+        if n.folder != nil { f["folder"] = .string(folderName(n.folder)) }
         if !n.tags.isEmpty { f["tags"] = .array(n.tags.map(Value.string)) }
         f["by"] = n.agentName.map(Value.string)
         if !n.preview.isEmpty { f["starts"] = .string(Self.cut(n.preview, 100)) }
         return .object(f)
+    }
+
+    /// With those it's in: `Recipes › Bread`.
+    private func folderName(_ id: UUID?) -> String { library.snapshot.path(of: id).map(\.title).joined(separator: " › ") }
+
+    /// The folders in a place, each with those in it.
+    private func folders(in place: NotePlace) -> Value? {
+        let here = library.snapshot.folders(in: place)
+        guard !here.isEmpty else { return nil }
+        return .array(here.map { f in
+            var out: Fields = ["id": short(f.id), "title": .string(f.title)]
+            out["folders"] = folders(in: NotePlace(folder: f.id))
+            return .object(out)
+        })
     }
 
     private func name(_ id: UUID?, _ title: String?) -> Value? {
@@ -76,12 +92,13 @@ extension AgentTools {
     /// A note's `seq` is its text's own revision, which is what an edit is based on: moving or pinning it changes nothing
     /// an edit cares about.
     func noteValue(_ n: Note, body: Bool, from: Int = 1) -> Value {
-        let s = library.snapshot, area = n.area ?? s.project(n.project)?.area
+        let s = library.snapshot, area = s.areaID(of: n), project = s.projectID(of: n)
         var f: Fields = ["id": short(n.id), "link": .string(RecordLink.url(n.id)), "title": .string(n.displayTitle), "kind": .string(n.kind.rawValue),
                          "by": .string(who(n.createdBy)), "made": .string(local(n.createdAt)), "edited": .string(local(n.editedAt)),
                          "seq": .int((try? link.store.record(n.ref))?.revision ?? 0)]
         if n.updatedBy != n.createdBy { f["last_changed_by"] = .string(who(n.updatedBy)) }
-        f["project"] = name(n.project, s.project(n.project)?.title)
+        f["project"] = name(project, s.project(project)?.title)
+        if let folder = n.folder { f["folder"] = name(folder, folderName(folder)) }
         f["area"] = name(area, s.area(area)?.title)
         if !n.tags.isEmpty { f["tags"] = .array(n.tags.map(Value.string)) }
         guard body else { return .object(f) }
@@ -140,7 +157,7 @@ extension AgentTools {
             addNotes(in: id, limit, to: &out)
             return .object(out)
         }
-        let target = try target(name, builtins: true)
+        let target = try target(name, builtins: true, folders: true)
         guard case .object(var out) = list(target, limit: limit) else { return .null }
         if !library.snapshot.notes(in: target.listID).isEmpty { addNotes(in: target.listID, limit, to: &out) }
         return .object(out)
@@ -161,6 +178,8 @@ extension AgentTools {
             out["deadline"] = p.deadline.map { .string($0.description) }
         }
         if case .area(let a) = target { out["id"] = short(a.id) }
+        if case .folder(let f) = target { out["id"] = short(f.id) }
+        if ![.inbox, .today].contains(target.listID), !NotePlace(target.listID).isInbox { out["folders"] = folders(in: NotePlace(target.listID)) }
         out["sections"] = .array(content.sections.compactMap { section in
             guard !section.todos.isEmpty, left > 0 else { return nil }
             let todos = section.todos.prefix(left)
@@ -182,14 +201,21 @@ extension AgentTools {
             var f: Fields = ["id": short(p.id), "title": .string(p.title)]
             let headings = s.headings.filter { $0.project == p.id && !$0.archived }.map { Value.string($0.title) }
             if !headings.isEmpty { f["headings"] = .array(headings) }
+            f["folders"] = folders(in: NotePlace(project: p.id))
             f["by"] = p.createdBy.agentName.map(Value.string)
+            return .object(f)
+        }
+        func area(_ a: Area) -> Value {
+            var f: Fields = ["id": short(a.id), "title": .string(a.title), "projects": .array(s.projects.filter { $0.isOpen && $0.area == a.id }.map(project))]
+            f["folders"] = folders(in: NotePlace(area: a.id))
             return .object(f)
         }
         let open = s.projects.filter(\.isOpen)
         var out: Fields = [
-            "areas": .array(s.areas.map { a in .object(["id": short(a.id), "title": .string(a.title), "projects": .array(open.filter { $0.area == a.id }.map(project))]) }),
+            "areas": .array(s.areas.map(area)),
             "projects_without_area": .array(open.filter { s.area($0.area) == nil }.map(project)),
         ]
+        out["folders_without_area"] = folders(in: NotePlace())
         let tags = library.allTags
         if !tags.isEmpty { out["tags"] = .array(tags.prefix(100).map(Value.string)) }
         return .object(out)
@@ -206,7 +232,7 @@ extension AgentTools {
         case .some: try needs(.readNotes, "notes")
         case nil: break
         }
-        let list = try a.string("list").map { try target($0, builtins: false).listID }, s = library.snapshot
+        let list = try a.string("list").map { try target($0, builtins: false, folders: true).listID }, s = library.snapshot
         var out: Fields = [:]
         func add(_ key: String, _ rows: [Value]) {
             out[key] = .array(Array(rows.prefix(limit)))
@@ -217,6 +243,7 @@ extension AgentTools {
                 switch list {
                 case .project(let p)?: s.projectID(of: t) == p
                 case .area(let a)?: s.areaID(of: t) == a
+                case .folder?: false
                 default: true
                 }
             }
@@ -231,7 +258,8 @@ extension AgentTools {
                 let n = n.note
                 guard type == nil || type == "journal" && n.kind == .journal || type == "handwritten" && n.kind == .handwritten || type == "notes" && n.kind == .note else { return false }
                 return switch list {
-                case .project(let p)?: n.project == p
+                case .project(let p)?: s.projectID(of: n) == p
+                case .folder(let f)?: s.isFolder(n.folder, within: f)
                 case .area(let a)?: s.areaID(of: n) == a
                 default: true
                 }
@@ -286,7 +314,7 @@ extension AgentTools {
         let from = UInt64(max(0, since.date.timeIntervalSince1970) * 1000)
         // Going back a month finds what a device had been keeping, without reading the whole library.
         let read = since.seq == nil ? from : from - min(from, 30 * 86_400_000)
-        return try link.store.records(of: [.todo, .note, .project, .area, .heading], changedSince: read).filter { s in !s.purged && since.seq.map { s.seq > $0 } ?? true }.compactMap { s -> Change? in
+        return try link.store.records(of: [.todo, .note, .project, .folder, .area, .heading], changedSince: read).filter { s in !s.purged && since.seq.map { s.seq > $0 } ?? true }.compactMap { s -> Change? in
             guard let at = s.clocks.values.map(\.millis).max() else { return nil }
             let recent = s.clocks.filter { $0.value.millis >= min(from, at) }
             let made = s.clocks.values.map(\.millis).min() == at || recent.count == s.clocks.count

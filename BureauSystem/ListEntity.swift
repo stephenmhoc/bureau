@@ -9,7 +9,7 @@ struct ListEntity: AppEntity {
 
     let id: String
     @Property(title: "Name") var name: String
-    /// The area a project is in.
+    /// The area a project is in, or what a folder is in.
     let area: String?
 
     var list: ListID { ListID(token: id) ?? .today }
@@ -18,6 +18,7 @@ struct ListEntity: AppEntity {
         let symbol = switch list {
         case .project: "circle"
         case .area: "square.stack"
+        case .folder: "folder"
         case .inbox: "tray"
         case .today: "star"
         case .upcoming: "calendar"
@@ -44,11 +45,21 @@ struct ListEntity: AppEntity {
     }
 }
 
+extension ListEntity {
+    /// Folders, which only notes go in.
+    static func folders(in s: LibrarySnapshot) -> [ListEntity] {
+        s.folders.filter { !$0.title.isEmpty }.map { f in
+            ListEntity(.folder(f.id), name: f.title, area: s.path(of: f.folder).last?.title ?? s.homeTitle(project: f.project, area: f.area))
+        }
+    }
+}
+
 struct ListQuery: EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [ListEntity] {
         // As they're written now: what was a folder of notes is an area.
         let wanted = Set(identifiers.map { ListID(token: $0)?.token ?? $0 })
-        return try await all().filter { wanted.contains($0.id) }
+        // A folder is only ever chosen where a note goes.
+        return try await all(folders: true).filter { wanted.contains($0.id) }
     }
 
     /// On a locked phone, only one that's called just that, without its area: a choice of several would read out their names.
@@ -64,10 +75,10 @@ struct ListQuery: EntityStringQuery {
     func defaultResult() async -> ListEntity? { ListEntity.builtIn.first }
 
     /// The built-in lists are there even before connecting.
-    private func all() async throws -> [ListEntity] {
+    private func all(folders: Bool = false) async throws -> [ListEntity] {
         await MainActor.run {
             let inbox = Replica.hasInbox()
-            let all = (try? Replica.read { ListEntity.all(in: $0, inbox: inbox) }) ?? ListEntity.builtIn
+            let all = (try? Replica.read { ListEntity.all(in: $0, inbox: inbox) + (folders ? ListEntity.folders(in: $0) : []) }) ?? ListEntity.builtIn
             return Replica.isLocked() ? all.map { ListEntity($0.list, name: $0.name) } : all
         }
     }

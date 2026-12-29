@@ -17,7 +17,7 @@ struct NoteLinkChoice: Hashable, Identifiable {
     var spoken: String { place.map { "\(title), \($0)" } ?? title }
 
     static func note(_ n: Note, _ s: LibrarySnapshot) -> Self {
-        Self(target: .record(n.id), title: n.displayTitle, symbol: "note.text", place: name(project: n.project, area: n.area, s))
+        Self(target: .record(n.id), title: n.displayTitle, symbol: "note.text", place: s.homeTitle(of: n).flatMap { $0.isEmpty ? nil : $0 })
     }
 
     static func name(project: UUID?, area: UUID?, _ s: LibrarySnapshot) -> String? { s.homeTitle(project: project, area: area).flatMap { $0.isEmpty ? nil : $0 } }
@@ -75,7 +75,7 @@ final class NoteCompletion {
         case .record(let id): return library.snapshot.title(of: id).map { LinkTyping.link(query, to: $0, id) }
         case .new(let name):
             let n = library.snapshot.note(note)
-            guard let id = library.addNote(name, in: n?.project.map { NotePlace(project: $0) } ?? NotePlace(area: n?.area), undo: undo) else { return nil }
+            guard let id = library.addNote(name, in: n?.place ?? NotePlace(), undo: undo) else { return nil }
             return LinkTyping.link(query, to: name, id)
         }
     }
@@ -245,6 +245,7 @@ extension Library {
         case .record(let r): (id, isThere) = (r, s.title(of: r) != nil)
         case .list(.project(let p)): (id, isThere) = (p, s.project(p) != nil)
         case .list(.area(let a)): (id, isThere) = (a, s.area(a) != nil)
+        case .list(.folder(let f)): (id, isThere) = (f, s.folder(f) != nil)
         case .list(let l) where l.partTitle != nil: (id, isThere) = (l.area!, s.area(l.area) != nil)
         default: return nil
         }

@@ -35,6 +35,9 @@ final class ScreenModel {
         }
     }
 
+    /// On an iPhone, the lists the one shown was opened from, still under it: an area and the folders on the way to this one.
+    private(set) var listTrail: [ListID] = []
+
     /// The to-do open as a card in the list, with what's being typed in it.
     private(set) var card: CardEditor?
     var openTodo: UUID? { card?.id }
@@ -135,7 +138,10 @@ final class ScreenModel {
         guard let shown else { return }
         if session.list != shown || !shown.exists(in: library) {
             let next = session.list != shown && session.list.exists(in: library) ? session.list : .today
-            self.shown = isCompact ? nil : next
+            if isCompact { leaveList() } else {
+                listTrail = listTrail.lastIndex(of: next).map { Array(listTrail[..<$0]) } ?? []
+                self.shown = next
+            }
         }
     }
 
@@ -143,12 +149,35 @@ final class ScreenModel {
         isSearching = false
         // It was over that list.
         if shown == list, !showsNotesBeside { closeNote() }
+        listTrail = []
         shown = list
+    }
+
+    /// Opens a folder from the list it's a row in, which is where Back goes.
+    func openFolder(_ id: UUID) {
+        guard shown != .folder(id) else { return }
+        if let shown { listTrail.append(shown) }
+        shown = .folder(id)
+    }
+
+    /// Back on an iPhone: to the list this one was opened from, or to all the lists.
+    /// - Parameter depth: how many lists are left under the one shown.
+    func leaveList(to depth: Int? = nil) {
+        let left = listTrail.prefix(depth.map { $0 + 1 } ?? listTrail.count)
+        let next = left.lastIndex { $0.exists(in: library) }
+        listTrail = next.map { Array(left[..<$0]) } ?? []
+        shown = next.map { left[$0] }
+    }
+
+    /// What Back says from a list: the one shown, or one under it, which shows as the one over it is swiped away.
+    func backTitle(from list: ListID?) -> String {
+        let under = list.flatMap(listTrail.firstIndex).map { listTrail[..<$0] } ?? listTrail[...]
+        return under.last.map { $0.partTitle ?? $0.title(in: library.snapshot) } ?? "Lists"
     }
 
     // MARK: Deleting a list
 
-    /// An area or project to delete once the question about what's in it is answered.
+    /// An area, project or folder to delete once the question about what's in it is answered.
     var deletingList: RecordRef?
 
     /// Something empty goes at once; it can be put back from the Trash.
@@ -316,7 +345,7 @@ final class ScreenModel {
     }
 
     /// The area I'm in, or the one of the project I'm in.
-    var shownArea: UUID? { if case .project(let p) = shown { library.snapshot.project(p)?.area } else { shown?.area } }
+    var shownArea: UUID? { shown.flatMap { library.snapshot.area(of: NotePlace($0)) } }
 
     /// - Parameter area: nil for the one I'm in, or else the default area: every project is in one.
     func newProject(in area: UUID? = nil) {
@@ -329,6 +358,23 @@ final class ScreenModel {
         guard let id = library.addArea("", undo: undo) else { return }
         renaming = RecordRef(.area, id)
         go(to: .area(id))
+    }
+
+    /// - Parameter place: nil for the list I'm in, or else the default area.
+    func newFolder(in place: NotePlace? = nil) {
+        let here = shown.map(NotePlace.init) ?? NotePlace(), place = place ?? (here.isInbox ? NotePlace(area: library.defaultArea) : here)
+        guard let id = library.addFolder("", in: place, undo: undo) else { return }
+        renaming = RecordRef(.folder, id)
+        // Over the list it's in when that's the one shown.
+        if place == here, !here.isInbox { openFolder(id) } else { go(to: .folder(id)) }
+    }
+
+    /// Goes to a folder with the cursor in its name.
+    func renameFolder(_ id: UUID) {
+        renaming = RecordRef(.folder, id)
+        guard shown != .folder(id) else { return }
+        // From a row in the list shown it opens over that, and from the sidebar in its place.
+        if let shown, let place = library.snapshot.folder(id)?.place, !place.isInbox, place == NotePlace(shown) { openFolder(id) } else { go(to: .folder(id)) }
     }
 
     func newTodo(below id: UUID) {
@@ -488,8 +534,7 @@ final class ScreenModel {
         if !Self.animated({ session.completeProject(id) }) { completingProject = id }
     }
 
-    func finishCompletingProject(cancelRemaining: Bool) {
-        guard let id = completingProject else { return }
+    func finishCompletingProject(_ id: UUID, cancelRemaining: Bool) {
         completingProject = nil
         Self.animated { session.completeProject(id, cancelRemaining: cancelRemaining) }
     }

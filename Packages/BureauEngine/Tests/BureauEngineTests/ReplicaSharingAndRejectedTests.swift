@@ -193,6 +193,24 @@ import Testing
         #expect(try mac.store.scope() == Scope(areas: [work]))
     }
 
+    /// What's in a refused folder was refused with it, and goes when it does: the folder before those in it, whichever was made first.
+    @Test func aRefusedFolderGoesWithWhatsInIt() throws {
+        let (server, mac) = try limited()
+        let inner = RecordRef(.folder, .v7()), outer = RecordRef(.folder, .v7()), note = RecordRef(.note, .v7())
+        try mac.store.perform(.create(["title": "Inner"]), on: inner)
+        try mac.store.perform(.create(["title": "Outer"]), on: outer)
+        try mac.store.perform(.set(["folder": .ref(outer.id)]), on: inner)
+        try mac.store.perform(.create(["title": "Idea", "kind": "note", "body": "", "folder": .ref(inner.id)]), on: note)
+        try mac.push(to: server); try mac.pull(from: server)
+        try mac.push(to: server); try mac.pull(from: server)
+        #expect(try [inner, outer, note].allSatisfy { try server.record($0) == nil } && Set(mac.store.rejectedChanges().map(\.record)) == [inner, outer, note])
+        #expect(try mac.store.rejectedChanges().contains { $0.record == outer && $0.text == "Outer" })
+        try mac.store.perform(.set(["area": .ref(work)]), on: outer)
+        try mac.push(to: server); try mac.pull(from: server)
+        #expect(try mac.store.rejectedChanges().isEmpty)
+        #expect(try server.record(inner)?.fields["folder"] == .ref(outer.id) && server.record(note)?.fields["folder"] == .ref(inner.id))
+    }
+
     @Test func aRefusedCreateStaysAndMovingItSyncsIt() throws {
         let (server, mac) = try limited()
         let todo = RecordRef(.todo, .v7())

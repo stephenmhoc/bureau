@@ -212,6 +212,7 @@ public extension LibrarySnapshot {
         if let n = note(id) { return n.displayTitle }
         if let t = todo(id) { return t.title.isEmpty ? "New To-Do" : t.title }
         if let p = project(id) { return p.title.isEmpty ? "New Project" : p.title }
+        if let f = folder(id) { return f.name }
         return area(id).map { $0.title.isEmpty ? "New Area" : $0.title }
     }
 }
@@ -219,9 +220,9 @@ public extension LibrarySnapshot {
 public extension Library {
     /// Why a link has nowhere to go.
     func missing(_ id: UUID) -> String {
-        let found = [RecordType.note, .todo, .project, .area].lazy.compactMap { try? self.store.record(RecordRef($0, id)) }.first
+        let found = [RecordType.note, .todo, .project, .folder, .area].lazy.compactMap { try? self.store.record(RecordRef($0, id)) }.first
         guard let found else { return "What this link goes to isn’t on this device. It may have been deleted, or not have synced yet." }
-        let what = switch found.ref.type { case .note: "note"; case .todo: "to-do"; case .project: "project"; default: "area" }
+        let what = switch found.ref.type { case .note: "note"; case .todo: "to-do"; case .project: "project"; case .folder: "folder"; default: "area" }
         return found.isInTrash ? "The \(what) this link goes to was deleted. It’s in the Trash." : "The \(what) this link goes to was deleted."
     }
 }

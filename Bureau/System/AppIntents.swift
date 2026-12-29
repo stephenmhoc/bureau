@@ -151,7 +151,7 @@ struct NoteEntity: IndexedEntity {
     let id: UUID
     @Property(title: "Title") var title: String
     @Property(title: "Text") var text: String
-    /// The project, or else the area, it's in.
+    /// The folder, project or area it's in.
     @Property(title: "List") var list: String?
     @Property(title: "Edited") var edited: Date
     /// The text as it reads, without its Markdown, for Spotlight.
@@ -167,7 +167,7 @@ struct NoteEntity: IndexedEntity {
         id = n.id
         title = n.displayTitle
         text = n.body
-        list = s.homeTitle(project: n.project, area: n.area)
+        list = s.homeTitle(of: n)
         edited = n.editedAt
         if n.page != nil, let scan = n.scan {
             (page, isUnread) = (scan.place, n.isUnread)
@@ -375,7 +375,7 @@ struct CreateNoteIntent: AppIntent {
 
     @Parameter(title: "Title", inputOptions: .init(capitalizationType: .sentences)) var name: String?
     @Parameter(title: "Text", inputOptions: .init(capitalizationType: .sentences, multiline: true), requestValueDialog: "What should the note say?") var text: String
-    @Parameter(title: "List", description: "The project or area it goes in.", optionsProvider: PlaceOptions()) var list: ListEntity?
+    @Parameter(title: "List", description: "The project, area or folder it goes in.", optionsProvider: PlaceOptions()) var list: ListEntity?
 
     static var parameterSummary: some ParameterSummary {
         Summary("Create a note with \(\.$text)") {
@@ -387,7 +387,7 @@ struct CreateNoteIntent: AppIntent {
     /// The lists a note can be in.
     struct PlaceOptions: DynamicOptionsProvider {
         func results() async throws -> [ListEntity] {
-            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { [inbox = Replica.hasInbox()] s in ListEntity.all(in: s, inbox: inbox).filter { $0.list == .inbox || !NotePlace($0.list).isInbox } } }
+            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { [inbox = Replica.hasInbox()] s in ListEntity.all(in: s, inbox: inbox).filter { $0.list == .inbox || !NotePlace($0.list).isInbox } + ListEntity.folders(in: s) } }
         }
     }
 

@@ -48,7 +48,7 @@ struct NoteList: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(commandName: "list", abstract: "List notes, most recently edited first.")
     @OptionGroup var common: Common
 
-    @Option(help: "Only the notes in this project or area (name or id).")
+    @Option(help: "Only the notes in this project, area or folder (name or id).")
     var list: String?
 
     @Option(help: "Show at most this many.")
@@ -60,9 +60,9 @@ struct NoteList: ParsableCommand, Runnable {
         let session = try await openToRead(common, needs: .readNotes), s = session.library.snapshot
         var place = ListID.notes
         if let list {
-            switch Resolve.list(list, in: s, builtins: false) {
+            switch Resolve.list(list, in: s, builtins: false, folders: true) {
             case .success(let t): place = t.listID
-            case .failure(.none): throw CLIError(.notFound, "No project or area matches --list.")
+            case .failure(.none): throw CLIError(.notFound, "No project, area or folder matches --list.")
             case .failure(.ambiguous(let c)): try ambiguous(c, json: common.json)
             }
         }
@@ -98,7 +98,7 @@ struct NoteNew: ParsableCommand, Runnable {
     @Option(help: "The text, Markdown. Without it, what's piped in.")
     var body: String?
 
-    @Option(help: "A project or area (name or id).")
+    @Option(help: "A project, area or folder (name or id).")
     var list: String?
 
     @MainActor func execute() async throws {
@@ -106,11 +106,12 @@ struct NoteNew: ParsableCommand, Runnable {
         if let agent = try await openAgent(common) {
             var fields: Fields = ["title": .string(title), "body": .string(body ?? pipedText() ?? "")]
             if let list {
-                switch Resolve.list(list, in: agent.link.library.snapshot, builtins: false) {
+                switch Resolve.list(list, in: agent.link.library.snapshot, builtins: false, folders: true) {
                 case .success(.project(let p)): fields["list"] = .ref(p.id)
                 case .success(.area(let a)): fields["list"] = .ref(a.id)
+                case .success(.folder(let f)): fields["list"] = .ref(f.id)
                 case .success(.builtin): break
-                case .failure(.none): throw CLIError(.notFound, "No project or area matches --list.")
+                case .failure(.none): throw CLIError(.notFound, "No project, area or folder matches --list.")
                 case .failure(.ambiguous(let c)): try ambiguous(c, json: common.json)
                 }
             }
@@ -121,9 +122,9 @@ struct NoteNew: ParsableCommand, Runnable {
         let session = try await openAsOwner(common), library = session.library
         var place = NotePlace()
         if let list {
-            switch Resolve.list(list, in: library.snapshot, builtins: false) {
+            switch Resolve.list(list, in: library.snapshot, builtins: false, folders: true) {
             case .success(let t): place = NotePlace(t.listID)
-            case .failure(.none): throw CLIError(.notFound, "No project or area matches --list.")
+            case .failure(.none): throw CLIError(.notFound, "No project, area or folder matches --list.")
             case .failure(.ambiguous(let c)): try ambiguous(c, json: common.json)
             }
         }

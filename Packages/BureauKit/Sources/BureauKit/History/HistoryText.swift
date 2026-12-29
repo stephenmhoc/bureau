@@ -145,7 +145,7 @@ public struct HistoryText {
     /// Fields that are one thing to the person, such as a date and its evening. The order alone only counts when
     /// nothing else is there to say.
     private static func groups(_ fields: Set<String>) -> [Set<String>] {
-        let together: [Set<String>] = [["title"], ["state", "completedAt", "completedBy"], ["area", "project", "heading"], ["when", "evening"]]
+        let together: [Set<String>] = [["title"], ["state", "completedAt", "completedBy"], ["area", "project", "folder", "heading"], ["when", "evening"]]
         let order: Set<String> = ["sortKey", "todayKey"]
         var out = together.map { $0.intersection(fields) }.filter { !$0.isEmpty }
         out += fields.subtracting(together.reduce(order) { $0.union($1) }).sorted().map { [$0] }
@@ -194,7 +194,7 @@ private struct Words {
     private func redacted() -> [String] {
         let names = fields.compactMap { ["title": "title", "notes": "notes", "state": "status", "status": "status", "when": "date",
                                          "deadline": "deadline", "reminder": "reminder", "checklist": "checklist", "tags": "tags",
-                                         "repeat": "repeat rule", "area": "list", "project": "list", "heading": "list",
+                                         "repeat": "repeat rule", "area": "list", "project": "list", "folder": "list", "heading": "list",
                                          "sortKey": "order", "todayKey": "order", Schema.blog: "blog", Schema.post: "blog"][$0] }
         let list = Set(names).sorted()
         return list.isEmpty ? ["Changed"] : ["Changed its " + list.formatted(.list(type: .and).locale(text.locale))]
@@ -222,9 +222,9 @@ private struct Words {
             }
         }
         if has("completedAt"), !entry.changes.contains(where: { $0.field == "state" }) { out.append("Changed when it was completed") }
-        if has("area", "project", "heading") { out.append(moved()) }
+        if has("area", "project", "folder", "heading") { out.append(moved()) }
         // The same op may have moved it with the same outcome, in another line.
-        let moves = entry.changes.contains { ["area", "project", "heading"].contains($0.field) && ($0.outcome == .superseded) == lost && $0.outcome != .unchanged }
+        let moves = entry.changes.contains { ["area", "project", "folder", "heading"].contains($0.field) && ($0.outcome == .superseded) == lost && $0.outcome != .unchanged }
         out += details(creating: false, movedList: moves)
         if has("archived") { out.append(to("archived").bool == true ? "Archived" : "Unarchived") }
         if has(Schema.post) { out.append(to(Schema.post).bool == true ? "Added to the blog" : "Removed from the blog") }
@@ -232,7 +232,7 @@ private struct Words {
         if has("holds") { out.append("Made an ordinary area") }
         if has(Schema.discarded) { out.append(to(Schema.discarded).bool == true ? "Taken away" : "Brought back") }
         if out.isEmpty, has("sortKey", "todayKey") { out.append("Reordered") }
-        let known: Set<String> = ["title", "state", "status", "completedAt", "completedBy", "area", "project", "heading", "when", "evening",
+        let known: Set<String> = ["title", "state", "status", "completedAt", "completedBy", "area", "project", "folder", "heading", "when", "evening",
                                   "deadline", "reminder", "repeat", "checklist", "tags", "notes", "needsYou", "assignee", "archived",
                                   "progress", "question", "reply", "result",
                                   Schema.discarded, Schema.post, Schema.blog, "holds", "sortKey", "todayKey"]
@@ -322,6 +322,7 @@ private struct Words {
             guard let t = text.title(RecordRef(type, id)) else { return "another \(type.rawValue)" }
             return t.isEmpty ? "an untitled \(type.rawValue)" : t
         }
+        if let folder = title(Schema.folder, .folder) { return folder }
         let heading = title("heading", .heading)
         if let project = title("project", .project) { return heading.map { "\(project) › \($0)" } ?? project }
         return heading ?? title("area", .area)
@@ -332,7 +333,7 @@ private struct Words {
         // An older app took one out of its list and not to the Inbox by writing `anytime` with it.
         if [.todo, .note].contains(type), changes["area"] != nil, changes["project"] != nil, changes["when"]?.to.string != "anytime" { return "Moved to the Inbox" }
         // Taken out of a list: say which, if the change replaced it.
-        for (field, type) in [("heading", RecordType.heading), ("project", .project), ("area", .area)] {
+        for (field, type) in [("heading", RecordType.heading), (Schema.folder, .folder), ("project", .project), ("area", .area)] {
             if let id = from(field)?.string.flatMap(UUID.init(uuidString:)), let t = text.title(RecordRef(type, id)), !t.isEmpty {
                 return "Removed from \(t)"
             }

@@ -228,7 +228,7 @@ public enum AccessCheck {
     static let agentNewNoteFields = agentNoteFields.union(["kind", Schema.body])
     /// Note fields an agent may set on a note it wrote. Not `kind`: turning a note into a journal entry needs its own
     /// permission. Not `published`, whatever its permissions: agents can't publish, or say that something was.
-    static let agentNoteFields: Set<String> = ["title", "area", "project", "readAt"]
+    static let agentNoteFields: Set<String> = ["title", "area", "project", Schema.folder, "readAt"]
 
     private static let ownersNote = "the owner has changed this note, so it's theirs now, and agents can't rename, move or delete it"
 

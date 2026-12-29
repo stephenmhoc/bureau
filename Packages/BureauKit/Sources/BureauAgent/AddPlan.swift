@@ -58,7 +58,7 @@ public enum AddPlanner {
                 switch Resolve.list(list, in: s, builtins: false) {
                 case .success(.project(let p)): placement = .project(p.id)
                 case .success(.area(let a)): placement = .area(a.id)
-                case .success(.builtin): placement = .inbox
+                case .success(.builtin), .success(.folder): placement = .inbox
                 case .failure(.none): throw CLIError(.notFound, "No project or area matches --list.")
                 case .failure(.ambiguous(let c)): throw AmbiguousList(candidates: c)
                 }

@@ -138,8 +138,7 @@ public struct NoteCapture: Equatable, Sendable {
 public struct NoteSummary: Identifiable, Hashable, Sendable {
     public let id: UUID
     public let title: String
-    public let area: UUID?
-    public let project: UUID?
+    public let place: NotePlace
     public let editedAt: Date
 
     /// Notes text can be added to: the ones edited last, or those with every word of `query`, best first.
@@ -150,7 +149,7 @@ public struct NoteSummary: Identifiable, Hashable, Sendable {
         let rows = try store.db.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT id, json_extract(state, '$.fields.title') AS title, substr(json_extract(state, '$.fields.body'), 1, 2000) AS body,
-                    json_extract(state, '$.fields.area') AS area, json_extract(state, '$.fields.project') AS project,
+                    json_extract(state, '$.fields.area') AS area, json_extract(state, '$.fields.project') AS project, json_extract(state, '$.fields.folder') AS folder,
                     MAX(COALESCE(json_extract(state, '$.clocks.title'), ''), COALESCE(json_extract(state, '$.clocks.body'), '')) AS edited
                 FROM view WHERE type = 'note' AND deleted = 0 AND COALESCE(json_extract(state, '$.fields.kind'), 'note') IN ('note', 'handwritten')
                 \(found.map { "AND id IN (\($0.map { _ in "?" }.joined(separator: ", ")))" } ?? "")
@@ -160,8 +159,9 @@ public struct NoteSummary: Identifiable, Hashable, Sendable {
         let notes: [NoteSummary] = rows.compactMap { row in
             guard let id = UUID(uuidString: row["id"]) else { return nil }
             let title = (row["title"] as String? ?? "").trimmingCharacters(in: .whitespacesAndNewlines), edited = HLC(row["edited"] as String? ?? "").flatMap { $0.millis > 0 ? $0 : nil }
+            func ref(_ key: String) -> UUID? { (row[key] as String?).flatMap(UUID.init(uuidString:)) }
             return NoteSummary(id: id, title: title.isEmpty ? Note.plainText(row["body"] as String? ?? "") ?? "New Note" : title,
-                               area: (row["area"] as String?).flatMap(UUID.init(uuidString:)), project: (row["project"] as String?).flatMap(UUID.init(uuidString:)),
+                               place: NotePlace(area: ref("area"), project: ref("project"), folder: ref("folder")),
                                editedAt: edited.map { Date(timeIntervalSince1970: Double($0.millis) / 1000) } ?? id.madeAt ?? .distantPast)
         }
         guard let found else { return notes }

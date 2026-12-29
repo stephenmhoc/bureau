@@ -1,10 +1,19 @@
 import Crypto
 import Foundation
 
-/// The kinds of record Bureau stores. The raw value is the wire name.
+/// The kinds of record Bureau stores. The raw value is the wire name. Lists come before what goes in them.
 public enum RecordType: String, Codable, Sendable, CaseIterable, Hashable {
-    case area, project, heading, todo, note, attachment, link
+    case area, project, folder, heading, todo, note, attachment, link
     case agent, device, session, settings
+
+    /// The protocol version that brought it. An app from before that can't read an answer with one in it, so the server
+    /// tells it to update instead, once there's one to send: see `PullError.updateRequired`.
+    public var since: Int {
+        switch self {
+        case .folder: 2
+        default: 1
+        }
+    }
 }
 
 /// A reference to one record.

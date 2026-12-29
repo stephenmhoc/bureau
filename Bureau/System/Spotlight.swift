@@ -76,7 +76,7 @@ final class SpotlightIndex {
     /// thousands.
     @concurrent private nonisolated static func notes(_ s: LibrarySnapshot, since written: [UUID: Note], renamed: Set<UUID>) async -> (all: [UUID: Note], changed: [Note]) {
         let wanted = notes(s)
-        let changed = wanted.filter { n in written[n.id] != n || (n.project ?? n.area).map(renamed.contains) ?? false }
+        let changed = wanted.filter { n in written[n.id] != n || (n.folder ?? n.project ?? n.area).map(renamed.contains) ?? false }
         // Worked out here once, and kept for the entities.
         for n in changed { _ = n.displayTitle }
         return (Dictionary(uniqueKeysWithValues: wanted.map { ($0.id, $0) }), changed)
@@ -90,7 +90,7 @@ final class SpotlightIndex {
     private func write(_ s: LibrarySnapshot) async {
         let (wantedTodos, wantedLists) = Self.contents(s)
         let last = indexed ?? UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Indexed.self, from: $0) } ?? Indexed()
-        let newNames = Dictionary(uniqueKeysWithValues: s.projects.map { ($0.id, $0.title) } + s.areas.map { ($0.id, $0.title) })
+        let newNames = Dictionary(uniqueKeysWithValues: s.projects.map { ($0.id, $0.title) } + s.areas.map { ($0.id, $0.title) } + s.folders.map { ($0.id, $0.title) })
         let changedTodos = wantedTodos.filter { t in
             let home = s.projectID(of: t) ?? t.area
             return todos[t.id] != t || home.map { newNames[$0] != names[$0] } ?? false

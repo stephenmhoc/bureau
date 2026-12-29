@@ -55,6 +55,7 @@ extension ListID {
         case .area(let id): snapshot.area(id)?.title ?? "Area"
         case .areaTodos(let id), .areaNotes(let id), .areaBlog(let id): [snapshot.area(id)?.title ?? "", partTitle ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
         case .project(let id): snapshot.project(id)?.title ?? "Project"
+        case .folder(let id): snapshot.folder(id)?.name ?? "Folder"
         }
     }
 
@@ -78,6 +79,7 @@ extension ListID {
         case .areaNotes: "note.text"
         case .areaBlog: "newspaper"
         case .project: "circle"
+        case .folder: "folder"
         }
     }
 
@@ -94,7 +96,7 @@ extension ListID {
         case .trash, .area, .areaTodos: Palette.metaIcon
         case .project, .allProjects, .repeating: Palette.blue
         case .deadlines: Palette.due
-        case .notes, .areaNotes, .areaBlog: Palette.note
+        case .notes, .areaNotes, .areaBlog, .folder: Palette.note
         case .handwritten: Palette.metaIcon
         case .journal: Palette.journal
         }
@@ -104,7 +106,7 @@ extension ListID {
     var showsContext: Bool {
         switch self {
         case .today, .upcoming, .logbook, .trash, .inbox, .deadlines, .repeating: true
-        case .anytime, .area, .areaTodos, .project, .allProjects, .notes, .handwritten, .journal, .areaNotes, .areaBlog: false
+        case .anytime, .area, .areaTodos, .project, .allProjects, .notes, .handwritten, .journal, .areaNotes, .areaBlog, .folder: false
         }
     }
 
@@ -163,11 +165,12 @@ extension ListID {
     /// As below, and the Inbox only where there is one.
     @MainActor func exists(in library: Library) -> Bool { self == .inbox ? library.hasInbox : exists(in: library.snapshot) }
 
-    /// Built-in lists always exist; an area or project may have been deleted, or finished, since.
+    /// Built-in lists always exist; an area, project or folder may have been deleted, or finished, since.
     func exists(in s: LibrarySnapshot) -> Bool {
         switch self {
         case .area(let id), .areaTodos(let id), .areaNotes(let id), .areaBlog(let id): s.area(id) != nil
         case .project(let id): s.project(id) != nil
+        case .folder(let id): s.folder(id) != nil
         default: true
         }
     }

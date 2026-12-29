@@ -145,11 +145,11 @@ public extension Library {
         notesHere.forget(except: Set(kept.compactMap(UUID.init(uuidString:))))
     }
 
-    /// A list of notes in the order chosen for it here, with only those with `tag` if there's one.
+    /// A list of notes in the order chosen for it here, but for those in the folders it shows. With a `tag`, all that have it, wherever
+    /// they are in it.
     func noteSections(in list: ListID, tag: String? = nil) -> [NoteSection] {
         let order = notesHere.order(of: list), today = today
-        var all = snapshot.notes(in: list)
-        if let tag { all = all.filter { $0.has(tag: tag) } }
+        var all = tag.map { tag in snapshot.notes(in: list).filter { $0.has(tag: tag) } } ?? snapshot.looseNotes(in: list)
         if list != .journal, order.by == .title { all = titleOrder.sorted(all) }
         return snapshot.noteSections(of: all, in: list, today: today, calendar: calendar, order: order)
     }

@@ -16,11 +16,11 @@ public extension Library {
         return ListContent(sections: [ListSection(kind: .plain, title: nil, todos: todos)], suggested: [], projects: [])
     }
 
-    /// The Trash's deleted projects, areas, headings and notes, most recently deleted first. With `trash()`'s to-dos, that's
+    /// The Trash's deleted projects, areas, folders, headings and notes, most recently deleted first. With `trash()`'s to-dos, that's
     /// everything `emptyTrash()` deletes and `trashCount` counts.
     func trashedLists() -> [TrashedList] {
         _ = loadedVersion
-        return Self.newestDeletionFirst([RecordType.project, .area, .heading, .note].flatMap(trashedStates))
+        return Self.newestDeletionFirst([RecordType.project, .area, .folder, .heading, .note].flatMap(trashedStates))
             .map { s in
                 var there = s
                 there.deleted = false
@@ -45,7 +45,7 @@ public extension Library {
     }
 }
 
-/// A deleted project, area, heading or note in the Trash.
+/// A deleted project, area, folder, heading or note in the Trash.
 public struct TrashedList: Hashable, Sendable, Identifiable {
     public var ref: RecordRef
     public var title: String

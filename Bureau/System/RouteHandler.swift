@@ -44,6 +44,7 @@ extension ScreenModel {
             else if s.note(id) != nil { reveal(note: id) }
             else if s.project(id) != nil { go(to: .project(id)) }
             else if s.area(id) != nil { go(to: .area(id)) }
+            else if s.folder(id) != nil { go(to: .folder(id)) }
         case .newNote:
             go(to: library.inboxOrHome)
             newNote()
