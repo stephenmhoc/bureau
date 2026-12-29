@@ -76,6 +76,15 @@ final class NotesTests: XCTestCase {
         XCTAssert(row("Camping").waitForExistence(timeout: 3), "it didn't come back")
     }
 
+    func testMakingAFolderFromAllNotes() {
+        button("New Folder").tap()
+        XCTAssert(app.textFields["New Folder"].waitForExistence(timeout: 5))
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "its name can be typed right away")
+        app.typeText("Garden\n")
+        XCTAssert(app.textFields.matching(NSPredicate(format: "value == 'Garden'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["New Folder"].exists, "folders don't go in folders")
+    }
+
     /// A table made from the bar over the keyboard and filled by hand: its cells, never its Markdown.
     func testMakingAndFillingATable() {
         button("New Note").tap()

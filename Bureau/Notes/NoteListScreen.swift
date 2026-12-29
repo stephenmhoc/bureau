@@ -123,6 +123,22 @@ struct NoteListScreen: View {
 
     // MARK: Bars
 
+    private func barIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 18, weight: .medium)).foregroundStyle(Palette.ink)
+    }
+
+    private func sortMenu(@ViewBuilder label: () -> some View) -> some View {
+        Menu {
+            NoteOrderItems(library: library, list: list)
+            if case .folder(let id) = list {
+                Divider()
+                Button("Delete Folder", systemImage: "trash", role: .destructive) { model.askToDeleteList(RecordRef(.area, id)) }
+            }
+        } label: { label() }
+            .buttonStyle(.plain)
+            .accessibilityLabel(list.isFolder ? "More" : "Sort Notes")
+    }
+
     private var bar: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
@@ -133,15 +149,18 @@ struct NoteListScreen: View {
                 }
                 Spacer(minLength: 0)
                 if !isNight {
-                    Menu {
-                        NoteOrderItems(library: library, list: list)
-                        if case .folder(let id) = list {
-                            Divider()
-                            Button("Delete Folder", systemImage: "trash", role: .destructive) { model.askToDeleteList(RecordRef(.area, id)) }
+                    if list == .notes {
+                        HStack(spacing: 0) {
+                            Button { model.newFolder() } label: { barIcon("folder.badge.plus").frame(width: 48, height: 46).contentShape(Rectangle()) }
+                                .accessibilityLabel("New Folder")
+                            sortMenu { barIcon("ellipsis").frame(width: 44, height: 46).contentShape(Rectangle()) }
                         }
-                    } label: { GlassCircle(symbol: "ellipsis") }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(list.isFolder ? "More" : "Sort Notes")
+                        .padding(.horizontal, 3)
+                        .modifier(MockupGlass(shape: .capsule))
+                    } else {
+                        sortMenu { GlassCircle(symbol: "ellipsis") }
+                    }
                 }
             }
             .frame(minHeight: 46)
