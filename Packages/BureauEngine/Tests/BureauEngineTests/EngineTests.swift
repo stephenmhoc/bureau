@@ -289,7 +289,7 @@ struct Device {
         return conflicts
     }
 
-    @Test(arguments: [UInt64(11), 12, 13, 14])
+    @Test(arguments: [UInt64(11), 12, 13, 14].prefix(histories(4)))
     func randomHistoriesConverge(seed: UInt64) throws {
         try run(seed: seed &* 0x9E37_79B9_7F4A_7C15, devices: 3, steps: 450)
     }
@@ -297,7 +297,7 @@ struct Device {
     /// The long soak: `BUREAU_CONVERGENCE_RUNS=10000 swift test --filter soak`.
     @Test func soak() async throws {
         let env = ProcessInfo.processInfo.environment
-        let runs = env["BUREAU_CONVERGENCE_RUNS"].flatMap(Int.init) ?? 20
+        let runs = histories(20)
         let start = env["BUREAU_CONVERGENCE_START"].flatMap(Int.init) ?? 0
         let conflicts = try await together(start..<(start + runs)) {
             try run(seed: UInt64(1_000 + $0) &* 0x9E37_79B9_7F4A_7C15, devices: 2 + $0 % 4, steps: 120 + ($0 % 5) * 60, quiet: true)
@@ -305,6 +305,10 @@ struct Device {
         #expect(conflicts > 0, "the soak never produced a conflict")
     }
 }
+
+/// How many random histories to try: `BUREAU_CONVERGENCE_RUNS`, or as many as are usual. They're the same each time, and this
+/// Mac tries the usual number, so Linux is spared most of them.
+func histories(_ usual: Int) -> Int { ProcessInfo.processInfo.environment["BUREAU_CONVERGENCE_RUNS"].flatMap(Int.init) ?? usual }
 
 /// Runs of a random test on every core, rather than one after another.
 func together<T: Sendable>(_ all: some Sequence<Int>, _ body: @escaping @Sendable (Int) throws -> T) async throws -> [T] {

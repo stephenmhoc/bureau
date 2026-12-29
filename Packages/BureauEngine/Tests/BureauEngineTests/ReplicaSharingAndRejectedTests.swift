@@ -343,7 +343,7 @@ import Testing
 
     /// Clocks that jump ahead and back while devices edit the same things, with replies lost: everything still
     /// arrives and every replica ends up the same.
-    @Test(arguments: 1...30) func devicesConvergeThroughClockErrors(seed: UInt64) throws {
+    @Test(arguments: 1...UInt64(histories(30))) func devicesConvergeThroughClockErrors(seed: UInt64) throws {
         var rng = Rng(state: seed &* 0x9E37_79B9_7F4A_7C15)
         let server = try ServerStore()
         let devices = try (0..<3).map { try Device("d\($0)") }

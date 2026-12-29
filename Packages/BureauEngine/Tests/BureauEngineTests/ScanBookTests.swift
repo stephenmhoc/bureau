@@ -454,7 +454,7 @@ struct Desk {
     }
 
     /// Whatever happens on the tablet, in the job, on my devices and to the server, in any order.
-    @Test(arguments: Array(1...60) + [276, 486, 900, 1075, 1115, 2309, 2461, 2565, 2732, 2965, 3761]) func eachPageIsOneNoteInAnyOrder(seed: Int) throws {
+    @Test(arguments: Array(1...histories(60)) + [276, 486, 900, 1075, 1115, 2309, 2461, 2565, 2732, 2965, 3761]) func eachPageIsOneNoteInAnyOrder(seed: Int) throws {
         var rng = Rng(state: UInt64(seed) &* 0x9E37_79B9), d = Desk(), store = server, backup: URL?, mine: [String] = [], log = "seed \(seed):"
         let paths = ["Home/Plans", "Work/Plans", "Plans", "Home/10/26", "Work/10/26", "Work/Lists"]
         func add() {

@@ -414,7 +414,7 @@ import Testing
     }
 
     /// Everyone writes at random, apart, and ends up with the same, with every line I wrote somewhere.
-    @Test(arguments: 1...12) func importsRacingMyEditsConverge(seed: Int) throws {
+    @Test(arguments: 1...histories(12)) func importsRacingMyEditsConverge(seed: Int) throws {
         var rng = Rng(state: UInt64(seed) &* 0x9E37_79B9), pages = (0..<3).map { Self.page("a", $0 + 1, of: 3) }, mine: [(line: String, note: RecordRef)] = []
         for step in 0..<120 {
             let i = Int.random(in: 0..<3, using: &rng), d = [mac, phone].randomElement(using: &rng)!, date = Self.monday + Double(step) * 600

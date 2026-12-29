@@ -438,6 +438,9 @@ final class Tablet {
         }
     }
 
+    /// How many spoilt files to try. New ones each time, so a fifth of them where the histories are fewer too (scripts/test-linux.sh).
+    private static func spoilt(_ usual: Int) -> Int { ProcessInfo.processInfo.environment["BUREAU_CONVERGENCE_RUNS"] == nil ? usual : usual / 5 }
+
     @Test func brokenZipsAreRefused() throws {
         let folder = try #require(SafeFolder(FileManager.default.temporaryDirectory.path)), name = "bureau-zip-\(UUID().uuidString)"
         let url = FileManager.default.temporaryDirectory.appending(path: name)
@@ -452,7 +455,7 @@ final class Tablet {
             for n in stride(from: 0, to: whole.count, by: 7) { #expect(try open(whole.prefix(n)) == nil) }
             // Any byte may be anything: it's read or it isn't, and never out of bounds.
             var rng = SystemRandomNumberGenerator()
-            for _ in 0..<1500 {
+            for _ in 0..<Self.spoilt(1500) {
                 var bad = whole
                 for _ in 0..<Int.random(in: 1...6, using: &rng) { bad[Int.random(in: 0..<whole.count, using: &rng)] = [0, 0xFF, .random(in: 0...255, using: &rng)].randomElement(using: &rng)! }
                 _ = try open(bad)
@@ -477,7 +480,7 @@ final class Tablet {
         #expect(ink == expected)
         #expect(PagePicture.ink(Tablet.png("")) == ScanInk(width: 10, height: 10) && PagePicture.ink(Tablet.png("a"))?.isBlank == false)
         var rng = SystemRandomNumberGenerator()
-        for _ in 0..<3000 {
+        for _ in 0..<Self.spoilt(3000) {
             var bad = real
             for _ in 0..<Int.random(in: 1...4, using: &rng) { bad[Int.random(in: 24..<(real.count - 12), using: &rng)] = .random(in: 0...255, using: &rng) }
             _ = PagePicture.ink(bad)
