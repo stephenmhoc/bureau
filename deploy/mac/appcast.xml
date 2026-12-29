@@ -6,6 +6,15 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.6.2</title>
+      <pubDate>Tue, 29 Dec 2026 07:28:57 GMT</pubDate>
+      <sparkle:version>408</sparkle:version>
+      <sparkle:shortVersionString>0.6.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;&lt;li&gt;Keeps the Mac in step with the iPhone and iPad, where All Notes has a New Folder button. Nothing else changes on the Mac.&lt;/li&gt;&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.6.2-mac/Bureau-0.6.2.dmg" length="22930861" type="application/octet-stream" sparkle:edSignature="Tm6WQx4gajjdHDRRrwrk7dapKg1anO2J0Kc3wAMILTjz/H70O7Uo4jDVzdesD32G/7S3KBY03hSTEvGneuiuAA==" />
+    </item>
+    <item>
       <title>Version 0.6.1</title>
       <pubDate>Tue, 29 Dec 2026 06:24:17 GMT</pubDate>
       <sparkle:version>406</sparkle:version>
@@ -138,15 +147,6 @@
 &lt;li&gt;Undo takes back only your own changes.&lt;/li&gt;
 &lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.2.0-mac/Bureau-0.2.0.dmg" length="16874117" type="application/octet-stream" sparkle:edSignature="xbZDjqkT84hDvREHjY7rj3/Fwy2pYRXFLawN4/wgxff1sL/+5SLeJpyxpTD6n2tg3gl91izagnteLw1QnWtZCQ==" />
-    </item>
-    <item>
-      <title>Version 0.1.1</title>
-      <pubDate>Tue, 22 Dec 2026 18:55:44 GMT</pubDate>
-      <sparkle:version>130</sparkle:version>
-      <sparkle:shortVersionString>0.1.1</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;ul&gt;&lt;li&gt;Fixes a crash when choosing another list in the sidebar.&lt;/li&gt;&lt;li&gt;Empty Trash no longer appears twice in the Bureau menu.&lt;/li&gt;&lt;/ul&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.1.1-mac/Bureau-0.1.1.dmg" length="12577273" type="application/octet-stream" sparkle:edSignature="9x6zgZh8IOaAfGdd1ADYpt+hJuJ+KghIKPRRSwHfWsQPHmBHvtqQj2SKuqXn6dyNAmvOXII547JUbrQbHgE5Aw==" />
     </item>
   </channel>
 </rss>
