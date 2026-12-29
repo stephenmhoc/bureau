@@ -285,7 +285,7 @@ public enum Schema {
               isNumber("interval", 1...1000), isNumber("monthDay", 1...31, or: -1), isNumber("deadlineOffset", -3650...3650),
               isNumber("occurrence", 1...1_000_000) else { return "repeat isn't a rule Bureau knows" }
         if let days = o["weekdays"], !days.isNull {
-            guard case .array(let days) = days, days.count <= 7, days.allSatisfy({ $0.int.map((1...7).contains) ?? false }) else { return "repeat has weekdays that aren't 1 to 7" }
+            guard case .array(let days) = days, days.count <= 7, days.allSatisfy({ $0.int.map { (1...7).contains($0) } ?? false }) else { return "repeat has weekdays that aren't 1 to 7" }
         }
         if let day = o["ordinalWeekday"], !day.isNull {
             guard case .object(let d) = day, d.count == 2, let n = d["ordinal"]?.int, (1...5).contains(n) || n == -1,
@@ -295,7 +295,7 @@ public enum Schema {
             guard time.string?.wholeMatch(of: /([01]\d|2[0-3]):[0-5]\d/) != nil else { return "repeat has a time that isn't one" }
         }
         if let ends = o["ends"], !ends.isNull {
-            guard case .object(let e) = ends, e.count == 1, e["after"]?.int.map((1...1_000_000).contains) ?? e["on"]?.string.map(isDay) ?? false else { return "repeat has an end that isn't one" }
+            guard case .object(let e) = ends, e.count == 1, e["after"]?.int.map { (1...1_000_000).contains($0) } ?? e["on"]?.string.map(isDay) ?? false else { return "repeat has an end that isn't one" }
         }
         return nil
     }

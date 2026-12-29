@@ -916,7 +916,7 @@ private extension Op {
 private extension RecordState {
     /// What it's called and where it is, and whether it's done with: nothing of what's in it.
     var named: RecordState {
-        let keep: Set<String> = ["title", "area", "status", "sortKey"]
+        let keep: Set<String> = ["title", "area", "status", "sortKey", "holds"]
         var state = self
         state.fields = fields.filter { keep.contains($0.key) }
         state.clocks = clocks.filter { keep.contains($0.key) || $0.key == Schema.deleted }

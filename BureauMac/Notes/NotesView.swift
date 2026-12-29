@@ -166,7 +166,7 @@ private struct NotesColumn: View {
             .onChange(of: model.noteListFocusRequest) { focused = true }
             .onChange(of: model.list) { isLeavingNote = false }
             .onAppear {
-                if !model.wantsNoteFocus { focused = true }
+                if !model.wantsNoteFocus, !namesFolder, model.renaming == nil { focused = true }
                 if let id = model.noteSelection.first { proxy.scrollTo(id) }
             }
         }

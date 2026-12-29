@@ -209,7 +209,7 @@ struct BureauCommands: Commands {
             Menu("Go To") {
                 ForEach(Array(ListID.builtIn.enumerated()), id: \.offset) { i, id in
                     let button = Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen)
-                    if i < 6 {
+                    if i < 5 {
                         button.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                     } else {
                         button
@@ -218,7 +218,7 @@ struct BureauCommands: Commands {
                 Divider()
                 ForEach([ListID.notes, .handwritten, .journal], id: \.self) { id in
                     let button = Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen)
-                    if id == .notes { button.keyboardShortcut("7") } else { button }
+                    if id == .notes { button.keyboardShortcut("6") } else { button }
                 }
                 Divider()
                 // Lists Things has only here, not in the sidebar; no shortcuts, as in Things.

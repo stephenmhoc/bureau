@@ -387,7 +387,7 @@ struct CreateNoteIntent: AppIntent {
     /// The lists a note can be in.
     struct PlaceOptions: DynamicOptionsProvider {
         func results() async throws -> [ListEntity] {
-            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { s in s.folders.map { ListEntity(.folder($0.id), name: $0.title) } + ListEntity.all(in: s).filter { NotePlace($0.list) != NotePlace() } } }
+            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { s in ListEntity.folders(in: s) + ListEntity.all(in: s).filter { NotePlace($0.list) != NotePlace() } } }
         }
     }
 

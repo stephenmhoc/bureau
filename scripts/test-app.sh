@@ -19,7 +19,7 @@ trap '[[ -n "${KEEP:-}" ]] || for s in "${started[@]+"${started[@]}"}"; do xcrun
 xcodebuild build-for-testing "${flags[@]}" -destination 'generic/platform=iOS Simulator' > build/ios.log 2>&1 || { grep -E " error:" build/ios.log | sort -u | cut -c1-200 >&2; echo "The iPhone app didn't build; see build/ios.log" >&2; exit 1; }
 wait
 
-rm -rf build/results*.xcresult build/ios-[0-9].log
+rm -rf build/results-[0-9].xcresult build/ios-[0-9].log
 run() {
   local n=$1 log=build/ios-$1.log sim=${sims[$1]}; shift
   xcodebuild test-without-building "${flags[@]}" -destination "platform=iOS Simulator,name=$sim" -resultBundlePath "build/results-$n.xcresult" "$@" > "$log" 2>&1 || {

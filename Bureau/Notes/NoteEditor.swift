@@ -1258,18 +1258,20 @@ final class NotePage: UIView {
         view.verticalScrollIndicatorInsets = insets
         if atTop { view.contentOffset.y = -insets.top }
         editor?.scrollViewDidScroll(view)
-        if bottom > old.bottom { revealCaret() }
+        if bottom > old.bottom { revealCaret(isArriving: true) }
     }
 
     /// Keeps the line being typed above the format bar. In a long note where that is starts as a guess, which changes as the text
     /// around it is laid out, also over the next frames. So it's followed until it holds still, or until I scroll or move on.
-    func revealCaret() {
+    /// - Parameter isArriving: the keyboard is coming up, when a guess can look right, hold still and then change. So it's
+    ///   followed for the whole time.
+    func revealCaret(isArriving: Bool = false) {
         following?.cancel()
-        guard scrollToCaret() else { return }
+        guard scrollToCaret() || isArriving else { return }
         let selection = view.selectedRange
         following = Task { [weak self] in
             var still = 0
-            for _ in 0..<40 where still < 5 {
+            for _ in 0..<40 where isArriving || still < 5 {
                 try? await Task.sleep(for: .milliseconds(16))
                 guard !Task.isCancelled, let self, !view.isTracking, !view.isDecelerating, view.selectedRange == selection else { return }
                 still = scrollToCaret() ? 0 : still + 1

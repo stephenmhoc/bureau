@@ -53,7 +53,7 @@ struct SidebarView: View {
         .onKeyPress(.rightArrow) { foldSelected(false, outline) }
         // As in Things, double-clicking a list opens it in a window of its own.
         .contextMenu(forSelectionType: ListID.self) { ids in
-            if let id = ids.first { menu(for: id) }
+            if let id = ids.first { menu(for: id, outline) }
         } primaryAction: { ids in
             for id in ids { openInNewWindow(id) }
         }
@@ -163,8 +163,13 @@ struct SidebarView: View {
         openWindow(id: MainWindow.sceneID, value: id.storageKey)
     }
 
-    @ViewBuilder private func menu(for id: ListID) -> some View {
+    @ViewBuilder private func menu(for id: ListID, _ outline: SidebarOutline) -> some View {
         Button("Open in New Window") { openInNewWindow(id) }
+        if let space = outline.space(above: id) {
+            Button(space.isThere ? "Remove Space Above" : "Add Space Above") {
+                withAnimation(Motion.rows(reduce: reduceMotion)) { SidebarOrder.shared.apply(space: space.change, undo: undoManager) }
+            }
+        }
         switch id {
         case .project(let pid):
             if let p = library.snapshot.project(pid) {
@@ -329,6 +334,8 @@ private struct ClickAgain: NSViewRepresentable {
         var isSelected = false
         var action: () -> Void = {}
         private var monitor: Any?
+        /// Whether the last click was on the row while it was selected.
+        private var clicked = false
         /// Where the button went down, if the row was selected then.
         private var down: NSPoint?
 
@@ -357,12 +364,21 @@ private struct ClickAgain: NSViewRepresentable {
                 down = isMine && isSelected && isOver(p) ? p : nil
             } else if let from = down {
                 down = nil
-                // A double click opens a window instead, so its second click undoes what the first did.
-                if hypot(p.x - from.x, p.y - from.y) < 4, event.clickCount <= 2 { action() }
-            }
+                let isClick = hypot(p.x - from.x, p.y - from.y) < 4
+                // A double click opens a window instead, so its second click undoes what the first did, if that did anything.
+                if isClick, event.clickCount == 1 || event.clickCount == 2 && clicked { action() }
+                clicked = isClick && event.clickCount == 1
+            } else { clicked = false }
         }
 
-        private func isOver(_ p: NSPoint) -> Bool { visibleRect.contains(convert(p, from: nil)) }
+        /// And nothing's over the row, such as Quick Find.
+        private func isOver(_ p: NSPoint) -> Bool {
+            guard visibleRect.contains(convert(p, from: nil)), let frame = window?.contentView?.superview else { return false }
+            var table: NSView? = superview
+            while let t = table, !(t is NSTableView) { table = t.superview }
+            guard let table, let hit = frame.hitTest(frame.convert(p, from: nil)) else { return false }
+            return hit.isDescendant(of: table)
+        }
     }
 }
 

@@ -79,6 +79,8 @@ struct ShareForm: View {
             note = NewNote(capture: capture, files: files)
             isNote = !files.isEmpty || isOnlyFiles || defaults.bool(forKey: Self.lastWasNote)
         }
+        // A folder takes no to-dos.
+        .onChange(of: isNote) { _, note in if !note, case .folder = list { list = .inbox } }
         .alert(isNote ? "Couldn’t save the note" : "Couldn’t add the to-do", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
         } message: { Text(failure ?? "") }
         .sheet(isPresented: $picksDate) { DatePick(when: $when) }

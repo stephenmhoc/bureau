@@ -220,8 +220,9 @@ extension ServerStore {
             let done = try JSON.decode(Op.self, row["op"]), before = try JSON.decode(Fields.self, row["before"]), seq: Int64 = row["seq"]
             guard let state = try load(done.record, db), !state.purged else { continue }   // gone for good: nothing to undo
             switch done.kind {
-            case .create:
-                guard !state.deleted else { continue }
+            // Brought back is as good as made: the next copy of a repeating to-do that was there before.
+            case .create, .restore:
+                guard !state.deleted, done.kind != .restore || before[Schema.deleted] != nil else { continue }
                 switch try whoseNow(state, madeBy: its, at: seq, upTo: last, db) {
                 case .theirs: try perform(.delete, on: state)
                 case .builtOn: skip(done.record, Self.builtOn)

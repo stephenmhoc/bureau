@@ -513,7 +513,7 @@ public final class ListSession {
     @discardableResult
     public func drop(_ ids: [UUID], onSidebar target: ListID) -> Bool {
         let todos = ids.compactMap(library.snapshot.todo)
-        guard !todos.isEmpty else { return false }
+        guard !todos.isEmpty, !target.isNotes else { return false }
         let ids = todos.map(\.id)
         perform {
             switch target {
@@ -554,6 +554,7 @@ public final class ListSession {
         switch list {
         case .project(let p) where library.snapshot.project(p) == nil: list = .today
         case .area(let a) where library.snapshot.area(a) == nil: list = .today
+        case .folder(let f) where library.snapshot.folder(f) == nil: list = .notes
         default: break
         }
     }

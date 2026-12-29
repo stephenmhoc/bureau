@@ -67,6 +67,11 @@ struct SidebarOutline: Equatable {
         let inside = Dictionary(uniqueKeysWithValues: [children(.notes, ListID.noteFolders(in: s))]
             + s.areas.map { a in children(.area(a.id), open.filter { $0.area == a.id }.map { .project($0.id) }) })
         let groups = SidebarArrangement.arranged(usual, as: arrangement.groups)
+        let rows = Self.rows(groups, inside, collapsed)
+        (self.rows, self.groups, self.inside, self.collapsed) = (rows, groups, inside, collapsed)
+    }
+
+    private static func rows(_ groups: [[ListID]], _ inside: [ListID: [ListID]], _ collapsed: Set<ListID>) -> [Row] {
         var rows: [Row] = []
         for group in groups {
             var needsGap = !rows.isEmpty
@@ -78,7 +83,7 @@ struct SidebarOutline: Equatable {
                 needsGap = !under.isEmpty
             }
         }
-        (self.rows, self.groups, self.inside, self.collapsed) = (rows, groups, inside, collapsed)
+        return rows
     }
 
     func hasFolded(_ id: ListID) -> Bool? { inside[id].flatMap { $0.isEmpty ? nil : collapsed.contains(id) } }
@@ -124,6 +129,22 @@ struct SidebarOutline: Equatable {
         return made(groups, inside, id, from: was, to: nil)
     }
 
+    /// Puts a space above a list at the outer level, or takes away the one there. nil where there's nothing to change: at
+    /// the top, or under an area with its projects showing, which always has one.
+    func space(above id: ListID) -> (isThere: Bool, change: SidebarArrangement)? {
+        guard let g = groups.firstIndex(where: { $0.contains(id) }), let i = groups[g].firstIndex(of: id), g + i > 0 else { return nil }
+        let above = i > 0 ? groups[g][i - 1] : groups[g - 1].last
+        guard above.map({ collapsed.contains($0) || (inside[$0] ?? []).isEmpty }) ?? false else { return nil }
+        var groups = groups
+        if i > 0 {
+            groups.insert(Array(groups[g][i...]), at: g + 1)
+            groups[g].removeSubrange(i...)
+        } else {
+            groups[g - 1] += groups.remove(at: g)
+        }
+        return made(groups, inside, id, from: nil, to: nil).map { (i == 0, $0.arrangement) }
+    }
+
     private func insert(_ id: ListID, after previous: ListID?, under: ListID, from was: ListID?) -> Move? {
         var inside = inside
         if let was { inside[was]?.removeAll { $0 == id } }
@@ -134,7 +155,7 @@ struct SidebarOutline: Equatable {
     }
 
     private func made(_ groups: [[ListID]], _ inside: [ListID: [ListID]], _ id: ListID, from was: ListID?, to now: ListID?) -> Move? {
-        guard groups != self.groups || inside != self.inside else { return nil }
+        guard was != now || Self.rows(groups, inside, collapsed) != rows else { return nil }
         var move = Move(arrangement: SidebarArrangement(groups: groups.map { $0.map(\.token) },
                                                         inside: Dictionary(uniqueKeysWithValues: inside.filter { !$0.value.isEmpty }.map { ($0.key.token, $0.value.map(\.token)) })))
         if was != now, case .project(let p) = id {
@@ -190,10 +211,18 @@ final class SidebarOrder {
         undo?.setActionName(move.project == nil ? "Rearrange Sidebar" : "Move Project")
     }
 
+    func apply(space: SidebarArrangement, undo: UndoManager?) {
+        set(space, undo: undo)
+        undo?.setActionName("Rearrange Sidebar")
+    }
+
     private func set(_ new: SidebarArrangement, undo: UndoManager?) {
         let old = arrangement
         arrangement = new
         defaults?.set(try? JSONEncoder().encode(new), forKey: Self.key)
-        undo?.registerUndo(withTarget: self) { order in order.set(old, undo: undo) }
+        undo?.registerUndo(withTarget: self) { order in
+            // Changed in another window since: that stays.
+            if order.arrangement == new { order.set(old, undo: undo) }
+        }
     }
 }

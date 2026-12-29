@@ -30,6 +30,9 @@ struct ListsView: View {
                 ForEach(outline.rows, id: \.self) { r in
                     if case .list(let id, _) = r {
                         row(id, in: s, folds: outline.hasFolded(id))
+                            .environment(\.listSpace, outline.space(above: id).map { space in
+                                ListSpace(isThere: space.isThere) { order.apply(space: space.change, undo: model.undo) }
+                            })
                             .onDrag {
                                 drop.moving = r
                                 let provider = NSItemProvider()
@@ -58,11 +61,12 @@ struct ListsView: View {
         .contentMargins(.top, fillsWindow ? 28 : 22, for: .scrollContent)
         .contentMargins(.bottom, fillsWindow ? 120 : 12, for: .scrollContent)
         .background { if fillsWindow { Palette.pane.ignoresSafeArea() } }
-        .onDrop(of: [.bureauTodos, .bureauListRow], delegate: ListDropDelegate(model: model, drop: drop, outline: outline))
         .overlay(alignment: .topLeading) { dropLine }
+        .overlay(alignment: .bottom) { if fillsWindow { buttons } }
+        // Outside the buttons, or something held over them would leave the lists: they'd neither scroll on nor take it.
+        .onDrop(of: [.bureauTodos, .bureauListRow], delegate: ListDropDelegate(model: model, drop: drop, outline: outline, bottomEdge: fillsWindow ? 100 : 60))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drop.area = $0 }
         .safeAreaBar(edge: .bottom, spacing: 0) { if !fillsWindow { footer } }
-        .overlay(alignment: .bottom) { if fillsWindow { buttons } }
         .onGeometryChange(for: CGFloat.self) { max(0, 34 - $0.safeAreaInsets.bottom) } action: { bottomGap = $0 }
         .toolbarVisibility(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsSettings) { SettingsView() }
@@ -195,7 +199,7 @@ struct ListsView: View {
                     Text("\(count)").font(.body).foregroundStyle(Palette.muted).monospacedDigit().contentTransition(.numericText(value: Double(count)))
                         .animation(Motion.rows(reduce: reduceMotion), value: count)
                 }
-                if let folds { foldButton(id, folds, "Folders") }
+                if let folds { foldButton(id, folds).accessibilityHidden(true) }
             }
         }
         .padding(.leading, id == .notes ? 0 : 22)
@@ -220,14 +224,14 @@ struct ListsView: View {
                  collapse: folds.map { hides in Fold(hides: hides, what: "Projects") { toggle(.area(a.id)) } }) { drop in
             Glyph(areaSymbol(a.title), size: 21).foregroundStyle(drop ? .white : Palette.metaIcon)
         } trailing: { _ in
-            if let folds { foldButton(.area(a.id), folds, "Projects") }
+            if let folds { foldButton(.area(a.id), folds).accessibilityHidden(true) }
         }
         .modifier(SwipeToDelete(list: .area(a.id), title: "Delete Area", drop: drop) { model.askToDeleteList(a.ref) })
     }
 
     /// On an iPhone tapping the row shows and hides what's under it, so its own page has a button. On an iPad it's the
-    /// other way round.
-    @ViewBuilder private func foldButton(_ id: ListID, _ hides: Bool, _ what: String) -> some View {
+    /// other way round. The row's own actions say the same, so it isn't read out.
+    @ViewBuilder private func foldButton(_ id: ListID, _ hides: Bool) -> some View {
         if fillsWindow {
             Button { model.go(to: id) } label: {
                 Image(systemName: "arrow.right").font(.subheadline.weight(.medium)).foregroundStyle(Palette.metaIcon)
@@ -240,7 +244,7 @@ struct ListsView: View {
                     .rotationEffect(.degrees(hides ? -90 : 0))
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityLabel("\(hides ? "Show" : "Hide") \(what)")
+            .buttonStyle(.plain)
             .padding(.trailing, -12)
         }
     }
@@ -254,6 +258,16 @@ struct ListsView: View {
             folded = f.stored(in: library.snapshot)
         }
     }
+}
+
+/// Adding or taking away the space above a list, for its row's menu.
+private struct ListSpace {
+    let isThere: Bool
+    let change: () -> Void
+}
+
+private extension EnvironmentValues {
+    @Entry var listSpace: ListSpace?
 }
 
 /// How far the lists are scrolled, and how far they can be.
@@ -305,6 +319,7 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
     private var targeted: Bool { drop.target == list }
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+    @Environment(\.listSpace) private var space
 
     init(model: ScreenModel, list: ListID, title: String, drop: ListDrop, fillsWindow: Bool, weight: Font.Weight = .regular, color: Color = Palette.ink,
          collapse: Fold? = nil,
@@ -331,6 +346,7 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
                 Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(targeted ? .white : Palette.muted)
                     .rotationEffect(.degrees(collapse.hides ? -90 : 0))
                     .padding(.leading, -4)
+                    .accessibilityHidden(true)
             }
             Spacer(minLength: 4)
             trailing(targeted)
@@ -351,6 +367,9 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
             if let collapse {
                 if fillsWindow { Button("Open \(title)", systemImage: "arrow.right") { model.go(to: list) } }
                 Button(collapse.title, systemImage: "chevron.down", action: collapse.toggle)
+            }
+            if let space {
+                Button(space.isThere ? "Remove Space Above" : "Add Space Above", systemImage: "arrow.up.and.line.horizontal.and.arrow.down", action: space.change)
             }
         }
         .accessibilityElement(children: .combine)
@@ -488,6 +507,8 @@ private struct ListDropDelegate: DropDelegate {
     let model: ScreenModel
     let drop: ListDrop
     let outline: SidebarOutline
+    /// How far from the bottom it starts to scroll: from the buttons on an iPhone.
+    let bottomEdge: CGFloat
 
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.bureauTodos, .bureauListRow]) }
     func dropExited(info: DropInfo) { drop.clear() }
@@ -506,7 +527,7 @@ private struct ListDropDelegate: DropDelegate {
         let p = point(info)
         let list = drop.list(at: p)
         // Only where letting go is a drop: elsewhere nothing says it ended, and it would scroll on.
-        let edge = list == nil && !movesRow(info) ? 0 : p.y < drop.area.minY + 60 ? -1 : p.y > drop.area.maxY - 60 ? 1 : 0
+        let edge = list == nil && !movesRow(info) ? 0 : p.y < drop.area.minY + 60 ? -1 : p.y > drop.area.maxY - bottomEdge ? 1 : 0
         if edge != drop.autoscroll { drop.autoscroll = edge }
         if movesRow(info) {
             let y = move(at: p.y)?.line

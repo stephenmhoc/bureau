@@ -89,6 +89,37 @@ struct RepeatConvergenceTests {
         #expect(try todos().count == 1)
         #expect(try agent(.set(["state": "completed"]), id)?.seq != nil)
         #expect(try todos().filter { $0.fields["state"] == "open" }.map(\.ref) == [copy.ref])
+
+        // Undoing the agent's session opens it again and takes the copy back too.
+        _ = try mac.store.perform(.undoSession("s"), on: .session("s", of: "scout"))
+        try sync(mac, server, as: "mac")
+        #expect(try todos().filter { $0.fields["state"] == "open" }.map(\.ref.id) == [id])
+    }
+
+    /// Finishing its own and dating the copy back would otherwise add any number of them.
+    @Test(arguments: [true, false]) func aCopyIsntFinishedTheDayItCameRound(mine: Bool) throws {
+        let server = try ServerStore(timeZone: .current, nextCopy: NextCopy.onServer)
+        let policy = AgentPolicy(name: "scout", permissions: Set(Permission.allCases), scope: .all)
+        let rule = try #require(RepeatRule.parse("every day")), today = Day.today().description
+        var tick: UInt32 = 0
+        func agent(_ kind: Op.Kind, _ id: UUID) throws -> OpResult? {
+            tick += 1
+            let op = Op(actor: .agent(agent: "scout", session: "s"), record: RecordRef(.todo, id), kind: kind,
+                        clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: tick, node: "scout"))
+            return try server.push([op], as: .agent(policy, session: "s"))[op.id]
+        }
+        var id = UUID.v7(), finished = 0
+        let first: Fields = ["title": "Look at the inbox", "state": "open", "when": .string(today), "repeat": rule.value]
+        if mine {
+            let op = Op(actor: .user(device: "mac"), record: RecordRef(.todo, id), kind: .create(first.merging(["assignee": "scout"]) { $1 }), clock: HLC(millis: 1, counter: 0, node: "mac"))
+            #expect(try server.push([op], as: .device(name: "mac", scope: .all))[op.id]?.seq != nil)
+        } else { #expect(try agent(.create(first), id)?.seq != nil) }
+        while finished < 10, try agent(.set(["state": "completed"]), id)?.seq != nil {
+            finished += 1
+            id = try #require(try server.allRecords().first { $0.ref.type == .todo && $0.fields["state"] == "open" }).ref.id
+            _ = try agent(.set(["when": .string(today)]), id)
+        }
+        #expect(finished == 1)
     }
 
     @Test func aDeviceThatAlreadyHasTheCopyDoesntMakeItAgain() throws {

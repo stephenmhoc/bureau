@@ -240,6 +240,9 @@ Bureau 0.2.0 and older can't send anything back. A device running it stops with 
 everything it has. Update it and it does the rest. Don't disconnect it before that: 0.2.0 may say that everything is on the
 server. One connected since the restore goes on, and agents only start again.
 
+A device on 0.5.3 or older doesn't know folders for notes: one that only it sends back comes back as an area. Open Bureau on
+an updated device first.
+
 Handwritten pages come in again from the tablet's folder, if there is one, without making any twice. The folder itself isn't
 in Bureau's backups: the notes, pictures and transcripts made from it are.
 

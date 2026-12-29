@@ -193,6 +193,11 @@ scripts/release-mac.sh publish 0.2.0
 `publish` uploads to a draft and shows it only when every file is there, then downloads the feed and the DMG without
 signing in and checks they're the ones built. It makes the tag, too.
 
+### The server goes first
+
+An older server refuses what it doesn't know, and doesn't take it later either. Folders for notes and agents' repeating to-dos
+(0.6.0) need the new server, so run `scripts/deploy.sh up` before any device gets the new app.
+
 ### Going back to an older server
 
 `scripts/deploy.sh rollback` puts back the server before the last `up`. The database stays as it is, and an older

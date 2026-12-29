@@ -253,7 +253,8 @@ extension AgentTools {
         guard t.isOpen || t.state == .completed || t.state == .suggested else { throw ToolFailure("That to-do was \(t.state.rawValue) by the owner. Leave it.") }
         if t.state == .completed, t.result != nil || written == nil && !a.has("note_id") { return .object(["id": short(t.id), "done": true, "message": "It was already done."]) }
         // The server makes the next one. Asked here first, so that no note is written for one it won't complete.
-        if t.isRepeating, let state = try link.store.record(t.ref) {
+        if t.isRepeating, t.state == .suggested { throw ToolFailure("The owner hasn't accepted that suggestion yet, and it repeats, so it can't be finished. Leave it.") }
+        if t.isRepeating, t.isOpen, let state = try link.store.record(t.ref) {
             do throws(OpError) { _ = try NextCopy.onServer(state, link.me?.timeZone.flatMap(TimeZone.init(identifier:)), library.now()) } catch {
                 guard case .forbidden(let why) = error else { throw error }
                 throw ToolFailure("Not finished: \(why). Say how it stands with start_todo, and leave it.")

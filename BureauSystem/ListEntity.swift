@@ -39,6 +39,8 @@ struct ListEntity: AppEntity {
     static let builtIn: [ListEntity] = [ListEntity(.today, name: "Today"), ListEntity(.inbox, name: "Inbox"), ListEntity(.upcoming, name: "Upcoming"),
                                         ListEntity(.anytime, name: "Anytime"), ListEntity(.deadlines, name: "Deadlines")]
 
+    static func folders(in s: LibrarySnapshot) -> [ListEntity] { s.folders.filter { !$0.title.isEmpty }.map { ListEntity(.folder($0.id), name: $0.title) } }
+
     static func all(in s: LibrarySnapshot) -> [ListEntity] {
         builtIn + s.projects.filter { $0.isOpen && !$0.title.isEmpty }.map { ListEntity(.project($0.id), name: $0.title, area: s.area($0.area)?.title) }
             + s.areas.filter { !$0.title.isEmpty }.map { ListEntity(.area($0.id), name: $0.title) }
@@ -48,7 +50,10 @@ struct ListEntity: AppEntity {
 struct ListQuery: EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [ListEntity] {
         let wanted = Set(identifiers)
-        return try await all().filter { wanted.contains($0.id) }
+        let lists = try await all().filter { wanted.contains($0.id) }
+        // A folder is offered only as a place for a note.
+        guard wanted.contains(where: { $0.hasPrefix("folder:") }), await !Replica.isLocked() else { return lists }
+        return lists + (try await MainActor.run { try Replica.read { ListEntity.folders(in: $0) } }).filter { wanted.contains($0.id) }
     }
 
     /// On a locked phone, only one that's called just that, without its area: a choice of several would read out their names.

@@ -187,6 +187,11 @@ public struct NoteSection: Identifiable, Hashable, Sendable {
     public var rows: Rows { Rows(section: id, notes: notes.map(\.id)) }
 }
 
+public extension LibrarySnapshot {
+    /// Where a to-do made from a note goes: beside it, or the Inbox from a folder, which holds none.
+    func todoPlace(beside n: Note) -> TodoPlacement { n.project.map { .project($0) } ?? area(n.area).map { .area($0.id) } ?? .inbox }
+}
+
 /// Where a new note goes, or an old one moves to. A folder is an `area` here, as it's stored. `nil` area and project is no list, which is fine for a note.
 public struct NotePlace: Hashable, Sendable {
     public var area: UUID?

@@ -71,7 +71,8 @@ final class NotesTests: XCTestCase {
         pause()
         if button("Lists").exists { button("Lists").tap() }
         pause()
-        row("All Notes").tap()
+        // On an iPhone the row shows and hides its folders, and the arrow at its end opens it.
+        if UIDevice.current.userInterfaceIdiom == .phone { row("All Notes").coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap() } else { row("All Notes").tap() }
         XCTAssert(row("Camping").waitForExistence(timeout: 3), "it didn't come back")
     }
 

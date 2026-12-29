@@ -77,6 +77,19 @@ struct SidebarOutlineTests {
         #expect(library.snapshot.project(loose)?.area == nil && outline().rows.first?.list == .project(loose))
     }
 
+    @Test func spacesComeAndGo() throws {
+        func toggle(_ id: ListID) throws { order.apply(space: try #require(outline().space(above: id)).change, undo: nil) }
+        #expect(outline().space(above: .inbox) == nil && outline().space(above: .project(loose)) == nil && outline().space(above: .journal) == nil)
+        // Moved in with Today, Inbox gets its space back.
+        try drag(.inbox, before: .upcoming)
+        #expect(Array(outline().rows.map(\.list).prefix(5)) == [.today, .inbox, .upcoming, .anytime, nil])
+        try toggle(.upcoming)
+        #expect(Array(outline().rows.map(\.list).prefix(6)) == [.today, .inbox, nil, .upcoming, .anytime, nil])
+        #expect(outline().space(above: .upcoming)?.isThere == true)
+        try toggle(.upcoming)
+        #expect(Array(outline().rows.map(\.list).prefix(5)) == [.today, .inbox, .upcoming, .anytime, nil])
+    }
+
     /// Every place any row can be let go: nothing is lost or shown twice, and only a project's area is ever written.
     @Test func noMoveLosesAnything() throws {
         for collapsed in [[], [.notes], [.area(work), .area(home)]] as [Set<ListID>] {

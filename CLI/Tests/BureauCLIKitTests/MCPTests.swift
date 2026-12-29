@@ -158,20 +158,18 @@ struct MCPTests {
     }
 
     @Test func servesInOrderAndDropsWhatsCancelled() async throws {
-        let host = SlowHost(), mcp = MCPServer(host: host), (lines, input) = AsyncStream.makeStream(of: Data.self)
-        func say(_ s: String) { input.yield(Data((#"{"jsonrpc":"2.0","# + s + "}").utf8)) }
+        let host = SlowHost(), mcp = MCPServer(host: host), (start, started) = AsyncStream.makeStream(of: Void.self)
+        host.started = { started.finish() }
         // While the first call runs, the second is cancelled, and so is the first; the third waits its turn.
-        host.started = {
-            host.started = nil
-            say(#""method":"notifications/cancelled","params":{"requestId":3}"#)
-            say(#""method":"notifications/cancelled","params":{"requestId":2}"#)
-            input.finish()
-            Task { try? await Task.sleep(for: .milliseconds(50)); host.gate?.resume() }
+        var said = [#""id":1,"method":"initialize","params":{}"#, #""id":2,"method":"tools/call","params":{"name":"slow"}"#,
+                    #""id":3,"method":"tools/call","params":{"name":"slow"}"#, #""id":4,"method":"ping""#,
+                    #""method":"notifications/cancelled","params":{"requestId":3}"#, #""method":"notifications/cancelled","params":{"requestId":2}"#]
+        let lines = AsyncStream<Data> { @MainActor in
+            if said.count == 2 { for await _ in start {} }
+            // Asking for more, it has taken in the last.
+            guard !said.isEmpty else { host.gate?.resume(); host.gate = nil; return nil }
+            return Data((#"{"jsonrpc":"2.0","# + said.removeFirst() + "}").utf8)
         }
-        say(#""id":1,"method":"initialize","params":{}"#)
-        say(#""id":2,"method":"tools/call","params":{"name":"slow"}"#)
-        say(#""id":3,"method":"tools/call","params":{"name":"slow"}"#)
-        say(#""id":4,"method":"ping""#)
         var sent: [String] = []
         await mcp.serve(lines) { sent.append($0) }
         #expect(sent.count == 2 && sent[0].contains(#""id":1"#) && sent[1].contains(#""id":4"#))
@@ -395,11 +393,18 @@ struct MCPTests {
         #expect(link.library.snapshot.todos.isEmpty)
         #expect(try await call("list", ["list": "Agent Notes"])["error"] == nil, "as the owner calls the journal")
 
+        // One with notes alone is told only what lists are called, and a folder is still one.
+        let notes = try MCPTests([.readNotes, .writeNotes])
+        try notes.mac.perform(.create(["title": "Recipes", "holds": "notes"]), on: folder)
+        try notes.syncMac()
+        #expect(try await notes.call("projects")["note_folders"]?[0]?["title"] == "Recipes")
+
         // One that may see only a folder files what it writes there.
         let scoped = try MCPTests(Set(Permission.allCases), scope: Scope(everything: false, areas: [folder.id], projects: [], journal: false, unfiled: false))
         try scoped.mac.perform(.create(["title": "Recipes", "holds": "notes"]), on: folder)
         try scoped.syncMac()
         #expect(try await scoped.call("write_note", ["title": "Bread", "body": "flour"])["folder"]?["title"] == "Recipes")
+        #expect(try await scoped.call("add_todo", ["title": "Buy flour"])["error"]?.string?.contains("only see folders") == true)
     }
 
     /// The server is restored from a backup while an agent is at work: it reads what's there now, and its next change goes in.

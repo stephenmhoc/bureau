@@ -15,6 +15,7 @@ extension ServerStore {
         guard let nextCopy, done.ref.type == .todo, !(done.fields["repeat"] ?? .null).isNull else { return }
         guard was.fields["state"] == "open" else { throw OpError.forbidden("the owner hasn't accepted it yet") }
         guard var (id, fields) = try nextCopy(done, try timeZone(known: db), now) else { return }
+        if try isCopyMadeToday(done.ref.id, now: now, db) { throw OpError.forbidden("it repeats, and this one only came round today") }
         var there = try load(RecordRef(.todo, id), db)
         // A copy deleted for good keeps its id forever: the next takes one derived from it, as on my devices.
         while there?.purged == true { id = .derived(from: id, "after-purge"); there = try load(RecordRef(.todo, id), db) }
@@ -39,6 +40,20 @@ extension ServerStore {
             let step = Op(id: .derived(from: op.id, name), actor: op.actor, record: there.ref, kind: kind, clock: clock)
             try OpValidator.validate(step)
             state = try commit(step, Reducer.reduce(step, state) { _ in nil }, isNew: false, now: now, db).state
+        }
+    }
+
+    /// Whether an agent finishing the one before brought this about today. It could otherwise date each copy back and finish
+    /// that too, without end.
+    private func isCopyMadeToday(_ id: UUID, now: Date, _ db: Database) throws -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        if let zone = try timeZone(known: db) { calendar.timeZone = zone }
+        let midnight = Int64(calendar.startOfDay(for: now).timeIntervalSince1970 * 1000)
+        return try String.fetchAll(db, sql: "SELECT op FROM oplog WHERE record_type = 'todo' AND record_id = ? AND actor LIKE 'agent/%' AND at >= ?",
+                                   arguments: [id.uuidString, midnight]).contains { row in
+            // The server's own create of a copy: one an agent makes itself is the first of its series.
+            guard case .create(let f) = try JSON.decode(Op.self, row).kind, case .object(let rule)? = f["repeat"] else { return false }
+            return rule["occurrence"]?.int ?? 1 > 1
         }
     }
 

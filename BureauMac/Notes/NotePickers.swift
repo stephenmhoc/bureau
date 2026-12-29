@@ -99,7 +99,7 @@ struct LinkPicker: View {
                 s.projectID(of: t).map { NotePlace(project: $0) } ?? NotePlace(area: t.area)
             } ?? NotePlace(), undo: undo).map { RecordRef(.note, $0) }
         } else {
-            library.addTodo(name, at: s.note(from.id).flatMap { n in n.project.map { .project($0) } ?? n.area.map { .area($0) } } ?? .inbox, undo: undo).map { RecordRef(.todo, $0) }
+            library.addTodo(name, at: s.note(from.id).map(s.todoPlace) ?? .inbox, undo: undo).map { RecordRef(.todo, $0) }
         }
         guard let made else { return }
         if to == .note { library.link(from, to: made, undo: undo) } else { library.link(made, to: from, undo: undo) }

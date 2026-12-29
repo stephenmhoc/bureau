@@ -334,9 +334,13 @@ public final class AgentTools: ToolHost {
             let s = library.snapshot
             if let area = s.areas.first(where: { scope.areas.contains($0.id) }) { return ["area": .ref(area.id)] }
             if let project = s.projects.first(where: { $0.isOpen && scope.projects.contains($0.id) }) { return ["project": .ref(project.id)] }
+            if type == .note, let folder = s.folders.first(where: { scope.areas.contains($0.id) }) { return ["area": .ref(folder.id)] }
             // A key that can't read any lists still knows their ids.
             func first(_ ids: Set<UUID>) -> UUID? { ids.min { $0.uuidString < $1.uuidString } }
-            return first(scope.areas).map { ["area": .ref($0)] } ?? first(scope.projects).map { ["project": .ref($0)] } ?? [:]
+            // A folder holds no to-dos.
+            let areas = type == .note ? scope.areas : scope.areas.subtracting(s.folders.map(\.id))
+            guard !areas.isEmpty || !scope.projects.isEmpty || type == .note else { throw ToolFailure("This agent may only see folders of notes, so it has nowhere to put a to-do. Tell the owner.") }
+            return first(areas).map { ["area": .ref($0)] } ?? first(scope.projects).map { ["project": .ref($0)] } ?? [:]
         }
         return switch try target(name, builtins: false, folders: type == .note) {
         case .project(let p) where type == .todo && !p.isOpen: throw ToolFailure("That project is finished, so a to-do in it would be out of sight. Use an open list, or ask the owner to open it again.")

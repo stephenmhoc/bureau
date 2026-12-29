@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// How each list looks in the sidebar and as a page title: Things' icons and colours.
 extension ListID {
-    /// The built-in lists, in sidebar order. ⌘1…⌘6 go to the first six.
+    /// The built-in lists, in sidebar order. ⌘1…⌘5 go to the first five, and ⌘6 to All Notes.
     static let builtIn: [ListID] = [.inbox, .today, .upcoming, .anytime, .logbook, .trash]
 
     /// The built-in lists Things keeps out of the sidebar, in its View › Go To order.

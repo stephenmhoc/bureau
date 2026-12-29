@@ -1094,7 +1094,7 @@ final class NoteEditor: NSObject, Identifiable, NSTextViewDelegate {
         let titles = (page.string as NSString).substring(with: selected).split(whereSeparator: \.isNewline)
             .compactMap { Note.plainText(String($0)) }
         guard !titles.isEmpty else { return [] }
-        let place: TodoPlacement = note.project.map { .project($0) } ?? note.area.map { .area($0) } ?? .inbox, undo = undoManager()
+        let place = library.snapshot.todoPlace(beside: note), undo = undoManager()
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName(titles.count == 1 ? "New To-Do" : "New To-Dos") }
         return titles.compactMap { title in

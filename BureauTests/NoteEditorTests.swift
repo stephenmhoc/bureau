@@ -568,11 +568,14 @@ struct NoteEditorTests {
             (e.view.caretRect(for: try #require(e.view.selectedTextRange?.end)), e.view.bounds.inset(by: e.view.contentInset))
         }
         func isSeen() throws -> Bool { let (caret, seen) = try place(); return seen.contains(CGPoint(x: caret.midX, y: caret.midY)) }
-        for _ in 0..<100 where try !isSeen() { try await Task.sleep(for: .milliseconds(20)) }
-        // And it stays there.
-        try await Task.sleep(for: .milliseconds(150))
+        // And it stays there. What's laid out late can move it for a frame.
+        var held = 0
+        for _ in 0..<150 where held < 10 {
+            held = try isSeen() ? held + 1 : 0
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let (caret, seen) = try place()
-        #expect(seen.contains(CGPoint(x: caret.midX, y: caret.midY)), "the cursor is at \(caret.midY), and \(seen.minY) to \(seen.maxY) shows")
+        #expect(held == 10, "the cursor is at \(caret.midY), and \(seen.minY) to \(seen.maxY) shows")
     }
 
     /// A long note takes a key in about 6 ms here, unoptimised. The limit only catches it becoming slow to type in.
