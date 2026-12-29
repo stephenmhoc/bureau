@@ -21,7 +21,7 @@ struct WelcomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                Image("Mark").resizable().frame(width: 96, height: 96).accessibilityHidden(true)
+                Image("Mark").resizable().frame(width: 80, height: 80).accessibilityHidden(true)
                 Group {
                     switch step {
                     case .start: start

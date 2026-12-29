@@ -333,7 +333,9 @@
 		F1A050CE519ABF2CBD223A7F /* NoteFormatBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 046530E19F2C807328AD26B0 /* NoteFormatBar.swift */; };
 		F305594D608BEA3DF23CEE44 /* PublishSheetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20D56F317FCFC4E7ADE7096 /* PublishSheetTests.swift */; };
 		F30F4FA484536F10333EDCB0 /* NoteFileMaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905666DF77B0BAD4328C8AAC /* NoteFileMaker.swift */; };
+		F51064036D0F8DC90D7020B6 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 43FF43C0FEA92105F518FD53 /* AppIcon.icon */; };
 		F52C31C94F14350BCD76B9C0 /* SampleHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = B29590FA295D9B4E44598685 /* SampleHistory.swift */; };
+		F67233BE3B7EB7F1240AEDE1 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 43FF43C0FEA92105F518FD53 /* AppIcon.icon */; };
 		F685692419535B36EB152E31 /* NoteUndo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40C8A560BF21E3740AC3C57E /* NoteUndo.swift */; };
 		F7B7F16AA6F76551F65C5BDC /* NoteFindingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C1D0CAC20DE95D3CD583A9 /* NoteFindingTests.swift */; };
 		F7BEF142625DF52DEBAA7A23 /* AppLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3773524C35FF2908CFE99421 /* AppLink.swift */; };
@@ -483,6 +485,7 @@
 		41B1B7B1961AF6CC6581B988 /* NotePaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotePaper.swift; sourceTree = "<group>"; };
 		425FC617695440E9BD4EA329 /* BureauMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BureauMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		42E40A72A4F9B25E2594956A /* DraftBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DraftBackup.swift; sourceTree = "<group>"; };
+		43FF43C0FEA92105F518FD53 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		4496E5C8FAA18EE2AEA71494 /* NoteGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteGrid.swift; sourceTree = "<group>"; };
 		4649B931D3436C04252542FE /* NoteImagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteImagesTests.swift; sourceTree = "<group>"; };
 		47CB3584A24CF377A47D7135 /* NoteTypingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteTypingTests.swift; sourceTree = "<group>"; };
@@ -805,6 +808,14 @@
 			path = BureauKit;
 			sourceTree = "<group>";
 		};
+		15C1085207E6A934F7A3D8DD /* design */ = {
+			isa = PBXGroup;
+			children = (
+				8247E144759F5A3D9F7EE5B2 /* icon */,
+			);
+			path = design;
+			sourceTree = "<group>";
+		};
 		15DF9CF087AD592E1E753D23 /* BureauShare */ = {
 			isa = PBXGroup;
 			children = (
@@ -1078,6 +1089,14 @@
 			path = History;
 			sourceTree = "<group>";
 		};
+		8247E144759F5A3D9F7EE5B2 /* icon */ = {
+			isa = PBXGroup;
+			children = (
+				43FF43C0FEA92105F518FD53 /* AppIcon.icon */,
+			);
+			path = icon;
+			sourceTree = "<group>";
+		};
 		92E5E267174D4C3C4D8A6139 /* Sidebar */ = {
 			isa = PBXGroup;
 			children = (
@@ -1340,6 +1359,7 @@
 				37FB4B5CFE7C1F80CAA2E67A /* BureauTests */,
 				B50B991B000BEC603E8E65C3 /* BureauUITests */,
 				B13A86E79E0E07BEE9781C76 /* BureauWidgets */,
+				15C1085207E6A934F7A3D8DD /* design */,
 				0FDCB560F80EFC7A2902F8A0 /* Packages */,
 				D7A5D9386E3590E025E6E3E6 /* Shared */,
 				04D69CE99717CE15B7E81EF1 /* Products */,
@@ -1620,6 +1640,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F67233BE3B7EB7F1240AEDE1 /* AppIcon.icon in Resources */,
 				D3AEFE7C00C17DDB54FD58F4 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1628,6 +1649,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F51064036D0F8DC90D7020B6 /* AppIcon.icon in Resources */,
 				A9CD1EEDA93CD8B089883310 /* Assets.xcassets in Resources */,
 				931D58E32F50D3AAD0F82684 /* Glyphs.xcassets in Resources */,
 				9108CE67A525D0039E7EC7B0 /* PrivacyInfo.xcprivacy in Resources */,
