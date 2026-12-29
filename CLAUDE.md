@@ -96,6 +96,15 @@ to `http://localhost:2380`. Test credentials go to `.dev/testenv.env` (gitignore
 - **iPhone data protection** is `NSFileProtectionCompleteUntilFirstUserAuthentication` (not
   Quill's `Complete`), so sync, widgets and Lock Screen actions work after the first unlock.
 
+## When work is done
+
+**Always commit, push and cut a new release once a piece of work is done**, without asking again: `scripts/test-all.sh --ui`
+passes, commit and push `main`, then release the Mac and iPhone apps under a new version (`docs/RELEASING.md`). Before the
+push, check that nothing personal or secret is in it. If something fails, stop and say so rather than releasing it.
+
+Updating the production server (`scripts/deploy.sh up`) isn't covered by this: ask first. When the new apps need a newer
+server, it goes before them, so ask before releasing.
+
 ## Parity with Things and Apple Notes
 
 Every UI milestone ends with a hands-on comparison: use Things 3 (M1 on the Mac, M2 on the iPhone)
