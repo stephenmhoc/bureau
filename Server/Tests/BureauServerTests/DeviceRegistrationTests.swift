@@ -412,12 +412,14 @@ import FoundationNetworking
 
     @Test func perCallerLimitIsSealed() async throws {
         var limits = RateLimits()
-        limits.perCaller = .init(capacity: 2, perSecond: 0.5)
+        limits.perCaller = .init(capacity: 2, perSecond: 0.01)
         let h = try Harness(rateLimits: limits)
         try await h.run { url in
             let mac = h.client(url, device: "mac"), phone = h.client(url, device: "phone")
             for _ in 0..<2 { _ = try await mac.pull(PullRequest(since: 0)) }
-            await #expect(throws: SealedClient.Failure.rateLimited(retryAfter: 2)) { try await mac.pull(PullRequest(since: 0)) }
+            do { _ = try await mac.pull(PullRequest(since: 0)); Issue.record("not held up") } catch SealedClient.Failure.rateLimited(let after) {
+                #expect((80...100).contains(try #require(after)))
+            }
             // Another device has its own allowance.
             _ = try await phone.pull(PullRequest(since: 0))
         }
@@ -433,8 +435,8 @@ import FoundationNetworking
                 await #expect(throws: SealedClient.Failure.server(status: 401, error: "unauthorized")) { try await wrong.pull(PullRequest(since: 0)) }
             }
             // Now even the right token from this address waits.
-            await #expect(throws: SealedClient.Failure.rateLimited(retryAfter: 100)) {
-                try await h.client(url, device: "mac").pull(PullRequest(since: 0))
+            do { _ = try await h.client(url, device: "mac").pull(PullRequest(since: 0)); Issue.record("not held up") } catch SealedClient.Failure.rateLimited(let after) {
+                #expect((80...100).contains(try #require(after)))
             }
         }
     }

@@ -21,8 +21,10 @@ final class ListsTests: XCTestCase {
 
     func testAddingAToDoFromTheLists() {
         app.buttons["New To-Do"].firstMatch.tap()
-        XCTAssert(app.textViews["Title"].firstMatch.waitForExistence(timeout: 3), "no new to-do opened")
-        pause()
+        let field = app.textViews["Title"].firstMatch, keyboard = app.keyboards.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 3), "no new to-do opened")
+        pause(1)
+        if keyboard.exists { XCTAssertLessThan(field.frame.maxY, keyboard.frame.minY, "the keyboard covers the new to-do") }
         app.typeText("Buy bulbs\n")
         XCTAssert(row("Buy bulbs").waitForExistence(timeout: 3))
         XCTAssert(app.staticTexts["Inbox"].firstMatch.exists)
