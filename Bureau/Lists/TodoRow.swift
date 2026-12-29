@@ -102,7 +102,7 @@ private struct SelectionCircle: View {
             Circle().fill(Palette.blue).scaleEffect(isOn ? 1 : 0.3).opacity(isOn ? 1 : 0)
             Glyph("checkmark", size: 14).foregroundStyle(.white).scaleEffect(isOn ? 1 : 0.2).opacity(isOn ? 1 : 0)
         }
-        .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.4), value: isOn)
+        .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.4), value: isOn)
     }
 }
 

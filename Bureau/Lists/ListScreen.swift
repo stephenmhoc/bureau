@@ -78,7 +78,7 @@ struct ListScreen: View {
             .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, _ in model.scrolledUnderDrag() }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 40 } action: { _, new in
-                withAnimation(.smooth(duration: 0.2)) { showsTitle = new }
+                withAnimation(.smooth(duration: 0.16)) { showsTitle = new }
             }
             // The keyboard coming up mustn't cover the card being typed in.
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.bottom } action: { old, new in
@@ -308,7 +308,7 @@ struct ListHeader: View {
     private var record: RecordRef? {
         switch list {
         case .project(let id): RecordRef(.project, id)
-        case .area(let id): RecordRef(.area, id)
+        case .area(let id), .folder(let id): RecordRef(.area, id)
         default: nil
         }
     }
@@ -317,7 +317,7 @@ struct ListHeader: View {
         HStack(spacing: 12) {
             icon(list).frame(minWidth: 30, minHeight: 30)
             if let record {
-                TextField(record.type == .project ? "New Project" : "New Area", text: $title)
+                TextField(record.type == .project ? "New Project" : list.isFolder ? "New Folder" : "New Area", text: $title)
                     .focused($focused)
                     .submitLabel(.done)
                     .onChange(of: focused) { _, on in if on { before = title } else { save(record) } }
@@ -347,7 +347,7 @@ struct ListHeader: View {
         if case .project(let id) = list {
             let p = library.progress(of: id)
             ProgressPie(done: p.done, total: p.total, lineWidth: 2.8).frame(width: 25, height: 25)
-                .animation(.spring(duration: 0.6, bounce: 0.2), value: p.done)
+                .animation(.spring(duration: 0.45, bounce: 0.2), value: p.done)
         } else if case .area(let id) = list {
             Glyph(areaSymbol(library.snapshot.area(id)?.title ?? ""), size: 30).foregroundStyle(list.tint)
         } else {
@@ -451,6 +451,7 @@ private struct TrashedListRow: View {
 
     var body: some View {
         let (kind, symbol) = switch list.ref.type {
+        case .area where list.isFolder: ("Folder", "folder")
         case .area: ("Area", areaSymbol(list.title))
         case .heading: ("Heading", "list.bullet")
         case .note: ("Note", "note.text")

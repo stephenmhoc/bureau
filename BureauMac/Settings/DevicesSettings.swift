@@ -245,7 +245,7 @@ private struct ApproveSheet: View {
                     .labelsHidden()
                     if !choice.everything {
                         ScopeToggles(choice: $choice, snapshot: library?.snapshot ?? LibrarySnapshot())
-                        Toggle("Journal", isOn: $choice.journal)
+                        Toggle("Agent Notes", isOn: $choice.journal)
                         if !choice.unfiled {
                             Text(choice.unfiledNote)
                                 .foregroundStyle(.secondary)

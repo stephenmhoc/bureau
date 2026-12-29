@@ -10,11 +10,6 @@ struct NoteRequest: Identifiable, Equatable {
     var notes: [UUID]
 }
 
-extension ListID {
-    /// The sidebar's Notes section.
-    var isNotes: Bool { [.notes, .handwritten, .journal].contains(self) }
-}
-
 extension Palette {
     /// The journal's page, after dark.
     static let night = Color(hex: 0x17151F)
@@ -40,7 +35,7 @@ extension ScreenModel {
         if place == NotePlace(), shown != .notes { go(to: .notes) }
         flushEdits()
         // In a list filtered by a tag it gets it, or it would vanish at once.
-        let tags = shown == .notes ? activeNoteTag.map { [$0] } ?? [] : []
+        let tags = shown == .notes || shown?.isFolder == true ? activeNoteTag.map { [$0] } ?? [] : []
         guard let id = Self.animated({ library.addNote(tags: tags, in: place, undo: undo) }) else { return }
         openNote(id, isNew: true)
     }
@@ -51,7 +46,7 @@ extension ScreenModel {
         isSearching = false
         let home: ListID = n.kind == .journal ? .journal : .notes
         if let shown {
-            let lists: [ListID] = [n.kind == .handwritten ? .handwritten : home, home, n.project.map { .project($0) }, n.area.map { .area($0) }].compactMap(\.self)
+            let lists: [ListID] = [n.kind == .handwritten ? .handwritten : home, home, n.project.map { .project($0) }, n.area.map { .area($0) }, n.area.map { .folder($0) }].compactMap(\.self)
             if !lists.contains(shown) { go(to: home) }
         } else { go(to: home) }
         // It may be the filter that hides it.
@@ -86,10 +81,11 @@ extension ScreenModel {
 }
 
 extension Note {
-    /// The project or area it's in.
+    /// The project, area or folder it's in.
     func home(in s: LibrarySnapshot) -> (title: String, symbol: String, list: ListID)? {
         if let p = s.project(project) { return (p.title.isEmpty ? "New Project" : p.title, "circle", .project(p.id)) }
         if let a = s.area(area) { return (a.title.isEmpty ? "New Area" : a.title, areaSymbol(a.title), .area(a.id)) }
+        if let f = s.folder(area) { return (f.title.isEmpty ? "New Folder" : f.title, "folder", .folder(f.id)) }
         return nil
     }
 }

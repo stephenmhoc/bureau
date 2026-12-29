@@ -229,7 +229,7 @@ private struct Landing: ViewModifier {
                 let pop = !UIAccessibility.isReduceMotionEnabled
                 CubicKeyframe(pop ? 0.94 : 1, duration: 0.08)
                 CubicKeyframe(pop ? 1.08 : 1, duration: 0.12)
-                SpringKeyframe(1, duration: 0.35, spring: .bouncy)
+                SpringKeyframe(1, duration: 0.28, spring: .bouncy)
             }
             .sensoryFeedback(.impact(flexibility: .soft), trigger: value)
     }

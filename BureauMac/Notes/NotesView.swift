@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// All Notes, Handwritten or the Agent Journal: the notes in a column, by when they were last edited, and the chosen
+/// All Notes, one folder, Handwritten or Agent Notes: the notes in a column, by when they were last edited, and the chosen
 /// one open beside it.
 struct NotesView: View {
     let model: WindowModel
@@ -61,6 +61,7 @@ private struct NotesColumn: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
     @FocusState private var focused: Bool
+    @FocusState private var namesFolder: Bool
     @State private var isLeavingNote = false
 
     var body: some View {
@@ -70,7 +71,21 @@ private struct NotesColumn: View {
             List(selection: $model.noteSelection) {
                 HStack(spacing: 8) {
                     Image(systemName: model.list.titleSymbol).font(.system(size: 16, weight: .medium)).foregroundStyle(model.list == .journal ? Palette.evening : model.list.tint)
-                    Text(model.list.title(in: library.snapshot)).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    if model.list.isFolder, let text = model.headerText {
+                        TextField("New Folder", text: Bindable(text).shown.title)
+                            .textFieldStyle(.plain).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink)
+                            .focused($namesFolder)
+                            .onSubmit { text.finish([.title]); model.noteListFocusRequest += 1 }
+                            .onChange(of: namesFolder) { _, on in if !on { text.finish([.title]) } }
+                            .onChange(of: library.snapshot) { text.follow() }
+                            .onChange(of: model.renaming, initial: true) { _, r in
+                                guard let r, r == text.ref else { return }
+                                model.renaming = nil
+                                namesFolder = true
+                            }
+                    } else {
+                        Text(model.list.title(in: library.snapshot)).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
+                    }
                     Spacer(minLength: 0)
                     if model.list != .journal {
                         Menu {

@@ -25,6 +25,7 @@ struct NotePlacePicker: View {
             Destination(title: p.title.isEmpty ? "New Project" : p.title, symbol: "circle", indent: indent, place: NotePlace(project: p.id))
         }
         var out = [Destination(title: "No List", symbol: "note.text", indent: 0, place: NotePlace())]
+        out += s.folders.map { Destination(title: $0.title.isEmpty ? "New Folder" : $0.title, symbol: "folder", indent: 0, place: NotePlace(area: $0.id)) }
         out += s.projects.filter { $0.area == nil && $0.isOpen }.map { project($0, 0) }
         for a in s.areas {
             out.append(Destination(title: a.title.isEmpty ? "New Area" : a.title, symbol: areaSymbol(a.title), indent: 0, place: NotePlace(area: a.id)))

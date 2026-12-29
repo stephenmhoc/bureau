@@ -47,7 +47,7 @@ struct MainWindow: View {
 }
 
 extension ListID {
-    /// How a window remembers its list: "today", "project:<id>", "area:<id>".
+    /// How a window remembers its list: "today", "project:<id>", "area:<id>", "folder:<id>".
     var storageKey: String {
         switch self {
         case .inbox: "inbox"
@@ -64,6 +64,7 @@ extension ListID {
         case .journal: "journal"
         case .area(let id): "area:" + id.uuidString
         case .project(let id): "project:" + id.uuidString
+        case .folder(let id): "folder:" + id.uuidString
         }
     }
 
@@ -75,6 +76,7 @@ extension ListID {
         switch parts[0] {
         case "area": self = .area(id)
         case "project": self = .project(id)
+        case "folder": self = .folder(id)
         default: return nil
         }
     }

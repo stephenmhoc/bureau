@@ -57,6 +57,7 @@ private struct NoteMovePicker: View {
             Destination(title: p.title.isEmpty ? "New Project" : p.title, symbol: "circle", tint: Palette.blue, level: level, place: NotePlace(project: p.id))
         }
         return [Destination(title: "No List", symbol: "note.text", tint: Palette.note, place: NotePlace())]
+            + s.folders.map { Destination(title: $0.title.isEmpty ? "New Folder" : $0.title, symbol: "folder", tint: Palette.note, place: NotePlace(area: $0.id)) }
             + s.projects.filter { $0.area == nil && $0.isOpen }.map { project($0, 0) }
             + s.areas.flatMap { a in
                 [Destination(title: a.title.isEmpty ? "New Area" : a.title, symbol: areaSymbol(a.title), tint: Palette.metaIcon, place: NotePlace(area: a.id))]

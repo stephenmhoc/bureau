@@ -88,7 +88,7 @@ struct RowDrag: UIViewRepresentable {
 
         func dragInteraction(_ i: UIDragInteraction, session: any UIDragSession, willAdd items: [UIDragItem], for added: UIDragInteraction) {
             let ids = items.compactMap { $0.localObject as? UUID }
-            withAnimation(.easeOut(duration: 0.2)) { model.lifted.formUnion(ids) }
+            withAnimation(.easeOut(duration: 0.16)) { model.lifted.formUnion(ids) }
         }
 
         // MARK: What it looks like
@@ -157,7 +157,7 @@ struct RowDrag: UIViewRepresentable {
         func dragInteraction(_ i: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
             model.rowDrag = self
             let ids = session.items.compactMap { $0.localObject as? UUID }
-            withAnimation(.easeOut(duration: 0.2)) { model.lifted = Set(ids) }
+            withAnimation(.easeOut(duration: 0.16)) { model.lifted = Set(ids) }
         }
 
         // MARK: Ending

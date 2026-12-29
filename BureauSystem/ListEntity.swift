@@ -18,6 +18,7 @@ struct ListEntity: AppEntity {
         let symbol = switch list {
         case .project: "circle"
         case .area: "square.stack"
+        case .folder: "folder"
         case .inbox: "tray"
         case .today: "star"
         case .upcoming: "calendar"

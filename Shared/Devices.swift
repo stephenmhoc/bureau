@@ -200,11 +200,11 @@ final class DeviceAdmin {
     static func scopeText(_ scope: Scope, in library: Library?) -> String {
         if scope.everything { return "Whole library" }
         let s = library?.snapshot
-        var parts = scope.areas.compactMap { id in s?.areas.first { $0.id == id }?.title }.sorted()
+        var parts = scope.areas.compactMap { id in s?.homeTitle(project: nil, area: id) }.sorted()
         parts += scope.projects.compactMap { id in s?.projects.first { $0.id == id }?.title }.sorted()
         let unknown = scope.areas.count + scope.projects.count - parts.count
         if unknown > 0 { parts.append(unknown == 1 ? "1 other list" : "\(unknown) other lists") }
-        if scope.journal { parts.append("Journal") }
+        if scope.journal { parts.append("Agent Notes") }
         if scope.unfiled { parts.append("Unfiled") }
         return parts.isEmpty ? "Nothing" : parts.joined(separator: ", ")
     }

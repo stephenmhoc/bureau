@@ -56,7 +56,7 @@ struct AddButton: View {
             .padding(.horizontal, 18).frame(height: 46)
             .modifier(MockupGlass(shape: .capsule, tint: overInbox ? Palette.blue : Palette.glass))
             .scaleEffect(overInbox && !reduceMotion ? 1.1 : 1)
-            .animation(.spring(duration: 0.3, bounce: 0.4), value: overInbox)
+            .animation(.spring(duration: 0.24, bounce: 0.4), value: overInbox)
             .fixedSize()
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { inboxWidth = $0 }
@@ -72,7 +72,7 @@ struct AddButton: View {
             .onChanged { g in
                 if !dragging || landing {
                     (landing, inbox) = (false, .zero)
-                    withAnimation(.spring(duration: 0.3, bounce: 0.4)) { dragging = true }
+                    withAnimation(.spring(duration: 0.24, bounce: 0.4)) { dragging = true }
                 }
                 withAnimation(Motion.follow) { offset = g.translation }
                 overInbox = inbox.insetBy(dx: -20, dy: -20).contains(g.location)
@@ -111,6 +111,7 @@ private struct AddMenu: View {
             Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
             Button("New Project", systemImage: "circle") { model.newProject() }
             Button("New Area", systemImage: "square.stack") { model.newArea() }
+            Button("New Folder", systemImage: "folder") { model.newFolder() }
         } label: {
             Circle().fill(Palette.blue)
                 .overlay { Glyph("plus", size: 30).foregroundStyle(.white) }
@@ -119,7 +120,7 @@ private struct AddMenu: View {
         } primaryAction: { add() }
             .buttonStyle(.plain)
             .accessibilityLabel("New To-Do")
-            .accessibilityHint("Hold for a note, a project or an area")
+            .accessibilityHint("Hold for a note, a project, an area or a folder")
     }
 }
 

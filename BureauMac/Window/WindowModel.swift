@@ -222,7 +222,7 @@ final class WindowModel {
         let ref: RecordRef
         switch list {
         case .project(let id): ref = RecordRef(.project, id)
-        case .area(let id): ref = RecordRef(.area, id)
+        case .area(let id), .folder(let id): ref = RecordRef(.area, id)
         default: return nil
         }
         guard let content = RecordText.content(of: ref, in: library.snapshot) else { return nil }
@@ -688,6 +688,13 @@ final class WindowModel {
         guard let id = session.perform({ library.addProject("New Project", area: currentArea, undo: undo) }) else { return }
         go(to: .project(id))
         renaming = RecordRef(.project, id)
+    }
+
+    /// A folder of notes, with its name ready to type.
+    func newFolder() {
+        guard let id = session.perform({ library.addFolder("New Folder", undo: undo) }) else { return }
+        go(to: .folder(id))
+        renaming = RecordRef(.area, id)
     }
 
     func newArea() {

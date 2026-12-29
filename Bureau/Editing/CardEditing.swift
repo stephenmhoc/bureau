@@ -122,10 +122,10 @@ enum EditMotion {
     }
 
     /// Checklist rows arriving, leaving and changing places.
-    static var rows: Animation { motion(.spring(duration: 0.34, bounce: 0.18)) }
-    static var check: Animation { motion(.spring(duration: 0.26, bounce: 0.35)) }
+    static var rows: Animation { motion(.spring(duration: 0.28, bounce: 0.18)) }
+    static var check: Animation { motion(.spring(duration: 0.22, bounce: 0.35)) }
     /// A chip taking a new value.
-    static var chip: Animation { motion(.spring(duration: 0.38, bounce: 0.28)) }
+    static var chip: Animation { motion(.spring(duration: 0.3, bounce: 0.28)) }
 
     /// How something small arrives in a card.
     static var arrival: AnyTransition {

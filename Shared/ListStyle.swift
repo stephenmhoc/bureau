@@ -10,11 +10,16 @@ extension ListID {
     /// The built-in lists Things keeps out of the sidebar, in its View › Go To order.
     static let goToOnly: [ListID] = [.allProjects, .deadlines, .repeating]
 
-    /// The sidebar's Notes section. Handwritten shows once it holds something, and the journal
-    /// always, since a note for Nightly can be left there first.
-    static func noteLists(in s: LibrarySnapshot) -> [ListID] {
-        [.notes] + (s.hasNotes(in: .handwritten) ? [.handwritten] : []) + [.journal]
+    /// All Notes, then what's under it.
+    static func noteLists(in s: LibrarySnapshot) -> [ListID] { [.notes] + noteFolders(in: s) }
+
+    /// What's under All Notes: Handwritten once it holds something, Agent Notes always, since a note for Nightly can be
+    /// left there first, and my own folders.
+    static func noteFolders(in s: LibrarySnapshot) -> [ListID] {
+        (s.hasNotes(in: .handwritten) ? [.handwritten] : []) + [.journal] + s.folders.map { .folder($0.id) }
     }
+
+    var isFolder: Bool { if case .folder = self { true } else { false } }
 
     func title(in snapshot: LibrarySnapshot) -> String {
         switch self {
@@ -29,9 +34,10 @@ extension ListID {
         case .repeating: "Repeating"
         case .notes: "All Notes"
         case .handwritten: "Handwritten"
-        case .journal: "Agent Journal"
+        case .journal: "Agent Notes"
         case .area(let id): snapshot.area(id)?.title ?? "Area"
         case .project(let id): snapshot.project(id)?.title ?? "Project"
+        case .folder(let id): snapshot.folder(id)?.title ?? "Folder"
         }
     }
 
@@ -52,6 +58,7 @@ extension ListID {
         case .journal: "moon"
         case .area: "square.stack"
         case .project: "circle"
+        case .folder: "folder"
         }
     }
 
@@ -68,7 +75,7 @@ extension ListID {
         case .trash, .area: Palette.metaIcon
         case .project, .allProjects, .repeating: Palette.blue
         case .deadlines: Palette.due
-        case .notes: Palette.note
+        case .notes, .folder: Palette.note
         case .handwritten: Palette.metaIcon
         case .journal: Palette.journal
         }
@@ -78,7 +85,7 @@ extension ListID {
     var showsContext: Bool {
         switch self {
         case .today, .upcoming, .logbook, .trash, .inbox, .deadlines, .repeating: true
-        case .anytime, .area, .project, .allProjects, .notes, .handwritten, .journal: false
+        case .anytime, .area, .project, .allProjects, .notes, .handwritten, .journal, .folder: false
         }
     }
 
@@ -139,6 +146,7 @@ extension ListID {
         switch self {
         case .area(let id): s.area(id) != nil
         case .project(let id): s.project(id) != nil
+        case .folder(let id): s.folder(id) != nil
         default: true
         }
     }

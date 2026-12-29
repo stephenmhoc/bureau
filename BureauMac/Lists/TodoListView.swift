@@ -791,7 +791,7 @@ private struct TrashedListRow: View {
 
     private var kind: String {
         switch list.ref.type {
-        case .area: "Area"
+        case .area: list.isFolder ? "Folder" : "Area"
         case .heading: "Heading"
         case .note: "Note"
         default: "Project"
@@ -800,7 +800,7 @@ private struct TrashedListRow: View {
 
     private var symbol: String {
         switch list.ref.type {
-        case .area: areaSymbol(list.title)
+        case .area: list.isFolder ? "folder" : areaSymbol(list.title)
         case .heading: "text.line.first.and.arrowtriangle.forward"
         case .note: "note.text"
         default: "circle"
@@ -931,7 +931,7 @@ private extension ListID {
         case .allProjects: "circle.grid.2x1"
         case .deadlines: "flag"
         case .repeating: "repeat"
-        case .notes, .handwritten, .journal: "note.text"
+        case .notes, .handwritten, .journal, .folder: "note.text"
         case .area: "square.stack"
         case .project: "circle.dashed"
         }
@@ -948,7 +948,7 @@ private extension ListID {
         case .allProjects: "No projects yet."
         case .deadlines: "No to-dos with deadlines."
         case .repeating: "No repeating to-dos."
-        case .notes, .handwritten: "No notes yet."
+        case .notes, .handwritten, .folder: "No notes yet."
         case .journal: "Nothing from your agents yet."
         case .area: "No to-dos or projects here yet."
         case .project: "No to-dos in this project yet."

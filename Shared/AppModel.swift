@@ -378,6 +378,7 @@ final class AppModel {
             // Windows still to close would leave where they were.
             library?.notesHere.forgetPlaces()
             library?.notesHere.defaults = nil
+            SidebarOrder.shared.forget()
         }
         #if os(iOS)
         if eraseLocalData { DraftBackup.entries = [:] }
@@ -549,6 +550,7 @@ final class AppModel {
             // Where Logbook logging got to, so Daily and Manually keep checked rows across launches.
             library.logbookDefaults = .standard
             library.notesHere.defaults = .standard
+            SidebarOrder.shared.defaults = .standard
             self.connection = connection
             self.store = store
             state = .ready(library)

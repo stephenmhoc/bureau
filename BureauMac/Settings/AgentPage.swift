@@ -356,6 +356,9 @@ struct ScopeToggles: View {
             Toggle(project.title.isEmpty ? "Untitled Project" : project.title, isOn: member(project.id, of: $choice.projects))
                 .padding(.leading, project.area == nil ? 0 : 16)
         }
+        ForEach(snapshot.folders) { folder in
+            Toggle(folder.title.isEmpty ? "Untitled Folder" : folder.title, isOn: member(folder.id, of: $choice.areas))
+        }
         Toggle("Unfiled notes and to-dos (Inbox, Today without a list)", isOn: $choice.unfiled)
     }
 

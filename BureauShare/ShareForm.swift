@@ -216,8 +216,15 @@ struct ShareForm: View {
 
     @ViewBuilder private func listMenu(_ s: LibrarySnapshot) -> some View { places(s, Label("Inbox", systemImage: "tray")) }
 
-    /// The same lists: the to-do and the note go to the one chosen, whichever is made.
-    @ViewBuilder private func placeMenu(_ s: LibrarySnapshot) -> some View { places(s, Label("Notes", systemImage: "note.text")) }
+    /// The same lists, with the folders too. The to-do and the note go to the one chosen, whichever is made; a to-do goes to the Inbox from a folder.
+    @ViewBuilder private func placeMenu(_ s: LibrarySnapshot) -> some View {
+        places(s, Label("Notes", systemImage: "note.text"))
+        if !s.folders.isEmpty {
+            Section {
+                Picker("Folders", selection: $list) { ForEach(s.folders) { Label($0.title, systemImage: "folder").tag(ListID.folder($0.id)) } }
+            }
+        }
+    }
 
     @ViewBuilder private func places(_ s: LibrarySnapshot, _ none: some View) -> some View {
         let open = s.projects.filter(\.isOpen)
@@ -442,7 +449,7 @@ private struct NotePick: View {
     }
 
     private func detail(_ n: NoteSummary) -> String {
-        let when = DayText.edited(n.editedAt, today: .today(), calendar: .current), place = snapshot.project(n.project)?.title ?? snapshot.area(n.area)?.title
+        let when = DayText.edited(n.editedAt, today: .today(), calendar: .current), place = snapshot.homeTitle(project: n.project, area: n.area)
         return [place, when].compactMap(\.self).joined(separator: " · ")
     }
 }

@@ -1146,7 +1146,7 @@ extension NoteEditor: UITextViewDelegate, NSTextStorageDelegate {
         guard scrollView === view, view.title.frame.maxY > 0 else { return }
         linker?.moved()
         let now = view.contentOffset.y + view.contentInset.top > view.title.frame.maxY - 8
-        if now != isScrolled { withAnimation(.smooth(duration: 0.2)) { isScrolled = now } }
+        if now != isScrolled { withAnimation(.smooth(duration: 0.16)) { isScrolled = now } }
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {

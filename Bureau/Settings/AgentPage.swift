@@ -275,6 +275,7 @@ private struct AgentListsPage: View {
                 Section {
                     ForEach(s.areas) { a in Toggle(a.title.isEmpty ? "Untitled Area" : a.title, isOn: has(a.id, \.areas)) }
                     ForEach(choice.projects(in: s)) { p in Toggle(p.title.isEmpty ? "Untitled Project" : p.title, isOn: has(p.id, \.projects)) }
+                    ForEach(s.folders) { f in Toggle(f.title.isEmpty ? "Untitled Folder" : f.title, isOn: has(f.id, \.areas)) }
                     Toggle("Unfiled notes and to-dos", isOn: $choice.unfiled)
                 } footer: {
                     Text(access.isMissingLists ? "Choose at least one. Until then nothing changes."

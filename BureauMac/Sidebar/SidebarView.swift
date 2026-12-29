@@ -2,55 +2,55 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// The sidebar: the system's, laid out as Things': Inbox, then Today to Someday, then Logbook and Trash, then projects
-/// with no area, then each area in bold with its projects lined up under it, hidden and shown by the chevron at its
-/// right. Rows take dropped to-dos; areas and projects reorder by drag, and a project dragged under another area moves
-/// there. The sync status and a New List button sit at the bottom.
+/// The sidebar: the system's, laid out as Things': Inbox, then Today to Anytime, then Logbook and Trash, then the notes
+/// with their folders, then projects with no area, then each area in bold with its projects lined up under it. What's
+/// under All Notes or an area is hidden and shown by the chevron at its right. Rows take dropped to-dos, and any of them
+/// can be dragged to another place, which only this Mac remembers; a project dragged under another area moves there. The
+/// sync status and a New List button sit at the bottom.
 struct SidebarView: View {
     let model: WindowModel
     @Environment(Library.self) private var library
     @Environment(\.undoManager) private var undoManager
     @Environment(\.openWindow) private var openWindow
-    /// The areas whose projects are hidden, kept per window across launches.
-    @SceneStorage("sidebar.collapsedAreas") private var collapsedAreas = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// What's folded, kept per window across launches.
+    @SceneStorage("sidebar.collapsedAreas") private var stored = ""
 
     private var selection: Binding<ListID?> {
         Binding(get: { model.isSearching ? nil : model.list },
                 set: { if let id = $0 { model.go(to: id) } })
     }
 
-    private var collapsed: Set<UUID> { Set(collapsedAreas.split(separator: ",").compactMap { UUID(uuidString: String($0)) }) }
+    private var folded: Set<ListID> { FoldedLists(stored).lists }
 
-    private func expanded(_ area: UUID) -> Binding<Bool> {
-        Binding(get: { !collapsed.contains(area) },
-                set: { open in
-                    var c = collapsed
-                    if open { c.remove(area) } else { c.insert(area) }
-                    // Forget areas that no longer exist.
-                    let areas = Set(library.snapshot.areas.map(\.id))
-                    collapsedAreas = c.filter(areas.contains).map(\.uuidString).sorted().joined(separator: ",")
-                })
+    private func fold(_ id: ListID, _ hides: Bool) {
+        withAnimation(Motion.rows(reduce: reduceMotion)) {
+            var f = FoldedLists(stored)
+            if hides { f.lists.insert(id) } else { f.lists.remove(id) }
+            stored = f.stored(in: library.snapshot)
+        }
     }
 
     var body: some View {
         let s = library.snapshot
-        let outline = SidebarOutline(projects: s.projects.filter(\.isOpen), areas: s.areas, collapsed: collapsed)
+        let outline = SidebarOutline(s, arrangement: SidebarOrder.shared.arrangement, collapsed: folded, trash: true)
         List(selection: selection) {
-            Section { row(.inbox) }
-            Section { ForEach([ListID.today, .upcoming, .anytime, .someday], id: \.self) { id in row(id) } }
-            Section { ForEach([ListID.logbook, .trash], id: \.self) { id in row(id) } }
-            Section("Notes") { ForEach(ListID.noteLists(in: s), id: \.self) { id in row(id) } }
-            Section {
-                ForEach(outline.rows, id: \.self) { r in outlineRow(r, in: s) }
-                    .onMove { from, to in
-                        if let i = from.first, let move = outline.move(from: i, to: to) { library.apply(move, undo: undoManager) }
-                    }
+            ForEach(outline.rows, id: \.self) { r in
+                if case .list(let id, let under) = r {
+                    row(id, in: s, folds: outline.hasFolded(id)).padding(.leading, under == .notes ? 14 : 0)
+                } else {
+                    // The system makes it a full row high.
+                    Color.clear.frame(height: 1).selectionDisabled().moveDisabled(true).accessibilityHidden(true)
+                }
+            }
+            .onMove { from, to in
+                if let i = from.first, let move = outline.move(from: i, to: to) { SidebarOrder.shared.apply(move, in: library, undo: undoManager) }
             }
         }
         .listStyle(.sidebar)
-        // The arrows hide and show the selected area's projects, as in any outline.
-        .onKeyPress(.leftArrow) { setSelectedArea(expanded: false) }
-        .onKeyPress(.rightArrow) { setSelectedArea(expanded: true) }
+        // The arrows hide and show what's under the selected area or All Notes, as in any outline.
+        .onKeyPress(.leftArrow) { foldSelected(true, outline) }
+        .onKeyPress(.rightArrow) { foldSelected(false, outline) }
         // As in Things, double-clicking a list opens it in a window of its own.
         .contextMenu(forSelectionType: ListID.self) { ids in
             if let id = ids.first { menu(for: id) }
@@ -60,37 +60,44 @@ struct SidebarView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
     }
 
-    private func setSelectedArea(expanded open: Bool) -> KeyPress.Result {
-        guard case .area(let id) = selection.wrappedValue, collapsed.contains(id) == open else { return .ignored }
-        withAnimation { expanded(id).wrappedValue = open }
+    private func foldSelected(_ hides: Bool, _ outline: SidebarOutline) -> KeyPress.Result {
+        guard let id = selection.wrappedValue, outline.hasFolded(id) == !hides else { return .ignored }
+        fold(id, hides)
         return .handled
+    }
+
+    @ViewBuilder private func row(_ id: ListID, in s: LibrarySnapshot, folds: Bool?) -> some View {
+        switch id {
+        case .project(let p): if let p = s.project(p) { projectRow(p) }
+        case .area(let a): if let a = s.area(a) { areaRow(a, folds) }
+        case .notes: allNotesRow(folds)
+        default: row(id)
+        }
     }
 
     // MARK: Rows
 
-    @ViewBuilder private func outlineRow(_ row: SidebarOutline.Row, in s: LibrarySnapshot) -> some View {
-        switch row {
-        case .project(let id, _):
-            if let p = s.project(id) { projectRow(p) }
-        case .area(let id):
-            if let a = s.area(id) { areaRow(a, hasProjects: s.projects.contains { $0.area == id && $0.isOpen }) }
-        case .gap:
-            // The system makes it a full row high.
-            Color.clear.frame(height: 1).selectionDisabled().moveDisabled(true).accessibilityHidden(true)
-        }
+    private func row(_ id: ListID) -> some View {
+        let title = id.title(in: library.snapshot)
+        return SidebarRow(title: title.isEmpty ? "New Folder" : title, selected: selection.wrappedValue == id) { icon(id) } trailing: { counts(id) }
+            .tag(id)
+            .modifier(SidebarDrop(model: model, target: id))
     }
 
-    private func row(_ id: ListID) -> some View {
-        SidebarRow(title: id.title(in: library.snapshot), selected: selection.wrappedValue == id) {
-            Image(systemName: id.symbol)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(id.tint)
-                .frame(width: 16)
-        } trailing: {
-            counts(id)
-        }
-        .tag(id)
-        .modifier(SidebarDrop(model: model, target: id))
+    private func icon(_ id: ListID) -> some View {
+        Image(systemName: id.symbol)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(id.tint)
+            .frame(width: 16)
+    }
+
+    /// Clicked while it's the list shown, it hides or shows the folders.
+    private func allNotesRow(_ folds: Bool?) -> some View {
+        FoldingRow(title: "All Notes", what: "Folders", selected: selection.wrappedValue == .notes, folds: folds) { fold(.notes, $0) } icon: { icon(.notes) }
+            trailing: { counts(.notes) }
+            .background { if let folds { ClickAgain(isSelected: selection.wrappedValue == .notes) { fold(.notes, !folds) } } }
+            .tag(ListID.notes)
+            .modifier(SidebarDrop(model: model, target: .notes))
     }
 
     @ViewBuilder private func counts(_ id: ListID) -> some View {
@@ -114,13 +121,9 @@ struct SidebarView: View {
                 }
                 if n > 0 { count(n) }
             }
-        case .notes:
-            let n = library.snapshot.noteCount(in: .notes)
+        case .notes, .folder:
+            let n = library.snapshot.noteCount(in: id)
             if n > 0 { count(n) }
-        case .journal:
-            if library.snapshot.hasUnreadJournal {
-                Circle().fill(Palette.blue).frame(width: 7, height: 7).accessibilityLabel("Unread").help("Unread")
-            }
         default:
             EmptyView()
         }
@@ -139,20 +142,18 @@ struct SidebarView: View {
         } trailing: {
             EmptyView()
         }
-        // Someday projects are dimmed, as in Things.
-        .opacity(p.isSomeday ? 0.5 : 1)
         .tag(ListID.project(p.id))
         .modifier(SidebarDrop(model: model, target: .project(p.id)))
     }
 
-    private func areaRow(_ a: Area, hasProjects: Bool) -> some View {
-        AreaRow(title: a.title.isEmpty ? "New Area" : a.title, selected: selection.wrappedValue == .area(a.id),
-                expanded: hasProjects ? expanded(a.id) : nil) {
+    private func areaRow(_ a: Area, _ folds: Bool?) -> some View {
+        FoldingRow(title: a.title.isEmpty ? "New Area" : a.title, what: "Projects", selected: selection.wrappedValue == .area(a.id), weight: .bold,
+                   folds: folds) { fold(.area(a.id), $0) } icon: {
             Image(systemName: areaSymbol(a.title))
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.metaIcon)
                 .frame(width: 16)
-        }
+        } trailing: { EmptyView() }
         .tag(ListID.area(a.id))
         .modifier(SidebarDrop(model: model, target: .area(a.id)))
     }
@@ -184,9 +185,8 @@ struct SidebarView: View {
         case .area(let aid):
             if let a = library.snapshot.area(aid) {
                 Divider()
-                Button(collapsed.contains(a.id) ? "Show Projects" : "Hide Projects") {
-                    withAnimation { expanded(a.id).wrappedValue = collapsed.contains(a.id) }
-                }
+                let hides = folded.contains(id)
+                Button(hides ? "Show Projects" : "Hide Projects") { fold(id, !hides) }
                 Button("New Project in \(a.title)") {
                     if let id = library.addProject("New Project", area: a.id, undo: undoManager) {
                         model.go(to: .project(id))
@@ -196,6 +196,22 @@ struct SidebarView: View {
                 Button("History…") { model.showHistory(of: a.ref) }
                 Divider()
                 Button("Delete Area", role: .destructive) { model.askToDeleteList(a.ref) }
+            }
+        case .notes:
+            let hides = folded.contains(.notes)
+            Divider()
+            Button(hides ? "Show Folders" : "Hide Folders") { fold(.notes, !hides) }
+            Button("New Folder") { model.newFolder() }
+        case .folder(let fid):
+            if let f = library.snapshot.folder(fid) {
+                Divider()
+                Button("Rename Folder") {
+                    model.go(to: id)
+                    model.renaming = f.ref
+                }
+                Button("History…") { model.showHistory(of: f.ref) }
+                Divider()
+                Button("Delete Folder", role: .destructive) { model.askToDeleteList(f.ref) }
             }
         default:
             EmptyView()
@@ -209,6 +225,7 @@ struct SidebarView: View {
             Menu {
                 Button("New Project", systemImage: "circle") { model.newProject() }
                 Button("New Area", systemImage: "square.stack") { model.newArea() }
+                Button("New Folder", systemImage: "folder") { model.newFolder() }
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 13, weight: .medium))
@@ -248,45 +265,103 @@ private struct SidebarRow<Icon: View, Trailing: View>: View {
     }
 }
 
-/// An area's row, with a chevron at its right that hides or shows its projects: there while the pointer is over the row,
-/// and always while they're hidden.
-private struct AreaRow<Icon: View>: View {
+/// A row with others under it, with a chevron at its right that hides or shows them: there while the pointer is over the
+/// row, and always while they're hidden.
+private struct FoldingRow<Icon: View, Trailing: View>: View {
     let title: String
+    /// "Projects", or "Folders" for All Notes.
+    let what: String
     let selected: Bool
-    /// Nil when it has no projects to hide.
-    let expanded: Binding<Bool>?
+    var weight: Font.Weight?
+    /// Whether they're hidden. Nil when there are none.
+    let folds: Bool?
+    let fold: (Bool) -> Void
     @ViewBuilder let icon: Icon
+    @ViewBuilder let trailing: Trailing
     @State private var hovering = false
 
     var body: some View {
-        SidebarRow(title: title, selected: selected, weight: .bold) {
+        SidebarRow(title: title, selected: selected, weight: weight) {
             icon
         } trailing: {
-            if let expanded {
-                let open = expanded.wrappedValue
-                Button {
-                    withAnimation { expanded.wrappedValue.toggle() }
-                } label: {
+            trailing
+            if let folds {
+                Button { fold(!folds) } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Palette.muted)
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .rotationEffect(.degrees(folds ? 0 : 90))
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .opacity(hovering || !open ? 1 : 0)
-                .help(open ? "Hide Projects" : "Show Projects")
-                .accessibilityLabel(open ? "Hide Projects in \(title)" : "Show Projects in \(title)")
+                .opacity(hovering || folds ? 1 : 0)
+                .help(folds ? "Show \(what)" : "Hide \(what)")
+                .accessibilityLabel("\(folds ? "Show" : "Hide") \(what) in \(title)")
             }
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         // The chevron can't be reached while it's invisible.
         .accessibilityActions {
-            if let expanded {
-                Button(expanded.wrappedValue ? "Hide Projects" : "Show Projects") { expanded.wrappedValue.toggle() }
+            if let folds { Button("\(folds ? "Show" : "Hide") \(what)") { fold(!folds) } }
+        }
+    }
+}
+
+/// Tells of a click on a row that's selected already, which a list says nothing about. It only watches: a gesture on the
+/// row would get in the way of the list's own clicks and drags.
+private struct ClickAgain: NSViewRepresentable {
+    let isSelected: Bool
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Watcher { Watcher() }
+    func updateNSView(_ view: Watcher, context: Context) { (view.isSelected, view.action) = (isSelected, action) }
+    static func dismantleNSView(_ view: Watcher, coordinator: ()) { view.stop() }
+
+    final class Watcher: NSView {
+        var isSelected = false
+        var action: () -> Void = {}
+        private var monitor: Any?
+        /// Where the button went down, if the row was selected then.
+        private var down: NSPoint?
+        /// The chevron's end of the row, which has its own click.
+        private static let chevron: CGFloat = 24
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+                self?.watch(event)
+                return event
             }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+
+        private func watch(_ event: NSEvent) {
+            let p = event.locationInWindow
+            if event.type == .leftMouseDown {
+                // Not a click that only brings the window forward, a menu's, or one for more than one row.
+                let isMine = event.window === window && window?.isKeyWindow == true && event.modifierFlags.isDisjoint(with: [.command, .shift, .control])
+                down = isMine && isSelected && isOver(p) ? p : nil
+            } else if let from = down {
+                down = nil
+                // A double click opens a window instead, so its second click undoes what the first did.
+                if hypot(p.x - from.x, p.y - from.y) < 4, event.clickCount <= 2 { action() }
+            }
+        }
+
+        private func isOver(_ p: NSPoint) -> Bool {
+            var row = bounds
+            row.size.width -= Self.chevron
+            return row.contains(convert(p, from: nil)) && !visibleRect.isEmpty
         }
     }
 }

@@ -167,7 +167,7 @@ struct NoteEntity: IndexedEntity {
         id = n.id
         title = n.displayTitle
         text = n.body
-        list = s.project(n.project)?.title ?? s.area(n.area)?.title
+        list = s.homeTitle(project: n.project, area: n.area)
         edited = n.editedAt
         if n.page != nil, let scan = n.scan {
             (page, isUnread) = (scan.place, n.isUnread)
@@ -387,7 +387,7 @@ struct CreateNoteIntent: AppIntent {
     /// The lists a note can be in.
     struct PlaceOptions: DynamicOptionsProvider {
         func results() async throws -> [ListEntity] {
-            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { s in ListEntity.all(in: s).filter { NotePlace($0.list) != NotePlace() } } }
+            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { s in s.folders.map { ListEntity(.folder($0.id), name: $0.title) } + ListEntity.all(in: s).filter { NotePlace($0.list) != NotePlace() } } }
         }
     }
 

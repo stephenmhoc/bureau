@@ -20,7 +20,7 @@ struct NoteLinkChoice: Hashable, Identifiable {
         Self(target: .record(n.id), title: n.displayTitle, symbol: "note.text", place: name(project: n.project, area: n.area, s))
     }
 
-    static func name(project: UUID?, area: UUID?, _ s: LibrarySnapshot) -> String? { (s.project(project)?.title ?? s.area(area)?.title).flatMap { $0.isEmpty ? nil : $0 } }
+    static func name(project: UUID?, area: UUID?, _ s: LibrarySnapshot) -> String? { s.homeTitle(project: project, area: area).flatMap { $0.isEmpty ? nil : $0 } }
 }
 
 /// The list that `>>` opens at the cursor: notes to link to, and last a new one by the name typed. It follows what's typed
@@ -236,6 +236,7 @@ extension Library {
         case .record(let r): (id, isThere) = (r, s.title(of: r) != nil)
         case .list(.project(let p)): (id, isThere) = (p, s.project(p) != nil)
         case .list(.area(let a)): (id, isThere) = (a, s.area(a) != nil)
+        case .list(.folder(let f)): (id, isThere) = (f, s.folder(f) != nil)
         default: return nil
         }
         // Something else can have that id only when the link was written wrong.

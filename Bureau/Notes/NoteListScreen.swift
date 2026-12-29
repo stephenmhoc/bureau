@@ -1,7 +1,8 @@
+import BureauCore
 import BureauKit
 import SwiftUI
 
-/// All Notes, Handwritten or the journal: notes grouped by when they were edited, with search and a new note along the bottom.
+/// All Notes, one folder, Handwritten or Agent Notes: notes grouped by when they were edited, with search and a new note along the bottom.
 /// A real `List`, for its swipes and arrow keys.
 struct NoteListScreen: View {
     let model: ScreenModel
@@ -55,7 +56,7 @@ struct NoteListScreen: View {
         .animation(Motion.rows(reduce: reduceMotion), value: sections.map(\.rows))
         .scrollDismissesKeyboard(.immediately)
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 40 } action: { _, new in
-            withAnimation(.smooth(duration: 0.2)) { showsTitle = new }
+            withAnimation(.smooth(duration: 0.16)) { showsTitle = new }
         }
         .gesture(TwoFingerTap { model.undoLast() })
         .safeAreaBar(edge: .top, spacing: 0) { bar }
@@ -124,9 +125,15 @@ struct NoteListScreen: View {
                 }
                 Spacer(minLength: 0)
                 if !isNight {
-                    Menu { NoteOrderItems(library: library, list: list) } label: { GlassCircle(symbol: "ellipsis") }
+                    Menu {
+                        NoteOrderItems(library: library, list: list)
+                        if case .folder(let id) = list {
+                            Divider()
+                            Button("Delete Folder", systemImage: "trash", role: .destructive) { model.askToDeleteList(RecordRef(.area, id)) }
+                        }
+                    } label: { GlassCircle(symbol: "ellipsis") }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Sort Notes")
+                        .accessibilityLabel(list.isFolder ? "More" : "Sort Notes")
                 }
             }
             .frame(minHeight: 46)

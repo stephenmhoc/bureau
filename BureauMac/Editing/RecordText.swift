@@ -66,7 +66,7 @@ final class RecordText {
         switch ref.type {
         case .todo: s.todo(ref.id).map { Content($0) }
         case .project: s.project(ref.id).map { Content(title: oneLine($0.title), notes: $0.notes) }
-        case .area: s.area(ref.id).map { Content(title: oneLine($0.title)) }
+        case .area: s.homeTitle(project: nil, area: ref.id).map { Content(title: oneLine($0)) }
         default: nil
         }
     }

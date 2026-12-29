@@ -2,16 +2,6 @@ import AppKit
 import BureauCore
 import BureauKit
 
-extension ListID {
-    /// Shown as a column of notes with the open one beside it.
-    var isNotes: Bool {
-        switch self {
-        case .notes, .handwritten, .journal: true
-        default: false
-        }
-    }
-}
-
 /// Notes in a window. In All Notes the selected one is open beside the list; from any other list (a project's notes,
 /// Today's pinned ones, a to-do's links) a note opens over the list, and Esc or Back returns to it.
 extension WindowModel: NoteHost {
@@ -206,20 +196,20 @@ extension WindowModel: NoteHost {
 
     // MARK: Commands
 
-    /// A new note, in the area or project shown, with the cursor in its title.
+    /// A new note, in the area, project or folder shown, with the cursor in its title.
     func newNote() {
         saveEdits()
         let place: NotePlace = switch list {
-        case .area, .project: NotePlace(list)
+        case .area, .project, .folder: NotePlace(list)
         default: NotePlace()
         }
         // One just made and still blank is as good as another.
         if let editor = noteEditor, editor.isEditable, editor.session.title.isEmpty, editor.session.text.isEmpty { return editor.focus() }
         // In a list filtered by a tag it gets it, or it would vanish at once.
-        let tags = list == .notes ? activeNoteTag.map { [$0] } ?? [] : []
+        let tags = list == .notes || list.isFolder ? activeNoteTag.map { [$0] } ?? [] : []
         guard let id = session.perform({ library.addNote(tags: tags, in: place) }) else { return }
         wantsNoteFocus = true
-        if place == NotePlace() { revealNote(id) } else { openNoteOverList(id) }
+        if place == NotePlace() || list.isFolder { revealNote(id) } else { openNoteOverList(id) }
         noteEditor?.focus()
         Task { wantsNoteFocus = false }
     }
@@ -265,13 +255,13 @@ extension WindowModel: NoteHost {
         board.setMarkdown(text { RichText([RichText.Block(.heading(1), [RichText.Run($0)])]).markdown() }, plain: text { $0 }, html: RichText(blocks).html())
     }
 
-    /// Notes dropped on a list in the sidebar: an area or project takes them, the Trash deletes them.
+    /// Notes dropped on a list in the sidebar: an area, project or folder takes them, All Notes takes them out of theirs, the Trash deletes them.
     func dropNotes(_ ids: [UUID], onSidebar target: ListID) -> Bool {
         let notes = ids.compactMap { library.snapshot.note($0) }
         guard !notes.isEmpty else { return false }
         switch target {
         case .trash: deleteNotes(notes.map(\.id))
-        case .area, .project:
+        case .area, .project, .folder, .notes:
             let mine = notes.filter { $0.kind != .journal }.map(\.id)
             guard !mine.isEmpty else { return false }
             Self.animated { session.perform { library.moveNotes(mine, to: NotePlace(target), undo: undo) } }

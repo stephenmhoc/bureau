@@ -224,7 +224,7 @@ final class ScreenModel {
     func noteBackTitle(from depth: Int) -> String {
         if depth > 0, trail.indices.contains(depth - 1) { return library.snapshot.note(trail[depth - 1].id)?.displayTitle ?? "Note" }
         guard let shown, shown != .notes else { return "Notes" }
-        return shown == .journal ? "Journal" : shown.title(in: library.snapshot)
+        return shown.title(in: library.snapshot)
     }
 
     /// Shows a to-do in its own list, open.
@@ -325,6 +325,13 @@ final class ScreenModel {
         guard let id = library.addProject("", area: area, undo: undo) else { return }
         renaming = RecordRef(.project, id)
         go(to: .project(id))
+    }
+
+    /// A folder of notes, with its name ready to type.
+    func newFolder() {
+        guard let id = library.addFolder("", undo: undo) else { return }
+        renaming = RecordRef(.area, id)
+        go(to: .folder(id))
     }
 
     func newArea() {
@@ -498,7 +505,7 @@ final class ScreenModel {
 
     /// Nothing's held any more.
     func putDown() {
-        if !lifted.isEmpty { withAnimation(.easeOut(duration: 0.25)) { lifted = [] } }
+        if !lifted.isEmpty { withAnimation(.easeOut(duration: 0.2)) { lifted = [] } }
     }
 
     /// After a command, nothing is selected any more, and a deleted to-do's card is closed.

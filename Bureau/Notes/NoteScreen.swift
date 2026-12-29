@@ -133,7 +133,7 @@ struct NoteScreen: View {
         .containerCornerOffset(.leading, sizeToFit: true)
         .overlay {
             let shows = editor.isScrolled || isNight
-            Text(isNight ? "Agent Journal" : note?.displayTitle ?? "").font(.headline).foregroundStyle(Palette.ink).lineLimit(1).accessibilityHidden(true)
+            Text(isNight ? "Agent Notes" : note?.displayTitle ?? "").font(.headline).foregroundStyle(Palette.ink).lineLimit(1).accessibilityHidden(true)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .padding(.leading, back == nil ? 56 : 112).padding(.trailing, 56)
                 .opacity(shows ? 1 : 0).offset(y: shows ? 0 : 8).blur(radius: shows ? 0 : 4)

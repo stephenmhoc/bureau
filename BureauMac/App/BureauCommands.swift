@@ -31,7 +31,7 @@ struct BureauCommands: Commands {
             Button("New Repeating To-Do") { model?.newRepeatingTodo() }
                 .disabled(!(model?.canCreateTodo ?? false))
             Button("New Heading") { model?.newHeading() }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .keyboardShortcut(showsNotes ? nil : KeyboardShortcut("n", modifiers: [.command, .shift]))
                 .disabled(!(model?.canAddHeading ?? false))
             Button("New Heading with Selection") { model?.newHeadingWithSelection() }
                 .keyboardShortcut("n", modifiers: [.command, .option, .shift])
@@ -40,6 +40,10 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(!canOpen)
             Button("New Area") { run { $0.newArea() } }
+                .disabled(!canOpen)
+            // ⇧⌘N where notes are showing, as in Apple Notes.
+            Button("New Folder") { run { $0.newFolder() } }
+                .keyboardShortcut(showsNotes ? KeyboardShortcut("n", modifiers: [.command, .shift]) : nil)
                 .disabled(!canOpen)
             Divider()
             Button("New Bureau Window") { openWindow(id: MainWindow.sceneID) }
@@ -222,6 +226,8 @@ struct BureauCommands: Commands {
                     Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen)
                 }
             }
+            Button("Reset Sidebar Order") { SidebarOrder.shared.reset(undo: model?.undo) }
+                .disabled(SidebarOrder.shared.arrangement == .init())
             Divider()
         }
 

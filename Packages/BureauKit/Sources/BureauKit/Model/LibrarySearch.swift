@@ -13,7 +13,7 @@ public enum SearchScope: String, CaseIterable, Hashable, Sendable {
         case .todos: "To-Dos"
         case .notes: "Notes"
         case .handwritten: "Handwritten"
-        case .journal: "Journal"
+        case .journal: "Agent Notes"
         }
     }
 
@@ -24,7 +24,7 @@ public enum SearchScope: String, CaseIterable, Hashable, Sendable {
         case .todos: "To-Do"
         case .notes: "Note"
         case .handwritten: "Handwritten"
-        case .journal: "Journal"
+        case .journal: "Agent Note"
         }
     }
 

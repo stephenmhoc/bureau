@@ -76,6 +76,7 @@ nonisolated extension ListID {
         case .journal: "journal"
         case .area(let id): "area:\(id.uuidString)"
         case .project(let id): "project:\(id.uuidString)"
+        case .folder(let id): "folder:\(id.uuidString)"
         }
     }
 
@@ -90,6 +91,7 @@ nonisolated extension ListID {
         switch parts[0] {
         case "area": self = .area(id)
         case "project": self = .project(id)
+        case "folder": self = .folder(id)
         default: return nil
         }
     }

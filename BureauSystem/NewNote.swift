@@ -22,7 +22,7 @@ nonisolated struct NewNote: Sendable {
             return target
         }
         let s = library.snapshot
-        guard place.project.map({ s.project($0) != nil }) ?? true, place.area.map({ s.area($0) != nil }) ?? true else { throw ReplicaFailure.notFound }
+        guard place.project.map({ s.project($0) != nil }) ?? true, place.area.map({ s.area($0) != nil || s.folder($0) != nil }) ?? true else { throw ReplicaFailure.notFound }
         guard let id = library.addNote(title, body: capture.markdown(isNew: true), in: place) else { throw ReplicaFailure.notSaved }
         return id
     }
