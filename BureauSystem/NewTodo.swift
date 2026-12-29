@@ -63,13 +63,12 @@ nonisolated struct NewTodo: Equatable, Sendable {
             // A When of its own says more than the list does.
             if when == nil { when = .day(today) }
             placement = .inbox
-        case .anytime:
-            if when == nil { when = .anytime }
-            placement = .inbox
+        case .anytime: placement = .anytime
         default: placement = .inbox
         }
         switch when {
         case nil: break
+        // Which `addTodo` takes for sorted, and doesn't keep.
         case .anytime: fields["when"] = "anytime"
         case .day(let d, let evening):
             fields["when"] = .string(d.description)

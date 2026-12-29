@@ -77,8 +77,9 @@ struct NoteContextMenu: View {
                 Divider()
                 Button(mine.allSatisfy(\.pinned) ? "Unpin" : "Pin") { library.setPinned(mine.map(\.id), !mine.allSatisfy(\.pinned), undo: model.undo) }
                 Button("Tags…") { model.tagNotes(mine.map(\.id)) }
+                BlogMarkButton(notes: mine, library: library, undo: model.undo)
                 Menu("Move to") {
-                    ForEach(NotePlacePicker.destinations(library.snapshot)) { d in
+                    ForEach(NotePlacePicker.destinations(in: library)) { d in
                         Button { library.moveNotes(mine.map(\.id), to: d.place, undo: model.undo) } label: { Label(d.title, systemImage: d.symbol) }
                     }
                 }

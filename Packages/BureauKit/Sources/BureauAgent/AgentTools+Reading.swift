@@ -32,7 +32,6 @@ extension AgentTools {
         if n.kind != .note { f["kind"] = .string(n.kind.rawValue) }
         f["project"] = s.project(n.project).map { .string($0.title) }
         if n.project == nil { f["area"] = s.area(n.area).map { .string($0.title) } }
-        f["folder"] = s.folder(n.area).map { .string($0.title) }
         if !n.tags.isEmpty { f["tags"] = .array(n.tags.map(Value.string)) }
         f["by"] = n.agentName.map(Value.string)
         if !n.preview.isEmpty { f["starts"] = .string(Self.cut(n.preview, 100)) }
@@ -49,7 +48,7 @@ extension AgentTools {
         var f: Fields = ["id": short(t.id), "link": .string(RecordLink.url(t.id)), "title": .string(t.title), "state": .string(t.state.rawValue),
                          "by": .string(who(t.createdBy)), "made": .string(local(t.createdAt))]
         if !t.notes.isEmpty { f["notes"] = .string(t.notes) }
-        f["when"] = t.isAnytime ? "anytime" : t.when.map { .string($0.description) }
+        f["when"] = t.when.map { .string($0.description) }
         if t.evening { f["evening"] = true }
         f["deadline"] = t.deadline.map { .string($0.description) }
         f["reminder"] = t.reminder.map { .string(local($0)) }
@@ -84,7 +83,6 @@ extension AgentTools {
         if n.updatedBy != n.createdBy { f["last_changed_by"] = .string(who(n.updatedBy)) }
         f["project"] = name(n.project, s.project(n.project)?.title)
         f["area"] = name(area, s.area(area)?.title)
-        f["folder"] = name(n.area, s.folder(n.area)?.title)
         if !n.tags.isEmpty { f["tags"] = .array(n.tags.map(Value.string)) }
         guard body else { return .object(f) }
         let rest = n.body.dropFirst(from - 1), part = rest.prefix(Self.maxPart)
@@ -132,6 +130,8 @@ extension AgentTools {
         switch name.lowercased().trimmingCharacters(in: .whitespaces) {
         case "journal", "agent notes": try needs(.readJournal, "the journal")
         case "notes", "handwritten": try needs(.readNotes, "notes")
+        // It has both, and an agent sees what it may of them.
+        case "inbox" where link.me?.permissions.contains(.readNotes) == true: break
         case let name where Resolve.builtins[name] != nil: try needs(.readTodos, "to-dos")
         default: break
         }
@@ -140,15 +140,9 @@ extension AgentTools {
             addNotes(in: id, limit, to: &out)
             return .object(out)
         }
-        let target = try target(name, builtins: true, folders: true)
-        if case .folder(let f) = target {
-            try needs(.readNotes, "notes")
-            var out: Fields = ["list": .string(f.title), "id": short(f.id)]
-            addNotes(in: target.listID, limit, to: &out)
-            return .object(out)
-        }
+        let target = try target(name, builtins: true)
         guard case .object(var out) = list(target, limit: limit) else { return .null }
-        if case .builtin = target {} else if !library.snapshot.notes(in: target.listID).isEmpty { addNotes(in: target.listID, limit, to: &out) }
+        if !library.snapshot.notes(in: target.listID).isEmpty { addNotes(in: target.listID, limit, to: &out) }
         return .object(out)
     }
 
@@ -196,7 +190,6 @@ extension AgentTools {
             "areas": .array(s.areas.map { a in .object(["id": short(a.id), "title": .string(a.title), "projects": .array(open.filter { $0.area == a.id }.map(project))]) }),
             "projects_without_area": .array(open.filter { s.area($0.area) == nil }.map(project)),
         ]
-        if !s.folders.isEmpty, link.me?.permissions.contains(.readNotes) == true { out["note_folders"] = .array(s.folders.map { .object(["id": short($0.id), "title": .string($0.title)]) }) }
         let tags = library.allTags
         if !tags.isEmpty { out["tags"] = .array(tags.prefix(100).map(Value.string)) }
         return .object(out)
@@ -213,7 +206,7 @@ extension AgentTools {
         case .some: try needs(.readNotes, "notes")
         case nil: break
         }
-        let list = try a.string("list").map { try target($0, builtins: false, folders: true).listID }, s = library.snapshot
+        let list = try a.string("list").map { try target($0, builtins: false).listID }, s = library.snapshot
         var out: Fields = [:]
         func add(_ key: String, _ rows: [Value]) {
             out[key] = .array(Array(rows.prefix(limit)))
@@ -224,7 +217,6 @@ extension AgentTools {
                 switch list {
                 case .project(let p)?: s.projectID(of: t) == p
                 case .area(let a)?: s.areaID(of: t) == a
-                case .folder?: false
                 default: true
                 }
             }
@@ -240,8 +232,7 @@ extension AgentTools {
                 guard type == nil || type == "journal" && n.kind == .journal || type == "handwritten" && n.kind == .handwritten || type == "notes" && n.kind == .note else { return false }
                 return switch list {
                 case .project(let p)?: n.project == p
-                case .area(let a)?: (n.area ?? s.project(n.project)?.area) == a
-                case .folder(let f)?: n.area == f
+                case .area(let a)?: s.areaID(of: n) == a
                 default: true
                 }
             }
@@ -414,7 +405,7 @@ extension AgentTools {
         var f: Fields = ["name": .string(me.name)]
         if !briefly { f["may"] = .string(words.filter { p.contains($0.0) && ($0.0 != .publish) }.map(\.1).joined(separator: ", ")) }
         if !me.scope.everything, !briefly {
-            let lists = s.areas.filter { me.scope.areas.contains($0.id) }.map(\.title) + s.folders.filter { me.scope.areas.contains($0.id) }.map(\.title) + s.projects.filter { me.scope.projects.contains($0.id) }.map(\.title)
+            let lists = s.areas.filter { me.scope.areas.contains($0.id) }.map(\.title) + s.projects.filter { me.scope.projects.contains($0.id) }.map(\.title)
                 + (me.scope.unfiled ? ["what's in no list"] : [])
             f["only_in"] = .array((lists.prefix(Most.lists) + (lists.count > Most.lists ? ["and \(lists.count - Most.lists) more"] : [])).map(Value.string))
         }

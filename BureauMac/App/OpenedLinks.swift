@@ -62,7 +62,6 @@ enum OpenedLinks {
         case .record(let id) where s.note(id) != nil: openNote(id)
         case .record(let id) where s.project(id) != nil: openList(.project(id))
         case .record(let id) where s.area(id) != nil: openList(.area(id))
-        case .record(let id) where s.folder(id) != nil: openList(.folder(id))
         default: show()
         }
     }
@@ -79,7 +78,6 @@ extension WindowModel {
             else if s.todo(id) != nil { reveal(id) }
             else if s.project(id) != nil { go(to: .project(id)) }
             else if s.area(id) != nil { go(to: .area(id)) }
-            else if s.folder(id) != nil { go(to: .folder(id)) }
         case .newNote: newNote()
         case .add: break
         }

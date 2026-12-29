@@ -36,6 +36,7 @@ struct SettingsView: View {
                 } footer: {
                     Text(logModeNote)
                 }
+                FilingSettings()
                 Section {
                     Picker("Badge count", selection: $badge) { ForEach(BadgeCount.allCases, id: \.self) { Text($0.title) } }
                     Picker("Appearance", selection: $appearance) { ForEach(AppAppearance.allCases, id: \.self) { Text($0.title) } }

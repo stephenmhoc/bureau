@@ -54,7 +54,7 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 - [ ] Today shows calendar events at the top (if calendars are enabled) — not yet compared
 - [ ] Upcoming: chronological list grouped by day for the next week, then by month; shows scheduled to-dos, repeating instances, and deadlines — not yet compared
 - [ ] Upcoming: dragging a to-do onto a different day reschedules it — not yet compared
-- [ ] Anytime: everything actionable now (no future When), grouped by area/project — not yet compared
+- [ ] Anytime: everything actionable now (no future When), grouped by area/project — not yet compared; what has no area is in the Inbox and not here, and one added here goes to the default area (0.7)
 - [ ] Anytime: items that are also in Today are marked with a star — not yet compared
 - [ ] Someday: items deferred indefinitely, grouped by area/project; hidden from Anytime — not yet compared
 - [ ] Logbook: completed and cancelled items grouped by completion date, newest first — not yet compared
@@ -222,7 +222,7 @@ Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours 
 
 ## 17. Appearance
 
-- [ ] Sidebar order: Inbox, then Today/Upcoming/Anytime/Someday, then Logbook, then areas/projects — not yet compared
+- [x] Sidebar order: Inbox, then Today/Upcoming/Anytime/Someday, then Logbook, then areas/projects — deliberate difference: areas are the top level (0.7). Inbox, Today and Upcoming, then each area with its To-Dos, Notes, Blog and projects, then Agent Notes, Logbook and Trash. Anytime is in the Go menu and search
 - [ ] Sidebar counts for Inbox and Today; Today count turns red for due deadlines — not yet compared
 - [ ] Row badges: tags, deadline flag, checklist, notes icon, repeat icon, reminder bell — not yet compared
 - [x] Light/dark appearance follows system — matches: "Appearance: Automatic / Light / Dark" in Settings › General (key `appearance`) sets `NSApp.appearance` for the whole app, at once and at launch

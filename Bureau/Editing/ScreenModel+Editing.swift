@@ -26,7 +26,7 @@ extension ScreenModel {
         if let first = request.todos.first, s.note(first) != nil { return request.todos.compactMap { s.note($0) }.map { EditorValues(tags: $0.tags, place: .inbox) } }
         return request.todos.compactMap(s.todo).map { t in
             let place: TodoPlacement = if let p = s.projectID(of: t) { .project(p, heading: t.heading) }
-                else if let a = t.area { .area(a) } else { t.inInbox ? .inbox : .anytime }
+                else if let a = t.area { .area(a) } else { .inbox }
             return EditorValues(when: when(of: t), deadline: t.deadline, tags: t.tags, place: place,
                                 rule: t.repeatRule.flatMap { RepeatRule($0) }, isRepeating: t.isRepeating)
         }
@@ -89,8 +89,6 @@ extension ScreenModel {
         if let d = draftFor(request) {
             d.takeWords(.container, in: library)
             d.destination = place
-            // The Inbox is no list and no date.
-            if place == .inbox { d.takeWords(.when, in: library); d.when = nil }
         } else {
             change("Move", request.todos) { library.move($0, to: place, undo: undo) }
         }
@@ -168,6 +166,7 @@ extension ScreenModel {
         }
         change("Change When", ids) {
             setWhenAndReminder($0, p)
+            // Which also files it.
             if when == .anytime { library.setWhen($0, .anytime, undo: undo) }
         }
     }
@@ -185,8 +184,9 @@ extension ScreenModel {
             guard let id = made else { return }
             if d.spot == .start { session.drop([id], into: d.section, at: 0) }
             session.perform {
+                // The list last: a date takes one out of the Inbox, unless that's where I put it.
+                if r.when != d.startingWhen { setWhenAndReminder([id], r.when) }
                 if let place = r.destination, place != d.placement { library.move([id], to: place, undo: undo) }
-                if r.when != d.startingWhen || (r.when != nil && r.destination == .inbox) { setWhenAndReminder([id], r.when) }
                 if let day = r.deadline { library.setDeadline(id, day, undo: undo) }
                 if !r.tags.isEmpty { library.setTags(id, r.tags, undo: undo) }
                 if !d.items.isEmpty { library.setChecklist(id, d.items, undo: undo) }
@@ -209,7 +209,7 @@ extension ScreenModel {
         let isLater = r.when?.when.day.map { $0 > library.today } ?? false
         var parts = [list, date].compactMap { $0 }
         if list == nil, date != nil, isLater, session.list != .upcoming { parts.insert("Upcoming", at: 0) }
-        if parts.isEmpty, r.when == nil, d.startingWhen != nil { parts = ["Anytime"] }
+        if parts.isEmpty, r.when == nil, d.startingWhen != nil { parts = [s.area(library.defaultArea)?.title ?? "Inbox"] }
         return parts.isEmpty ? nil : "Goes to " + parts.joined(separator: ", ")
     }
 }

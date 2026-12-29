@@ -220,7 +220,6 @@ private struct ApproveView: View {
                     let s = app.library?.snapshot ?? LibrarySnapshot()
                     ForEach(s.areas) { a in Toggle(a.title.isEmpty ? "Untitled Area" : a.title, isOn: member(a.id, of: $choice.areas)) }
                     ForEach(choice.projects(in: s)) { p in Toggle(p.title.isEmpty ? "Untitled Project" : p.title, isOn: member(p.id, of: $choice.projects)) }
-                    ForEach(s.folders) { f in Toggle(f.title.isEmpty ? "Untitled Folder" : f.title, isOn: member(f.id, of: $choice.areas)) }
                     Toggle("Agent Notes", isOn: $choice.journal)
                     Toggle("Unfiled notes and to-dos", isOn: $choice.unfiled)
                 }

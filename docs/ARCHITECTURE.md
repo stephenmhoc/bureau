@@ -130,16 +130,24 @@ Notes on the fields:
   | `canceled` | Dropped |
 
   Agent to-dos start as `suggested`. Add makes them `open` and places them at the end of their list.
-- **A folder of notes** is an `area` with `holds: "notes"`, and its notes say so with their `area`. It isn't a record type of
-  its own because an older app stops syncing at a type it doesn't know; it shows a folder as an area. Agent Notes (the
-  journal) looks like a folder but is the notes whose `kind` is `journal`.
+- **Where a thing is filed** goes by one rule for to-dos and notes: in the **Inbox** (no `area` and no `project`), in an area,
+  or in a project, which is in an area itself. Agents' journal notes and Nightly's note are left out of it, in lists of their own.
+  Moving something back to the Inbox clears its list and nothing else: a date stays.
+  - A to-do made with a date but no list goes to the default area: the one `Settings.defaultArea` names, or else the first. With
+    no areas it's in the Inbox.
+  - An area's To-Dos and Notes have what's in its projects too.
+  - `Settings.handwrittenArea` is where the server files new handwritten pages. Unset, it's the Inbox.
+  - A device limited to some lists has no Inbox: it can't see what's filed nowhere. New things go to an area it has.
+- **An area's blog** is a view, not a record: the notes marked `post` that are filed under it. `Area.blog` is the id of the site its
+  posts start with in the publish sheet (as in `Note.published`, never a key). An area with a site never starts with another, even on a
+  device where that one hasn't been added.
+- **Folders of notes** (0.6) were areas with `holds: "notes"`. They're areas like any other now: a device with the whole
+  library takes the mark off after a sync, and an empty one named like an ordinary area goes to the Trash.
 - **The sidebar's order** is each device's own (`SidebarOrder`, in its defaults) and never syncs. Only dragging a project
   into or out of an area changes a record.
-- **`Todo.when`** is a day, `anytime` or null. (`someday`, from apps before 0.6, reads as `anytime`.) A to-do with no list (area, project or heading) and a
-  null `when` is in the **Inbox**. `anytime` says a to-do has been sorted out of the Inbox without a date: Start
-  Anytime, dropping on Anytime, making one in Anytime and moving one out of the Inbox into a list all set it. With a
-  list, null and `anytime` mean the same. Today's rules don't look at it: a day on or before today, or a deadline,
-  brings a to-do into Today.
+- **`Todo.when`** is a day or null. `anytime`, and `someday` from before 0.6, are what older apps wrote for "sorted out of the
+  Inbox without a date", and read as null: that's what having an area says now. Today's rules look only at days: one on or
+  before today, or a deadline, brings a to-do into Today.
 - **`discarded`** marks a record taken away without reaching the Trash: a creation that was undone, or a repeating
   to-do's next copy, untouched, when the one before it is reopened. Deletion keeps a tombstone on the server, so the
   record is marked and then deleted, and the Trash skips it. Restoring a record or writing in a note takes the mark
@@ -488,7 +496,7 @@ A local stdio MCP server in the CLI.
 | `catch_up` | The first call: what's waiting for the agent, who it is and may be, the owner's rules, to-dos given to it with the owner's replies, its open questions, Today, what's due within a week, and what others changed. With `since`, only what's new; its `next_since` counts by the server's sequence, so it finds what an offline device sent late. |
 | `skill` | One of Bureau's skills (`AgentSkill.all`), for agents with no files to install them in. Left out where they're installed. |
 | `today` | Today, This Evening and the tray, in full |
-| `list` | Any list: Inbox, Upcoming, Anytime, Logbook, Deadlines, Repeating, notes, a project, an area or a folder of notes |
+| `list` | Any list: Inbox, Upcoming, Anytime, Logbook, Deadlines, Repeating, notes, a project or an area. The Inbox and an area have their notes with them. |
 | `projects` | Areas, projects and headings, with their ids, and the tags in use |
 | `find` | Full-text search of to-dos and notes, with the line that matched, by type and list |
 | `read_todo`, `read_note` | One record in full; a note with its `seq` |
@@ -652,7 +660,7 @@ The address is `CF-Connecting-IP` only when the connection comes from a trusted 
 
 A sync job outside Bureau keeps a folder of what's on the tablet: a list of the notebooks, a picture of each page and, once something has read it, its transcript in Markdown. The server mounts that folder read-only and turns each written page into a `handwritten` note (`RemarkableFolder` and `RemarkableImporter` in `Server/`, `ServerStore+Scans` in BureauEngine). Bureau needs no Anthropic key and has no transcription worker.
 
-- **Settings.** `BUREAU_REMARKABLE` is the folder; unset, all of this is off. `BUREAU_REMARKABLE_READER` is who is shown as having read the handwriting ("an agent" if unset). `BUREAU_REMARKABLE_SKIP` lists notebooks and folders on the tablet to leave out, separated by commas: `Work,Journal/Private` leaves out everything in both. Leaving one out later keeps the notes it has made. **Everything that isn't left out can be read by every agent that may read notes across the whole library:** a page is a note like any other, and starts out filed nowhere. What agents shouldn't see has to be in this list before the first import, or be filed where they can't look. In production `deploy/docker-compose.yml` takes the folder on the host from `BUREAU_REMARKABLE_DIR` in `/opt/bureau/.env`. Its files must be readable by user 10001.
+- **Settings.** `BUREAU_REMARKABLE` is the folder; unset, all of this is off. `BUREAU_REMARKABLE_READER` is who is shown as having read the handwriting ("an agent" if unset). `BUREAU_REMARKABLE_SKIP` lists notebooks and folders on the tablet to leave out, separated by commas: `Work,Journal/Private` leaves out everything in both. Leaving one out later keeps the notes it has made. **Everything that isn't left out can be read by every agent that may read notes across the whole library:** a page is a note like any other, and starts out in the Inbox, or in the area Settings names for them. What agents shouldn't see has to be in this list before the first import, or be filed where they can't look. In production `deploy/docker-compose.yml` takes the folder on the host from `BUREAU_REMARKABLE_DIR` in `/opt/bureau/.env`. Its files must be readable by user 10001.
 - **When.** At start and every five minutes. Only while the job isn't running, and it's looked at again before each page is used: files are replaced in place, so a run that began meanwhile ends the look, though what was read by then is remembered and not read again. A job that has been at work for over two hours was cut off, or gets nowhere, and is mentioned once in the log. After a run that failed the list may be older than the pictures: a notebook whose own file isn't there is then only believed if all its pictures are as remembered, and waits for the next good run otherwise. A transcript must have been left alone for a minute.
 - **What's in it.** `manifest.json`, `transcripts.json`, `last-run.json`, `raw/` (the notebooks as the tablet has them, zip files) and `pages/<notebook>/page-01.png` and `.md`. What the job does with them decides what can be relied on:
   - `raw/` has a notebook's own file under its bare name, so of two notebooks called the same in different folders only one has it there. The list's `sha256` of a notebook is of its file's members, and tells whose file it is. `page_records` come from whichever file is there.

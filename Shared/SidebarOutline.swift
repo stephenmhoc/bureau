@@ -4,11 +4,23 @@ import Foundation
 
 /// The order I've put the sidebar in, on this device: it isn't synced.
 struct SidebarArrangement: Codable, Equatable {
-    /// What's at the outer level, as `ListID.token`s. 0.6.0 kept them in groups, with a space between; now it's all one, and
-    /// what a list is decides where there's space.
+    /// What's at the outer level, as `ListID.token`s, in one group. 0.6.0 kept them in several.
     var groups: [[String]] = []
-    /// What's under All Notes or an area, by its token.
+    /// An area's projects, by its token.
     var inside: [String: [String]] = [:]
+
+    /// Before 0.7 the sidebar had its notes and the lists under Go in it. What I did with the areas and projects is kept, and
+    /// the built-in lists go to their new places.
+    init(before07 old: SidebarArrangement) {
+        let mine = old.groups.flatMap(\.self).filter { ["area:", "project:"].contains(where: $0.hasPrefix) }
+        guard !mine.isEmpty else { return }
+        groups = [Self.top.map(\.token) + mine + Self.foot.map(\.token)]
+        inside = old.inside.filter { $0.key.hasPrefix("area:") }
+    }
+
+    init(groups: [[String]] = [], inside: [String: [String]] = [:]) { (self.groups, self.inside) = (groups, inside) }
+
+    static let top: [ListID] = [.inbox, .today, .upcoming], foot: [ListID] = [.journal, .logbook, .trash]
 
     /// `usual` in the order `saved` has it. What `saved` doesn't know goes after what usually comes before it, and what's gone
     /// is left out.
@@ -24,11 +36,12 @@ struct SidebarArrangement: Codable, Equatable {
     }
 }
 
-/// The sidebar as one flat run of rows, so that any of them can be dragged anywhere: the built-in lists, All Notes with its
-/// folders under it, projects with no area, and each area with its projects. Works out where a dragged row lands.
+/// The sidebar as one flat run of rows, so that they can be dragged about: Inbox, Today and Upcoming, projects with no area,
+/// each area with its to-dos, notes, blog and projects under it, and at the foot what belongs to no area. Works out where a
+/// dragged row lands. An area's own lists stay at its top.
 struct SidebarOutline: Equatable {
     enum Row: Hashable {
-        /// A list, and what it's under: All Notes for a folder, the area for a project in one.
+        /// A list, and the area it's under.
         case list(ListID, under: ListID?)
         /// Space, named for the row after it.
         case gap(before: ListID)
@@ -45,47 +58,54 @@ struct SidebarOutline: Equatable {
 
     let rows: [Row]
     private let outer: [ListID]
-    /// Everything under All Notes and each area, whether it's shown or not.
+    /// Each area's own lists, and its projects, whether they're shown or not.
+    private let parts: [ListID: [ListID]]
     private let inside: [ListID: [ListID]]
     private let collapsed: Set<ListID>
 
-    init(_ s: LibrarySnapshot, arrangement: SidebarArrangement = .init(), collapsed: Set<ListID> = [], trash: Bool) {
+    /// - Parameter inbox: whether this device has one: see `Library.hasInbox`.
+    init(_ s: LibrarySnapshot, arrangement: SidebarArrangement = .init(), collapsed: Set<ListID> = [], inbox: Bool = true, trash: Bool) {
         let open = s.projects.filter(\.isOpen)
-        let usual: [ListID] = [.inbox, .today, .upcoming, .anytime, .logbook] + (trash ? [.trash] : []) + [.notes]
-            + open.filter { $0.area == nil }.map { .project($0.id) } + s.areas.map { .area($0.id) }
-        func children(_ of: ListID, _ usual: [ListID]) -> (ListID, [ListID]) { (of, SidebarArrangement.arranged(usual, as: arrangement.inside[of.token] ?? [])) }
-        let inside = Dictionary(uniqueKeysWithValues: [children(.notes, ListID.noteFolders(in: s))]
-            + s.areas.map { a in children(.area(a.id), open.filter { $0.area == a.id }.map { .project($0.id) }) })
+        let usual: [ListID] = SidebarArrangement.top.filter { inbox || $0 != .inbox } + open.filter { $0.area == nil }.map { .project($0.id) }
+            + s.areas.map { .area($0.id) } + SidebarArrangement.foot.filter { trash || $0 != .trash }
+        let inside = Dictionary(uniqueKeysWithValues: s.areas.map { a in
+            let id = ListID.area(a.id)
+            return (id, SidebarArrangement.arranged(open.filter { $0.area == a.id }.map { .project($0.id) }, as: arrangement.inside[id.token] ?? []))
+        })
+        let parts = Dictionary(uniqueKeysWithValues: s.areas.map { (ListID.area($0.id), ListID.parts(of: $0, in: s)) })
         let outer = SidebarArrangement.arranged(usual, as: arrangement.groups.flatMap(\.self))
-        (rows, self.outer, self.inside, self.collapsed) = (Self.rows(outer, inside, collapsed), outer, inside, collapsed)
+        (rows, self.outer, self.parts, self.inside, self.collapsed) = (Self.rows(outer, parts, inside, collapsed), outer, parts, inside, collapsed)
     }
 
-    /// Lists of one kind are together wherever they stand side by side, and All Notes and every area stand alone.
+    /// Lists of one kind are together wherever they stand side by side, and every area stands alone.
     private static func areTogether(_ a: ListID, _ b: ListID) -> Bool {
         func kind(_ id: ListID) -> Int? {
             switch id {
-            case .inbox: 0
-            case .today, .upcoming, .anytime: 1
-            case .logbook, .trash: 2
-            case .project: 3
+            case .inbox, .today, .upcoming: 0
+            case .journal, .logbook, .trash: 1
+            case .project: 2
             default: nil
             }
         }
         return kind(a).map { $0 == kind(b) } ?? false
     }
 
-    private static func rows(_ outer: [ListID], _ inside: [ListID: [ListID]], _ collapsed: Set<ListID>) -> [Row] {
+    private static func rows(_ outer: [ListID], _ parts: [ListID: [ListID]], _ inside: [ListID: [ListID]], _ collapsed: Set<ListID>) -> [Row] {
         var rows: [Row] = [], last: ListID?
         for id in outer {
             if let last, !areTogether(last, id) { rows.append(.gap(before: id)) }
             rows.append(.list(id, under: nil))
-            if !collapsed.contains(id) { rows += (inside[id] ?? []).map { .list($0, under: id) } }
+            if !collapsed.contains(id) { rows += ((parts[id] ?? []) + (inside[id] ?? [])).map { .list($0, under: id) } }
             last = id
         }
         return rows
     }
 
-    func hasFolded(_ id: ListID) -> Bool? { inside[id].flatMap { $0.isEmpty ? nil : collapsed.contains(id) } }
+    /// Whether what's under an area is hidden. nil for what has nothing under it.
+    func hasFolded(_ id: ListID) -> Bool? { parts[id].map { _ in collapsed.contains(id) } }
+
+    /// Whether a row can be dragged: an area's own lists stay where they are.
+    func canMove(_ id: ListID) -> Bool { id.partTitle == nil }
 
     /// What moves with a row: the row, and what's under it.
     private func goes(_ row: Row, with moving: ListID) -> Bool {
@@ -94,13 +114,8 @@ struct SidebarOutline: Equatable {
 
     /// Where the row at `source` goes when dropped before the row at `destination`, or nil where it can't go or is already.
     func move(from source: Int, to destination: Int) -> Move? {
-        guard rows.indices.contains(source), (0...rows.count).contains(destination), case .list(let id, let was) = rows[source] else { return nil }
+        guard rows.indices.contains(source), (0...rows.count).contains(destination), case .list(let id, let was) = rows[source], canMove(id) else { return nil }
         let above = rows[..<destination].last { !goes($0, with: id) }
-        if was == .notes {
-            // A folder stays with the notes.
-            guard case .list(let previous, let under)? = above, previous == .notes || under == .notes else { return nil }
-            return insert(id, after: previous == .notes ? nil : previous, under: .notes, from: was)
-        }
         if case .project = id {
             // It joins the area it's dropped in.
             if case .list(let area, nil)? = above, case .area = area {
@@ -132,7 +147,7 @@ struct SidebarOutline: Equatable {
     }
 
     private func made(_ outer: [ListID], _ inside: [ListID: [ListID]], _ id: ListID, from was: ListID?, to now: ListID?) -> Move? {
-        guard was != now || Self.rows(outer, inside, collapsed) != rows else { return nil }
+        guard was != now || Self.rows(outer, parts, inside, collapsed) != rows else { return nil }
         var move = Move(arrangement: SidebarArrangement(groups: [outer.map(\.token)],
                                                         inside: Dictionary(uniqueKeysWithValues: inside.filter { !$0.value.isEmpty }.map { ($0.key.token, $0.value.map(\.token)) })))
         if was != now, case .project(let p) = id {
@@ -143,7 +158,7 @@ struct SidebarOutline: Equatable {
     }
 }
 
-/// Which areas' projects are hidden, and whether All Notes' folders are, as a window keeps it.
+/// The areas with what's under them hidden, as a window keeps it.
 struct FoldedLists {
     var lists: Set<ListID>
 
@@ -161,11 +176,14 @@ struct FoldedLists {
 @Observable
 final class SidebarOrder {
     static let shared = SidebarOrder()
-    private static let key = "sidebar.order"
+    private static let key = "sidebar.order.v2", keyBefore07 = "sidebar.order"
     private(set) var arrangement = SidebarArrangement()
     /// Where it's kept. Nowhere for sample data and tests.
     @ObservationIgnored var defaults: UserDefaults? {
-        didSet { arrangement = defaults?.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(SidebarArrangement.self, from: $0) } ?? .init() }
+        didSet {
+            func saved(_ key: String) -> SidebarArrangement? { defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode(SidebarArrangement.self, from: $0) } }
+            arrangement = saved(Self.key) ?? saved(Self.keyBefore07).map(SidebarArrangement.init(before07:)) ?? .init()
+        }
     }
 
     /// The usual order again.
@@ -176,7 +194,7 @@ final class SidebarOrder {
 
     /// This device was disconnected, and what's in the order with it.
     func forget() {
-        defaults?.removeObject(forKey: Self.key)
+        for key in [Self.key, Self.keyBefore07] { defaults?.removeObject(forKey: key) }
         defaults = nil
     }
 

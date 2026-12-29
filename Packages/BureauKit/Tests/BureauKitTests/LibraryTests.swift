@@ -25,6 +25,7 @@ struct LibraryTests {
     func titles(_ id: ListID) -> [String] { library.list(id).allTodos.map(\.title) }
 
     @Test func inboxTodayEvening() throws {
+        library.addArea("Personal")
         library.addTodo("loose", at: .inbox)
         library.addTodo("today", at: .today(evening: false))
         library.addTodo("tonight", at: .today(evening: true))
@@ -47,12 +48,12 @@ struct LibraryTests {
     }
 
     /// There was a Someday list once, and an older app still writes it.
-    @Test func whatWasForSomedayIsInAnytime() throws {
+    @Test func whatWasForSomedayHasNoDate() throws {
         let p = try #require(library.addProject("One day", area: nil))
         library.addTodo("inside", at: .project(p))
         library.set(RecordRef(.project, p), ["when": "someday"])
         library.addTodo("loose", at: .inbox, fields: ["when": "someday"])
-        #expect(Set(titles(.anytime)) == ["inside", "loose"] && titles(.inbox).isEmpty)
+        #expect(titles(.anytime) == ["inside"] && titles(.inbox) == ["loose"])
         #expect(library.projectGroups().first?.active.map(\.id) == [p])
     }
 

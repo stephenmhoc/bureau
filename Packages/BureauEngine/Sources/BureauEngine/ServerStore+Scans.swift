@@ -136,9 +136,10 @@ extension ServerStore {
             // The note, and its text.
             let before = row.transcript
             if note == nil {
-                note = try perform(.create(["kind": .string(NoteKind.handwritten.rawValue), "title": .string(page.title), Schema.body: .string(said ?? ""),
-                                            Schema.scan: page.scan(image: shown!, isRead: said != nil, dated: nil).value]),
-                                   on: row.note, nil, job: Self.scanJob, clock: begun, now: now, db)
+                var fields: Fields = ["kind": .string(NoteKind.handwritten.rawValue), "title": .string(page.title), Schema.body: .string(said ?? ""),
+                                      Schema.scan: page.scan(image: shown!, isRead: said != nil, dated: nil).value]
+                fields["area"] = try handwrittenArea(db)
+                note = try perform(.create(fields), on: row.note, nil, job: Self.scanJob, clock: begun, now: now, db)
                 row.title = page.title
                 done.made += 1
                 if said != nil { done.texts += 1 }
@@ -168,6 +169,13 @@ extension ServerStore {
             if isRewritten, page.transcript == nil { row.waiting = false } else if let said { done.todos = try suggest(from: said, before: before, &row, page, note!, now: now, db) }
             return try save(row, page, db, done)
         }
+    }
+
+    /// The area Settings has new pages go to, or nil for the Inbox.
+    private func handwrittenArea(_ db: Database) throws -> Value? {
+        guard let id = try load(Schema.settings, db)?.fields[Schema.handwrittenArea]?.string.flatMap(UUID.init(uuidString:)),
+              let area = try load(RecordRef(.area, id), db), !area.deleted else { return nil }
+        return .ref(id)
     }
 
     /// Whether a deleted note that nothing is known of any more, after a restore, was of an earlier version of the page. Only if

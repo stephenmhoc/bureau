@@ -36,7 +36,7 @@ extension LibrarySnapshot {
             case .link:
                 let l = Link(s)
                 if l != links.first(where: { $0.id == id }) { out.links.append((id, l)) }
-            case .area: if Area(s) != areasByID[id] || NoteFolder(s) != foldersByID[id] { return nil }
+            case .area: if Area(s) != areasByID[id] { return nil }
             case .project:
                 guard var p = Project(s) else { return nil }
                 if area(p.area) == nil { p.area = nil }

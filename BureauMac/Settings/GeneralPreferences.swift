@@ -54,7 +54,7 @@ enum QuickEntryDestination: String, CaseIterable {
         switch self {
         case .inbox: "Inbox"
         case .today: "Today"
-        case .anytime: "Anytime"
+        case .anytime: "Default Area"
         }
     }
 }

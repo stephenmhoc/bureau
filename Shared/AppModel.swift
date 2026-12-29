@@ -585,6 +585,7 @@ final class AppModel {
                 self?.syncStatus = status
                 if status.phase == .idle, status.lastSynced != nil {
                     self?.library?.reload()
+                    self?.library?.retireFolders()
                     self?.publishing.reconcile()
                     // The server takes an image once it has the record of it.
                     self?.attachments?.kick()

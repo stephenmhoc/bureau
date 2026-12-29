@@ -35,14 +35,12 @@ public enum ListTarget: Equatable, Sendable {
     case builtin(ListID)
     case project(Project)
     case area(Area)
-    case folder(NoteFolder)
 
     public var listID: ListID {
         switch self {
         case .builtin(let id): id
         case .project(let p): .project(p.id)
         case .area(let a): .area(a.id)
-        case .folder(let f): .folder(f.id)
         }
     }
 }
@@ -56,7 +54,6 @@ public struct Candidate: Equatable, Sendable, Codable {
 
     public init(project p: Project) { kind = "project"; id = ShortID.full(p.id); shortId = ShortID.of(p.id); title = p.title }
     public init(area a: Area) { kind = "area"; id = ShortID.full(a.id); shortId = ShortID.of(a.id); title = a.title }
-    public init(folder f: NoteFolder) { kind = "folder"; id = ShortID.full(f.id); shortId = ShortID.of(f.id); title = f.title }
 }
 
 public enum ResolveFailure: Error, Equatable {
@@ -72,24 +69,21 @@ public enum Resolve {
 
     /// A built-in list by name, or a project or area by id, by name (case-insensitive), or else by a unique name prefix.
     /// Open projects win over finished ones with the same name.
-    /// - Parameter folders: whether a folder of notes will do, which holds no to-dos.
-    public static func list(_ name: String, in s: LibrarySnapshot, builtins allowBuiltins: Bool = true, folders: Bool = false) -> Result<ListTarget, ResolveFailure> {
+    public static func list(_ name: String, in s: LibrarySnapshot, builtins allowBuiltins: Bool = true) -> Result<ListTarget, ResolveFailure> {
         let key = name.trimmingCharacters(in: .whitespaces)
         if allowBuiltins, let id = builtins[key.lowercased()] { return .success(.builtin(id)) }
         guard !key.isEmpty else { return .failure(.none) }
 
         var targets: [ListTarget] = []
-        let folders = folders ? s.folders : []
         if let hex = ShortID.hex(key) {
             targets = s.projects.filter { ShortID.matches($0.id, hex) }.map(ListTarget.project)
-                + s.areas.filter { ShortID.matches($0.id, hex) }.map(ListTarget.area) + folders.filter { ShortID.matches($0.id, hex) }.map(ListTarget.folder)
+                + s.areas.filter { ShortID.matches($0.id, hex) }.map(ListTarget.area)
             if !targets.isEmpty { return pick(targets) }
         }
         func named(_ test: (String) -> Bool) -> [ListTarget] {
             let projects = s.projects.filter { test($0.title) }
             let open = projects.filter(\.isOpen)
             return (open.isEmpty ? projects : open).map(ListTarget.project) + s.areas.filter { test($0.title) }.map(ListTarget.area)
-                + folders.filter { test($0.title) }.map(ListTarget.folder)
         }
         let lower = key.lowercased()
         targets = named { $0.lowercased() == lower }
@@ -106,7 +100,6 @@ public enum Resolve {
                 switch $0 {
                 case .project(let p): Candidate(project: p)
                 case .area(let a): Candidate(area: a)
-                case .folder(let f): Candidate(folder: f)
                 case .builtin: nil
                 }
             }))

@@ -280,12 +280,13 @@ struct WindowModelTests {
         #expect(model.content.allTodos.map(\.title) == ["a"], "its to-dos stay, to put back")
     }
 
-    @Test func newToDoInAnytimeStaysInAnytime() throws {
+    @Test func newToDoInAnytimeGoesToTheDefaultArea() throws {
+        let area = try #require(library.addArea("Home"))
         model.go(to: .anytime)
         model.newTodo()
         model.draftTitleChanged("whenever")
         let id = try #require(model.commitDraft())
-        #expect(library.snapshot.todo(id)?.isAnytime == true)
+        #expect(library.snapshot.todo(id)?.area == area)
         #expect(titles(.inbox).isEmpty)
         #expect(titles(.anytime) == ["whenever"])
     }

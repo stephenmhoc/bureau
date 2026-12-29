@@ -34,12 +34,12 @@ nonisolated enum BadgeCount: String, CaseIterable, Sendable {
         }
     }
 
-    /// The number shown, the same as the sidebar's counts.
+    /// The number shown, as the sidebar counts them. With no area to go to, one for today is in the Inbox too: it counts once.
     func count(in s: LibrarySnapshot, on day: Day) -> Int {
         switch self {
         case .none: 0
         case .today: s.badge(.today, today: day)
-        case .todayAndInbox: s.badge(.today, today: day) + s.badge(.inbox, today: day)
+        case .todayAndInbox: s.badge(.today, today: day) + s.badge(.inbox, today: day) - s.list(.today, today: day).allTodos.count { $0.inInbox }
         }
     }
 }

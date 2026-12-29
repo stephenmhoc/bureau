@@ -31,6 +31,11 @@ enum SampleLaunchOptions {
             if let id = lists[name] { model.go(to: id) }
             else if name.hasPrefix("project:"), let p = s.projects.first(where: { $0.title == name.dropFirst(8) }) { model.go(to: .project(p.id)) }
             else if name.hasPrefix("area:"), let a = s.areas.first(where: { $0.title == name.dropFirst(5) }) { model.go(to: .area(a.id)) }
+            // `-BureauSampleList blog:Personal`, and so for todos and notes.
+            else if let part = name.split(separator: ":").first, let a = s.areas.first(where: { name == "\(part):\($0.title)" }) {
+                let parts: [Substring: ListID] = ["todos": .areaTodos(a.id), "notes": .areaNotes(a.id), "blog": .areaBlog(a.id)]
+                if let id = parts[part] { model.go(to: id) }
+            }
         }
         // `-BureauSampleThen notes`: another list a moment later, as after a click.
         if let then = d.string(forKey: "BureauSampleThen") {

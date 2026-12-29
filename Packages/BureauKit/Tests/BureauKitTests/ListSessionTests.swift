@@ -49,8 +49,8 @@ struct ListSessionTests {
     @Test func midnightLogsCheckedRows() async throws {
         var now = Date()
         library.now = { now }
-        let s = ListSession(library: library, list: .anytime)
-        let id = try #require(library.addTodo("x", at: .anytime))
+        let s = ListSession(library: library, list: .inbox)
+        let id = try #require(library.addTodo("x", at: .inbox))
         s.toggleDone(id)
         #expect(titles(s) == ["x"])
         now = now.addingTimeInterval(86_400)
@@ -183,19 +183,19 @@ struct ListSessionTests {
     }
 
     @Test func newToDosInAnytimeStayOutOfTheInbox() throws {
-        let s = ListSession(library: library, list: .anytime)
+        let s = ListSession(library: library, list: .anytime), home = try #require(library.addArea("Personal"))
         let d = try #require(s.defaultPlacement)
         let ids = s.add(["new"], at: d.placement, section: d.section)
         #expect(ids.count == 1)
         #expect(library.list(.inbox).allTodos.isEmpty)
-        #expect(titles(s) == ["new"])
+        #expect(titles(s) == ["new"] && library.snapshot.todos.map(\.area) == [home])
     }
 
     @Test func droppingOnAnytimeStartsAnytime() throws {
-        let s = ListSession(library: library, list: .inbox)
+        let s = ListSession(library: library, list: .inbox), home = try #require(library.addArea("Personal"))
         let id = try #require(library.addTodo("x", at: .inbox))
         #expect(s.drop([id], onSidebar: .anytime))
-        #expect(library.snapshot.todo(id)?.isAnytime == true)
+        #expect(library.snapshot.todo(id)?.area == home)
         #expect(library.list(.inbox).allTodos.isEmpty)
         #expect(library.list(.anytime).allTodos.map(\.title) == ["x"])
     }
@@ -226,9 +226,10 @@ struct ListSessionTests {
 
     @Test func revealFindsTheHome() throws {
         let s = ListSession(library: library)
-        let a = try #require(library.addTodo("a", at: .anytime))
+        let home = try #require(library.addArea("Personal"))
+        let a = try #require(library.addTodo("a", at: .today(evening: false)))
         let b = try #require(library.addTodo("b", at: .inbox))
-        #expect(s.home(of: a) == .anytime)
+        #expect(s.home(of: a) == .area(home))
         #expect(s.home(of: b) == .inbox)
         library.complete(a)
         #expect(s.home(of: a) == .logbook)

@@ -77,7 +77,7 @@ public extension AgentSkill {
                - **Must**: due today or late, or someone is waiting.
                - **Three that matter**: what they'd be glad to have done.
                - **Small**: under ten minutes, together in one go.
-               - **Not today**: the rest, each with the day you'd give it, or Anytime if it has moved again and again.
+               - **Not today**: the rest, each with the day you'd give it, or no day if it has moved again and again.
             3. Show it in under fifteen lines, in the owner's words, with the first thing to start on. Guess times roughly and leave a third of the day free.
             4. Ask once: "Shall I move the rest?" Change nothing before they answer.
             5. When they agree, one tidy call with every change. A to-do with a reminder is only theirs to move: name those.
@@ -133,15 +133,16 @@ public extension AgentSkill {
             description: Sort the owner's Bureau Inbox. Use it when they ask to clear, sort, file or go through their Inbox or unfiled to-dos.
             ---
 
-            1. Call list "inbox" and projects. For a to-do whose title doesn't say enough, read_todo.
-            2. For each, choose:
+            1. Call list "inbox" and projects. For a to-do whose title doesn't say enough, read_todo. Notes in the Inbox are listed too.
+            2. For each to-do, choose:
                - **Where**: a project it's a step in, or else an area. Go by what's in those lists already. Never make a new list for one to-do.
                - **When**: a day only if the words give one ("before Friday"); otherwise none.
                - **Tags**: only ones in use.
             3. If two say the same, name the pair: the owner decides which goes. If one is really a project, say so.
             4. Show it as a short list by destination, with what you're unsure of on its own at the end. Ask once: "File these?"
             5. Then one tidy call with all they agreed to. If it says "Nothing was changed", fix the one it names and send them all again; if it lists some under not_changed, look at only those.
-            6. End with what's left in the Inbox and why.
+            6. Only the owner can file a note: say which area or project each one belongs in.
+            7. End with what's left in the Inbox and why.
 
             If they said to just do it, file what you're sure of and leave the rest. Without tidy, give the list for the owner to file.
 

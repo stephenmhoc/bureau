@@ -15,6 +15,8 @@ struct ListsView: View {
     /// Scrolling down draws the search field in to its icon; scrolling up, or reaching the top, brings it back.
     @State private var isCompactBar = false
     @State private var drop = ListDrop()
+    /// A project's ring grows with the text, as the other icons do.
+    @ScaledMetric private var pie: CGFloat = 17
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var library: Library { model.library }
@@ -22,22 +24,13 @@ struct ListsView: View {
 
     var body: some View {
         let s = library.snapshot
-        let outline = SidebarOutline(s, arrangement: order.arrangement, collapsed: FoldedLists(folded).lists, trash: false)
+        let outline = SidebarOutline(s, arrangement: order.arrangement, collapsed: FoldedLists(folded).lists, inbox: library.hasInbox, trash: false)
         // A stack rather than a `List`, whose rows turn down to-dos being moved onto them.
         ScrollView {
             VStack(spacing: 0) {
                 ForEach(outline.rows, id: \.self) { r in
                     if case .list(let id, _) = r {
-                        row(id, in: s, folds: outline.hasFolded(id))
-                            .onDrag {
-                                drop.moving = r
-                                let provider = NSItemProvider()
-                                provider.registerDataRepresentation(for: .bureauListRow, visibility: .ownProcess) { [window = drop.window] done in
-                                    done(window, nil)
-                                    return nil
-                                }
-                                return provider
-                            }
+                        if outline.canMove(id) { row(id, in: s, folds: outline.hasFolded(id)).onDrag { provider(for: r) } } else { row(id, in: s, folds: nil) }
                     } else {
                         Color.clear.frame(height: 12).accessibilityHidden(true)
                     }
@@ -66,6 +59,16 @@ struct ListsView: View {
         .onGeometryChange(for: CGFloat.self) { max(0, 34 - $0.safeAreaInsets.bottom) } action: { bottomGap = $0 }
         .toolbarVisibility(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsSettings) { SettingsView() }
+    }
+
+    private func provider(for row: SidebarOutline.Row) -> NSItemProvider {
+        drop.moving = row
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(for: .bureauListRow, visibility: .ownProcess) { [window = drop.window] done in
+            done(window, nil)
+            return nil
+        }
+        return provider
     }
 
     /// Where the list being dragged will go.
@@ -127,9 +130,7 @@ struct ListsView: View {
         HStack(spacing: 4) {
             Menu {
                 Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
-                Button("New Project", systemImage: "circle") { model.newProject() }
-                Button("New Area", systemImage: "square.stack") { model.newArea() }
-                Button("New Folder", systemImage: "folder") { model.newFolder() }
+                NewListItems(model: model)
             } label: { footerIcon("plus") }
                 .accessibilityLabel("Add")
             Spacer()
@@ -151,7 +152,6 @@ struct ListsView: View {
         switch id {
         case .project(let id): if let p = s.project(id) { projectRow(p) }
         case .area(let id): if let a = s.area(id) { areaRow(a, folds) }
-        case .notes, .handwritten, .journal, .folder: noteRow(id, in: s, folds)
         default: builtInRow(id)
         }
     }
@@ -159,8 +159,9 @@ struct ListsView: View {
     private func builtInRow(_ id: ListID) -> some View {
         let n = id == .inbox || id == .today ? library.badge(id) : 0
         let due = id == .today ? library.list(.today).allTodos.count { t in t.isOpen && (t.deadline.map { $0 <= library.today } ?? false) } : 0
-        return ListsRow(model: model, list: id, title: id.title(in: library.snapshot), drop: drop, fillsWindow: fillsWindow) { drop in
-            Glyph(id.symbol, size: 21).foregroundStyle(drop ? .white : id.tint)
+        let spoken = id.title(in: library.snapshot)
+        return ListsRow(model: model, list: id, title: id.partTitle ?? spoken, spoken: spoken, drop: drop, fillsWindow: fillsWindow) { drop in
+            Glyph(id.symbol, size: 21).foregroundStyle(drop ? .white : id == .journal ? Color(light: Palette.journal, dark: Color(hex: 0x8F8BF0)) : id.tint)
         } trailing: { drop in
             HStack(spacing: 12) {
                 if due > 0 {
@@ -180,32 +181,12 @@ struct ListsView: View {
         }
     }
 
-    @ViewBuilder private func noteRow(_ id: ListID, in s: LibrarySnapshot, _ folds: Bool?) -> some View {
-        let count = id == .notes || id.isFolder ? s.noteCount(in: id) : 0, title = id.title(in: s)
-        let row = ListsRow(model: model, list: id, title: title.isEmpty ? "New Folder" : title, drop: drop, fillsWindow: fillsWindow,
-                           collapse: folds.map { hides in Fold(hides: hides, what: "Folders") { toggle(id) } }) { drop in
-            Glyph(id.symbol, size: 21).foregroundStyle(drop ? .white : id == .journal ? Color(light: Palette.journal, dark: Color(hex: 0x8F8BF0)) : id.tint)
-        } trailing: { _ in
-            HStack(spacing: 0) {
-                if count > 0 {
-                    Text("\(count)").font(.body).foregroundStyle(Palette.muted).monospacedDigit().contentTransition(.numericText(value: Double(count)))
-                        .animation(Motion.rows(reduce: reduceMotion), value: count)
-                }
-                if let folds { foldButton(id, folds).accessibilityHidden(true) }
-            }
-        }
-        .padding(.leading, id == .notes ? 0 : 22)
-        if case .folder(let folder) = id {
-            row.modifier(SwipeToDelete(list: id, title: "Delete Folder", drop: drop) { model.askToDeleteList(RecordRef(.area, folder)) })
-        } else { row }
-    }
-
     private func projectRow(_ p: Project) -> some View {
         let progress = library.progress(of: p.id)
         return ListsRow(model: model, list: .project(p.id), title: p.title.isEmpty ? "New Project" : p.title, drop: drop, fillsWindow: fillsWindow,
                         color: Palette.projectText) { drop in
             ProgressPie(done: progress.done, total: progress.total, tint: drop ? .white : Palette.blue, lineWidth: 1.9)
-                .frame(width: 17, height: 17).frame(width: 21)
+                .frame(width: pie, height: pie).frame(width: pie * 21 / 17)
                 .animation(.spring(duration: 0.45, bounce: 0.2), value: progress.done)
         } trailing: { _ in EmptyView() }
         .modifier(SwipeToDelete(list: .project(p.id), title: "Delete Project", drop: drop) { model.askToDeleteList(p.ref) })
@@ -213,7 +194,7 @@ struct ListsView: View {
 
     private func areaRow(_ a: Area, _ folds: Bool?) -> some View {
         ListsRow(model: model, list: .area(a.id), title: a.title.isEmpty ? "New Area" : a.title, drop: drop, fillsWindow: fillsWindow, weight: .bold,
-                 collapse: folds.map { hides in Fold(hides: hides, what: "Projects") { toggle(.area(a.id)) } }) { drop in
+                 collapse: folds.map { hides in Fold(hides: hides, title: "\(hides ? "Show" : "Hide") Lists") { toggle(.area(a.id)) } }) { drop in
             Glyph(areaSymbol(a.title), size: 21).foregroundStyle(drop ? .white : Palette.metaIcon)
         } trailing: { _ in
             if let folds { foldButton(.area(a.id), folds).accessibilityHidden(true) }
@@ -230,7 +211,7 @@ struct ListsView: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain).padding(.trailing, -12)
-        } else if hides || id == .notes {
+        } else if hides {
             Button { toggle(id) } label: {
                 Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Palette.muted)
                     .rotationEffect(.degrees(hides ? -90 : 0))
@@ -266,10 +247,8 @@ private struct ScrollPlace: Equatable {
 /// Whether what's under a list is hidden, and hiding or showing it.
 private struct Fold {
     let hides: Bool
-    /// "Projects", or "Folders" for All Notes.
-    let what: String
+    let title: String
     let toggle: () -> Void
-    var title: String { "\(hides ? "Show" : "Hide") \(what)" }
 }
 
 /// A list's row (.l): goes there when tapped, takes to-dos dropped on it, and opens a window of its own on the iPad.
@@ -277,6 +256,8 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
     let model: ScreenModel
     let list: ListID
     let title: String
+    /// Read out in place of the title, where that leaves out whose it is.
+    let spoken: String
     let drop: ListDrop
     let fillsWindow: Bool
     var weight = Font.Weight.regular
@@ -289,12 +270,13 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
 
-    init(model: ScreenModel, list: ListID, title: String, drop: ListDrop, fillsWindow: Bool, weight: Font.Weight = .regular, color: Color = Palette.ink,
+    init(model: ScreenModel, list: ListID, title: String, spoken: String? = nil, drop: ListDrop, fillsWindow: Bool, weight: Font.Weight = .regular, color: Color = Palette.ink,
          collapse: Fold? = nil,
          @ViewBuilder icon: @escaping (Bool) -> Icon, @ViewBuilder trailing: @escaping (Bool) -> Trailing) {
         self.model = model
         self.list = list
         self.title = title
+        self.spoken = spoken ?? title
         self.drop = drop
         self.fillsWindow = fillsWindow
         self.weight = weight
@@ -309,7 +291,7 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
         HStack(spacing: 12) {
             icon(targeted)
             Text(title).font(.body.weight(targeted || (selected && weight == .regular) ? .semibold : weight))
-                .foregroundStyle(targeted ? .white : color).lineLimit(1)
+                .foregroundStyle(targeted ? .white : color).lineLimit(1).accessibilityLabel(spoken)
             if fillsWindow, let collapse {
                 Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(targeted ? .white : Palette.muted)
                     .rotationEffect(.degrees(collapse.hides ? -90 : 0))
@@ -336,10 +318,11 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
                 if fillsWindow { Button("Open \(title)", systemImage: "arrow.right") { model.go(to: list) } }
                 Button(collapse.title, systemImage: "chevron.down", action: collapse.toggle)
             }
+            if case .area(let id) = list, let area = model.library.snapshot.area(id) { AreaBlogMenu(area: area, undo: model.undo) }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityValue(collapse.map { "\($0.what) \($0.hides ? "hidden" : "shown")" } ?? "")
+        .accessibilityValue(collapse.map { "Lists \($0.hides ? "hidden" : "shown")" } ?? "")
         .accessibilityAction { tap() }
         .accessibilityActions {
             if let collapse {
@@ -352,12 +335,12 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
     private func tap() {
         // A tap anywhere puts away a Delete button left showing.
         if drop.swiped != nil { drop.swiped = nil }
-        else if let collapse, fillsWindow || list == .notes && model.shown == list { collapse.toggle() }
+        else if let collapse, fillsWindow { collapse.toggle() }
         else { model.go(to: list) }
     }
 }
 
-/// Swiping a project, area or folder to the left uncovers Delete, as in Apple's lists; swiping on across does it.
+/// Swiping a project or area to the left uncovers Delete, as in Apple's lists; swiping on across does it.
 private struct SwipeToDelete: ViewModifier {
     let list: ListID
     let title: String

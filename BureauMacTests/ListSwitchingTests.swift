@@ -16,7 +16,6 @@ struct ListSwitchingTests {
         for title in ["One", "Two", "Three"] { _ = library.addTodo(title, at: .today(evening: false)) }
         _ = library.addTodo("Four", at: .inbox)
         _ = library.addNote("Colours", body: "- [ ] white\n- blue", in: NotePlace(area: area))
-        let folder = try #require(library.addFolder("Recipes"))
         let app = AppModel(library: library)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -26,7 +25,7 @@ struct ListSwitchingTests {
         try await quiet()
         let model = try #require(app.frontWindow ?? app.windows.allObjects.first)
         let lists: [ListID] = [.today, .anytime, .inbox, .today, .upcoming, .today, .logbook, .trash, .area(area), .today, .project(project), .anytime,
-                               .notes, .today, .handwritten, .notes, .journal, .folder(folder), .notes, .area(area)]
+                               .notes, .today, .handwritten, .notes, .journal, .areaTodos(area), .areaNotes(area), .areaBlog(area), .inbox, .areaNotes(area), .area(area)]
         for list in lists {
             model.go(to: list)
             try await quiet()

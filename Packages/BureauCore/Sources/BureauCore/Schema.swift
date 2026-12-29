@@ -74,9 +74,11 @@ public enum Schema {
         .area: [
             FieldSpec("title", .string, required: true),
             FieldSpec("sortKey", .sortKey),
-            // `notes` for a folder of notes: an area that shows with the notes, not among the to-dos' areas. Not a type of
-            // its own, which would stop older apps from syncing. Those show it as an area.
+            // `notes` marked a folder of notes, up to 0.6. It's an area like any other now, and the apps clear the mark: older
+            // ones show no to-dos in an area that has it.
             FieldSpec("holds", .oneOf(["notes"])),
+            /// The site its posts go to unless I choose another, as `PublishSite.id` has it: never a key.
+            FieldSpec(blog, .string),
             FieldSpec(discarded, .bool),
         ],
         .project: [
@@ -139,6 +141,8 @@ public enum Schema {
             FieldSpec("source", .string),
             FieldSpec("sortKey", .sortKey),
             FieldSpec(published, .publications),
+            /// It's for the area's blog, published or not.
+            FieldSpec(post, .bool),
             FieldSpec(scan, .json, serverOnly: true),
             FieldSpec(discarded, .bool),
         ],
@@ -190,10 +194,14 @@ public enum Schema {
             FieldSpec("nightlyAt", .string),
             /// What I want every agent to know: given to each when it starts.
             FieldSpec(agentRules, .text),
+            /// Where a to-do with no list goes once it has a date, and where handwritten pages go.
+            FieldSpec(defaultArea, .ref(.area)),
+            FieldSpec(handwrittenArea, .ref(.area)),
         ],
     ]
 
-    public static let agentRules = "agentRules"
+    public static let agentRules = "agentRules", defaultArea = "defaultArea", handwrittenArea = "handwrittenArea"
+    public static let blog = "blog", post = "post"
 
     /// The one settings record's id.
     public static let settings = RecordRef(.settings, UUID(uuidString: "5E771465-0000-4000-8000-000000000001")!)
@@ -295,7 +303,7 @@ public enum Schema {
             guard time.string?.wholeMatch(of: /([01]\d|2[0-3]):[0-5]\d/) != nil else { return "repeat has a time that isn't one" }
         }
         if let ends = o["ends"], !ends.isNull {
-            guard case .object(let e) = ends, e.count == 1, e["after"]?.int.map { (1...1_000_000).contains($0) } ?? e["on"]?.string.map(isDay) ?? false else { return "repeat has an end that isn't one" }
+            guard case .object(let e) = ends, e.count == 1, e["after"]?.int.map({ (1...1_000_000).contains($0) }) ?? e["on"]?.string.map(isDay) ?? false else { return "repeat has an end that isn't one" }
         }
         return nil
     }

@@ -21,7 +21,7 @@ struct TodoListView: View {
         let content = dated.content
         let tags = model.filterTags
         let trashedLists = model.list == .trash ? library.trashedLists() : []
-        let notes = library.snapshot.notes(in: model.list), pinned = model.list == .today ? library.snapshot.pinnedNotes : []
+        let noteSections = library.snapshot.notesUnderTodos(in: model.list), notes = noteSections.flatMap(\.notes), pinned = model.list == .today ? library.snapshot.pinnedNotes : []
         let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
         GeometryReader { geo in
             // The mockups' column: 44pt in from the pane, checkboxes 8pt further, at most ~620pt wide.
@@ -91,9 +91,9 @@ struct TodoListView: View {
                     draftRow(inset: inset, trail: trail)
                 }
 
-                if !notes.isEmpty {
-                    // An area's or project's notes, after its to-dos.
-                    Text("Notes")
+                // The notes in an area, a project or the Inbox, after its to-dos.
+                ForEach(noteSections) { section in
+                    Text(section.title)
                         .font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 6)
@@ -101,7 +101,7 @@ struct TodoListView: View {
                         .padding(.top, 24).padding(.bottom, 4)
                         .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                         .plainRow()
-                    ForEach(notes) { note in
+                    ForEach(section.notes) { note in
                         ListNoteRow(note: note, model: model)
                             .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
                             .plainRow()
@@ -510,6 +510,11 @@ struct ListHeader: View {
         .task { focusIfRenaming() }
     }
 
+    /// An area has the same one as in the sidebar.
+    private var titleSymbol: String {
+        if case .area(let id) = model.list { areaSymbol(library.snapshot.area(id)?.title ?? "") } else { model.list.titleSymbol }
+    }
+
     @ViewBuilder private var icon: some View {
         switch model.list {
         case .project(let p):
@@ -517,7 +522,7 @@ struct ListHeader: View {
             ProgressPie(done: progress.done, total: progress.total)
                 .frame(width: 22, height: 22)
         default:
-            Image(systemName: model.list.titleSymbol)
+            Image(systemName: titleSymbol)
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(model.list.tint)
                 .frame(width: 22, height: 22)
@@ -791,7 +796,7 @@ private struct TrashedListRow: View {
 
     private var kind: String {
         switch list.ref.type {
-        case .area: list.isFolder ? "Folder" : "Area"
+        case .area: "Area"
         case .heading: "Heading"
         case .note: "Note"
         default: "Project"
@@ -800,7 +805,7 @@ private struct TrashedListRow: View {
 
     private var symbol: String {
         switch list.ref.type {
-        case .area: list.isFolder ? "folder" : areaSymbol(list.title)
+        case .area: areaSymbol(list.title)
         case .heading: "text.line.first.and.arrowtriangle.forward"
         case .note: "note.text"
         default: "circle"
@@ -931,8 +936,10 @@ private extension ListID {
         case .allProjects: "circle.grid.2x1"
         case .deadlines: "flag"
         case .repeating: "repeat"
-        case .notes, .handwritten, .journal, .folder: "note.text"
+        case .notes, .handwritten, .journal, .areaNotes: "note.text"
+        case .areaBlog: "newspaper"
         case .area: "square.stack"
+        case .areaTodos: "checkmark.square"
         case .project: "circle.dashed"
         }
     }
@@ -948,9 +955,11 @@ private extension ListID {
         case .allProjects: "No projects yet."
         case .deadlines: "No to-dos with deadlines."
         case .repeating: "No repeating to-dos."
-        case .notes, .handwritten, .folder: "No notes yet."
+        case .notes, .handwritten, .areaNotes: "No notes yet."
+        case .areaBlog: "No posts yet. A new note here is one."
         case .journal: "Nothing from your agents yet."
-        case .area: "No to-dos or projects here yet."
+        case .area: "Nothing in this area yet."
+        case .areaTodos: "No to-dos in this area yet."
         case .project: "No to-dos in this project yet."
         }
     }

@@ -43,7 +43,7 @@ struct NoteRow: View {
             }
             Text("\(Text(date).foregroundStyle(Palette.ink.opacity(0.8)))  \(Text(found?.excerpt.attributed ?? AttributedString(note.isUnread ? note.scan?.readBy ?? "" : note.preview)))")
                 .type(15).foregroundStyle(Palette.muted).lineLimit(big ? 4 : found == nil && note.page == nil ? 1 : 2)
-            let home = showsHome ? note.home(in: s).flatMap { $0.list == list ? nil : $0 } : nil
+            let home = showsHome ? note.home(in: s).flatMap { list?.isPlain($0.list) == true ? nil : $0 } : nil
             if home != nil || note.agentName != nil || !note.tags.isEmpty {
                 FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
                     if let agent = note.agentName { AgentBadge(name: AgentStyle.name(agent)) }
@@ -70,6 +70,7 @@ struct NoteMenu: View {
             Button("Move…", systemImage: "arrow.right") { model.noteRequest = NoteRequest(kind: .move, notes: [note.id]) }
             Button("Tags…", systemImage: "tag") { model.editTags(ofNotes: [note.id]) }
             Button("Link to To-Do…", systemImage: "checkmark.square") { model.noteRequest = NoteRequest(kind: .link, notes: [note.id]) }
+            BlogMarkButton(notes: [note], library: model.library, undo: model.undo)
             Button("Publish…", systemImage: "paperplane") { model.noteRequest = NoteRequest(kind: .publish, notes: [note.id]) }
         }
         Menu("Share", systemImage: "square.and.arrow.up") {
@@ -88,13 +89,14 @@ struct NoteMenu: View {
 
 /// An area's or project's notes, after its to-dos.
 struct ListNotes: View {
+    var title = "Notes"
     let notes: [Note]
     let model: ScreenModel
 
     var body: some View {
         HStack(spacing: 8) {
             Glyph("note.text", size: 17).foregroundStyle(Palette.note)
-            Text("Notes").font(.body.bold()).foregroundStyle(Palette.ink)
+            Text(title).font(.body.bold()).foregroundStyle(Palette.ink)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10).padding(.top, 22).padding(.bottom, 6)

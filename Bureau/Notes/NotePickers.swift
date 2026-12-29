@@ -34,7 +34,7 @@ struct NotePresenter: ViewModifier {
     }
 }
 
-/// Moves notes to an area, a project, or out of both.
+/// Moves notes to the Inbox, an area or a project.
 private struct NoteMovePicker: View {
     let notes: [UUID]
     let model: ScreenModel
@@ -56,8 +56,7 @@ private struct NoteMovePicker: View {
         func project(_ p: Project, _ level: Int) -> Destination {
             Destination(title: p.title.isEmpty ? "New Project" : p.title, symbol: "circle", tint: Palette.blue, level: level, place: NotePlace(project: p.id))
         }
-        return [Destination(title: "No List", symbol: "note.text", tint: Palette.note, place: NotePlace())]
-            + s.folders.map { Destination(title: $0.title.isEmpty ? "New Folder" : $0.title, symbol: "folder", tint: Palette.note, place: NotePlace(area: $0.id)) }
+        return (model.library.syncsInbox ? [Destination(title: "Inbox", symbol: "tray", tint: Palette.blue, place: NotePlace())] : [])
             + s.projects.filter { $0.area == nil && $0.isOpen }.map { project($0, 0) }
             + s.areas.flatMap { a in
                 [Destination(title: a.title.isEmpty ? "New Area" : a.title, symbol: areaSymbol(a.title), tint: Palette.metaIcon, place: NotePlace(area: a.id))]

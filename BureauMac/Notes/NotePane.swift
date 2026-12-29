@@ -324,10 +324,6 @@ extension LibrarySnapshot {
             let name = a.title.isEmpty ? "New Area" : a.title
             return NotePlaceName(list: .area(a.id), path: name, name: name, symbol: areaSymbol(a.title), tint: Palette.metaIcon)
         }
-        if let f = folder(note.area) {
-            let name = f.title.isEmpty ? "New Folder" : f.title
-            return NotePlaceName(list: .folder(f.id), path: name, name: name, symbol: "folder", tint: Palette.note)
-        }
         return nil
     }
 }

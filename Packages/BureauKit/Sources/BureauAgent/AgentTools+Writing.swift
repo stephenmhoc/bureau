@@ -10,7 +10,7 @@ extension AgentTools {
         for name in ["when", "deadline"] {
             guard let text = try a.string(name)?.trimmingCharacters(in: .whitespaces) else { continue }
             if text.isEmpty { if !new { f[name] = .null }; continue }
-            if name == "when", ["anytime", "someday"].contains(text.lowercased()) { f[name] = "anytime"; continue }
+            if name == "when", ["anytime", "someday"].contains(text.lowercased()) { if !new { f[name] = .null }; continue }
             guard let p = WhenParser.parse(text, today: library.today, calendar: library.calendar), !p.evening, p.reminder == nil else {
                 throw ToolFailure("\(name) must be a day, such as tomorrow or 2027-01-05, with no time.")
             }
@@ -204,7 +204,6 @@ extension AgentTools {
             })
         }
         guard !f.isEmpty else { throw ToolFailure("Give at least one field to change.") }
-        if f["when"] == .null, !t.inInbox, t.area == nil, library.snapshot.projectID(of: t) == nil { f["when"] = "anytime" }   // it doesn't go back to the Inbox
         try checkReminder(t, f)
         try await set(f, on: t.ref)
         return try await after(t.ref)
@@ -315,14 +314,13 @@ extension AgentTools {
     /// The fields that change, as the apps change them (`Library.move` and `setWhen`).
     private func tidied(_ t: Todo, _ a: Arguments) throws -> Fields {
         guard t.isOpen else { throw ToolFailure("That to-do isn't open.") }
-        var f = try dates(a, new: false), project = library.snapshot.projectID(of: t), hasList = project != nil || t.area != nil
+        var f = try dates(a, new: false), project = library.snapshot.projectID(of: t)
         f["tags"] = try tags(a)
         try repeats(a, of: t, &f)
         if let name = try a.string("list")?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
             if name.lowercased() == "inbox" {
-                guard f["when"] ?? .null == .null else { throw ToolFailure("The Inbox is for what has no day. Leave when out, or move it to another list.") }
-                f.merge(["area": .null, "project": .null, "heading": .null, "when": .null]) { $1 }
-                (project, hasList) = (nil, false)
+                f.merge(["area": .null, "project": .null, "heading": .null]) { $1 }
+                project = nil
             } else {
                 switch try target(name, builtins: false) {
                 case .area(let area):
@@ -333,13 +331,10 @@ extension AgentTools {
                     f.merge(["area": .null, "project": .ref(p.id)]) { $1 }
                     if p.id != project { f["heading"] = .null }
                     project = p.id
-                case .builtin, .folder: break
+                case .builtin: break
                 }
-                hasList = true
-                // Out of the Inbox for good, even if the list goes away later.
-                if t.inInbox, f["when"] == nil { f["when"] = "anytime" }
             }
-        } else if f["when"] == .null, !hasList, !t.inInbox { f["when"] = "anytime" }   // clearing a day doesn't put it back in the Inbox
+        }
         if let name = try a.string("heading") { f["heading"] = name.allSatisfy(\.isWhitespace) ? .null : .ref(try heading(name, in: project)) }
         guard !f.isEmpty else { throw ToolFailure("It says nothing to change.") }
         try checkReminder(t, f)

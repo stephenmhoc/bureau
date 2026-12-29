@@ -74,6 +74,8 @@ struct HistoryTextTests {
         #expect(set(["area": (.ref(work.id), nil), "project": (nil, .ref(roadmap.id)), "heading": (nil, .ref(review.id))]) == ["Moved to Roadmap › Review"])
         #expect(set(["area": (nil, .ref(.v7()))]) == ["Moved to another area"])
         #expect(set(["area": (.ref(work.id), nil)]) == ["Removed from Work"])
+        #expect(set(["area": (.ref(work.id), nil), "project": (nil, nil)]) == ["Moved to the Inbox"], "the date stays, so it isn't written")
+        #expect(set(["area": (.ref(work.id), nil), "project": (nil, nil), "when": (nil, "anytime")]) == ["Removed from Work"], "as older apps wrote Anytime")
         // From a heading to the top of the same project: the project was written too, but didn't change.
         #expect(item(.set, [HistoryChange(field: "area", to: nil, outcome: .unchanged),
                       HistoryChange(field: "project", to: .ref(roadmap.id), outcome: .unchanged),

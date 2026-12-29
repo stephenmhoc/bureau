@@ -58,7 +58,7 @@ public enum AddPlanner {
                 switch Resolve.list(list, in: s, builtins: false) {
                 case .success(.project(let p)): placement = .project(p.id)
                 case .success(.area(let a)): placement = .area(a.id)
-                case .success(.builtin), .success(.folder): placement = .inbox
+                case .success(.builtin): placement = .inbox
                 case .failure(.none): throw CLIError(.notFound, "No project or area matches --list.")
                 case .failure(.ambiguous(let c)): throw AmbiguousList(candidates: c)
                 }
@@ -95,8 +95,8 @@ public enum AddPlanner {
         if let n = r.notes, !n.isEmpty { fields["notes"] = .string(n) }
         if !allTags.isEmpty { fields["tags"] = .array(allTags.map { .string($0) }) }
         if let deadline { fields["deadline"] = .string(deadline.description) }
-        // With no list, no date would mean the Inbox.
-        if r.list == nil, placement == .inbox, ["anytime", "someday"].contains(r.when?.lowercased().trimmingCharacters(in: .whitespaces)) { fields["when"] = "anytime" }
+        // Sorted, though it has no list or date: to the default area, as in the apps.
+        if r.list == nil, placement == .inbox, ["anytime", "someday"].contains(r.when?.lowercased().trimmingCharacters(in: .whitespaces)) { placement = .anytime }
         if let w = when {
             switch w.when {
             case .day(let d):
@@ -115,7 +115,7 @@ public enum AddPlanner {
             }
             // Its first time is its day, or today, as in the apps.
             let first = fields["when"]?.string.flatMap(Day.init) ?? today
-            if fields["when"].map({ $0 != .string(first.description) }) ?? false { throw CLIError.usage("A to-do that repeats needs a day for its first time, or none to start today.") }
+            if placement == .anytime { throw CLIError.usage("A to-do that repeats needs a day for its first time, or none to start today.") }
             (fields["repeat"], fields["when"]) = (rule.value, .string(first.description))
             if let time = rule.reminder, let at = calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: first.date(calendar: calendar)) {
                 fields["reminder"] = .string(ISO8601DateFormatter().string(from: at))

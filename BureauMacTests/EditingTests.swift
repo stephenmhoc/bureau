@@ -269,9 +269,11 @@ struct EditingTests {
 
     // MARK: Times, search, shortcuts
 
-    @Test func aLooseAnytimeToDoIsFoundUnderAnytime() {
-        library.addTodo("roses", at: .anytime)
-        #expect(SearchGroup.make(library.search("roses"), library: library).map(\.list) == [.anytime])
+    @Test func whatIsFoundIsUnderWhereItIs() throws {
+        library.addTodo("roses", at: .today(evening: false))
+        let area = try #require(library.addArea("Home"))
+        library.addTodo("roses", at: .today(evening: false))
+        #expect(SearchGroup.make(library.search("roses"), library: library).map(\.list) == [.inbox, .area(area)])
     }
 
     @Test func keypadEnterOpensTheSelectedToDo() throws {

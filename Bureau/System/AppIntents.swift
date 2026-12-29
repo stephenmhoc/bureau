@@ -289,7 +289,7 @@ struct AddTodoIntent: AppIntent {
         case let (list?, day?): "\(list), \(day)"
         case let (list?, nil): list
         case let (nil, day?): day
-        case (nil, nil): t.isAnytime ? "Anytime" : "Inbox"
+        case (nil, nil): "Inbox"
         }
     }
 }
@@ -387,12 +387,12 @@ struct CreateNoteIntent: AppIntent {
     /// The lists a note can be in.
     struct PlaceOptions: DynamicOptionsProvider {
         func results() async throws -> [ListEntity] {
-            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { s in ListEntity.folders(in: s) + ListEntity.all(in: s).filter { NotePlace($0.list) != NotePlace() } } }
+            try await MainActor.run { try Replica.isLocked() ? [] : Replica.read { [inbox = Replica.hasInbox()] s in ListEntity.all(in: s, inbox: inbox).filter { $0.list == .inbox || !NotePlace($0.list).isInbox } } }
         }
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<NoteEntity> & ProvidesDialog {
-        let new = NewNote(capture: NoteCapture(title: name, text: text), place: NotePlace(list?.list ?? .notes))
+        let new = NewNote(capture: NoteCapture(title: name, text: text), place: NotePlace(list?.list ?? .inbox))
         guard !new.isEmpty else { throw $text.needsValueError("What should the note say?") }
         let note = try await Replica.change { library in
             let id = try new.add(to: library)

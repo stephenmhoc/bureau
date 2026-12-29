@@ -39,8 +39,8 @@ final class ShareViewController: UIViewController {
             let input = await SharedInput(items)
             folder = input.folder
             guard !hasGone else { return tidy() }
-            let choices = try? Replica.read { s in
-                ShareForm.Choices(snapshot: s, tags: Set(s.todos.flatMap(\.tags)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
+            let hasInbox = Replica.hasInbox(), choices = try? Replica.read { s in
+                ShareForm.Choices(snapshot: s, tags: Set(s.todos.flatMap(\.tags)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }, hasInbox: hasInbox)
             }
             @MainActor func finish(_ error: CocoaError? = nil) {
                 tidy()

@@ -519,6 +519,19 @@ final class Device {
         #expect(d.publishing.status(of: note) == .published(note.published, isBehind: false))
     }
 
+    /// Nothing from Work goes to my own blog because it's the one used last, or the only one here.
+    @Test func anAreasOwnBlogIsWhereItsPostsStart() throws {
+        let d = Device("mac", sites), work = try #require(d.library.addArea("Work")), site = try #require(d.library.addProject("Site", area: work))
+        let id = try #require(d.library.addNote("Why", body: "Words.", in: NotePlace(project: site)))
+        func chosen() throws -> Set<String> { try #require(PublishDraft(id, publishing: d.publishing, library: d.library, defaults: UserDefaults(suiteName: UUID().uuidString)!)).chosen }
+        #expect(try chosen() == [FakeSites.ghostSite.id])
+        d.library.setBlog(FakeSites.microSite.id, of: work)
+        #expect(try chosen() == [FakeSites.microSite.id])
+        d.library.setBlog("ghost:https://elsewhere.example.com", of: work)
+        #expect(try chosen().isEmpty)
+        #expect(Library.blogAddress("ghost:https://elsewhere.example.com") == "elsewhere.example.com")
+    }
+
     @Test func linksToOtherNotesStayBehindOrGoToTheirPosts() async throws {
         let d = Device("mac", sites), first = d.note("First", "One.")
         let id = d.note("Second", "After [the first](\(RecordLink.url(first))).")

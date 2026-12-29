@@ -222,7 +222,7 @@ final class WindowModel {
         let ref: RecordRef
         switch list {
         case .project(let id): ref = RecordRef(.project, id)
-        case .area(let id), .folder(let id): ref = RecordRef(.area, id)
+        case .area(let id): ref = RecordRef(.area, id)
         default: return nil
         }
         guard let content = RecordText.content(of: ref, in: library.snapshot) else { return nil }
@@ -371,7 +371,7 @@ final class WindowModel {
 
     /// Goes to Today once the project or area shown is deleted, in another window or on another device.
     func leaveIfListIsGone() {
-        if !list.exists(in: library.snapshot) { go(to: .today) }
+        if !list.exists(in: library) { go(to: .today) }
     }
 
     /// Shows a to-do in its own list, open, as search's Return does.
@@ -677,24 +677,14 @@ final class WindowModel {
 
     /// The area a new project goes in: the one shown, or the shown project's.
     private var currentArea: UUID? {
-        switch list {
-        case .area(let a): a
-        case .project(let p): library.snapshot.project(p)?.area
-        default: nil
-        }
+        if case .project(let p) = list { library.snapshot.project(p)?.area } else { list.area }
     }
 
-    func newProject() {
-        guard let id = session.perform({ library.addProject("New Project", area: currentArea, undo: undo) }) else { return }
+    /// - Parameter area: nil for the one shown, or else the default area: every project is in one.
+    func newProject(in area: UUID? = nil) {
+        guard let id = session.perform({ library.addProject("New Project", area: area ?? currentArea ?? library.defaultArea, undo: undo) }) else { return }
         go(to: .project(id))
         renaming = RecordRef(.project, id)
-    }
-
-    /// A folder of notes, with its name ready to type.
-    func newFolder() {
-        guard let id = session.perform({ library.addFolder("New Folder", undo: undo) }) else { return }
-        go(to: .folder(id))
-        renaming = RecordRef(.area, id)
     }
 
     func newArea() {
@@ -728,9 +718,9 @@ final class WindowModel {
         if library.questionBeforeDeleting(ref) == nil { deleteList(ref) } else { deletingList = ref }
     }
 
-    /// Deletes an area or project and everything in it, to the Trash.
-    func deleteList(_ ref: RecordRef) {
-        followingSession { session.deleteList(ref) }
+    /// Deletes an area or project and everything in it, to the Trash, or an area alone.
+    func deleteList(_ ref: RecordRef, keepingContents: Bool = false) {
+        followingSession { session.deleteList(ref, keepingContents: keepingContents) }
     }
 
     /// Runs a session command that may leave the list shown (a completed or deleted project), and clears what

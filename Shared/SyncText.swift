@@ -72,20 +72,25 @@ extension SyncStatus {
     }
 }
 
-/// Asks before an area or project goes to the Trash with what's in it, the same on every device.
+/// Asks before an area or project goes to the Trash with what's in it, the same on every device. An area can go alone.
 struct DeleteListAlert: ViewModifier {
     let library: Library
     @Binding var deleting: RecordRef?
-    let delete: (RecordRef) -> Void
+    let delete: (RecordRef, _ keepingContents: Bool) -> Void
 
     func body(content: Content) -> some View {
         let question = deleting.flatMap(library.questionBeforeDeleting)
         // Emptied elsewhere while it was asked: there's less to say, and still a question.
         content.alert(question?.title ?? "Delete it?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { ref in
-            Button("Delete", role: .destructive) { deleting = nil; delete(ref) }
+            Button("Delete", role: .destructive) { deleting = nil; delete(ref, false) }
+            if keeps(ref) { Button("Delete, Keep What’s in It") { deleting = nil; delete(ref, true) } }
             Button("Cancel", role: .cancel) { deleting = nil }
-        } message: { _ in Text(question?.message ?? "There’s nothing in it any more.") }
+        } message: { ref in
+            Text((question?.message ?? "There’s nothing in it any more.") + (keeps(ref) ? " Or keep it: to-dos and notes move to the Inbox, and projects stay in the sidebar." : ""))
+        }
     }
+
+    private func keeps(_ ref: RecordRef) -> Bool { ref.type == .area && library.syncsInbox && library.questionBeforeDeleting(ref) != nil }
 }
 
 extension RejectedChange {

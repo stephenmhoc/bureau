@@ -298,7 +298,7 @@ struct NoteEditorTests {
 
     @Test func aNewNoteLeftBlankGoesAndOneWithWordsStays() throws {
         model.newNote()
-        #expect(model.shown == .notes)
+        #expect(model.shown == .inbox)
         let blank = try #require(model.noteID)
         model.newNote()
         #expect(library.snapshot.note(blank) == nil)

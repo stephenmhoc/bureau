@@ -7,6 +7,13 @@ struct ShareForm: View {
     struct Choices: Equatable {
         var snapshot = LibrarySnapshot()
         var tags: [String] = []
+        /// Not on a device limited to some lists.
+        var hasInbox = true
+        /// Where it goes unless I say otherwise: as `Library.unfiledHome`.
+        var home: ListID {
+            guard !hasInbox else { return .inbox }
+            return snapshot.areas.first.map { .area($0.id) } ?? snapshot.projects.first(where: \.isOpen).map { .project($0.id) } ?? .inbox
+        }
     }
 
     enum New { case todo(NewTodo), note(NewNote) }
@@ -76,11 +83,10 @@ struct ShareForm: View {
         }
         .onAppear {
             (title, details) = (item.title, item.notes)
+            list = choices?.home ?? .inbox
             note = NewNote(capture: capture, files: files)
             isNote = !files.isEmpty || isOnlyFiles || defaults.bool(forKey: Self.lastWasNote)
         }
-        // A folder takes no to-dos.
-        .onChange(of: isNote) { _, note in if !note, case .folder = list { list = .inbox } }
         .alert(isNote ? "Couldn’t save the note" : "Couldn’t add the to-do", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
         } message: { Text(failure ?? "") }
         .sheet(isPresented: $picksDate) { DatePick(when: $when) }
@@ -152,10 +158,10 @@ struct ShareForm: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Add to, \(target?.title ?? "New Note")")
                 if target == nil {
-                    Menu { placeMenu(choices.snapshot) } label: {
-                        chip(list == .inbox ? "Notes" : list.title(in: choices.snapshot), list == .inbox ? "tray.full" : list.symbol, tint: list == .inbox ? Palette.metaIcon : list.tint)
+                    Menu { listMenu(choices.snapshot) } label: {
+                        chip(list.title(in: choices.snapshot), list.symbol, tint: list.tint)
                     }
-                    .accessibilityLabel("List, \(list == .inbox ? "Notes" : list.title(in: choices.snapshot))")
+                    .accessibilityLabel("List, \(list.title(in: choices.snapshot))")
                 }
             }
             .padding(.top, 4)
@@ -216,22 +222,11 @@ struct ShareForm: View {
         .contentShape(Capsule())
     }
 
-    @ViewBuilder private func listMenu(_ s: LibrarySnapshot) -> some View { places(s, Label("Inbox", systemImage: "tray")) }
-
-    /// The same lists, with the folders too. The to-do and the note go to the one chosen, whichever is made; a to-do goes to the Inbox from a folder.
-    @ViewBuilder private func placeMenu(_ s: LibrarySnapshot) -> some View {
-        places(s, Label("Notes", systemImage: "note.text"))
-        if !s.folders.isEmpty {
-            Section {
-                Picker("Folders", selection: $list) { ForEach(s.folders) { Label($0.title, systemImage: "folder").tag(ListID.folder($0.id)) } }
-            }
-        }
-    }
-
-    @ViewBuilder private func places(_ s: LibrarySnapshot, _ none: some View) -> some View {
+    /// The to-do and the note go to the one chosen, whichever is made.
+    @ViewBuilder private func listMenu(_ s: LibrarySnapshot) -> some View {
         let open = s.projects.filter(\.isOpen)
         Picker("List", selection: $list) {
-            none.tag(ListID.inbox)
+            if choices?.hasInbox != false { Label("Inbox", systemImage: "tray").tag(ListID.inbox) }
             // Laid out as the lists are: projects in no area, then each area with its own.
             ForEach(open.filter { s.area($0.area) == nil }) { Label($0.title, systemImage: "circle").tag(ListID.project($0.id)) }
         }

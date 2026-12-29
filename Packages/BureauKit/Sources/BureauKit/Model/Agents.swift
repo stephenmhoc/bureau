@@ -212,11 +212,7 @@ public extension Library {
     @discardableResult
     func setAgentRules(_ text: String) -> Bool {
         guard text != agentRules else { return true }
-        return run {
-            // As in `setHomeTimeZone`: another device may have made the record already.
-            if try store.record(Schema.settings) == nil { try store.perform(.create(["timeZone": .string(homeTimeZone.identifier)]), on: Schema.settings) }
-            try store.perform(.set([Schema.agentRules: .string(text)]), on: Schema.settings)
-        }
+        return setSetting(Schema.agentRules, .string(text))
     }
 
     /// What an agent did, a session at a time, newest first. Only a device with the whole library knows.

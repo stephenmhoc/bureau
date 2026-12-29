@@ -76,6 +76,7 @@ private struct GeneralSettings: View {
             } footer: {
                 Text("Quick Entry opens a small window over any app to add a to-do. Type a date, #list, @tag or !deadline right in the title.")
             }
+            FilingSettings()
             if model.reminders.permission == .denied {
                 Section {
                     LabeledContent {

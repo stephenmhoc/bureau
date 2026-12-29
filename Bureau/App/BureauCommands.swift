@@ -123,6 +123,7 @@ struct BureauCommands: Commands {
         CommandMenu("Go") {
             ForEach(Array([ListID.inbox, .today, .upcoming, .anytime, .logbook, .notes].enumerated()), id: \.element) { i, list in
                 Button(list.title(in: LibrarySnapshot())) { screen?.go(to: list) }
+                    .disabled(screen.map { !list.exists(in: $0.library) } ?? true)
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
             .disabled(screen == nil)

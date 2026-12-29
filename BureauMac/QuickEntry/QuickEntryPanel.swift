@@ -388,7 +388,8 @@ struct QuickEntryView: View {
 
     private func destination(_ p: QuickEntry) -> String {
         if p.container != nil || p.when != nil { return "↩ to save" }
-        return "↩ to save to \(library.unfiledHomeTitle ?? saveTo.title)"
+        let area = saveTo == .anytime ? library.snapshot.area(library.defaultArea)?.title : nil
+        return "↩ to save to \(library.unfiledHomeTitle ?? area ?? (saveTo == .anytime ? "Inbox" : saveTo.title))"
     }
 
     private func save() {

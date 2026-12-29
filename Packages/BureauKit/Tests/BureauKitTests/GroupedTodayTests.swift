@@ -24,6 +24,9 @@ struct GroupedTodayTests {
         session.groupsToday = true
     }
 
+    /// Puts one in no list, as an agent's can be: giving one a date here files it.
+    private func loose(_ id: UUID) { library.move([id], to: .inbox) }
+
     /// A to-do for today; without a Today key, as one from the CLI, unless `keyed`.
     @discardableResult
     func add(_ title: String, _ place: TodoPlacement, keyed: Bool = true, evening: Bool = false) throws -> UUID {
@@ -48,7 +51,7 @@ struct GroupedTodayTests {
         try add("w", .area(work))
         try add("s", .project(site))
         try add("o", .project(solo))
-        try add("l", .anytime)
+        loose(try add("l", .anytime))
         try add("e", .project(site), evening: true)
         #expect(groups == ["-: l", "Solo: o", "Work: w", "Site: s", "Home: h", "Garden: g", "This Evening: e"])
         #expect(session.content.count == library.badge(.today))
@@ -160,10 +163,11 @@ struct GroupedTodayTests {
         session.add(["w2"], at: q.placement, after: w, section: q.section)
         #expect(groups == ["Work: w w2", "Site: s1 n1 n2 s2", "Garden: g1"])
 
-        // ⌘N with nothing selected: loose, at the top.
+        // ⌘N with nothing selected: in the default area.
+        library.setDefaultArea(home)
         let d = try #require(session.defaultPlacement)
         session.add(["new"], at: d.placement, section: d.section)
-        #expect(groups.first == "-: new")
+        #expect(groups == ["Work: w w2", "Site: s1 n1 n2 s2", "Home: new", "Garden: g1"])
     }
 
     @Test func droppingBackInPlaceChangesNothing() throws {
@@ -181,17 +185,19 @@ struct GroupedTodayTests {
         try add("g", .project(garden))
         try add("h", .area(home))
         let e = try add("e", .anytime, evening: true)
+        loose(e)
         #expect(session.drop([e], into: .plain, at: 0))
-        #expect(groups == ["-: e", "Home: h", "Garden: g"])
+        // Given today again, so it's filed: Work is the first area.
+        #expect(groups == ["Work: e", "Home: h", "Garden: g"])
         #expect(flat == ["g", "h", "e"])
     }
 
-    @Test func aNewLooseToDoGoesBelowOnesWithNoKey() throws {
+    @Test func aNewToDoGoesBelowOnesWithNoKeyInTheDefaultArea() throws {
         try add("l", .anytime, keyed: false)
         try add("s", .project(site))
         let d = try #require(session.defaultPlacement)
         session.add(["n1", "n2"], at: d.placement, section: d.section)
-        #expect(groups == ["-: l n1 n2", "Site: s"])
+        #expect(groups == ["Work: l n1 n2", "Site: s"])
     }
 
     @Test func newToDoInThisEveningGetsNoProject() throws {

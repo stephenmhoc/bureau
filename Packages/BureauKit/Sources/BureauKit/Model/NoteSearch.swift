@@ -215,7 +215,7 @@ public extension Library {
     @concurrent private nonisolated static func findNotes(_ query: String, in list: ListID?, limit: Int, _ store: ReplicaStore, _ s: LibrarySnapshot) async -> [FoundNote] {
         let words = SearchWords(query)
         var out: [FoundNote] = []
-        for note in matches(query, store, s) where list.map(note.isIn) ?? (note.kind != .nightlyNote) {
+        for note in matches(query, store, s) where list.map({ note.isIn($0, of: s) }) ?? (note.kind != .nightlyNote) {
             if Task.isCancelled || out.count == limit { break }
             out.append(FoundNote(note, words))
         }

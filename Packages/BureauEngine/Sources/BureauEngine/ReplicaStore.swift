@@ -594,6 +594,8 @@ public final class ReplicaStore: @unchecked Sendable {
         }
 
         func isOurs(_ key: String) -> Bool { Schema.spec(was.ref.type, key).map { !$0.serverOnly } ?? false }
+        // Written by a newer app. Those go on their own, so that a server that doesn't know one either refuses nothing else.
+        func isNewer(_ key: String) -> Bool { !key.hasPrefix("_") && Schema.spec(was.ref.type, key) == nil }
         var ops: [Op] = []
         var known = now?.clocks ?? [:]
         if now == nil {
@@ -611,11 +613,12 @@ public final class ReplicaStore: @unchecked Sendable {
                 ops.append(.recovered(text, seq: was.seq, over: shown, of: was.ref, restore: restore, clock: was.clocks[Schema.body] ?? deletedAt, actor: actor))
             }
         }
-        var writes: [HLC: Fields] = [:]
+        var writes: [HLC: Fields] = [:], newer: [HLC: Fields] = [:]
         for (key, clock) in was.clocks where isOurs(key) && key != Schema.body && !(was.ref.type == .attachment && Schema.fixedAttachmentFields.contains(key)) {
             if clock > known[key] ?? .zero { writes[clock, default: [:]][key] = was.fields[key] ?? .null }
         }
-        ops += writes.sorted { $0.key < $1.key }.map { op(.set($0.value), $0.key) }
+        for (key, clock) in was.clocks where isNewer(key) && clock > known[key] ?? .zero { newer[clock, default: [:]][key] = was.fields[key] ?? .null }
+        for w in [writes, newer] { ops += w.sorted { $0.key < $1.key }.map { op(.set($0.value), $0.key) } }
         if deletedAt > known[Schema.deleted] ?? .zero { ops.append(op(was.deleted ? .delete : .restore, deletedAt)) }
         return ops
     }

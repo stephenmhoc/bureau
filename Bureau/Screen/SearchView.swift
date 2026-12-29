@@ -16,6 +16,7 @@ struct SearchView: View {
         // The kind chosen may have nothing for the next words.
         let scope = found.count(chosen) > 0 ? chosen : .all
         let lists = (ListID.builtIn + ListID.goToOnly + ListID.noteLists(in: s) + s.areas.map { .area($0.id) } + s.projects.filter(\.isOpen).map { .project($0.id) })
+            .filter { $0.exists(in: library) }
             .filter { q.isEmpty ? ListID.builtIn.contains($0) || ListID.goToOnly.contains($0) || $0.isNotes : $0.title(in: s).localizedCaseInsensitiveContains(q) }
         NavigationStack {
             List {

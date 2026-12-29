@@ -51,6 +51,17 @@ public final class Library {
     /// The database's change counters when the snapshot was last read, to skip reading again when nothing changed.
     /// Observed by what reads the Trash, since the snapshot leaves that out and doesn't change when it's emptied.
     private(set) var loadedVersion: String?
+    /// The device's scope as of `loadedVersion`: see `scope`.
+    @ObservationIgnored private var readScope: (version: String, scope: Scope?)?
+
+    /// What this device may see, or nil if no server has said. Views ask while they draw, so it's read once for each change.
+    var scope: Scope? {
+        let version = loadedVersion
+        if let readScope, readScope.version == version { return readScope.scope }
+        let scope = try? store.scope()
+        if let version { readScope = (version, scope) }
+        return scope
+    }
     /// Each record's state as last decoded, by its JSON, so a whole reload decodes only the records that changed.
     @ObservationIgnored private var decoded: [String: (json: String, state: RecordState)] = [:]
     /// Which of this connection's changes the snapshot has. nil when they aren't tracked and it's always read whole.
@@ -232,8 +243,7 @@ public final class Library {
     private func createTodo(_ ref: RecordRef, _ title: String, at placement: TodoPlacement, after: UUID?, fields extra: Fields) -> RecordRef? {
         var fields: Fields = ["title": .string(title), "state": "open"]
         switch placement {
-        case .inbox: break
-        case .anytime: fields["when"] = "anytime"
+        case .inbox, .anytime: break
         case .today(let evening):
             fields["when"] = .string(today.description)
             if evening { fields["evening"] = true }
@@ -245,7 +255,14 @@ public final class Library {
         }
         fields.merge(extra) { _, new in new }
         fields.merge(homeFields(for: .todo, fields)) { _, new in new }
-        let siblings = snapshot.todos.filter { placementMatches($0, placement) }
+        let isUnfiled = ["area", "project", "heading"].allSatisfy { (fields[$0] ?? .null).isNull }
+        let isSorted = placement == .anytime || !(fields["when"] ?? .null).isNull
+        if fields["when"] == "anytime" { fields["when"] = .null }
+        if isUnfiled, isSorted, let home = defaultArea { fields["area"] = .ref(home) }
+        // Whatever put it there, it goes in that list's order.
+        func id(_ field: String) -> UUID? { fields[field]?.string.flatMap(UUID.init(uuidString:)) }
+        let list = id("project").map { TodoPlacement.project($0, heading: id("heading")) } ?? id("area").map { .area($0) } ?? .inbox
+        let siblings = snapshot.todos.filter { placementMatches($0, list) }
         fields["sortKey"] = .string(key(after: after, in: siblings.map(\.sortKey), ids: siblings.map(\.id)))
         if case .today = placement {
             fields["todayKey"] = .string(endOfToday())
@@ -294,9 +311,8 @@ public final class Library {
         t.isDone ? reopen(id, undo: undo) : complete(id, undo: undo)
     }
 
-    /// Sets When. nil clears the date: a to-do with a list, or still in the Inbox, then has no `when` (Anytime, or
-    /// the Inbox); one with no list that had been sorted out of the Inbox becomes `anytime`, so clearing its date
-    /// doesn't drop it back in. `.anytime` is Start Anytime, which always takes a to-do out of the Inbox.
+    /// Sets When. nil and `.anytime` clear the date. One in the Inbox goes to the default area with its date, or by being
+    /// started anytime: the Inbox is for what I haven't looked at yet. It stays where there's no area to go to.
     /// A reminder goes with it, to `time` or else the same time on the new day, and is cleared when there's no day.
     public func setWhen(_ ids: [UUID], _ when: WhenChoice?, at time: TimeOfDay? = nil, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
@@ -305,10 +321,7 @@ public final class Library {
             guard let t = snapshot.todo(id) else { continue }
             var f: Fields = ["evening": false]
             switch when {
-            case nil:
-                let hasList = t.area != nil || t.project != nil || t.heading != nil
-                f["when"] = hasList || t.inInbox ? .null : "anytime"
-            case .anytime: f["when"] = "anytime"
+            case nil, .anytime: f["when"] = .null
             case .day(let d, let evening):
                 f["when"] = .string(d.description)
                 f["evening"] = .bool(evening && d == today)
@@ -322,8 +335,18 @@ public final class Library {
             if case .day(let d, _)? = when, d <= today, !(t.when.map { $0 <= today } ?? false) {
                 f["todayKey"] = .string(endOfToday(except: id))
             }
+            if when != nil { fileInDefaultArea(t, &f) }
             set(t.ref, f, undo: undo)
         }
+    }
+
+    /// Adds to `f` a to-do's way out of the Inbox, to the end of the default area.
+    private func fileInDefaultArea(_ t: Todo, _ f: inout Fields) {
+        guard t.inInbox, let home = defaultArea else { return }
+        f["area"] = .ref(home)
+        // Set as well where the snapshot leaves out a list that's gone, or it would go back there if that did.
+        (f["project"], f["heading"]) = (.null, .null)
+        f["sortKey"] = .string(key(after: nil, in: snapshot.todos.filter { placementMatches($0, .area(home)) && $0.id != t.id }.map(\.sortKey), ids: []))
     }
 
     /// Adds to `f` the change to a to-do's reminder, if it has one, for a When of `day`.
@@ -342,8 +365,9 @@ public final class Library {
         set(t.ref, ["deadline": day.map { .string($0.description) } ?? .null], undo: undo, action: "Change Deadline")
     }
 
-    /// Moves to-dos to another list. Clears the old place so a to-do is only ever in one. A reminder follows a change
-    /// of date, as in `setWhen`.
+    /// Moves to-dos to another list. Clears the old place so a to-do is only ever in one. Where it is and its date are
+    /// separate: neither changes the other, but that a date takes one out of the Inbox, as in `setWhen`. A reminder follows
+    /// a change of date.
     public func move(_ ids: [UUID], to placement: TodoPlacement, undo: UndoManager? = nil) {
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Move") }
@@ -354,27 +378,23 @@ public final class Library {
             // A date keeps the to-do in its list.
             case .today(let evening): f = ["when": .string(today.description), "evening": .bool(evening)]
             case .day(let d): f = ["when": .string(d.description), "evening": false]
-            case .anytime: f = ["when": "anytime", "evening": false]
-            // A list replaces the old one. The Inbox is no list and no date.
-            case .inbox: f = ["area": .null, "project": .null, "heading": .null, "when": .null, "evening": false]
+            case .anytime: f = ["when": .null, "evening": false]
+            // A list replaces the old one. The Inbox is no list.
+            case .inbox: f = ["area": .null, "project": .null, "heading": .null]
             case .area(let a): f = ["area": .ref(a), "project": .null, "heading": .null]
             case .project(let p, let h): f = ["area": .null, "project": .ref(p), "heading": h.map { .ref($0) } ?? .null]
             }
             switch placement {
-            case .area, .project:
-                // Out of the Inbox for good, even if the list goes away later.
-                if t.inInbox { f["when"] = "anytime" }
-                fallthrough
-            case .inbox:
+            case .area, .project, .inbox:
                 let siblings = snapshot.todos.filter { placementMatches($0, placement) && $0.id != id }
                 f["sortKey"] = .string(key(after: nil, in: siblings.map(\.sortKey), ids: []))
-            default: break
+            case .today, .day, .anytime: fileInDefaultArea(t, &f)
             }
             switch placement {
             case .today: moveReminder(of: t, to: today, &f)
             case .day(let d): moveReminder(of: t, to: d, &f)
-            case .anytime, .inbox: moveReminder(of: t, to: nil, &f)
-            case .area, .project: break
+            case .anytime: moveReminder(of: t, to: nil, &f)
+            case .area, .project, .inbox: break
             }
             set(t.ref, f, undo: undo)
         }
@@ -514,9 +534,20 @@ public final class Library {
     /// Deletes an area or project with everything in it, to the Trash, as Things does: an area's projects and
     /// to-dos, a project's headings and to-dos, done ones included. One undo brings them all back, and so does putting
     /// the area or project back from the Trash, which needs each list deleted before what's in it.
-    public func deleteList(_ ref: RecordRef, undo: UndoManager? = nil) {
+    /// - Parameter keepingContents: for an area, only it goes: its to-dos and notes move to the Inbox, and its projects stay,
+    ///   in no area.
+    public func deleteList(_ ref: RecordRef, keepingContents: Bool = false, undo: UndoManager? = nil) {
         saveNotes()
         let s = snapshot
+        if keepingContents, ref.type == .area {
+            undo?.beginUndoGrouping()
+            defer { undo?.endUndoGrouping(); undo?.setActionName("Delete Area") }
+            let todos = s.todos.filter { $0.area == ref.id && s.projectID(of: $0) == nil }.map(\.id)
+            move(todos, to: .inbox, undo: undo)
+            moveNotes(s.notes.filter { $0.area == ref.id && $0.project == nil }.map(\.id), to: NotePlace(), undo: undo)
+            for p in s.projects where p.area == ref.id { set(p.ref, ["area": .null], undo: undo) }
+            return setDeleted(true, [ref], undo: undo)
+        }
         var refs = [ref]
         var projects: Set<UUID> = []
         switch ref.type {
@@ -534,7 +565,7 @@ public final class Library {
         refs += s.todos.filter { s.projectID(of: $0).map(projects.contains) ?? false }.map(\.ref)
         refs += s.notes.filter { $0.project.map(projects.contains) ?? false }.map(\.ref)
         undo?.beginUndoGrouping()
-        defer { undo?.endUndoGrouping(); undo?.setActionName(s.folder(ref.id) != nil ? "Delete Folder" : ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : "Delete") }
+        defer { undo?.endUndoGrouping(); undo?.setActionName(ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : "Delete") }
         setDeleted(true, refs, undo: undo)
     }
 
@@ -647,6 +678,8 @@ public final class Library {
         if t.when.map({ $0 <= today }) ?? false {
             f["todayKey"] = .string(endOfToday())
         }
+        // I've looked at it, and it has its date.
+        if t.when != nil { fileInDefaultArea(t, &f) }
         set(t.ref, f, undo: undo, action: "Add To-Do")
     }
 
@@ -687,12 +720,6 @@ public final class Library {
     public func addArea(_ title: String, undo: UndoManager? = nil) -> UUID? {
         create(.area, ["title": .string(title), "sortKey": .string(key(after: nil, in: snapshot.areas.map(\.sortKey), ids: []))],
                undo: undo, action: "New Area")
-    }
-
-    @discardableResult
-    public func addFolder(_ title: String, undo: UndoManager? = nil) -> UUID? {
-        create(.area, ["title": .string(title), "holds": "notes", "sortKey": .string(key(after: nil, in: snapshot.folders.map(\.sortKey), ids: []))],
-               undo: undo, action: "New Folder")
     }
 
     @discardableResult
@@ -796,7 +823,7 @@ public final class Library {
         if let h = t.heading, let p = snapshot.heading(h)?.project { return .project(p, heading: h) }
         if let p = t.project { return .project(p) }
         if let a = t.area { return .area(a) }
-        return t.inInbox ? .inbox : .anytime
+        return .inbox
     }
 
     // MARK: Repeating to-dos

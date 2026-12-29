@@ -212,7 +212,6 @@ public extension LibrarySnapshot {
         if let n = note(id) { return n.displayTitle }
         if let t = todo(id) { return t.title.isEmpty ? "New To-Do" : t.title }
         if let p = project(id) { return p.title.isEmpty ? "New Project" : p.title }
-        if let f = folder(id) { return f.title.isEmpty ? "New Folder" : f.title }
         return area(id).map { $0.title.isEmpty ? "New Area" : $0.title }
     }
 }
@@ -222,7 +221,7 @@ public extension Library {
     func missing(_ id: UUID) -> String {
         let found = [RecordType.note, .todo, .project, .area].lazy.compactMap { try? self.store.record(RecordRef($0, id)) }.first
         guard let found else { return "What this link goes to isn’t on this device. It may have been deleted, or not have synced yet." }
-        let what = switch found.ref.type { case .note: "note"; case .todo: "to-do"; case .project: "project"; default: NoteFolder.isFolder(found) ? "folder" : "area" }
+        let what = switch found.ref.type { case .note: "note"; case .todo: "to-do"; case .project: "project"; default: "area" }
         return found.isInTrash ? "The \(what) this link goes to was deleted. It’s in the Trash." : "The \(what) this link goes to was deleted."
     }
 }

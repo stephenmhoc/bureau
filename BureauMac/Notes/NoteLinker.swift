@@ -238,6 +238,7 @@ struct LinkForm: View {
             } else if draft.url == nil {
                 Text(draft.address.allSatisfy(\.isWhitespace) ? "Type an address or a note’s title." : "Nothing matches, and it isn’t an address.").font(.callout).foregroundStyle(.secondary).padding(.horizontal, 8)
             }
+            if let warning = draft.warning { Text(warning).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8) }
             HStack {
                 if draft.canRemove { Button("Remove Link", role: .destructive, action: remove) }
                 Spacer()

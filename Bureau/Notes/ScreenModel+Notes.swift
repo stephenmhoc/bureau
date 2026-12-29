@@ -29,14 +29,15 @@ extension ScreenModel {
 
     func editTags(ofNotes ids: [UUID]) { noteRequest = NoteRequest(kind: .tags, notes: ids) }
 
-    /// A new note where I am: in the area or project shown, or else in none.
+    /// A new note where I am: in the area or project shown, or else the Inbox. In a blog it's a post.
     func newNote() {
         let place = shown.map(NotePlace.init) ?? NotePlace()
-        if place == NotePlace(), shown != .notes { go(to: .notes) }
+        if place.isInbox, shown != .notes { go(to: library.inboxOrHome) }
+        let isBlog = if case .areaBlog = shown { true } else { false }
         flushEdits()
         // In a list filtered by a tag it gets it, or it would vanish at once.
-        let tags = shown == .notes || shown?.isFolder == true ? activeNoteTag.map { [$0] } ?? [] : []
-        guard let id = Self.animated({ library.addNote(tags: tags, in: place, undo: undo) }) else { return }
+        let tags = shown?.isNotes == true ? activeNoteTag.map { [$0] } ?? [] : []
+        guard let id = Self.animated({ library.addNote(tags: tags, in: place, isPost: isBlog, undo: undo) }) else { return }
         openNote(id, isNew: true)
     }
 
@@ -44,10 +45,9 @@ extension ScreenModel {
     func reveal(note id: UUID, finding words: SearchWords? = nil) {
         guard let n = library.snapshot.note(id) else { return }
         isSearching = false
-        let home: ListID = n.kind == .journal ? .journal : .notes
+        let s = library.snapshot, home: ListID = n.kind == .journal ? .journal : s.areaID(of: n).map(ListID.areaNotes) ?? (n.inInbox ? .inbox : .notes)
         if let shown {
-            let lists: [ListID] = [n.kind == .handwritten ? .handwritten : home, home, n.project.map { .project($0) }, n.area.map { .area($0) }, n.area.map { .folder($0) }].compactMap(\.self)
-            if !lists.contains(shown) { go(to: home) }
+            if shown != home, !s.notes(in: shown).contains(where: { $0.id == id }) { go(to: home) }
         } else { go(to: home) }
         // It may be the filter that hides it.
         if let tag = activeNoteTag, !n.has(tag: tag) { noteTag = nil }
@@ -81,11 +81,10 @@ extension ScreenModel {
 }
 
 extension Note {
-    /// The project, area or folder it's in.
+    /// The project or area it's in.
     func home(in s: LibrarySnapshot) -> (title: String, symbol: String, list: ListID)? {
         if let p = s.project(project) { return (p.title.isEmpty ? "New Project" : p.title, "circle", .project(p.id)) }
         if let a = s.area(area) { return (a.title.isEmpty ? "New Area" : a.title, areaSymbol(a.title), .area(a.id)) }
-        if let f = s.folder(area) { return (f.title.isEmpty ? "New Folder" : f.title, "folder", .folder(f.id)) }
         return nil
     }
 }

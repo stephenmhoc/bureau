@@ -157,7 +157,7 @@ public extension Library {
     /// The tags on a list's notes, to filter it by. "Work" and "work" are one.
     func noteTags(in list: ListID) -> [String] {
         var seen: [String: String] = [:]
-        for note in snapshot.notes where !note.tags.isEmpty && note.isIn(list) { for tag in note.tags where seen[tag.lowercased()] == nil { seen[tag.lowercased()] = tag } }
+        for note in snapshot.notes where !note.tags.isEmpty && note.isIn(list, of: snapshot) { for tag in note.tags where seen[tag.lowercased()] == nil { seen[tag.lowercased()] = tag } }
         return seen.values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }

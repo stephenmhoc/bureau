@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// All Notes, one folder, Handwritten or Agent Notes: notes grouped by when they were edited, with search and a new note along the bottom.
+/// An area's notes or blog, All Notes, Handwritten or Agent Notes: notes grouped by when they were edited, with search and a new note along the bottom.
 /// A real `List`, for its swipes and arrow keys.
 struct NoteListScreen: View {
     let model: ScreenModel
@@ -105,7 +105,7 @@ struct NoteListScreen: View {
             .swipeActions(edge: .trailing) {
                 Button("Delete", systemImage: "trash.fill", role: .destructive) { model.deleteNote(note.id) }.tint(Palette.due)
                 if note.kind != .journal {
-                    Button("Move", systemImage: "folder.fill") { model.noteRequest = NoteRequest(kind: .move, notes: [note.id]) }.tint(Palette.blue)
+                    Button("Move", systemImage: "arrow.right") { model.noteRequest = NoteRequest(kind: .move, notes: [note.id]) }.tint(Palette.blue)
                 }
             }
             .contextMenu { NoteMenu(note: note, model: model) }
@@ -130,13 +130,10 @@ struct NoteListScreen: View {
     private func sortMenu(@ViewBuilder label: () -> some View) -> some View {
         Menu {
             NoteOrderItems(library: library, list: list)
-            if case .folder(let id) = list {
-                Divider()
-                Button("Delete Folder", systemImage: "trash", role: .destructive) { model.askToDeleteList(RecordRef(.area, id)) }
-            }
+            if case .areaBlog(let id) = list, let area = library.snapshot.area(id) { AreaBlogMenu(area: area, undo: model.undo) }
         } label: { label() }
             .buttonStyle(.plain)
-            .accessibilityLabel(list.isFolder ? "More" : "Sort Notes")
+            .accessibilityLabel("Sort Notes")
     }
 
     private var bar: some View {
@@ -148,20 +145,7 @@ struct NoteListScreen: View {
                     GlassButton(title: "Lists", symbol: "sidebar.left") { withAnimation(Motion.rows(reduce: reduceMotion)) { model.showsSidebar = true } }
                 }
                 Spacer(minLength: 0)
-                if !isNight {
-                    if list == .notes {
-                        HStack(spacing: 0) {
-                            Button { model.newFolder() } label: { barIcon("folder.badge.plus").frame(width: 48, height: 46).contentShape(Rectangle()) }
-                                .accessibilityLabel("New Folder")
-                            sortMenu { barIcon("ellipsis").frame(width: 44, height: 46).contentShape(Rectangle()) }
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 3)
-                        .modifier(MockupGlass(shape: .capsule))
-                    } else {
-                        sortMenu { GlassCircle(symbol: "ellipsis") }
-                    }
-                }
+                if !isNight { sortMenu { GlassCircle(symbol: "ellipsis") } }
             }
             .frame(minHeight: 46)
         }

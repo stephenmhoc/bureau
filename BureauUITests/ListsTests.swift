@@ -32,36 +32,32 @@ final class ListsTests: XCTestCase {
 
     func testHoldingTheAddButtonMakesAnArea() {
         app.buttons["New To-Do"].firstMatch.press(forDuration: 1)
-        XCTAssert(app.buttons["New Project"].waitForExistence(timeout: 3), "holding offered nothing")
+        XCTAssert(app.buttons["New Project in Personal"].waitForExistence(timeout: 3), "holding offered nothing")
         XCTAssert(app.buttons["New Note"].exists)
         app.buttons["New Area"].tap()
         XCTAssert(app.textFields["New Area"].waitForExistence(timeout: 3), "no new area to name")
     }
 
-    func testTappingAnAreaHidesAndShowsItsProjects() {
+    func testTappingAnAreaHidesAndShowsWhatIsInIt() {
+        XCTAssert(row("Work Notes").exists)
         row("Work").tap()
         pause()
         XCTAssertFalse(row("Q1 Roadmap").exists)
+        XCTAssertFalse(row("Work Notes").exists)
         XCTAssert(row("Blog").exists, "another area's projects went too")
         row("Work").tap()
         pause()
         XCTAssert(row("Q1 Roadmap").exists)
     }
 
-    func testTappingAllNotesHidesAndShowsItsFolders() {
-        row("All Notes").tap()
-        pause()
-        XCTAssertFalse(row("Recipes").exists)
-        XCTAssertFalse(row("Agent Notes").exists)
-        row("All Notes").tap()
-        pause()
-        XCTAssert(row("Agent Notes").exists)
-        app.buttons["New To-Do"].firstMatch.press(forDuration: 1)
-        app.buttons["New Folder"].tap()
-        XCTAssert(app.textFields["New Folder"].waitForExistence(timeout: 3), "no new folder to name")
-        app.typeText("Garden\n")
+    func testAnAreasBlogIsPartOfIt() {
+        row("Personal Blog").tap()
+        XCTAssert(row("Why I plan on paper first").waitForExistence(timeout: 3))
         app.buttons["Lists"].firstMatch.tap()
-        XCTAssert(row("Garden").waitForExistence(timeout: 3))
+        app.buttons["New To-Do"].firstMatch.press(forDuration: 1)
+        XCTAssert(app.buttons["New Project in Work"].waitForExistence(timeout: 3), "it didn't ask which area")
+        app.buttons["New Project in Work"].tap()
+        XCTAssert(app.textFields["New Project"].waitForExistence(timeout: 3), "no new project to name")
     }
 
     func testDraggingAListMovesIt() {
@@ -70,13 +66,13 @@ final class ListsTests: XCTestCase {
             row(from).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).press(forDuration: 0.9, thenDragTo: end, withVelocity: 250, thenHoldForDuration: 0.5)
             pause(1)
         }
-        drag("Logbook", to: "Inbox", below: false)
-        XCTAssertLessThan(row("Logbook").frame.midY, row("Inbox").frame.midY)
-        drag("Travel", to: "Recipes", below: false)
-        XCTAssertLessThan(row("Travel").frame.midY, row("Recipes").frame.midY)
-        // A folder stays with the notes.
-        drag("Travel", to: "Anytime", below: false)
-        XCTAssertLessThan(row("All Notes").frame.midY, row("Travel").frame.midY)
+        drag("Upcoming", to: "Inbox", below: false)
+        XCTAssertLessThan(row("Upcoming").frame.midY, row("Inbox").frame.midY)
+        drag("Website Refresh", to: "Q1 Roadmap", below: false)
+        XCTAssertLessThan(row("Website Refresh").frame.midY, row("Q1 Roadmap").frame.midY)
+        // An area's own lists stay at its top.
+        drag("Work Notes", to: "Today", below: false)
+        XCTAssertLessThan(row("Today").frame.midY, row("Work Notes").frame.midY)
     }
 
     /// `TEST_RUNNER_SHOTS=<folder>` keeps pictures of it.

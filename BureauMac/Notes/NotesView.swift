@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// All Notes, one folder, Handwritten or Agent Notes: the notes in a column, by when they were last edited, and the chosen
+/// An area's notes or blog, All Notes, Handwritten or Agent Notes: the notes in a column, by when they were last edited, and the chosen
 /// one open beside it.
 struct NotesView: View {
     let model: WindowModel
@@ -61,7 +61,6 @@ private struct NotesColumn: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
     @FocusState private var focused: Bool
-    @FocusState private var namesFolder: Bool
     @State private var isLeavingNote = false
 
     var body: some View {
@@ -71,25 +70,12 @@ private struct NotesColumn: View {
             List(selection: $model.noteSelection) {
                 HStack(spacing: 8) {
                     Image(systemName: model.list.titleSymbol).font(.system(size: 16, weight: .medium)).foregroundStyle(model.list == .journal ? Palette.evening : model.list.tint)
-                    if model.list.isFolder, let text = model.headerText {
-                        TextField("New Folder", text: Bindable(text).shown.title)
-                            .textFieldStyle(.plain).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink)
-                            .focused($namesFolder)
-                            .onSubmit { text.finish([.title]); model.noteListFocusRequest += 1 }
-                            .onChange(of: namesFolder) { _, on in if !on { text.finish([.title]) } }
-                            .onChange(of: library.snapshot) { text.follow() }
-                            .onChange(of: model.renaming, initial: true) { _, r in
-                                guard let r, r == text.ref else { return }
-                                model.renaming = nil
-                                namesFolder = true
-                            }
-                    } else {
-                        Text(model.list.title(in: library.snapshot)).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
-                    }
+                    Text(model.list.title(in: library.snapshot)).font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.ink).lineLimit(1)
                     Spacer(minLength: 0)
                     if model.list != .journal {
                         Menu {
                             NoteOrderItems(library: library, list: model.list)
+                            if case .areaBlog(let id) = model.list, let area = library.snapshot.area(id) { AreaBlogMenu(area: area, undo: model.undo) }
                         } label: {
                             Label("Sort Notes", systemImage: "ellipsis").labelStyle(.iconOnly).font(.system(size: 13, weight: .medium)).frame(width: 24, height: 24).contentShape(Rectangle())
                         }
@@ -166,7 +152,7 @@ private struct NotesColumn: View {
             .onChange(of: model.noteListFocusRequest) { focused = true }
             .onChange(of: model.list) { isLeavingNote = false }
             .onAppear {
-                if !model.wantsNoteFocus, !namesFolder, model.renaming == nil { focused = true }
+                if !model.wantsNoteFocus { focused = true }
                 if let id = model.noteSelection.first { proxy.scrollTo(id) }
             }
         }
@@ -209,7 +195,7 @@ private struct NoteRow: View {
             }
             .font(.system(size: 12))
             .foregroundStyle(quiet)
-            let place = library.snapshot.place(of: note).flatMap { $0.list == list ? nil : $0 }
+            let place = library.snapshot.place(of: note).flatMap { list.isPlain($0.list) ? nil : $0 }
             if place != nil || note.agentName != nil || !note.tags.isEmpty || (note.kind == .handwritten && list != .handwritten) {
                 HStack(spacing: 8) {
                     if let place { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }

@@ -49,11 +49,10 @@ final class LagTests: XCTestCase {
 
     func testListsAndBack() {
         launch("lists")
-        for list in ["Today", "Upcoming", "Anytime", "Q1 Roadmap"] {
+        for list in ["Today", "Upcoming", "Work Notes", "Q1 Roadmap"] {
             mark(list); row(list).tap(); rest()
             swipeBack(from: 0.005); rest()
         }
-        mark("All Notes"); row("All Notes").tap(); rest(0.6); mark("All Notes"); row("All Notes").tap(); rest(0.6)
         mark("Work"); row("Work").tap(); rest(0.6); mark("Work"); row("Work").tap(); rest(0.6)
     }
 

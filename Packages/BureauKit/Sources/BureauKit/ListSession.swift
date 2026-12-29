@@ -185,10 +185,10 @@ public final class ListSession {
         case .upcoming:
             { let d = library.today.adding(days: 1, calendar: library.calendar); return (.day(d), .day(d)) }()
         case .anytime: (.anytime, .plain)
-        case .area(let a): (.area(a), .plain)
+        case .area(let a), .areaTodos(let a): (.area(a), .plain)
         case .project(let p): (.project(p), .plain)
         // Deadlines and Repeating gather to-dos by a field a new one wouldn't have; All Projects lists projects.
-        case .logbook, .trash, .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .folder: nil
+        case .logbook, .trash, .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .areaNotes, .areaBlog: nil
         }
     }
 
@@ -217,8 +217,8 @@ public final class ListSession {
         if let h = t.heading, let p = s.heading(h)?.project { return (.project(p, heading: h), sectionKind ?? .plain) }
         if let p = t.project { return (.project(p), sectionKind ?? .plain) }
         if let a = t.area { return (.area(a), sectionKind ?? .plain) }
-        if t.inInbox { return (.inbox, .plain) }
-        return (.anytime, sectionKind ?? .plain)
+        // Anytime has nothing from the Inbox, so there one goes to the default area.
+        return (list == .anytime ? .anytime : .inbox, sectionKind ?? .plain)
     }
 
     /// Where to-dos that exist already go when pasted or moved to a new to-do's `placement`. In a grouped Today they
@@ -243,8 +243,6 @@ public final class ListSession {
         if t.isDone { return .logbook }
         if let p = s.projectID(of: t) { return .project(p) }
         if let a = t.area { return .area(a) }
-        if let w = t.when { return w <= library.today ? .today : .upcoming }
-        if t.isAnytime { return .anytime }
         return .inbox
     }
 
@@ -484,9 +482,15 @@ public final class ListSession {
                 let ids = todos.filter { $0.when != day }.map(\.id)
                 if !ids.isEmpty { library.setWhen(ids, .day(day), undo: undo) }
             }
+        case (.areaTodos, .project(let p)):
+            // Shown in the order of its headings, so it goes under the one it lands in.
+            moveInto(project: p, heading: (after ?? before).flatMap { s.todo($0) }.flatMap { s.projectID(of: $0) == p ? $0.heading : nil }, todos.map(\.id))
         case (_, .project(let p)):
             let ids = todos.filter { s.projectID(of: $0) != p }.map(\.id)
             if !ids.isEmpty { library.move(ids, to: .project(p), undo: undo) }
+        case (.areaTodos(let a), .plain):
+            let ids = todos.filter { $0.area != a || $0.project != nil || $0.heading != nil }.map(\.id)
+            if !ids.isEmpty { library.move(ids, to: .area(a), undo: undo) }
         case (_, .area(let a)):
             let ids = todos.filter { $0.area != a || $0.project != nil || $0.heading != nil }.map(\.id)
             if !ids.isEmpty { library.move(ids, to: .area(a), undo: undo) }
@@ -508,7 +512,7 @@ public final class ListSession {
         if !ids.isEmpty { library.setWhen(ids, nil, undo: undo) }
     }
 
-    /// To-dos dropped on a sidebar list: Today schedules them, Anytime starts them anytime, a project moves them there,
+    /// To-dos dropped on a sidebar list: Today schedules them, a project or area takes them, the Inbox takes them out of theirs,
     /// the Logbook completes them, the Trash deletes them.
     @discardableResult
     public func drop(_ ids: [UUID], onSidebar target: ListID) -> Bool {
@@ -523,9 +527,9 @@ public final class ListSession {
             case .anytime: library.setWhen(ids, .anytime, undo: undo)
             case .logbook: group("Complete") { for t in todos where t.isOpen { library.complete(t.id, undo: undo) } }
             case .trash: group("Delete") { for t in todos { library.delete(t.ref, undo: undo) } }
-            case .area(let a): library.move(ids, to: .area(a), undo: undo)
+            case .area(let a), .areaTodos(let a): library.move(ids, to: .area(a), undo: undo)
             case .project(let p): library.move(ids, to: .project(p), undo: undo)
-            case .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .folder: break
+            case .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .areaNotes, .areaBlog: break
             }
         }
         return true
@@ -547,20 +551,19 @@ public final class ListSession {
         leave(project: id)
     }
 
-    /// Deletes an area or project with what's in it, leaving it if it's shown.
-    public func deleteList(_ ref: RecordRef) {
-        perform { library.deleteList(ref, undo: undo) }
+    /// Deletes an area or project with what's in it, or `keepingContents` an area alone, leaving it if it's shown.
+    public func deleteList(_ ref: RecordRef, keepingContents: Bool = false) {
+        perform { library.deleteList(ref, keepingContents: keepingContents, undo: undo) }
         // The list shown may have gone with it: the area or project itself, or a project in the area.
         switch list {
         case .project(let p) where library.snapshot.project(p) == nil: list = .today
-        case .area(let a) where library.snapshot.area(a) == nil: list = .today
-        case .folder(let f) where library.snapshot.folder(f) == nil: list = .notes
+        case _ where list.area.map({ library.snapshot.area($0) == nil }) ?? false: list = .today
         default: break
         }
     }
 
     private func leave(project id: UUID) {
-        if list == .project(id) { list = library.snapshot.project(id)?.area.map { .area($0) } ?? .anytime }
+        if list == .project(id) { list = library.snapshot.project(id)?.area.map { .area($0) } ?? .today }
     }
 
     // MARK: Helpers

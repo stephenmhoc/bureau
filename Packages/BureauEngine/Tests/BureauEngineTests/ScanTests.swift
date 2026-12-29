@@ -74,6 +74,26 @@ import Testing
         #expect(try server.pull(PullRequest(since: 0), as: .agent(other, session: "s")).records.isEmpty)
     }
 
+    /// New pages go to the area Settings names, while it's there. One that's in already stays where I put it.
+    @Test func newPagesGoToTheAreaChosenForThem() throws {
+        let area = RecordRef(.area, .v7())
+        try mac.store.perform(.create(["title": "Work"]), on: area)
+        try mac.store.perform(.create([Schema.handwrittenArea: .ref(area.id)]), on: Schema.settings)
+        try mac.sync(with: server)
+        try bring(page)
+        let note = try #require(try notes().first)
+        #expect(note.fields["area"] == .ref(area.id))
+        try mac.sync(with: server)
+        try mac.store.perform(.set(["area": .null]), on: note.ref)
+        try mac.sync(with: server)
+        try bring(version(page, "b", "Garden plan\n", "2026-12-08"), on: Self.monday + Self.day)
+        #expect(try server.record(note.ref)?.fields["area"] ?? .null == .null)
+        try mac.store.perform(.delete, on: area)
+        try mac.sync(with: server)
+        try bring(Self.page("c", text: "Later"))
+        #expect(try notes().allSatisfy { ($0.fields["area"] ?? .null).isNull }, "an area that's gone takes none")
+    }
+
     @Test func theImageComesFirstAndTheTranscriptLater() throws {
         var p = page
         p.transcript = nil

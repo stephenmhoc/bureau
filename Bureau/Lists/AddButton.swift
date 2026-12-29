@@ -47,7 +47,7 @@ struct AddButton: View {
 
     /// At the other end of the list's bottom edge, 20pt in.
     @ViewBuilder private var inboxTarget: some View {
-        if dragging {
+        if dragging, model.library.syncsInbox {
             HStack(spacing: 8) {
                 Glyph("tray", size: 20).foregroundStyle(overInbox ? .white : Palette.blue)
                 Text("Inbox").foregroundStyle(overInbox ? .white : Palette.ink)
@@ -109,9 +109,7 @@ private struct AddMenu: View {
     var body: some View {
         Menu {
             Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
-            Button("New Project", systemImage: "circle") { model.newProject() }
-            Button("New Area", systemImage: "square.stack") { model.newArea() }
-            Button("New Folder", systemImage: "folder") { model.newFolder() }
+            NewListItems(model: model)
         } label: {
             Glyph("plus", size: 26).foregroundStyle(.white)
                 .frame(width: AddButton.size, height: AddButton.size)
@@ -120,7 +118,27 @@ private struct AddMenu: View {
         } primaryAction: { add() }
             .buttonStyle(.plain)
             .accessibilityLabel("New To-Do")
-            .accessibilityHint("Hold for a note, a project, an area or a folder")
+            .accessibilityHint("Hold for a note, a project or an area")
+    }
+}
+
+/// Makes a project or an area. With several areas and none of them shown, there's a project for each. They aren't in a menu
+/// of their own unless there are many: sliding past one opens it.
+struct NewListItems: View {
+    let model: ScreenModel
+
+    var body: some View {
+        let areas = model.library.snapshot.areas
+        if areas.count < 2 || model.shownArea != nil {
+            Button("New Project", systemImage: "circle") { model.newProject() }
+        } else if areas.count < 6 {
+            ForEach(areas) { a in Button("New Project in \(a.title.isEmpty ? "New Area" : a.title)", systemImage: "circle") { model.newProject(in: a.id) } }
+        } else {
+            Menu("New Project", systemImage: "circle") {
+                ForEach(areas) { a in Button(a.title.isEmpty ? "New Area" : a.title, systemImage: areaSymbol(a.title)) { model.newProject(in: a.id) } }
+            }
+        }
+        Button("New Area", systemImage: "square.stack") { model.newArea() }
     }
 }
 

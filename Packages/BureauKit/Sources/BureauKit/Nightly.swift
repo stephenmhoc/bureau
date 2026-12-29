@@ -24,6 +24,15 @@ public extension Library {
         }
     }
 
+    /// Changes one of the settings all devices share. Only a device with the whole library may.
+    internal func setSetting(_ key: String, _ value: Value) -> Bool {
+        run {
+            // As in `setHomeTimeZone`: another device may have made the record already.
+            if try store.record(Schema.settings) == nil { try store.perform(.create(["timeZone": .string(homeTimeZone.identifier)]), on: Schema.settings) }
+            try store.perform(.set([key: value]), on: Schema.settings)
+        }
+    }
+
     /// The note for the coming night, if I've left one. From 7am it's the next night's.
     var nightlyNote: Note? { snapshot.nightlyNote(for: Nightly.night(at: now(), in: homeTimeZone), in: homeTimeZone) }
 

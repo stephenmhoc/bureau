@@ -18,6 +18,8 @@ public struct Note: Hashable, Sendable, Identifiable {
     public var sortKey: String
     /// Where it's published, one entry a site.
     public var published: [Publication]
+    /// Marked for its area's blog.
+    public var isMarkedPost: Bool
     /// The page it was written on, for a handwritten note.
     public let scan: Scan?
     public var createdBy: Actor
@@ -50,6 +52,7 @@ public struct Note: Hashable, Sendable, Identifiable {
         source = f["source"]?.string
         sortKey = f["sortKey"]?.string ?? ""
         published = Publication.list(f[Schema.published])
+        isMarkedPost = f[Schema.post]?.bool ?? false
         scan = Scan(f[Schema.scan])
         unreviewed = Int(f[Schema.unreviewed]?.int ?? 0)
         conflicts = Int(f[Schema.conflicts]?.int ?? 0)
@@ -68,13 +71,23 @@ public struct Note: Hashable, Sendable, Identifiable {
     /// What its text links to.
     public var links: [UUID] { words.links(of: self) }
 
-    func isIn(_ list: ListID) -> Bool {
+    /// Filed in the Inbox, an area or a project, which the journal and what I leave Nightly aren't.
+    public var isFiled: Bool { kind == .note || kind == .handwritten }
+    /// In no area or project, by the same rule as a to-do.
+    public var inInbox: Bool { isFiled && area == nil && project == nil }
+    /// For its area's blog: marked so, or published somewhere already.
+    public var isPost: Bool { isFiled && (isMarkedPost || !published.isEmpty) }
+
+    func isIn(_ list: ListID, of s: LibrarySnapshot) -> Bool {
         switch list {
-        case .notes: kind == .note || kind == .handwritten
+        case .inbox: inInbox
+        case .notes: isFiled
         case .handwritten: kind == .handwritten
         case .journal: kind == .journal
-        case .area(let id), .folder(let id): area == id && project == nil && kind != .journal && kind != .nightlyNote
-        case .project(let id): project == id && kind != .journal && kind != .nightlyNote
+        case .area(let id): isFiled && area == id && project == nil
+        case .areaNotes(let id): isFiled && s.areaID(of: self) == id
+        case .areaBlog(let id): isPost && s.areaID(of: self) == id
+        case .project(let id): isFiled && project == id
         default: false
         }
     }
@@ -188,36 +201,41 @@ public struct NoteSection: Identifiable, Hashable, Sendable {
 }
 
 public extension LibrarySnapshot {
-    /// Where a to-do made from a note goes: beside it, or the Inbox from a folder, which holds none.
+    /// Where a to-do made from a note goes: beside it.
     func todoPlace(beside n: Note) -> TodoPlacement { n.project.map { .project($0) } ?? area(n.area).map { .area($0.id) } ?? .inbox }
 }
 
-/// Where a new note goes, or an old one moves to. A folder is an `area` here, as it's stored. `nil` area and project is no list, which is fine for a note.
+/// Where a new note goes, or an old one moves to: a project, an area, or with neither the Inbox.
 public struct NotePlace: Hashable, Sendable {
     public var area: UUID?
     public var project: UUID?
     public init(area: UUID? = nil, project: UUID? = nil) { (self.area, self.project) = (area, project) }
 
-    /// The place a list stands for: an area, project or folder, or no list.
+    /// The place a list stands for: an area or project, or else the Inbox.
     public init(_ list: ListID) {
-        switch list {
-        case .area(let id), .folder(let id): self.init(area: id)
-        case .project(let id): self.init(project: id)
-        default: self.init()
-        }
+        if case .project(let id) = list { self.init(project: id) } else { self.init(area: list.area) }
     }
+
+    public var isInbox: Bool { self == NotePlace() }
 }
 
 public extension LibrarySnapshot {
     /// The notes a list holds, most recently edited first. All Notes leaves out the journal, which is its own place.
     func notes(in list: ListID) -> [Note] {
-        let found = notes.filter { $0.isIn(list) }
+        let found = notes.filter { $0.isIn(list, of: self) }
         return list == .journal ? found.sorted { $0.createdAt > $1.createdAt } : found
     }
 
     /// For a sidebar, which only says how many or whether there are any.
-    func noteCount(in list: ListID) -> Int { notes.count { $0.isIn(list) } }
-    func hasNotes(in list: ListID) -> Bool { notes.contains { $0.isIn(list) } }
+    func noteCount(in list: ListID) -> Int { notes.count { $0.isIn(list, of: self) } }
+    func hasNotes(in list: ListID) -> Bool { notes.contains { $0.isIn(list, of: self) } }
+
+    /// A list's notes as its page shows them under its to-dos: in the Inbox, what agents wrote is apart from my own.
+    func notesUnderTodos(in list: ListID) -> [NoteSection] {
+        let all = notes(in: list), agents = list == .inbox ? all.filter { $0.agentName != nil } : []
+        let mine = agents.isEmpty ? all : all.filter { $0.agentName == nil }
+        return [NoteSection(id: "notes", title: "Notes", notes: mine), NoteSection(id: "agents", title: "Notes From Agents", notes: agents)].filter { !$0.notes.isEmpty }
+    }
     var hasUnreadJournal: Bool { notes.contains { $0.kind == .journal && $0.readAt == nil } }
 
     /// Pinned notes, which Today shows too.
@@ -311,13 +329,17 @@ public extension LibrarySnapshot {
 
 public extension Library {
     @discardableResult
-    func addNote(_ title: String = "", body: String = "", tags: [String] = [], in place: NotePlace = NotePlace(), undo: UndoManager? = nil) -> UUID? {
+    func addNote(_ title: String = "", body: String = "", tags: [String] = [], in place: NotePlace = NotePlace(), isPost: Bool = false, undo: UndoManager? = nil) -> UUID? {
         var f: Fields = ["title": .string(title), Schema.body: .string(body), "kind": .string(NoteKind.note.rawValue)]
         if let p = place.project { f["project"] = .ref(p) } else if let a = place.area { f["area"] = .ref(a) }
         if !tags.isEmpty { f["tags"] = .array(tags.map { .string($0) }) }
         f.merge(homeFields(for: .note, f)) { _, new in new }
         // A blank one can wait to be sent until something is, so one left blank can go without anyone having seen it.
-        return create(.note, f, undo: undo, action: "New Note", sends: !(title + body).allSatisfy(\.isWhitespace))
+        let sends = !(title + body).allSatisfy(\.isWhitespace)
+        guard let id = create(.note, f, undo: undo, action: "New Note", sends: sends) else { return nil }
+        // On its own, so that a server too old to know the mark refuses only that, and not the note.
+        if isPost { _ = run(sends: sends) { _ = try store.perform(.set([Schema.post: true]), on: RecordRef(.note, id)) } }
+        return id
     }
 
     /// The note's text, shared by every window showing it. Hold on to it while the note is on screen.
@@ -383,6 +405,24 @@ public extension Library {
             set(RecordRef(.note, id), ["project": place.project.map { .ref($0) } ?? .null,
                                        "area": place.project == nil ? place.area.map { .ref($0) } ?? .null : .null], undo: undo)
         }
+    }
+
+    /// Marks notes for their area's blog, or takes the mark off. One that's published stays in it.
+    func setPost(_ ids: [UUID], _ isPost: Bool, undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName(isPost ? "Add to Blog" : "Remove From Blog") }
+        for id in ids { set(RecordRef(.note, id), [Schema.post: isPost ? true : .null], undo: undo) }
+    }
+
+    /// Which site an area's posts go to, as a publishing site's id, which has no key in it. nil asks each time.
+    func setBlog(_ site: String?, of area: UUID, undo: UndoManager? = nil) {
+        set(RecordRef(.area, area), [Schema.blog: site.map { .string($0) } ?? .null], undo: undo, action: "Change Blog")
+    }
+
+    /// What to call a site this device hasn't got: `blog.example.com` for `ghost:https://blog.example.com`.
+    nonisolated static func blogAddress(_ site: String) -> String {
+        let address = site.split(separator: ":", maxSplits: 1).last.map(String.init) ?? site
+        return URL(string: address)?.host() ?? address
     }
 
     /// Deletes notes to the Trash, with what was last typed in them.

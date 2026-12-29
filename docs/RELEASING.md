@@ -196,7 +196,7 @@ signing in and checks they're the ones built. It makes the tag, too.
 ### The server goes first
 
 An older server refuses what it doesn't know, and doesn't take it later either. Folders for notes and agents' repeating to-dos
-(0.6.0) need the new server, so run `scripts/deploy.sh up` before any device gets the new app.
+(0.6.0) need the new server, and so do an area's blog, notes marked as posts and the areas chosen in Settings (0.7.0), so run `scripts/deploy.sh up` before any device gets the new app.
 
 ### Going back to an older server
 

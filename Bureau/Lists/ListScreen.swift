@@ -27,7 +27,8 @@ struct ListScreen: View {
         let dated = library.addingDatedProjects(to: model.content, of: model.session.list)
         let content = dated.content
         let trashed = model.session.list == .trash ? library.trashedLists() : []
-        let notes = model.session.list == .today ? library.snapshot.pinnedNotes : library.snapshot.notes(in: model.session.list)
+        let noteSections = library.snapshot.notesUnderTodos(in: model.session.list)
+        let notes = model.session.list == .today ? library.snapshot.pinnedNotes : noteSections.flatMap(\.notes)
         let finished = model.finishedByAgents(besides: content)
         ScrollViewReader { scroller in
             ScrollView {
@@ -57,7 +58,9 @@ struct ListScreen: View {
                     if !finished.isEmpty { FinishedByAgents(todos: finished, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
                     if !notes.isEmpty {
                         Group {
-                            if model.session.list == .today { PinnedNotes(notes: notes, model: model) } else { ListNotes(notes: notes, model: model) }
+                            if model.session.list == .today { PinnedNotes(notes: notes, model: model) } else {
+                                ForEach(noteSections) { ListNotes(title: $0.title, notes: $0.notes, model: model) }
+                            }
                         }
                         .modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
@@ -308,7 +311,7 @@ struct ListHeader: View {
     private var record: RecordRef? {
         switch list {
         case .project(let id): RecordRef(.project, id)
-        case .area(let id), .folder(let id): RecordRef(.area, id)
+        case .area(let id): RecordRef(.area, id)
         default: nil
         }
     }
@@ -317,7 +320,7 @@ struct ListHeader: View {
         HStack(spacing: 12) {
             icon(list).frame(minWidth: 30, minHeight: 30)
             if let record {
-                TextField(record.type == .project ? "New Project" : list.isFolder ? "New Folder" : "New Area", text: $title)
+                TextField(record.type == .project ? "New Project" : "New Area", text: $title)
                     .focused($focused)
                     .submitLabel(.done)
                     .onChange(of: focused) { _, on in if on { before = title } else { save(record) } }
@@ -451,7 +454,6 @@ private struct TrashedListRow: View {
 
     var body: some View {
         let (kind, symbol) = switch list.ref.type {
-        case .area where list.isFolder: ("Folder", "folder")
         case .area: ("Area", areaSymbol(list.title))
         case .heading: ("Heading", "list.bullet")
         case .note: ("Note", "note.text")
@@ -495,7 +497,7 @@ private struct ListMenu: View {
             if model.session.logMode != .immediately, model.session.list != .logbook, model.session.list != .trash {
                 Button("Log Completed", systemImage: "book.closed") { ScreenModel.animated { model.session.logCompleted() } }
             }
-            if NotePlace(model.session.list) != NotePlace() {
+            if model.session.list == .inbox || !NotePlace(model.session.list).isInbox {
                 Button("New Note", systemImage: "square.and.pencil") { model.newNote() }
             }
             if case .project(let id) = model.session.list {
@@ -508,6 +510,8 @@ private struct ListMenu: View {
                 Button("Delete Project", systemImage: "trash", role: .destructive) { model.askToDeleteList(RecordRef(.project, id)) }
             }
             if case .area(let id) = model.session.list {
+                Button("New Project", systemImage: "circle") { model.newProject() }
+                if let area = library.snapshot.area(id) { AreaBlogMenu(area: area, undo: model.undo) }
                 Button("Delete Area", systemImage: "trash", role: .destructive) { model.askToDeleteList(RecordRef(.area, id)) }
             }
         } label: { GlassCircle(symbol: "ellipsis") }

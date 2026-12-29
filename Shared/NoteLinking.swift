@@ -175,6 +175,15 @@ final class LinkDraft: Identifiable {
         return link != nil && address == startingAddress ? link?.url : LinkAddress.read(address)
     }
 
+    /// Said when it links from one area to another: the title goes along, to whoever or whatever may see only this note's area.
+    var warning: String? {
+        let s = library.snapshot
+        guard let target, let here = s.area(s.note(note).flatMap(s.areaID(of:))) else { return nil }
+        let there = s.area(target) ?? s.area(s.note(target).flatMap(s.areaID(of:)) ?? s.todo(target).flatMap(s.areaID(of:)) ?? s.project(target)?.area)
+        guard let there, there.id != here.id else { return nil }
+        return "It’s in \(there.title.isEmpty ? "another area" : there.title). Its title will be in this note, in \(here.title.isEmpty ? "its area" : here.title)."
+    }
+
     /// What could be meant, the last edited notes first, then to-dos and projects. Return takes the first, unless what's typed is
     /// an address: `notes.md` is one, and may be a note's title too.
     private(set) var choices: [NoteLinkChoice] = []
@@ -236,7 +245,7 @@ extension Library {
         case .record(let r): (id, isThere) = (r, s.title(of: r) != nil)
         case .list(.project(let p)): (id, isThere) = (p, s.project(p) != nil)
         case .list(.area(let a)): (id, isThere) = (a, s.area(a) != nil)
-        case .list(.folder(let f)): (id, isThere) = (f, s.folder(f) != nil)
+        case .list(let l) where l.partTitle != nil: (id, isThere) = (l.area!, s.area(l.area) != nil)
         default: return nil
         }
         // Something else can have that id only when the link was written wrong.

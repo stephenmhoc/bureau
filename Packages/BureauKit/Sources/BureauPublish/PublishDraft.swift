@@ -98,7 +98,9 @@ public final class PublishDraft: Identifiable {
         let free = publishing.sites.filter { publishing.job(for: note, on: $0.id) == nil }.map(\.id)
         let isOnItsWay = !publishing.jobs(for: note).isEmpty
         // Opened again to see how it's going, it suggests nothing new.
-        let start = isOnItsWay ? [] : !posts.isEmpty ? Set((behind.isEmpty ? posts : behind).map(\.site)) : used.isDisjoint(with: free) ? Set(free.prefix(1)) : used
+        // An area with a blog of its own starts with that, and never with another, even where that one hasn't been added.
+        let own = library.snapshot.area(library.snapshot.areaID(of: n))?.blog
+        let start = isOnItsWay ? [] : !posts.isEmpty ? Set((behind.isEmpty ? posts : behind).map(\.site)) : own.map { [$0] } ?? (used.isDisjoint(with: free) ? Set(free.prefix(1)) : used)
         let chosen = start.intersection(free)
         self.chosen = chosen
         let there = Set(posts.map(\.tags))

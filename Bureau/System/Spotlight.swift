@@ -90,7 +90,7 @@ final class SpotlightIndex {
     private func write(_ s: LibrarySnapshot) async {
         let (wantedTodos, wantedLists) = Self.contents(s)
         let last = indexed ?? UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Indexed.self, from: $0) } ?? Indexed()
-        let newNames = Dictionary(uniqueKeysWithValues: s.projects.map { ($0.id, $0.title) } + s.areas.map { ($0.id, $0.title) } + s.folders.map { ($0.id, $0.title) })
+        let newNames = Dictionary(uniqueKeysWithValues: s.projects.map { ($0.id, $0.title) } + s.areas.map { ($0.id, $0.title) })
         let changedTodos = wantedTodos.filter { t in
             let home = s.projectID(of: t) ?? t.area
             return todos[t.id] != t || home.map { newNames[$0] != names[$0] } ?? false

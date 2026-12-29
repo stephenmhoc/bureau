@@ -25,7 +25,7 @@ public extension Library {
                 var there = s
                 there.deleted = false
                 // A note without a title goes by its first words, as in its list.
-                return TrashedList(ref: s.ref, title: Note(there)?.displayTitle ?? s.fields["title"]?.string ?? "", isFolder: NoteFolder.isFolder(s))
+                return TrashedList(ref: s.ref, title: Note(there)?.displayTitle ?? s.fields["title"]?.string ?? "")
             }
     }
 
@@ -49,7 +49,5 @@ public extension Library {
 public struct TrashedList: Hashable, Sendable, Identifiable {
     public var ref: RecordRef
     public var title: String
-    /// A folder of notes, which is an area as records go.
-    public var isFolder = false
     public var id: UUID { ref.id }
 }

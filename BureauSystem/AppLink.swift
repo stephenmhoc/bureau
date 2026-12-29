@@ -76,7 +76,9 @@ nonisolated extension ListID {
         case .journal: "journal"
         case .area(let id): "area:\(id.uuidString)"
         case .project(let id): "project:\(id.uuidString)"
-        case .folder(let id): "folder:\(id.uuidString)"
+        case .areaTodos(let id): "area-todos:\(id.uuidString)"
+        case .areaNotes(let id): "area-notes:\(id.uuidString)"
+        case .areaBlog(let id): "area-blog:\(id.uuidString)"
         }
     }
 
@@ -89,9 +91,12 @@ nonisolated extension ListID {
         let parts = token.split(separator: ":", maxSplits: 1)
         guard parts.count == 2, let id = UUID(uuidString: String(parts[1])) else { return nil }
         switch parts[0] {
-        case "area": self = .area(id)
+        // A folder of notes, before 0.7, was an area that held only those.
+        case "area", "folder": self = .area(id)
+        case "area-todos": self = .areaTodos(id)
+        case "area-notes": self = .areaNotes(id)
+        case "area-blog": self = .areaBlog(id)
         case "project": self = .project(id)
-        case "folder": self = .folder(id)
         default: return nil
         }
     }

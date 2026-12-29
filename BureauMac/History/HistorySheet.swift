@@ -20,7 +20,7 @@ extension WindowModel {
         guard targets.isEmpty, draft == nil, !isSearching, noteEditor == nil else { return nil }
         switch list {
         case .project(let id): return RecordRef(.project, id)
-        case .area(let id), .folder(let id): return RecordRef(.area, id)
+        case .area(let id): return RecordRef(.area, id)
         default: return nil
         }
     }

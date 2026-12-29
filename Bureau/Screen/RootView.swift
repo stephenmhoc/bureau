@@ -79,7 +79,7 @@ struct MainView: View {
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
         .alert("That Link Can’t Be Opened", isPresented: Binding(get: { model.missingLink != nil }, set: { if !$0 { model.missingLink = nil } })) {} message: { Text(model.missingLink ?? "") }
-        .modifier(DeleteListAlert(library: model.library, deleting: $model.deletingList) { model.deleteList($0) })
+        .modifier(DeleteListAlert(library: model.library, deleting: $model.deletingList) { model.deleteList($0, keepingContents: $1) })
         .focusedSceneValue(\.screen, model)
         .modifier(RouteHandler(model: model, isRestored: restored))
         .onChange(of: undoManager, initial: true) { _, new in model.undo = new }
@@ -92,7 +92,7 @@ struct MainView: View {
         }
         .onChange(of: model.noteID) { _, new in savedNote = new?.uuidString }
         .onChange(of: model.session.list) { model.followSession(isCompact: sizeClass == .compact) }
-        .onChange(of: model.shown.map { $0.exists(in: model.library.snapshot) }) { model.followSession(isCompact: sizeClass == .compact) }
+        .onChange(of: model.shown.map { $0.exists(in: model.library) }) { model.followSession(isCompact: sizeClass == .compact) }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .background else { return }
             // This window's, which may be closing while another stays on screen.

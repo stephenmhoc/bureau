@@ -380,31 +380,57 @@ struct MCPTests {
         #expect(!"\(lists)\(list)".contains("hidden"))
     }
 
-    @Test func filesNotesInFoldersAndNotToDos() async throws {
+    /// An app from before 0.7 made areas for notes alone. They're areas like any other now.
+    @Test func whatWasAFolderIsAnArea() async throws {
         let folder = RecordRef(.area, .v7())
         try mac.perform(.create(["title": "Recipes", "holds": "notes"]), on: folder)
         try syncMac()
-        let lists = try await call("projects")
-        #expect(lists["note_folders"]?[0]?["title"] == "Recipes" && lists["areas"] == .array([]))
-        #expect(try await call("write_note", ["title": "Soup", "body": "lentils", "list": "recipes"])["folder"]?["title"] == "Recipes")
+        #expect(try await call("projects")["areas"]?[0]?["title"] == "Recipes")
+        #expect(try await call("write_note", ["title": "Soup", "body": "lentils", "list": "recipes"])["area"]?["title"] == "Recipes")
         #expect(try await call("list", ["list": "Recipes"])["notes"]?[0]?["title"] == "Soup")
-        #expect(try await call("find", ["query": "lentils", "list": "Recipes"])["notes"]?[0]?["folder"] == "Recipes")
-        #expect(try await call("add_todo", ["title": "Buy lentils", "list": "Recipes"])["error"]?.string?.contains("holds no to-dos") == true)
-        #expect(link.library.snapshot.todos.isEmpty)
+        #expect(try await call("find", ["query": "lentils", "list": "Recipes"])["notes"]?[0]?["area"] == "Recipes")
+        #expect(try await call("add_todo", ["title": "Buy lentils", "list": "Recipes"])["area"]?["title"] == "Recipes")
         #expect(try await call("list", ["list": "Agent Notes"])["error"] == nil, "as the owner calls the journal")
+    }
 
-        // One with notes alone is told only what lists are called, and a folder is still one.
-        let notes = try MCPTests([.readNotes, .writeNotes])
-        try notes.mac.perform(.create(["title": "Recipes", "holds": "notes"]), on: folder)
-        try notes.syncMac()
-        #expect(try await notes.call("projects")["note_folders"]?[0]?["title"] == "Recipes")
+    @Test func theInboxHasNotesToo() async throws {
+        try mac.perform(.create(["title": "Work"]), on: RecordRef(.area, .v7()))
+        try mac.perform(.create(["title": "Buy milk", "state": "open", "when": .string("2026-12-21")]), on: RecordRef(.todo, .v7()))
+        try syncMac()
+        let note = try await call("write_note", ["title": "Idea", "body": "x"])
+        #expect(note["done"] == true && note["area"] == nil)
+        #expect(try await call("write_note", ["title": "Other", "body": "x", "list": "Inbox"])["area"] == nil)
+        let inbox = try await call("list", ["list": "inbox"])
+        #expect(inbox["sections"]?[0]?["todos"]?[0]?["title"] == "Buy milk", "one with a date and no list")
+        #expect(inbox["notes"]?[0]?["title"] != nil && inbox["notes"]?[1]?["title"] != nil)
 
-        // One that may see only a folder files what it writes there.
-        let scoped = try MCPTests(Set(Permission.allCases), scope: Scope(everything: false, areas: [folder.id], projects: [], journal: false, unfiled: false))
-        try scoped.mac.perform(.create(["title": "Recipes", "holds": "notes"]), on: folder)
-        try scoped.syncMac()
-        #expect(try await scoped.call("write_note", ["title": "Bread", "body": "flour"])["folder"]?["title"] == "Recipes")
-        #expect(try await scoped.call("add_todo", ["title": "Buy flour"])["error"]?.string?.contains("only see folders") == true)
+        // One that may read only notes sees those, and none of the to-dos.
+        let reader = try MCPTests([.readNotes])
+        try reader.mac.perform(.create(["title": "Idea", "kind": "note", "body": "x"]), on: RecordRef(.note, .v7()))
+        try reader.mac.perform(.create(["title": "Buy milk", "state": "open"]), on: RecordRef(.todo, .v7()))
+        try reader.syncMac()
+        let seen = try await reader.call("list", ["list": "Inbox"])
+        #expect(seen["notes"]?[0]?["title"] == "Idea" && seen["sections"]?[0] == nil)
+    }
+
+    /// Work must never end up in Personal because nobody said.
+    @Test func oneWithSeveralListsAndNoInboxHasToSayWhich() async throws {
+        let home = RecordRef(.area, .v7()), work = RecordRef(.area, .v7())
+        func limited(_ areas: [RecordRef]) throws -> MCPTests {
+            let t = try MCPTests(Set(Permission.allCases), scope: Scope(everything: false, areas: Set(areas.map(\.id)), projects: [], journal: false, unfiled: false))
+            try t.mac.perform(.create(["title": "Personal"]), on: home)
+            try t.mac.perform(.create(["title": "Work"]), on: work)
+            try t.syncMac()
+            return t
+        }
+        let two = try limited([home, work])
+        for (tool, args) in [("write_note", ["title": "Plan", "body": "x"]), ("add_todo", ["title": "Plan"]), ("add_todo", ["title": "Plan", "list": "inbox"]), ("add_project", ["title": "Plan"])] as [(String, Fields)] {
+            let error = try await two.call(tool, args)["error"]?.string
+            #expect(["Personal", "Work", "say which"].allSatisfy { error?.contains($0) == true })
+        }
+        #expect(two.link.library.snapshot.notes.isEmpty && two.link.library.snapshot.todos.isEmpty && two.link.library.snapshot.projects.isEmpty)
+        #expect(try await two.call("write_note", ["title": "Plan", "body": "x", "list": "Work"])["area"]?["title"] == "Work")
+        #expect(try await limited([work]).call("write_note", ["title": "Plan", "body": "x"])["area"]?["title"] == "Work", "with one there's nothing to ask")
     }
 
     /// The server is restored from a backup while an agent is at work: it reads what's there now, and its next change goes in.

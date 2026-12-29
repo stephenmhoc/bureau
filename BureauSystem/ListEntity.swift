@@ -18,7 +18,6 @@ struct ListEntity: AppEntity {
         let symbol = switch list {
         case .project: "circle"
         case .area: "square.stack"
-        case .folder: "folder"
         case .inbox: "tray"
         case .today: "star"
         case .upcoming: "calendar"
@@ -39,21 +38,17 @@ struct ListEntity: AppEntity {
     static let builtIn: [ListEntity] = [ListEntity(.today, name: "Today"), ListEntity(.inbox, name: "Inbox"), ListEntity(.upcoming, name: "Upcoming"),
                                         ListEntity(.anytime, name: "Anytime"), ListEntity(.deadlines, name: "Deadlines")]
 
-    static func folders(in s: LibrarySnapshot) -> [ListEntity] { s.folders.filter { !$0.title.isEmpty }.map { ListEntity(.folder($0.id), name: $0.title) } }
-
-    static func all(in s: LibrarySnapshot) -> [ListEntity] {
-        builtIn + s.projects.filter { $0.isOpen && !$0.title.isEmpty }.map { ListEntity(.project($0.id), name: $0.title, area: s.area($0.area)?.title) }
+    static func all(in s: LibrarySnapshot, inbox: Bool = true) -> [ListEntity] {
+        builtIn.filter { inbox || $0.list != .inbox } + s.projects.filter { $0.isOpen && !$0.title.isEmpty }.map { ListEntity(.project($0.id), name: $0.title, area: s.area($0.area)?.title) }
             + s.areas.filter { !$0.title.isEmpty }.map { ListEntity(.area($0.id), name: $0.title) }
     }
 }
 
 struct ListQuery: EntityStringQuery {
     func entities(for identifiers: [String]) async throws -> [ListEntity] {
-        let wanted = Set(identifiers)
-        let lists = try await all().filter { wanted.contains($0.id) }
-        // A folder is offered only as a place for a note.
-        guard wanted.contains(where: { $0.hasPrefix("folder:") }), await !Replica.isLocked() else { return lists }
-        return lists + (try await MainActor.run { try Replica.read { ListEntity.folders(in: $0) } }).filter { wanted.contains($0.id) }
+        // As they're written now: what was a folder of notes is an area.
+        let wanted = Set(identifiers.map { ListID(token: $0)?.token ?? $0 })
+        return try await all().filter { wanted.contains($0.id) }
     }
 
     /// On a locked phone, only one that's called just that, without its area: a choice of several would read out their names.
@@ -71,7 +66,8 @@ struct ListQuery: EntityStringQuery {
     /// The built-in lists are there even before connecting.
     private func all() async throws -> [ListEntity] {
         await MainActor.run {
-            let all = (try? Replica.read { ListEntity.all(in: $0) }) ?? ListEntity.builtIn
+            let inbox = Replica.hasInbox()
+            let all = (try? Replica.read { ListEntity.all(in: $0, inbox: inbox) }) ?? ListEntity.builtIn
             return Replica.isLocked() ? all.map { ListEntity($0.list, name: $0.name) } : all
         }
     }

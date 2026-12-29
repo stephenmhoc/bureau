@@ -40,6 +40,14 @@ nonisolated enum Replica {
         return try body(LibrarySnapshot.open(in: store, doneSince: doneSince))
     }
 
+    /// Whether this device syncs the Inbox, and so whether it's a place to put things.
+    @MainActor static func hasInbox() -> Bool {
+        if let host { return host.currentLibrary()?.syncsInbox ?? true }
+        guard let store = try? open().store else { return true }
+        defer { try? store.close() }
+        return (try? store.scope()).map { $0.everything || $0.unfiled } ?? true
+    }
+
     /// Changes the to-dos. Throws when the change couldn't be made.
     @MainActor static func change<T: Sendable>(_ body: @escaping @MainActor (Library) throws -> T) async throws -> T {
         if let host { return try await host.change { try checked($0, body) } }

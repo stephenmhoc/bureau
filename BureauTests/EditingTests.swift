@@ -199,6 +199,18 @@ struct EditingTests {
         #expect(library.snapshot.todos.isEmpty)
     }
 
+    /// A date takes one with no list to the default area, and picking the Inbox keeps both the date and the Inbox.
+    @Test func aDatedOneStaysInTheInboxOnlyWhenPicked() throws {
+        let area = try #require(library.addArea("Personal")), tomorrow = library.today.adding(days: 1)
+        _ = try draft("Call the bank tomorrow")
+        let filed = try saved()
+        #expect(filed.area == area && filed.when == tomorrow)
+        _ = try draft("Call Mom tomorrow")
+        model.choose(place: .inbox, for: EditorRequest(kind: .move, todos: [], isDraft: true))
+        let kept = try saved()
+        #expect(kept.title == "Call Mom" && kept.inInbox && kept.when == tomorrow)
+    }
+
     @Test func aLastSatIsSaturdayAsDesigned() throws {
         let d = try draft("Ask Priya about the venue sat")
         let r = d.reading(in: library)

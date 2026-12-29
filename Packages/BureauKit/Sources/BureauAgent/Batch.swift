@@ -59,7 +59,9 @@ extension AgentTools {
             guard case .area(let area) = try target(name, builtins: false) else { throw ToolFailure("area must be an area, and that's a project. Leave it out for none.") }
             f["area"] = .ref(area.id)
         } else if let scope = link.me?.scope, !scope.everything, !scope.unfiled {
-            guard let area = library.snapshot.areas.first(where: { scope.areas.contains($0.id) })?.id ?? scope.areas.min(by: { $0.uuidString < $1.uuidString }) else {
+            let mine = library.snapshot.areas.filter { scope.areas.contains($0.id) }
+            if mine.count > 1 { throw ToolFailure("This agent has several areas, so say which it goes in: \(mine.prefix(20).map(\.title).joined(separator: "; ")). Nothing was added.") }
+            guard let area = mine.first?.id ?? scope.areas.min(by: { $0.uuidString < $1.uuidString }) else {
                 throw ToolFailure("This agent only has some projects, and can't add another. Add to one of those with add_todos.")
             }
             f["area"] = .ref(area)

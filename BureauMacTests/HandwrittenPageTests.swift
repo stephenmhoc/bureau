@@ -22,7 +22,10 @@ struct HandwrittenPageTests {
         window.orderBack(nil)
         defer { window.close() }
         try await quiet()
-        try await body(try #require(app.windows.allObjects.first), app, window)
+        let model = try #require(app.windows.allObjects.first)
+        // With the column of notes beside the page.
+        model.go(to: .notes)
+        try await body(model, app, window)
     }
 
     private func settle(_ ms: Int = 250) async throws { try await Task.sleep(for: .milliseconds(ms)) }

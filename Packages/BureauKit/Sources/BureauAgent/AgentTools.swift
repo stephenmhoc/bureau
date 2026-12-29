@@ -193,15 +193,15 @@ public final class AgentTools: ToolHost {
         skill,
         Entry(tool("today", "Today", .reads, "The owner's Today list in full, with this evening and agents' suggestions. catch_up has Today already: use this only if it said more_today."),
               Can.todos) { t, _ in t.list(.builtin(.today), limit: 500) },
-        Entry(tool("list", "Show a list", .reads, "The to-dos in a list, and the notes filed in it.",
-                   ["list": text("inbox, today, upcoming, anytime, logbook, deadlines, repeating, notes, handwritten, journal, or a project, area or folder of notes by name or id."),
+        Entry(tool("list", "Show a list", .reads, "The to-dos in a list, and the notes filed in it. The Inbox has both, waiting to be filed.",
+                   ["list": text("inbox, today, upcoming, anytime, logbook, deadlines, repeating, notes, handwritten, journal, or a project or area by name or id."),
                     "limit": number("At most this many of each. Default 100.")], required: ["list"]), Can.read) { t, a in try t.list(a) },
-        Entry(tool("projects", "Areas and projects", .reads, "Every area and open project with its headings, the folders of notes, and the tags in use."), Can.read) { t, _ in t.projects() },
+        Entry(tool("projects", "Areas and projects", .reads, "Every area and open project with its headings, and the tags in use."), Can.read) { t, _ in t.projects() },
         Entry(tool("find", "Search", .reads, "Search to-dos (done and dismissed ones too), notes, handwritten pages and the journal, with the line that matched. "
                     + "Every word must match the start of a word, so use one or two telling words.",
                    ["query": text("Words to look for."),
                     "type": .object(["type": "string", "enum": .array(["todos", "notes", "handwritten", "journal"]), "description": "Only these."]),
-                    "list": text("Only in this project, area or folder, by name or id."), "limit": number("At most this many of each. Default 20.")],
+                    "list": text("Only in this project or area, by name or id."), "limit": number("At most this many of each. Default 20.")],
                    required: ["query"]), Can.read) { t, a in try await t.find(a) },
         Entry(tool("read_todo", "Read a to-do", .reads, "One to-do in full.", ["id": id], required: ["id"]), Can.todos) { t, a in try t.todoValue(t.todo(a)) },
         Entry(tool("read_note", "Read a note", .reads, "One note, journal entry or handwritten page's text, and the seq edit_note needs. A long one comes in parts.",
@@ -263,7 +263,7 @@ public final class AgentTools: ToolHost {
 
         // Writing
         Entry(tool("write_note", "Write a note", .adds, "Write a new note. " + links,
-                   ["title": text("Its title."), "body": text("Its text, Markdown, without repeating the title."), "list": text("Project, area or folder to file it in, by name or id. Leave out for none.")],
+                   ["title": text("Its title."), "body": text("Its text, Markdown, without repeating the title."), "list": list],
                    required: ["title", "body"]), { $0.contains(.writeNotes) }) { t, a in try await t.writeNote(a, .note) },
         Entry(tool("edit_note", "Edit a note", .replaces, "Replace parts of a note you've read. All edits apply, or none. The owner can undo each call. "
                     + "If the note changed since you read it, your edit is merged in. " + links,
@@ -311,42 +311,42 @@ public final class AgentTools: ToolHost {
         if shared.map({ $0.library != now.0 || $0.version != now.1 }) ?? true {
             var seen: Set<String> = [], twice: Set<String> = []
             let s = library.snapshot
-            for id in s.todos.map(\.id) + s.notes.map(\.id) + s.projects.map(\.id) + s.areas.map(\.id) + s.folders.map(\.id) where !seen.insert(ShortID.of(id)).inserted { twice.insert(ShortID.of(id)) }
+            for id in s.todos.map(\.id) + s.notes.map(\.id) + s.projects.map(\.id) + s.areas.map(\.id) where !seen.insert(ShortID.of(id)).inserted { twice.insert(ShortID.of(id)) }
             shared = (now.0, now.1, twice)
         }
         return .string(shared!.ends.contains(ShortID.of(id)) ? ShortID.full(id) : ShortID.of(id))
     }
 
-    func target(_ name: String, builtins: Bool, folders: Bool = false) throws -> ListTarget {
-        switch Resolve.list(name, in: library.snapshot, builtins: builtins, folders: folders) {
+    func target(_ name: String, builtins: Bool) throws -> ListTarget {
+        switch Resolve.list(name, in: library.snapshot, builtins: builtins) {
         case .success(let t): return t
-        case .failure(.none): if !folders, case .success = Resolve.list(name, in: library.snapshot, builtins: false, folders: true) { throw ToolFailure("That's a folder of notes, which holds no to-dos.") }
-            throw ToolFailure("No \(folders ? "project, area or folder" : "project or area") matches that list. The projects tool shows them.")
+        case .failure(.none): throw ToolFailure("No project or area matches that list. The projects tool shows them.")
         case .failure(.ambiguous(let c)):
             throw ToolFailure("Several lists match; use an id: " + c.map { "\($0.title) (\($0.kind), \($0.shortId))" }.joined(separator: "; "))
         }
     }
 
-    /// The fields that file a new record in the list named, or in the only place this agent may put one.
+    /// The fields that file a new record in the list named, or in the only place this agent may put one. One that has several and
+    /// not the Inbox has to say which, or a note about work could end up among my own.
     func place(_ a: Arguments, _ type: RecordType) throws -> Fields {
-        guard let name = try a.string("list"), !name.allSatisfy(\.isWhitespace), type != .todo || name.lowercased() != "inbox" else {
+        guard let name = try a.string("list")?.trimmingCharacters(in: .whitespaces), !name.isEmpty, name.lowercased() != "inbox" else {
             guard let scope = link.me?.scope, !scope.everything, !scope.unfiled else { return [:] }
             let s = library.snapshot
-            if let area = s.areas.first(where: { scope.areas.contains($0.id) }) { return ["area": .ref(area.id)] }
-            if let project = s.projects.first(where: { $0.isOpen && scope.projects.contains($0.id) }) { return ["project": .ref(project.id)] }
-            if type == .note, let folder = s.folders.first(where: { scope.areas.contains($0.id) }) { return ["area": .ref(folder.id)] }
+            let areas = s.areas.filter { scope.areas.contains($0.id) }, projects = s.projects.filter { $0.isOpen && scope.projects.contains($0.id) }
+            if areas.count + projects.count > 1 {
+                let names = (areas.map(\.title) + projects.map(\.title)).prefix(20).joined(separator: "; ")
+                throw ToolFailure("This agent can't use the Inbox, so say which list it goes in: \(names). Nothing was added.")
+            }
+            if let area = areas.first { return ["area": .ref(area.id)] }
+            if let project = projects.first { return ["project": .ref(project.id)] }
             // A key that can't read any lists still knows their ids.
             func first(_ ids: Set<UUID>) -> UUID? { ids.min { $0.uuidString < $1.uuidString } }
-            // A folder holds no to-dos.
-            let areas = type == .note ? scope.areas : scope.areas.subtracting(s.folders.map(\.id))
-            guard !areas.isEmpty || !scope.projects.isEmpty || type == .note else { throw ToolFailure("This agent may only see folders of notes, so it has nowhere to put a to-do. Tell the owner.") }
-            return first(areas).map { ["area": .ref($0)] } ?? first(scope.projects).map { ["project": .ref($0)] } ?? [:]
+            return first(scope.areas).map { ["area": .ref($0)] } ?? first(scope.projects).map { ["project": .ref($0)] } ?? [:]
         }
-        return switch try target(name, builtins: false, folders: type == .note) {
+        return switch try target(name, builtins: false) {
         case .project(let p) where type == .todo && !p.isOpen: throw ToolFailure("That project is finished, so a to-do in it would be out of sight. Use an open list, or ask the owner to open it again.")
         case .project(let p): ["project": .ref(p.id)]
         case .area(let a): ["area": .ref(a.id)]
-        case .folder(let f): ["area": .ref(f.id)]
         case .builtin: [:]
         }
     }
@@ -373,7 +373,7 @@ public final class AgentTools: ToolHost {
         var missing: String?, isShared = false
         let out = text.replacing(/bureau:\/\/show\?id=([0-9a-fA-F]{8})(?![0-9a-fA-F-])/) { m -> String in
             let hex = m.output.1.lowercased()
-            let found = Set((s.todos.map(\.id) + s.notes.map(\.id) + s.projects.map(\.id) + s.areas.map(\.id) + s.folders.map(\.id)).filter { ShortID.of($0) == hex })
+            let found = Set((s.todos.map(\.id) + s.notes.map(\.id) + s.projects.map(\.id) + s.areas.map(\.id)).filter { ShortID.of($0) == hex })
             guard found.count == 1 else { (missing, isShared) = (hex, !found.isEmpty); return String(m.output.0) }
             return RecordLink.url(found.first!)
         }

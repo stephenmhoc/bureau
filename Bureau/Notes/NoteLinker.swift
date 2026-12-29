@@ -177,6 +177,7 @@ struct LinkSheet: View {
                 }
                 .onSubmit { submit(choices) }
                 .listRowBackground(Palette.trayRow)
+                if let warning = draft.warning { Text(warning).font(.subheadline).foregroundStyle(Palette.muted).listRowBackground(Color.clear) }
                 if !choices.isEmpty {
                     Section(draft.address.isEmpty ? "Recent Notes" : "In Bureau") {
                         ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in

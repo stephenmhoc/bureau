@@ -43,7 +43,7 @@ struct BureauMacApp: App {
     }
 
     var body: some Scene {
-        // A window can be opened on one list (Open in New Window); the value is its `ListID.storageKey`.
+        // A window can be opened on one list (Open in New Window); the value is its `ListID.token`.
         WindowGroup(id: MainWindow.sceneID, for: String.self) { $opening in
             Group {
                 switch model.state {
@@ -72,7 +72,7 @@ struct BureauMacApp: App {
             quickNote.openWindow = { openWindow(id: NoteWindow.sceneID, value: $0) }
             quickNote.openMainWindow = { openWindow(id: MainWindow.sceneID) }
             OpenedLinks.openNote = quickNote.openWindow
-            OpenedLinks.openList = { openWindow(id: MainWindow.sceneID, value: $0.storageKey) }
+            OpenedLinks.openList = { openWindow(id: MainWindow.sceneID, value: $0.token) }
             OpenedLinks.openMain = quickNote.openMainWindow
             OpenedLinks.openSettings = { NSApp.activate(); openSettings() }
             // The one that launched Bureau may have come first.

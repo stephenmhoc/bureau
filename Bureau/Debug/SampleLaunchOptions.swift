@@ -3,7 +3,7 @@ import BureauKit
 import UIKit
 
 /// Debug launch arguments for looking at a particular state with `-BureauSampleData YES`:
-/// `-BureauSampleList inbox|today|…|lists|project:Q1 Roadmap`, `-BureauSampleOpen 2` (open the second row),
+/// `-BureauSampleList inbox|today|…|lists|project:Q1 Roadmap|area:Work|blog:Personal` (or todos, notes), `-BureauSampleOpen 2` (open the second row),
 /// `-BureauSampleSelect 2,3`, `-BureauSampleNew YES`, `-BureauSampleType "Call Mom sat"` (into the new one), `-BureauSampleSearch YES`, `-BureauSampleEditor when`,
 /// `-BureauSampleLandscape YES` (iPad). Notes: `-BureauSampleNote Offsite` opens one, with `-BureauSampleTyping YES` for the
 /// keyboard and `-BureauSampleScroll 300`; `-BureauSampleBody One/nTwo_words` gives it that text, `-BureauSampleLong 100` makes it that many KB, `-BureauSampleNewNote YES`,
@@ -35,6 +35,10 @@ enum SampleLaunchOptions {
             else if let id = (ListID.builtIn + ListID.goToOnly + ListID.noteLists(in: s)).first(where: { $0.title(in: s).lowercased() == name || $0.token == name }) { model.go(to: id) }
             else if name.hasPrefix("project:"), let p = s.projects.first(where: { $0.title == name.dropFirst(8) }) { model.go(to: .project(p.id)) }
             else if name.hasPrefix("area:"), let a = s.areas.first(where: { $0.title == name.dropFirst(5) }) { model.go(to: .area(a.id)) }
+            else if let part = name.split(separator: ":").first, let a = s.areas.first(where: { name == "\(part):\($0.title)" }) {
+                let parts: [Substring: ListID] = ["todos": .areaTodos(a.id), "notes": .areaNotes(a.id), "blog": .areaBlog(a.id)]
+                if let id = parts[part] { model.go(to: id) }
+            }
         }
         notes(d, model)
         let rows = model.content.allTodos

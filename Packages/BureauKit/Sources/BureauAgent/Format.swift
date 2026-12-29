@@ -41,7 +41,7 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         title = t.title
         notes = t.notes
         state = t.state.rawValue
-        when = t.isAnytime ? "anytime" : t.when?.description
+        when = t.when?.description
         evening = t.evening
         deadline = t.deadline?.description
         reminder = t.reminder.map { ISO8601DateFormatter().string(from: $0) }
@@ -260,12 +260,10 @@ public struct Printer {
             case .handwritten: "Handwritten"
             case .journal: "Agent Notes"
             case .project(let p): snapshot.project(p)?.title ?? "Project"
-            case .area(let a): snapshot.area(a)?.title ?? "Area"
-            case .folder(let f): snapshot.folder(f)?.title ?? "Folder"
+            case .area(let a), .areaTodos(let a), .areaNotes(let a), .areaBlog(let a): snapshot.area(a)?.title ?? "Area"
             }
         case .project(let p): p.title
         case .area(let a): a.title
-        case .folder(let f): f.title
         }
     }
 
@@ -273,7 +271,6 @@ public struct Printer {
         switch target {
         case .project: "project"
         case .area: "area"
-        case .folder: "folder"
         case .builtin(let id):
             switch id {
             case .inbox: "inbox"
@@ -289,8 +286,7 @@ public struct Printer {
             case .handwritten: "handwritten"
             case .journal: "journal"
             case .project: "project"
-            case .area: "area"
-            case .folder: "folder"
+            case .area, .areaTodos, .areaNotes, .areaBlog: "area"
             }
         }
     }
@@ -316,7 +312,6 @@ public struct Printer {
         switch target {
         case .project(let p): result.id = ShortID.full(p.id)
         case .area(let a): result.id = ShortID.full(a.id)
-        case .folder(let f): result.id = ShortID.full(f.id)
         case .builtin: break
         }
 

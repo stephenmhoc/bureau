@@ -7,7 +7,7 @@ struct MainWindow: View {
     /// The main window's scene, for File › New Bureau Window.
     static let sceneID = "main"
 
-    /// The list this window was opened to show, by `ListID.storageKey`, from "Open in New Window". Nil for an
+    /// The list this window was opened to show, by `ListID.token`, from "Open in New Window". Nil for an
     /// ordinary window, which shows the list it had last time.
     var opening: String? = nil
 
@@ -35,50 +35,14 @@ struct MainWindow: View {
             m.session.logMode = logMode
             m.groupsToday = groupToday
             let key = savedList.isEmpty ? (opening ?? "") : savedList
-            if let id = ListID(storageKey: key), id.exists(in: library.snapshot) { m.go(to: id) }
+            if let id = ListID(token: key), id.exists(in: library) { m.go(to: id) }
             model = m
         }
         .onChange(of: model?.list) { _, list in
-            if let list { savedList = list.storageKey }
+            if let list { savedList = list.token }
         }
         .onChange(of: logMode) { _, mode in model?.session.logMode = mode }
         .onChange(of: groupToday) { _, on in model?.groupsToday = on }
-    }
-}
-
-extension ListID {
-    /// How a window remembers its list: "today", "project:<id>", "area:<id>", "folder:<id>".
-    var storageKey: String {
-        switch self {
-        case .inbox: "inbox"
-        case .today: "today"
-        case .upcoming: "upcoming"
-        case .anytime: "anytime"
-        case .logbook: "logbook"
-        case .trash: "trash"
-        case .allProjects: "all-projects"
-        case .deadlines: "deadlines"
-        case .repeating: "repeating"
-        case .notes: "notes"
-        case .handwritten: "handwritten"
-        case .journal: "journal"
-        case .area(let id): "area:" + id.uuidString
-        case .project(let id): "project:" + id.uuidString
-        case .folder(let id): "folder:" + id.uuidString
-        }
-    }
-
-    init?(storageKey key: String) {
-        if let id = (ListID.builtIn + ListID.goToOnly + [.notes, .handwritten, .journal]).first(where: { $0.storageKey == key }) { self = id; return }
-        if key == "someday" { self = .anytime; return }   // there was one once
-        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
-        guard parts.count == 2, let id = UUID(uuidString: parts[1]) else { return nil }
-        switch parts[0] {
-        case "area": self = .area(id)
-        case "project": self = .project(id)
-        case "folder": self = .folder(id)
-        default: return nil
-        }
     }
 }
 
@@ -168,7 +132,7 @@ private struct MainWindowContent: View {
             let n = model.completingProject.map { id in library.snapshot.todos.filter { library.snapshot.projectID(of: $0) == id && $0.isOpen }.count } ?? 0
             Text("This project still has \(n) open to-do\(n == 1 ? "" : "s"). What should happen to \(n == 1 ? "it" : "them")?")
         }
-        .modifier(DeleteListAlert(library: library, deleting: $model.deletingList) { model.deleteList($0) })
+        .modifier(DeleteListAlert(library: library, deleting: $model.deletingList) { model.deleteList($0, keepingContents: $1) })
         .alert(purgeTitle, isPresented: Binding(get: { model.purging != nil }, set: { if !$0 { model.purging = nil } })) {
             Button(model.purging == .everything ? "Empty Trash" : "Delete", role: .destructive) { model.finishPurging() }
             Button("Cancel", role: .cancel) { model.purging = nil }
@@ -280,7 +244,7 @@ private struct OutsideRequests: ViewModifier {
                 model.window?.deminiaturize(nil)
                 model.window?.makeKeyAndOrderFront(nil)
             }
-            .onChange(of: model.list.exists(in: library.snapshot)) { model.leaveIfListIsGone() }
+            .onChange(of: model.list.exists(in: library)) { model.leaveIfListIsGone() }
             .onChange(of: model.openNoteIsGone) { model.leaveNoteIfGone() }
             .onChange(of: app.pendingCommand != nil, initial: true) { if let command = app.takePendingCommand() { command(model) } }
     }

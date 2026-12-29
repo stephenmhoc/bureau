@@ -24,36 +24,31 @@ extension LibraryTests {
         #expect(titles(.anytime) == ["tonight"])
     }
 
-    @Test func clearingTheDateOfAListlessToDoKeepsItOutOfTheInbox() throws {
-        let id = try #require(library.addTodo("call", at: .today(evening: false)))
+    @Test func clearingTheDateLeavesItWhereItIs() throws {
+        let area = try #require(library.addArea("Home")), id = try #require(library.addTodo("call", at: .today(evening: false)))
         library.setWhen([id], nil)
-        #expect(try stored(id).fields["when"] == "anytime")
-        #expect(titles(.inbox).isEmpty)
-        #expect(titles(.anytime) == ["call"])
-        // Still in the Inbox: clearing leaves it there.
+        #expect(try todo(id).area == area && titles(.anytime) == ["call"] && titles(.inbox).isEmpty)
         let loose = try #require(library.addTodo("loose", at: .inbox))
         library.setWhen([loose], nil)
         #expect(titles(.inbox) == ["loose"])
     }
 
+    /// Anytime is every active to-do that's been looked at, so one put there goes to the default area.
     @Test func anytimeIsAPlaceOutOfTheInbox() throws {
-        let made = try #require(library.addTodo("made in Anytime", at: .anytime))
-        #expect(try stored(made).fields["when"] == "anytime")
+        let area = try #require(library.addArea("Home")), made = try #require(library.addTodo("made in Anytime", at: .anytime))
+        #expect(try stored(made).fields["when"] == nil, "older apps' mark isn't written any more")
         let started = try #require(library.addTodo("started", at: .inbox))
         library.setWhen([started], .anytime)
         let moved = try #require(library.addTodo("moved", at: .inbox))
         library.move([moved], to: .anytime)
-        #expect(titles(.inbox).isEmpty)
-        #expect(Set(titles(.anytime)) == ["made in Anytime", "started", "moved"])
-        #expect(titles(.today).isEmpty)
+        #expect(titles(.inbox).isEmpty && titles(.today).isEmpty)
+        #expect(titles(.area(area)) == ["made in Anytime", "started", "moved"] && titles(.anytime) == titles(.area(area)))
 
-        // Moving out of the Inbox into a list marks it too; back to the Inbox clears it.
         let p = try #require(library.addProject("P", area: nil))
         let filed = try #require(library.addTodo("filed", at: .inbox))
         library.move([filed], to: .project(p))
-        #expect(try stored(filed).fields["when"] == "anytime")
-        library.move([filed], to: .inbox)
         #expect(try stored(filed).fields["when"] == nil)
+        library.move([filed], to: .inbox)
         #expect(titles(.inbox) == ["filed"])
     }
 
@@ -250,7 +245,7 @@ extension LibraryTests {
         library.addTodo("f", at: .project(free))
         library.addTodo("h", at: .project(hp))
         library.addTodo("home chore", at: .area(home))
-        library.addTodo("loose", at: .anytime)
+        library.move([try #require(library.addTodo("loose", at: .today(evening: false)))], to: .inbox)
         let sections = library.list(.anytime).sections
         #expect(sections.map(\.kind) == [.plain, .project(free), .area(work), .project(wp), .area(home), .project(hp)])
         #expect(sections.map(\.todos.count) == [1, 1, 0, 1, 1, 1])

@@ -2,7 +2,7 @@ import AppKit
 import BureauCore
 import BureauKit
 
-/// Notes in a window. In All Notes the selected one is open beside the list; from any other list (a project's notes,
+/// Notes in a window. In a list of notes the selected one is open beside the list; from any other list (a project's notes,
 /// Today's pinned ones, a to-do's links) a note opens over the list, and Esc or Back returns to it.
 extension WindowModel: NoteHost {
     private static let lastNoteKey = "notes.last"
@@ -162,10 +162,15 @@ extension WindowModel: NoteHost {
         listFocusRequest += 1
     }
 
-    /// Shows a note in All Notes, or in the journal.
+    /// Shows a note in its area's notes, the journal, or for one in the Inbox over that.
     func revealNote(_ id: UUID, finding words: SearchWords? = nil) {
         guard let note = library.snapshot.note(id) else { return }
-        let home: ListID = note.kind == .journal ? .journal : .notes
+        guard let home: ListID = note.kind == .journal ? .journal : library.snapshot.areaID(of: note).map(ListID.areaNotes) ?? (note.inInbox ? nil : .notes) else {
+            if isSearching || list.isNotes && !orderedNotes.contains(where: { $0.id == id }) { go(to: library.inboxOrHome) }
+            if list.isNotes { noteSelection = [id] } else { openNoteOverList(id) }
+            if let words, noteEditor?.id == id { noteEditor?.find(words) }
+            return
+        }
         if isSearching || !list.isNotes || !orderedNotes.contains(where: { $0.id == id }) {
             // Going there opens the last one read, which must be this one: opening a journal entry marks it read.
             lastNotes[home] = id
@@ -196,20 +201,17 @@ extension WindowModel: NoteHost {
 
     // MARK: Commands
 
-    /// A new note, in the area, project or folder shown, with the cursor in its title.
+    /// A new note, in the area or project shown or else the Inbox, with the cursor in its title. In a blog it's a post.
     func newNote() {
         saveEdits()
-        let place: NotePlace = switch list {
-        case .area, .project, .folder: NotePlace(list)
-        default: NotePlace()
-        }
+        let isBlog = if case .areaBlog = list { true } else { false }
         // One just made and still blank is as good as another.
         if let editor = noteEditor, editor.isEditable, editor.session.title.isEmpty, editor.session.text.isEmpty { return editor.focus() }
         // In a list filtered by a tag it gets it, or it would vanish at once.
-        let tags = list == .notes || list.isFolder ? activeNoteTag.map { [$0] } ?? [] : []
-        guard let id = session.perform({ library.addNote(tags: tags, in: place) }) else { return }
+        let tags = list.isNotes && list != .journal ? activeNoteTag.map { [$0] } ?? [] : []
+        guard let id = session.perform({ library.addNote(tags: tags, in: NotePlace(list), isPost: isBlog) }) else { return }
         wantsNoteFocus = true
-        if place == NotePlace() || list.isFolder { revealNote(id) } else { openNoteOverList(id) }
+        openNoteOverList(id)
         noteEditor?.focus()
         Task { wantsNoteFocus = false }
     }
@@ -255,16 +257,24 @@ extension WindowModel: NoteHost {
         board.setMarkdown(text { RichText([RichText.Block(.heading(1), [RichText.Run($0)])]).markdown() }, plain: text { $0 }, html: RichText(blocks).html())
     }
 
-    /// Notes dropped on a list in the sidebar: an area, project or folder takes them, All Notes takes them out of theirs, the Trash deletes them.
+    /// Notes dropped on a list in the sidebar: an area, one of its lists or a project takes them, its blog makes posts of
+    /// them, the Inbox takes them out of theirs, and the Trash deletes them.
     func dropNotes(_ ids: [UUID], onSidebar target: ListID) -> Bool {
         let notes = ids.compactMap { library.snapshot.note($0) }
         guard !notes.isEmpty else { return false }
         switch target {
         case .trash: deleteNotes(notes.map(\.id))
-        case .area, .project, .folder, .notes:
+        case .area, .areaTodos, .areaNotes, .areaBlog, .project, .inbox:
             let mine = notes.filter { $0.kind != .journal }.map(\.id)
             guard !mine.isEmpty else { return false }
-            Self.animated { session.perform { library.moveNotes(mine, to: NotePlace(target), undo: undo) } }
+            Self.animated { session.perform {
+                guard case .areaBlog(let area) = target else { return library.moveNotes(mine, to: NotePlace(target), undo: undo) }
+                undo?.beginUndoGrouping()
+                defer { undo?.endUndoGrouping(); undo?.setActionName("Add to Blog") }
+                // One in a project of this area is in its blog where it is.
+                library.moveNotes(mine.filter { id in library.snapshot.note(id).map { library.snapshot.areaID(of: $0) != area } ?? false }, to: NotePlace(target), undo: undo)
+                library.setPost(mine, true, undo: undo)
+            } }
         default: return false
         }
         return true

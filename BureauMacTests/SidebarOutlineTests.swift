@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct SidebarOutlineTests {
     let library: Library
-    let loose, work, w1, w2, home, h1, recipes, trips: UUID
+    let loose, work, w1, w2, home, h1: UUID
     let order = SidebarOrder()
 
     init() throws {
@@ -20,8 +20,6 @@ struct SidebarOutlineTests {
         w2 = try #require(library.addProject("W2", area: work))
         home = try #require(library.addArea("Home"))
         h1 = try #require(library.addProject("H1", area: home))
-        recipes = try #require(library.addFolder("Recipes"))
-        trips = try #require(library.addFolder("Trips"))
     }
 
     private func outline(_ collapsed: Set<ListID> = []) -> SidebarOutline {
@@ -36,59 +34,83 @@ struct SidebarOutlineTests {
         return outline(collapsed).rows.map(\.list)
     }
 
-    private let top: [ListID?] = [.inbox, nil, .today, .upcoming, .anytime, nil, .logbook, .trash, nil]
-    private var notes: [ListID?] { [.notes, .journal, .folder(recipes), .folder(trips), nil] }
-    private var projects: [ListID?] { [.project(loose), nil, .area(work), .project(w1), .project(w2), nil, .area(home), .project(h1)] }
+    private let top: [ListID?] = [.inbox, .today, .upcoming, nil], foot: [ListID?] = [nil, .journal, .logbook, .trash]
+    private func area(_ a: UUID, _ projects: UUID...) -> [ListID?] { [.area(a), .areaTodos(a), .areaNotes(a)] + projects.map { .project($0) } }
+    private var middle: [ListID?] { [.project(loose), nil] + area(work, w1, w2) + [nil] + area(home, h1) }
 
     @Test func theUsualOrder() {
-        #expect(outline().rows.map(\.list) == top + notes + projects)
-        #expect(outline([.notes, .area(work)]).rows.map(\.list) == top + [.notes, nil, .project(loose), nil, .area(work), nil, .area(home), .project(h1)])
-        #expect(outline([.notes]).hasFolded(.notes) == true && outline().hasFolded(.area(work)) == false && outline().hasFolded(.today) == nil)
+        #expect(outline().rows.map(\.list) == top + middle + foot)
+        #expect(outline([.area(work)]).rows.map(\.list) == top + [.project(loose), nil, .area(work), nil] + area(home, h1) + foot)
+        #expect(outline([.area(work)]).hasFolded(.area(work)) == true && outline().hasFolded(.area(work)) == false && outline().hasFolded(.today) == nil)
+        #expect(SidebarOutline(library.snapshot, inbox: false, trash: false).rows.map(\.list) == Array(top.dropFirst()) + middle + foot.dropLast(), "as on a device that's limited")
+    }
+
+    @Test func anAreaHasItsBlogOnceThereIsOne() throws {
+        #expect(!outline().rows.contains { $0.list == .areaBlog(work) })
+        library.addNote("Post", in: NotePlace(project: w1), isPost: true)
+        library.setBlog("ghost:https://blog.example.com", of: home)
+        #expect(Array(outline().rows.map(\.list).dropFirst(6).prefix(4)) == [.area(work), .areaTodos(work), .areaNotes(work), .areaBlog(work)])
+        #expect(outline().rows.contains { $0.list == .areaBlog(home) }, "a site to post to is enough")
     }
 
     @Test func aBuiltInListGoesAnywhere() throws {
-        #expect(try Array(drag(.logbook, before: .inbox).prefix(4)) == [.logbook, nil, .inbox, nil])
-        #expect(try Array(drag(.anytime, before: .today).prefix(8)) == [.logbook, nil, .inbox, nil, .anytime, .today, .upcoming, nil])
-        // All Notes takes its folders along, and past an area is after the area's projects.
-        let all = try drag(.notes, before: .project(w2))
-        #expect(Array(all.suffix(11)) == [.area(work), .project(w1), .project(w2), nil, .notes, .journal, .folder(recipes), .folder(trips), nil, .area(home), .project(h1)])
+        #expect(try Array(drag(.logbook, before: .inbox).prefix(6)) == [.logbook, nil, .inbox, .today, .upcoming, nil])
+        // Past an area is after everything in it.
+        let all = try drag(.today, before: .project(w2))
+        #expect(all == [.logbook, nil, .inbox, .upcoming, nil, .project(loose), nil] + area(work, w1, w2) + [nil, .today, nil] + area(home, h1) + [nil, .journal, .trash])
         #expect(library.snapshot.project(w2)?.area == work)
     }
 
-    @Test func foldersStayWithTheNotes() throws {
-        #expect(try drag(.folder(trips), before: .journal) == top + [.notes, .folder(trips), .journal, .folder(recipes), nil] + projects)
-        #expect(try drag(.folder(trips), before: .inbox) == top + [.notes, .folder(trips), .journal, .folder(recipes), nil] + projects)
-        #expect(try drag(.journal, before: .project(loose), aboveSpace: true) == top + [.notes, .folder(trips), .folder(recipes), .journal, nil] + projects)
+    @Test func anAreasOwnListsStayAtItsTop() throws {
+        #expect(try drag(.areaNotes(work), before: .areaTodos(work)) == top + middle + foot)
+        #expect(try drag(.areaTodos(work), before: .inbox) == top + middle + foot)
+        // Dropped among them, a project goes below them.
+        try drag(.project(w2), before: .areaNotes(work))
+        #expect(outline().rows.map(\.list) == top + [.project(loose), nil] + area(work, w2, w1) + [nil] + area(home, h1) + foot)
     }
 
     @Test func aProjectJoinsTheAreaItIsDroppedIn() throws {
         try drag(.project(h1), before: .project(w1))
-        #expect(library.snapshot.project(h1)?.area == work && Array(outline().rows.map(\.list).suffix(6)) == [.area(work), .project(h1), .project(w1), .project(w2), nil, .area(home)])
+        #expect(library.snapshot.project(h1)?.area == work && outline().rows.map(\.list) == top + [.project(loose), nil] + area(work, h1, w1, w2) + [nil] + area(home) + foot)
         // Above the space is the end of the area; below it, it's in none.
         try drag(.project(loose), before: .area(home), aboveSpace: true)
         #expect(library.snapshot.project(loose)?.area == work)
         try drag(.project(loose), before: .area(home))
-        #expect(library.snapshot.project(loose)?.area == nil && Array(outline().rows.map(\.list).suffix(4)) == [nil, .project(loose), nil, .area(home)])
-        // Under an area whose projects are hidden it goes to their end.
-        try drag(.project(loose), before: .project(loose), [.area(work)])
-        try drag(.project(loose), before: nil, [.area(home)])
+        #expect(library.snapshot.project(loose)?.area == nil && outline().rows.map(\.list) == top + area(work, h1, w1, w2) + [nil, .project(loose), nil] + area(home) + foot)
+        // Under an area with its lists hidden it goes to their end.
+        try drag(.project(loose), before: .journal, aboveSpace: true, [.area(home)])
         #expect(library.snapshot.project(loose)?.area == home)
         try drag(.project(loose), before: .inbox)
         #expect(library.snapshot.project(loose)?.area == nil && outline().rows.first?.list == .project(loose))
     }
 
-    /// The spaces follow from what's beside what, also in an order 0.6.0 saved in groups.
-    @Test func theSpacesAreTheSameWhateverTheOrder() throws {
-        let saved = #"{"groups":[["inbox"],["today","upcoming"],["notes","AREA2"],["AREA1","anytime","logbook"]],"inside":{}}"#
-            .replacingOccurrences(of: "AREA1", with: ListID.area(work).token).replacingOccurrences(of: "AREA2", with: ListID.area(home).token)
-        let arrangement = try JSONDecoder().decode(SidebarArrangement.self, from: Data(saved.utf8))
-        let o = SidebarOutline(library.snapshot, arrangement: arrangement, collapsed: [.notes, .area(work), .area(home)], trash: false)
-        #expect(o.rows.map(\.list) == [.inbox, nil, .today, .upcoming, nil, .notes, nil, .project(loose), nil, .area(home), nil, .area(work), nil, .anytime, nil, .logbook])
+    /// The spaces follow from what's beside what.
+    @Test func theSpacesAreTheSameWhateverTheOrder() {
+        let saved: [ListID] = [.today, .journal, .area(home), .upcoming, .inbox, .area(work), .logbook]
+        let arrangement = SidebarArrangement(groups: [saved.map(\.token)])
+        let o = SidebarOutline(library.snapshot, arrangement: arrangement, collapsed: [.area(work), .area(home)], trash: false)
+        #expect(o.rows.map(\.list) == [.today, nil, .journal, nil, .area(home), nil, .upcoming, nil, .project(loose), nil, .inbox, nil, .area(work), nil, .logbook])
+    }
+
+    /// An order from before 0.7, when the sidebar began with other lists: the areas and projects keep mine, and nothing is lost.
+    @Test func anOlderOrderKeepsItsAreasAndProjects() throws {
+        let defaults = try #require(UserDefaults(suiteName: "sidebar-\(UUID().uuidString)"))
+        let old = SidebarArrangement(groups: [["logbook", "inbox"], ["notes", ListID.area(home).token], [ListID.area(work).token, "anytime", ListID.project(loose).token]],
+                                     inside: [ListID.area(work).token: [ListID.project(w2).token, ListID.project(w1).token], "notes": ["journal"]])
+        defaults.set(try JSONEncoder().encode(old), forKey: "sidebar.order")
+        order.defaults = defaults
+        #expect(outline().rows.map(\.list) == top + area(home, h1) + [nil] + area(work, w2, w1) + [nil, .project(loose)] + foot)
+        // One that says nothing of them is the usual order.
+        #expect(SidebarArrangement(before07: SidebarArrangement(groups: [["today", "inbox"]])) == .init())
+        order.reset(undo: nil)
+        let again = SidebarOrder()
+        again.defaults = defaults
+        #expect(again.arrangement == .init(), "the old one doesn't come back")
     }
 
     /// Every place any row can be let go: nothing is lost or shown twice, and only a project's area is ever written.
     @Test func noMoveLosesAnything() throws {
-        for collapsed in [[], [.notes], [.area(work), .area(home)]] as [Set<ListID>] {
+        for collapsed in [[], [.area(work)], [.area(work), .area(home)]] as [Set<ListID>] {
             let o = outline(collapsed), all = Set(outline().rows.compactMap(\.list))
             for from in o.rows.indices {
                 for to in 0...o.rows.count {
@@ -115,12 +137,11 @@ struct SidebarOutlineTests {
         again.defaults = defaults
         #expect(again.arrangement == order.arrangement && again.arrangement != .init())
 
-        let new = try #require(library.addProject("W3", area: work)), area = try #require(library.addArea("Garden"))
+        let new = try #require(library.addProject("W3", area: work)), garden = try #require(library.addArea("Garden"))
         library.delete(RecordRef(.project, w1))
         let lists = outline().rows.map(\.list)
-        #expect(Array(lists.prefix(3)) == [.today, nil, .inbox])
-        #expect(Array(lists.suffix(4)) == [.area(work), .project(w2), .project(new), nil] || lists.contains(.area(area)))
-        #expect(!lists.contains(.project(w1)) && lists.contains(.project(new)) && lists.contains(.area(area)))
+        #expect(Array(lists.prefix(3)) == [.today, .inbox, .upcoming])
+        #expect(!lists.contains(.project(w1)) && lists.contains(.project(new)) && lists.contains(.area(garden)))
 
         let before = order.arrangement
         order.reset(undo: undo)
@@ -130,10 +151,10 @@ struct SidebarOutlineTests {
     }
 
     @Test func whatIsFoldedIsRemembered() {
-        let folded = FoldedLists("\(work.uuidString),notes")
-        #expect(folded.lists == [.area(work), .notes])
+        let folded = FoldedLists("\(work.uuidString),\(home.uuidString)")
+        #expect(folded.lists == [.area(work), .area(home)])
         #expect(FoldedLists(folded.stored(in: library.snapshot)).lists == folded.lists)
         library.delete(RecordRef(.area, work))
-        #expect(FoldedLists(folded.stored(in: library.snapshot)).lists == [.notes])
+        #expect(FoldedLists(folded.stored(in: library.snapshot)).lists == [.area(home)])
     }
 }

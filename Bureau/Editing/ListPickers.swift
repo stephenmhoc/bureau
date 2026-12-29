@@ -23,7 +23,7 @@ struct MovePicker: View {
 
     private var all: [Destination] {
         let s = model.library.snapshot
-        var out = [Destination(title: "Inbox", symbol: "tray", tint: Palette.blue, level: 0, place: .inbox)]
+        var out = model.library.syncsInbox ? [Destination(title: "Inbox", symbol: "tray", tint: Palette.blue, level: 0, place: .inbox)] : []
         func add(_ p: Project, level: Int, area: String?) {
             let title = p.title.isEmpty ? "New Project" : p.title
             out.append(Destination(title: title, symbol: "circle", tint: Palette.blue, level: level, parent: area, place: .project(p.id)))

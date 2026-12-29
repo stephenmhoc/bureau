@@ -71,18 +71,8 @@ final class NotesTests: XCTestCase {
         pause()
         if button("Lists").exists { button("Lists").tap() }
         pause()
-        // On an iPhone the row shows and hides its folders, and the arrow at its end opens it.
-        if UIDevice.current.userInterfaceIdiom == .phone { row("All Notes").coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap() } else { row("All Notes").tap() }
+        row("Inbox").tap()
         XCTAssert(row("Camping").waitForExistence(timeout: 3), "it didn't come back")
-    }
-
-    func testMakingAFolderFromAllNotes() {
-        button("New Folder").tap()
-        XCTAssert(app.textFields["New Folder"].waitForExistence(timeout: 5))
-        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "its name can be typed right away")
-        app.typeText("Garden\n")
-        XCTAssert(app.textFields.matching(NSPredicate(format: "value == 'Garden'")).firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["New Folder"].exists, "folders don't go in folders")
     }
 
     /// A table made from the bar over the keyboard and filled by hand: its cells, never its Markdown.
@@ -258,7 +248,7 @@ final class NotesTests: XCTestCase {
 
     func testReadingAHandwrittenPage() {
         app.terminate()
-        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleNote", "Offsite_—_sync_and_agents", "-note.pageMode", "both"]
+        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleList", "inbox", "-BureauSampleNote", "Offsite_—_sync_and_agents", "-note.pageMode", "both"]
         app.launch()
         let paper = app.buttons["Handwritten page, Page 2 of Offsite"]
         XCTAssert(paper.waitForExistence(timeout: 10))
@@ -285,7 +275,8 @@ final class NotesTests: XCTestCase {
         // What I write can be undone with only the page showing: the text comes back with it.
         let text = app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Personal sync")).firstMatch
         XCTAssert(text.waitForExistence(timeout: 3))
-        text.tap()
+        // Its middle: the place `tap()` picks for itself can be on the to-dos.
+        text.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.typeText("Mine")
         app.typeKey("2", modifierFlags: [.command, .option])
         XCTAssert(button("Page").waitForExistence(timeout: 3) && button("Page").isSelected)

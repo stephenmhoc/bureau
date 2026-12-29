@@ -44,7 +44,7 @@ Bureau notes are stored as Markdown (CommonMark + GFM tables and task lists). Fo
 
 ## 2. Organisation
 
-- [ ] Folders, including nested folders (drag a folder onto another) — not yet compared
+- [x] Folders, including nested folders (drag a folder onto another) — deliberate difference: a note is in the Inbox, an area or a project, the same as a to-do. There are no folders (0.7)
 - [ ] Move note to folder via drag to sidebar or Move menu — not yet compared
 - [ ] Smart Folders built from rules (tags, dates, attachments, checklists, etc.) — not yet compared
 - [ ] Tags: typing #tag in a note body creates a tag; tag browser in sidebar — not yet compared

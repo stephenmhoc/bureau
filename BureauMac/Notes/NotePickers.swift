@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// Moves notes to an area or project, or out of either. Type to filter.
+/// Moves notes to the Inbox, an area or a project. Type to filter.
 struct NotePlacePicker: View {
     let ids: [UUID]
     let library: Library
@@ -20,12 +20,12 @@ struct NotePlacePicker: View {
         var place: NotePlace
     }
 
-    static func destinations(_ s: LibrarySnapshot) -> [Destination] {
+    static func destinations(in library: Library) -> [Destination] {
+        let s = library.snapshot
         func project(_ p: Project, _ indent: CGFloat) -> Destination {
             Destination(title: p.title.isEmpty ? "New Project" : p.title, symbol: "circle", indent: indent, place: NotePlace(project: p.id))
         }
-        var out = [Destination(title: "No List", symbol: "note.text", indent: 0, place: NotePlace())]
-        out += s.folders.map { Destination(title: $0.title.isEmpty ? "New Folder" : $0.title, symbol: "folder", indent: 0, place: NotePlace(area: $0.id)) }
+        var out = library.syncsInbox ? [Destination(title: "Inbox", symbol: "tray.fill", indent: 0, place: NotePlace())] : []
         out += s.projects.filter { $0.area == nil && $0.isOpen }.map { project($0, 0) }
         for a in s.areas {
             out.append(Destination(title: a.title.isEmpty ? "New Area" : a.title, symbol: areaSymbol(a.title), indent: 0, place: NotePlace(area: a.id)))
@@ -36,7 +36,7 @@ struct NotePlacePicker: View {
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let list = Self.destinations(library.snapshot).filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) }
+        let list = Self.destinations(in: library).filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) }
         FilteredPicker(prompt: "Move to…", nothing: "No list matches “\(query)”", query: $query, highlighted: $highlighted, focused: $focused, count: list.count) { i in
             library.moveNotes(ids, to: list[i].place, undo: undo)
             done()

@@ -41,10 +41,6 @@ struct BureauCommands: Commands {
                 .disabled(!canOpen)
             Button("New Area") { run { $0.newArea() } }
                 .disabled(!canOpen)
-            // ⇧⌘N where notes are showing, as in Apple Notes.
-            Button("New Folder") { run { $0.newFolder() } }
-                .keyboardShortcut(showsNotes ? KeyboardShortcut("n", modifiers: [.command, .shift]) : nil)
-                .disabled(!canOpen)
             Divider()
             Button("New Bureau Window") { openWindow(id: MainWindow.sceneID) }
                 .keyboardShortcut("n", modifiers: [.command, .control])
@@ -208,7 +204,7 @@ struct BureauCommands: Commands {
         CommandGroup(before: .sidebar) {
             Menu("Go To") {
                 ForEach(Array(ListID.builtIn.enumerated()), id: \.offset) { i, id in
-                    let button = Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen)
+                    let button = Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen || model.map { !id.exists(in: $0.library) } == true)
                     if i < 5 {
                         button.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                     } else {

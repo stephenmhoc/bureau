@@ -20,7 +20,10 @@ struct NoteEditorTests {
         window.orderBack(nil)
         defer { window.close() }
         try await quiet()
-        try await body(try #require(app.windows.allObjects.first), window)
+        let model = try #require(app.windows.allObjects.first)
+        // With the column of notes beside the page.
+        model.go(to: .notes)
+        try await body(model, window)
     }
 
     /// `ms` where something is timed or animated.
@@ -214,6 +217,27 @@ struct NoteEditorTests {
             e.page.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
             NoteEditor.saveAll()
             #expect(library.snapshot.note(e.id)?.body == "oneに")
+        }
+    }
+
+    @Test func aNoteOpensWhereItIsFiled() async throws {
+        try await inWindow { model, _ in
+            let work = try #require(library.addArea("Work")), site = try #require(library.addProject("Site", area: work))
+            let loose = try #require(library.addNote("Loose")), filed = try #require(library.addNote("Filed", in: NotePlace(project: site)))
+            model.go(to: .today)
+            model.revealNote(filed)
+            #expect(model.list == .areaNotes(work) && model.noteEditor?.id == filed)
+            model.revealNote(loose)
+            #expect(model.list == .inbox && model.noteEditor?.id == loose)
+            model.go(to: .areaBlog(work))
+            model.newNote()
+            let post = try #require(model.noteEditor?.id)
+            #expect(library.snapshot.note(post)?.isPost == true && library.snapshot.note(post)?.area == work && model.list == .areaBlog(work))
+            // On the sidebar: a blog makes posts of them, and the Inbox takes them out.
+            #expect(model.dropNotes([loose, filed], onSidebar: .areaBlog(work)))
+            #expect(library.snapshot.note(filed)?.project == site && library.snapshot.note(loose)?.area == work)
+            #expect(Set(library.snapshot.notes(in: .areaBlog(work)).map(\.id)) == [loose, filed, post])
+            #expect(model.dropNotes([loose], onSidebar: .inbox) && library.snapshot.note(loose)?.inInbox == true)
         }
     }
 

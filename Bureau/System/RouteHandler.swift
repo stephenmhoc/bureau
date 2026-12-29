@@ -44,9 +44,8 @@ extension ScreenModel {
             else if s.note(id) != nil { reveal(note: id) }
             else if s.project(id) != nil { go(to: .project(id)) }
             else if s.area(id) != nil { go(to: .area(id)) }
-            else if s.folder(id) != nil { go(to: .folder(id)) }
         case .newNote:
-            go(to: .notes)
+            go(to: library.inboxOrHome)
             newNote()
         case .add(let title, let notes, let list):
             if let list, exists(list) { go(to: list) }
@@ -56,7 +55,7 @@ extension ScreenModel {
         }
     }
 
-    private func exists(_ list: ListID) -> Bool { list.exists(in: library.snapshot) }
+    private func exists(_ list: ListID) -> Bool { list.exists(in: library) }
 }
 
 extension AppModel {

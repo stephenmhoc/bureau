@@ -241,7 +241,7 @@ struct MovePicker: View {
 
     private var destinations: [Destination] {
         let s = library.snapshot
-        var out = [Destination(id: "inbox", title: "Inbox", symbol: "tray.fill", indent: 0, placement: .inbox)]
+        var out = library.syncsInbox ? [Destination(id: "inbox", title: "Inbox", symbol: "tray.fill", indent: 0, placement: .inbox)] : []
         func project(_ p: Project, indent: CGFloat) {
             out.append(Destination(id: p.id.uuidString, title: p.title, symbol: "circle", indent: indent, placement: .project(p.id)))
             for h in s.headings where h.project == p.id && !h.archived {

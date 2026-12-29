@@ -218,11 +218,11 @@ struct CLITests {
         #expect(p.fields["tags"] == .array([.string("Errand"), .string("phone")]))
 
         let anytime = try plan(AddRequest(text: "Read tomorrow", when: "anytime"))
-        #expect(anytime.fields["when"] == "anytime" && anytime.placement == .inbox, "in Anytime, not the Inbox")
+        #expect(anytime.fields["when"] == nil && anytime.placement == .anytime, "in the default area, not the Inbox")
         #expect(try plan(AddRequest(text: "Read tomorrow", when: "none")).fields["when"] == nil)
         let inbox = try plan(AddRequest(text: "Thing #Work", list: "inbox"))
         #expect(inbox.placement == .inbox)
-        #expect(try plan(AddRequest(text: "Learn Welsh", when: "someday")).fields["when"] == "anytime", "there was a Someday once")
+        #expect(try plan(AddRequest(text: "Learn Welsh", when: "someday")).placement == .anytime, "there was a Someday once")
     }
 
     @Test func addsOneThatRepeats() throws {

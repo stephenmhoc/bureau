@@ -111,6 +111,28 @@ extension Device {
         #expect(try server.currentSeq() == seq && !mac.store.isResyncing() && server.pull(mac.store.nextPull(), as: mac.principal).records.isEmpty)
     }
 
+    /// What a newer app wrote is sent back by one that doesn't know it, apart from the rest: a server that doesn't either refuses only that.
+    @Test func whatANewerAppWroteGoesBackToo() throws {
+        let first = try ServerStore()
+        let backup = try first.backup()
+        try mac.store.perform(.create(["title": "Milk", "state": "open"]), on: todo)
+        try mac.sync(with: first); try phone.sync(with: first)
+        var state = try #require(try phone.store.record(todo))
+        let made = try #require(state.clocks["title"]), clock = HLC(millis: made.millis, counter: made.counter + 1, node: made.node)
+        (state.fields["colour"], state.clocks["colour"]) = ("red", clock)
+        try phone.store.apply(PullResponse(records: [state], cursor: phone.store.cursor(), more: false))
+        #expect(try phone.store.record(todo)?.fields["colour"] == "red")
+
+        let server = try ServerStore(path: backup.path)
+        try phone.store.rejoin(try #require(try server.pull(phone.store.nextPull(), as: phone.principal).lost))
+        try phone.store.apply(server.pull(phone.store.nextPull(), as: phone.principal))
+        let sent = try phone.store.pending()
+        #expect(sent.contains { $0.kind == .set(["colour": "red"]) && $0.clock == clock })
+        #expect(sent.allSatisfy { if case .create(let f) = $0.kind { f["colour"] == nil } else { true } })
+        try phone.sync(with: server)
+        #expect(try server.record(todo)?.fields["title"] == "Milk" && phone.store.rejected().count == 1)
+    }
+
     /// A device that hadn't heard of anything the server lost has nothing to do, and doesn't start again.
     @Test func aDeviceThatMissedNothingGoesOn() throws {
         let first = try ServerStore()

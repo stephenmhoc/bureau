@@ -38,11 +38,8 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var title: String
     public var notes: String
     public var state: TodoState
-    /// `when`: a day, or nil for no date. Anytime chosen on purpose is `isAnytime`.
+    /// A day, or nil for no date. `anytime`, how older apps take one with no list out of the Inbox, is no date, and so is `someday`.
     public var when: Day?
-    /// Stored as `when: "anytime"`: no date, but sorted out of the Inbox. Only matters for a to-do with no list.
-    /// `someday`, from when there was such a list or from an older app, reads the same.
-    public var isAnytime: Bool
     public var evening: Bool
     public var deadline: Day?
     public var reminder: Date?
@@ -75,13 +72,10 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var isOpen: Bool { state == .open }
     public var isDone: Bool { state == .completed || state == .canceled }
     public var isRepeating: Bool { repeatRule.map { !$0.isNull } ?? false }
-    /// In the Inbox: no list and no `when` at all, not even Anytime.
-    public var inInbox: Bool { area == nil && project == nil && heading == nil && when == nil && !isAnytime }
+    /// In the Inbox: no list, whatever its date. The one rule for to-dos and notes, so nothing can be in no list at all.
+    public var inInbox: Bool { area == nil && project == nil && heading == nil }
     /// `when` as stored.
-    public var whenValue: Value {
-        if let when { return .string(when.description) }
-        return isAnytime ? "anytime" : .null
-    }
+    public var whenValue: Value { when.map { .string($0.description) } ?? .null }
     /// Made by an agent rather than me.
     public var agentName: String? { createdBy.agentName }
 
@@ -92,9 +86,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
         title = f["title"]?.string ?? ""
         notes = f["notes"]?.string ?? ""
         state = f["state"]?.string.flatMap(TodoState.init(rawValue:)) ?? .open
-        let w = f["when"]?.string
-        isAnytime = w == "anytime" || w == "someday"
-        when = w.flatMap(Day.init)
+        when = f["when"]?.string.flatMap(Day.init)
         evening = f["evening"]?.bool ?? false
         deadline = f["deadline"]?.string.flatMap(Day.init)
         reminder = f["reminder"]?.string.flatMap(ISO.date)
@@ -155,34 +147,21 @@ public struct Area: Hashable, Sendable, Identifiable {
     public var id: UUID
     public var title: String
     public var sortKey: String
+    /// The site its posts go to unless I choose another, by `PublishSite.id`.
+    public var blog: String?
+    /// Made as a folder of notes, before 0.7: see `Library.retireFolders()`.
+    var wasFolder: Bool
 
     public var ref: RecordRef { RecordRef(.area, id) }
 
     public init?(_ s: RecordState) {
-        guard s.ref.type == .area, !s.deleted, !NoteFolder.isFolder(s) else { return nil }
+        guard s.ref.type == .area, !s.deleted else { return nil }
         id = s.ref.id
         title = s.fields["title"]?.string ?? ""
         sortKey = s.fields["sortKey"]?.string ?? ""
+        blog = s.fields[Schema.blog]?.string
+        wasFolder = s.fields["holds"]?.string == "notes"
     }
-}
-
-/// A folder of notes. It's stored as an area that `holds` notes, so a note says it's in one with its `area`.
-public struct NoteFolder: Hashable, Sendable, Identifiable {
-    public var id: UUID
-    public var title: String
-    public var sortKey: String
-
-    public var ref: RecordRef { RecordRef(.area, id) }
-
-    public init?(_ s: RecordState) {
-        guard s.ref.type == .area, !s.deleted, Self.isFolder(s) else { return nil }
-        id = s.ref.id
-        title = s.fields["title"]?.string ?? ""
-        sortKey = s.fields["sortKey"]?.string ?? ""
-    }
-
-    /// Whether an area's record, in the Trash or not, is a folder's.
-    public static func isFolder(_ s: RecordState) -> Bool { s.ref.type == .area && s.fields["holds"]?.string == "notes" }
 }
 
 public struct Heading: Hashable, Sendable, Identifiable {

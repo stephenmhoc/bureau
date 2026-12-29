@@ -133,8 +133,8 @@ final class ScreenModel {
     /// back to the lists.
     func followSession(isCompact: Bool) {
         guard let shown else { return }
-        if session.list != shown || !shown.exists(in: library.snapshot) {
-            let next = session.list != shown && session.list.exists(in: library.snapshot) ? session.list : .today
+        if session.list != shown || !shown.exists(in: library) {
+            let next = session.list != shown && session.list.exists(in: library) ? session.list : .today
             self.shown = isCompact ? nil : next
         }
     }
@@ -158,9 +158,9 @@ final class ScreenModel {
         if library.questionBeforeDeleting(ref) == nil { deleteList(ref) } else { deletingList = ref }
     }
 
-    func deleteList(_ ref: RecordRef) {
+    func deleteList(_ ref: RecordRef, keepingContents: Bool = false) {
         flushEdits()
-        Self.animated { session.deleteList(ref) }
+        Self.animated { session.deleteList(ref, keepingContents: keepingContents) }
     }
 
     // MARK: The open note
@@ -315,23 +315,14 @@ final class ScreenModel {
         start(d.placement, d.section)
     }
 
-    /// In the area I'm in, or the one of the project I'm in.
-    func newProject() {
-        let area: UUID? = switch shown {
-        case .area(let a): a
-        case .project(let p): library.snapshot.project(p)?.area
-        default: nil
-        }
-        guard let id = library.addProject("", area: area, undo: undo) else { return }
+    /// The area I'm in, or the one of the project I'm in.
+    var shownArea: UUID? { if case .project(let p) = shown { library.snapshot.project(p)?.area } else { shown?.area } }
+
+    /// - Parameter area: nil for the one I'm in, or else the default area: every project is in one.
+    func newProject(in area: UUID? = nil) {
+        guard let id = library.addProject("", area: area ?? shownArea ?? library.defaultArea, undo: undo) else { return }
         renaming = RecordRef(.project, id)
         go(to: .project(id))
-    }
-
-    /// A folder of notes, with its name ready to type.
-    func newFolder() {
-        guard let id = library.addFolder("", undo: undo) else { return }
-        renaming = RecordRef(.area, id)
-        go(to: .folder(id))
     }
 
     func newArea() {

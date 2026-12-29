@@ -303,13 +303,14 @@ struct NewTodoTests {
     }
 
     @Test func listsSetWhen() throws {
+        let area = try #require(library.addArea("Home"))
         for (list, home) in [(ListID.inbox, ListID.inbox), (.today, .today), (.anytime, .anytime)] {
             let id = try NewTodo(title: "In \(list.token)", list: list).add(to: library)
             #expect(library.list(home).allTodos.contains { $0.id == id })
         }
         // A When of its own says more than the list.
         let id = try NewTodo(title: "Later", list: .today, when: .anytime).add(to: library)
-        #expect(library.snapshot.todo(id)?.isAnytime == true)
+        #expect(library.snapshot.todo(id)?.when == nil && library.snapshot.todo(id)?.area == area)
     }
 
     @Test func aListThatIsGoneIsAnError() {
@@ -374,7 +375,8 @@ struct ListGlanceTests {
             Badge.requests(library.snapshot, c, today: library.today, calendar: calendar).map { $0.content.badge?.intValue }
         }
         #expect(badges(.today) == [1, 2, 2])
-        #expect(badges(.todayAndInbox) == [2, 3, 3])
+        // With no areas they're all in the Inbox, and one for today counts once.
+        #expect(badges(.todayAndInbox) == [3, 3, 3])
         #expect(badges(.none) == [0, 0, 0])
         for r in Badge.requests(library.snapshot, .today, today: library.today, calendar: calendar) {
             #expect(r.content.title.isEmpty && r.content.body.isEmpty && r.content.sound == nil)

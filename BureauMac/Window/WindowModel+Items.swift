@@ -13,21 +13,15 @@ extension WindowModel {
 
     /// Whether any target is in a project or area.
     var canRemoveFromList: Bool {
-        guard list != .trash else { return false }
+        guard list != .trash, library.syncsInbox else { return false }
         return targets.compactMap(library.snapshot.todo).contains { $0.area != nil || $0.project != nil || $0.heading != nil }
     }
 
-    /// Takes the targets out of their project or area. They keep their When, and stay out of the Inbox.
+    /// Takes the targets out of their project or area, to the Inbox. They keep their When.
     func removeFromList() {
         let todos = commandTargets().compactMap(library.snapshot.todo).filter { $0.area != nil || $0.project != nil || $0.heading != nil }
         guard !todos.isEmpty else { return }
-        groupUndo("Remove From Project") {
-            for t in todos {
-                var f: Fields = ["area": .null, "project": .null, "heading": .null]
-                if t.when == nil { f["when"] = "anytime" }
-                library.set(t.ref, f, undo: undo)
-            }
-        }
+        groupUndo("Move to Inbox") { library.move(todos.map(\.id), to: .inbox, undo: undo) }
         if expanded != nil { expanded = nil }
     }
 

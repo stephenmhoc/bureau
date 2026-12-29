@@ -38,11 +38,13 @@ extension LibraryTests {
         let area = try #require(library.addArea("Home"))
         let changes: [(UUID) -> Void] = [{ self.library.setWhen([$0], .anytime) },
                                          { self.library.setWhen([$0], nil) }, { self.library.move([$0], to: .anytime) },
-                                         { self.library.move([$0], to: .anytime) }, { self.library.move([$0], to: .inbox) }]
+                                         { self.library.move([$0], to: .anytime) }]
         for change in changes {
             let id = try #require(library.addTodo("r", at: .today(evening: false), fields: ["reminder": .string(ISO.string(at(today, 18)))]))
-            library.move([id], to: .area(area))
-            #expect(try todo(id).reminder == at(today, 18), "a new list keeps the date, so the reminder too")
+            for list in [TodoPlacement.inbox, .area(area)] {
+                library.move([id], to: list)
+                #expect(try todo(id).reminder == at(today, 18), "a new list keeps the date, so the reminder too")
+            }
             change(id)
             #expect(try todo(id).reminder == nil)
         }

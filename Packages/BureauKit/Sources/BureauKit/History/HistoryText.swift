@@ -195,7 +195,7 @@ private struct Words {
         let names = fields.compactMap { ["title": "title", "notes": "notes", "state": "status", "status": "status", "when": "date",
                                          "deadline": "deadline", "reminder": "reminder", "checklist": "checklist", "tags": "tags",
                                          "repeat": "repeat rule", "area": "list", "project": "list", "heading": "list",
-                                         "sortKey": "order", "todayKey": "order"][$0] }
+                                         "sortKey": "order", "todayKey": "order", Schema.blog: "blog", Schema.post: "blog"][$0] }
         let list = Set(names).sorted()
         return list.isEmpty ? ["Changed"] : ["Changed its " + list.formatted(.list(type: .and).locale(text.locale))]
     }
@@ -227,12 +227,15 @@ private struct Words {
         let moves = entry.changes.contains { ["area", "project", "heading"].contains($0.field) && ($0.outcome == .superseded) == lost && $0.outcome != .unchanged }
         out += details(creating: false, movedList: moves)
         if has("archived") { out.append(to("archived").bool == true ? "Archived" : "Unarchived") }
+        if has(Schema.post) { out.append(to(Schema.post).bool == true ? "Added to the blog" : "Removed from the blog") }
+        if has(Schema.blog) { out.append(to(Schema.blog).string.map { "Posts go to \(Library.blogAddress($0))" } ?? "Posts go to no blog of its own") }
+        if has("holds") { out.append("Made an ordinary area") }
         if has(Schema.discarded) { out.append(to(Schema.discarded).bool == true ? "Taken away" : "Brought back") }
         if out.isEmpty, has("sortKey", "todayKey") { out.append("Reordered") }
         let known: Set<String> = ["title", "state", "status", "completedAt", "completedBy", "area", "project", "heading", "when", "evening",
                                   "deadline", "reminder", "repeat", "checklist", "tags", "notes", "needsYou", "assignee", "archived",
                                   "progress", "question", "reply", "result",
-                                  Schema.discarded, "sortKey", "todayKey"]
+                                  Schema.discarded, Schema.post, Schema.blog, "holds", "sortKey", "todayKey"]
         for field in fields.subtracting(known).sorted() { out.append("Changed \(field)") }
         return out
     }
@@ -326,7 +329,8 @@ private struct Words {
 
     private func moved() -> String {
         if let place = place() { return "Moved to \(place)" }
-        if type == .todo, let when = changes["when"], when.to.isNull, changes["area"] != nil, changes["project"] != nil { return "Moved to the Inbox" }
+        // An older app took one out of its list and not to the Inbox by writing `anytime` with it.
+        if [.todo, .note].contains(type), changes["area"] != nil, changes["project"] != nil, changes["when"]?.to.string != "anytime" { return "Moved to the Inbox" }
         // Taken out of a list: say which, if the change replaced it.
         for (field, type) in [("heading", RecordType.heading), ("project", .project), ("area", .area)] {
             if let id = from(field)?.string.flatMap(UUID.init(uuidString:)), let t = text.title(RecordRef(type, id)), !t.isEmpty {
