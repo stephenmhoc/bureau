@@ -255,7 +255,8 @@ struct NotesTests {
     /// Typing, saving, syncing and the other device's edits in any order. When the two write in different paragraphs there's
     /// never a question; when they may write in the same ones, nothing typed is gone without one, or a copy beside the note.
     @Test(arguments: [false, true]) func anyOrderOfTypingSavingAndArriving(clashing: Bool) async throws {
-        for seed in 1...150 as ClosedRange<UInt64> {
+        // The same ones each time, so more are only worth it when notes or merging change: BUREAU_CONVERGENCE_RUNS=150.
+        for seed in 1...(ProcessInfo.processInfo.environment["BUREAU_CONVERGENCE_RUNS"].flatMap(UInt64.init) ?? 40) {
             // Others need the main actor too, some within a time.
             await Task.yield()
             var rng = SplitMix(state: seed &* 0x9E37_79B9_7F4A_7C15)

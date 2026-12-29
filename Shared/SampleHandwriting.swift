@@ -100,7 +100,18 @@ enum SampleHandwriting {
     /// As the tablet's own pages are.
     static let size = CGSize(width: 1404, height: 1872)
 
+    /// Drawn once: it's slow, and the same each time.
     static func image(of page: Page) -> Data? {
+        let key = "\(page.document)#\(page.page)"
+        if let done = drawn[key] { return done }
+        let png = draw(page)
+        drawn[key] = png
+        return png
+    }
+
+    private static var drawn: [String: Data] = [:]
+
+    private static func draw(_ page: Page) -> Data? {
         guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))

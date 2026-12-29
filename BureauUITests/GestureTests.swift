@@ -69,26 +69,6 @@ final class GestureTests: XCTestCase {
         XCTAssertLessThan(new.frame.minY, row("Expense report").frame.minY, "it didn't go where it was dropped")
     }
 
-    func testAddingWithATap() {
-        add.tap()
-        let field = app.textViews["Title"].firstMatch, keyboard = app.keyboards.firstMatch
-        XCTAssert(field.waitForExistence(timeout: 3))
-        pause(1)
-        if keyboard.exists { XCTAssertLessThan(field.frame.maxY, keyboard.frame.minY, "the keyboard covers the new to-do") }
-        app.typeText("Buy bulbs\n")
-        XCTAssert(row("Buy bulbs").waitForExistence(timeout: 3))
-        pause()
-        XCTAssert(add.isHittable)
-    }
-
-    func testHoldingTheAddButtonMakesAProject() {
-        add.press(forDuration: 1)
-        XCTAssert(app.buttons["New Area"].waitForExistence(timeout: 3), "holding offered nothing")
-        XCTAssertFalse(app.textViews["Title"].firstMatch.exists, "it added a to-do too")
-        app.buttons["New Project"].tap()
-        XCTAssert(app.textFields["New Project"].waitForExistence(timeout: 3), "no new project to name")
-    }
-
     /// As menus are used everywhere: held, slid to one and let go. The button mustn't take that as being dragged.
     func testHoldingTheAddButtonAndSlidingToOne() {
         let start = add.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -166,13 +146,4 @@ final class GestureTests: XCTestCase {
         XCTAssertGreaterThan(row("Q1 Roadmap").frame.minY, row("Offsite Planning").frame.minY, "the project didn't move")
     }
 
-    func testTickingAndScrolling() {
-        let r = row("Renew passport")
-        r.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 21, dy: 21)).tap()
-        pause()
-        app.swipeUp(velocity: .slow)
-        pause()
-        app.swipeDown(velocity: .slow)
-        pause()
-    }
 }

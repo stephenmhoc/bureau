@@ -295,15 +295,22 @@ struct Device {
     }
 
     /// The long soak: `BUREAU_CONVERGENCE_RUNS=10000 swift test --filter soak`.
-    @Test func soak() throws {
+    @Test func soak() async throws {
         let env = ProcessInfo.processInfo.environment
         let runs = env["BUREAU_CONVERGENCE_RUNS"].flatMap(Int.init) ?? 20
         let start = env["BUREAU_CONVERGENCE_START"].flatMap(Int.init) ?? 0
-        var conflicts = 0
-        for i in start..<(start + runs) {
-            conflicts += try run(seed: UInt64(1_000 + i) &* 0x9E37_79B9_7F4A_7C15, devices: 2 + i % 4, steps: 120 + (i % 5) * 60, quiet: true)
-        }
+        let conflicts = try await together(start..<(start + runs)) {
+            try run(seed: UInt64(1_000 + $0) &* 0x9E37_79B9_7F4A_7C15, devices: 2 + $0 % 4, steps: 120 + ($0 % 5) * 60, quiet: true)
+        }.reduce(0, +)
         #expect(conflicts > 0, "the soak never produced a conflict")
+    }
+}
+
+/// Runs of a random test on every core, rather than one after another.
+func together<T: Sendable>(_ all: some Sequence<Int>, _ body: @escaping @Sendable (Int) throws -> T) async throws -> [T] {
+    try await withThrowingTaskGroup(of: T.self) { group in
+        for i in all { group.addTask { try body(i) } }
+        return try await group.reduce(into: []) { $0.append($1) }
     }
 }
 

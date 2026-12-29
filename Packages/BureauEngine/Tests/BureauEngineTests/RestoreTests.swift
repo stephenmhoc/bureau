@@ -617,9 +617,9 @@ extension Device {
     }
 
     /// `BUREAU_CONVERGENCE_RUNS=2000 swift test --filter randomHistoriesSurviveARestore` for longer.
-    @Test func randomHistoriesSurviveARestore() throws {
+    @Test func randomHistoriesSurviveARestore() async throws {
         let runs = ProcessInfo.processInfo.environment["BUREAU_CONVERGENCE_RUNS"].flatMap(Int.init) ?? 40
         // The first few once doubled lines, after two restores.
-        for i in [425, 1594, 1611, 1625] + Array(0..<runs) { try run(seed: UInt64(77 + i) &* 0x9E37_79B9_7F4A_7C15, devices: 2 + i % 3, steps: 150 + i % 4 * 60) }
+        _ = try await together([425, 1594, 1611, 1625] + Array(0..<runs)) { try Self().run(seed: UInt64(77 + $0) &* 0x9E37_79B9_7F4A_7C15, devices: 2 + $0 % 3, steps: 150 + $0 % 4 * 60) }
     }
 }

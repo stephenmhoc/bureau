@@ -19,10 +19,10 @@ struct NoteLinkTests {
         window.contentView = NSHostingView(rootView: MainWindow().environment(library).environment(app))
         window.orderBack(nil)
         defer { window.close() }
-        try await settle(400)
+        try await quiet()
         let model = try #require(app.windows.allObjects.first), id = try #require(library.addNote("Trip", body: text))
         model.revealNote(id)
-        try await settle(150)
+        try await quiet()
         let editor = try #require(model.noteEditor)
         editor.linking.pasteboard = NSPasteboard.withUniqueName()
         window.makeFirstResponder(editor.page)
@@ -31,7 +31,8 @@ struct NoteLinkTests {
         editor.linking.popover?.close()
     }
 
-    private func settle(_ ms: Int = 60) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+    /// `ms` where something is timed or animated.
+    private func settle(_ ms: Int? = nil) async throws { if let ms { try await Task.sleep(for: .milliseconds(ms)) } else { try await quiet() } }
 
     private func type(_ s: String, in e: NoteEditor) {
         for c in s { e.page.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }

@@ -30,7 +30,8 @@ things fit together.
 
 ```sh
 xcodegen generate                         # after changing project.yml or adding files; the .xcodeproj is committed
-(cd Packages/BureauCore && swift test)    # a package on the Mac; likewise BureauEngine, BureauKit, GhostKit, and Server
+(cd Packages/BureauCore && swift test -Xswiftc -O)    # optimized, which is much faster; a package on the Mac; likewise BureauEngine, BureauKit, GhostKit, and Server
+scripts/test-all.sh                       # everything below that must pass before a commit or release, side by side; --ui adds the agents journey and gestures
 scripts/test-linux.sh                     # every package's swift test on Linux (swift:6.2, on docker-server)
 scripts/test-linux.sh Packages/BureauCore -- --filter Merge   # one package, some tests
 scripts/test-app.sh                       # iPhone app tests in the simulator (SIM="iPhone 18 Pro")

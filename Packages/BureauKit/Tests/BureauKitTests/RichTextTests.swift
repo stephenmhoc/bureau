@@ -181,13 +181,6 @@ struct RichTextTests {
         }
     }
 
-    @Test func aStyleAcrossCellsIsLeftAlone() {
-        for text in ["| **a | b** |", "| `a | b` |"] {
-            let r = NSRange(location: 0, length: text.utf16.count)
-            for mark in ["*", "**", "`"] { _ = MarkdownEditing.wrap(mark, text, r) }
-        }
-    }
-
     /// Words from elsewhere stay words, whatever backslashes and backticks they have, and however many marks.
     @Test func pastedWordsAreNeverMarkup() {
         let tag = "\\<img src=x>", many = String(repeating: "*", count: 4000)

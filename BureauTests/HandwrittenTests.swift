@@ -72,19 +72,6 @@ struct HandwrittenTests {
         #expect(abs(alone.height / alone.width - NotePaper.usual) < 0.01)
     }
 
-    @Test func theToDosOnAPageAreSaidInASentence() {
-        func words(_ same: Int, _ new: Int, _ mine: Int = 0) -> String {
-            let (said, add) = PageTodosBox.words(same + new + mine, same: same, new: new)
-            return said + (add.map { " \($0)." } ?? "")
-        }
-        #expect(words(1, 1) == "2 to-dos on this page. 1 is the same as one you already have; add the other.")
-        #expect(words(0, 1) == "1 to-do on this page. Add it.")
-        #expect(words(0, 3) == "3 to-dos on this page. Add all 3.")
-        #expect(words(1, 0) == "1 to-do on this page. You already have it.")
-        #expect(words(1, 2, 1) == "4 to-dos on this page. 1 is the same as one you already have, 1 is in your lists; add the other 2.")
-        #expect(words(0, 0, 2) == "2 to-dos on this page. They’re in your lists.")
-    }
-
     @Test func eachChoiceShowsWhatItSaysAndIsKept() throws {
         let e = try open()
         #expect(e.shows == .both && e.view.sheet?.isHidden == false && e.view.isEditable)

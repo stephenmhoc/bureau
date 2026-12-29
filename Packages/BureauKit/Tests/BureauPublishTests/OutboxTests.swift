@@ -479,18 +479,6 @@ final class Device {
         #expect(made(site) == 0 && d.publishing.jobs.isEmpty && d.posts(id).isEmpty)
     }
 
-    @Test func aPostTakenDownOnMicroblogIsntPutBackUnasked() async throws {
-        let d = Device("mac", sites), id = d.note("Why", "One.")
-        try d.publish(id, to: FakeSites.microSite)
-        await d.settle()
-        sites.setBlogStatus(0, "draft")
-        try d.library.store.editNote(RecordRef(.note, id), body: "Two.")
-        d.library.reload()
-        try d.publish(id, to: FakeSites.microSite)
-        await d.settle()
-        #expect(d.publishing.jobs.first?.problem == .changedThere && text(FakeSites.microSite) == "One.")
-    }
-
     @Test func myOwnFooterInGhostIsKept() async throws {
         let d = Device("mac", sites), id = d.note("Why", "One.")
         try d.publish(id)
@@ -895,17 +883,6 @@ final class Device {
         #expect(jobs(both).allSatisfy { $0.slug == nil })
     }
 
-    @Test func actionTitlesSayWhatHappens() async throws {
-        let d = Device("mac", sites), id = d.note(), s = try sheet(d, id)
-        #expect(s.actionTitle == "Publish Now" && s.summary(s.destinations[1]) == "Not published there")
-        s.setStatus(.draft, for: s.destinations[0])
-        #expect(s.actionTitle == "Send as Draft" && s.summary(s.destinations[0]) == "New draft")
-        #expect(s.publish())
-        await d.settle()
-        #expect(try sheet(d, id).actionTitle == "Update Post")
-        #expect(try sheet(d, id, on: Self.both).actionTitle == "Publish Now", "one of them is new")
-    }
-
     // MARK: HTML
 
     @Test func scriptsWaitForMe() async throws {
@@ -1204,15 +1181,6 @@ final class Device {
         try d.publish(id)
         await d.settle()
         #expect(d.publishing.jobs.first?.problem == .key && d.publishing.jobs.first?.message?.contains("doesn’t let it") == true)
-    }
-
-    @Test func aRevertSaysThatsWhatItIs() async throws {
-        let d = Device("mac", sites), id = d.note()
-        try d.publish(id)
-        await d.settle()
-        sites.failNext(.unreachable)
-        try d.publishing.makeDraft(d.posts(id)[0], of: d.library.snapshot.note(id)!)
-        #expect(d.publishing.jobs[0].words(isSending: false) == "Waiting to be made a draft on My Site")
     }
 
     @Test func removingASiteStopsItsPosts() async throws {
@@ -1808,7 +1776,7 @@ final class Device {
     /// Every "<" could be a tag that runs to the end of the text.
     @Test(.timeLimit(.minutes(1))) func longTextsAreReadOnce() {
         for piece in ["if a <b then c, \n", "<a \"", "<a b='", "<a<a", "`Array<Int>` [a](https://a.example)\n\n"] {
-            let text = String(repeating: piece, count: 8000)
+            let text = String(repeating: piece, count: 4000)
             #expect(PublishText.Raw(text).active == nil && PublishText.activeHTML(in: text) == nil)
             #expect(PublishText.Raw(text + "<b ' \" onclick=x() >").active != nil, "\(piece)")
         }

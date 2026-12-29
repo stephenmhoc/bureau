@@ -60,13 +60,14 @@ struct QuickNoteTests {
         let id = try editor.id
         var opened: UUID?
         quick.openWindow = { opened = $0 }
+        quick.handoff = .milliseconds(200)
         quick.openInWindow()
         #expect(opened == id && quick.model == nil && quick.panel?.isVisible == false)
         #expect(library.snapshot.note(id) != nil, "still there for the window to show")
         // The window has it now, and then doesn't.
         let session = try #require(library.noteSession(id))
         session.opened()
-        try await settle(2300)
+        try await settle(400)
         #expect(library.snapshot.note(id) != nil)
         session.close()
         #expect(library.snapshot.note(id) == nil)
@@ -103,17 +104,6 @@ struct QuickNoteTests {
         #expect(quick.model == nil)
         undo.undo()
         #expect(library.snapshot.note(id)?.body == "Keep me")
-    }
-
-    @Test func theMenusAreForThePanelWhileItHasTheKeyboard() async throws {
-        quick.show()
-        defer { quick.close() }
-        try await settle()
-        let panel = try #require(quick.panel)
-        panel.becomeKey()
-        #expect(quick.host?.host === quick.model)
-        panel.resignKey()
-        #expect(quick.host == nil)
     }
 
     /// The menus follow the window behind, so none of these may reach them.

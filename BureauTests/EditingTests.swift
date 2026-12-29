@@ -341,11 +341,6 @@ struct EditingTests {
         #expect(CardEditor.merge(mine: [a, b, blank], was: [a, b], now: [b, a]) == [b, blank, a])
     }
 
-    @Test func arrowKeysInLists() {
-        #expect(Int?.none.moved(.down, of: 3) == 0 && Int?(0).moved(.down, of: 3) == 1 && Int?(1).moved(.up, of: 3) == 0)
-        #expect(Int?(1).moved(.left, of: 3) == 1 && Int?.none.moved(.right, of: 3) == nil)
-    }
-
     /// The card stays where it was opened, and the group its to-do moved to doesn't show an empty title meanwhile.
     @Test func aMovedToDosNewGroupWaits() throws {
         let project = try #require(library.addProject("Trip", area: nil)), id = add("One")

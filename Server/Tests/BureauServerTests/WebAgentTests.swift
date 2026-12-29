@@ -243,7 +243,7 @@ import FoundationNetworking
     }
 
     @Test func strangersCantLockAnAgentOut() async throws {
-        let web = try Web { $0.unknownKeys = .init(capacity: 3, perSecond: 0.01) }, key = try web.key()
+        let web = try Web { $0.unknownKeys = .init(capacity: 3, perSecond: 0.01); $0.keysReadAgain = 0.3 }, key = try web.key()
         try await web.run { c in
             var last = 0
             for _ in 0..<6 { last = try await c.call("today", key: AuthStore.randomToken(prefix: "bur_")).status }
@@ -252,7 +252,7 @@ import FoundationNetworking
             #expect(try await c.call("today", key: key).status == 200)
             // Made in the middle of it.
             let new = try web.key("duet")
-            try await Task.sleep(for: .seconds(5.1))
+            try await Task.sleep(for: .seconds(0.4))
             #expect(try await c.call("today", key: new).status == 200)
         }
     }

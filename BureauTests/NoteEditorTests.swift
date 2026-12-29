@@ -56,7 +56,7 @@ struct NoteEditorTests {
         e.view.insertText("my ")
         e.view.selectedRange = NSRange(location: 11, length: 5)
         try arrive(e.id, "zero\none\ntwo\nthree\n")
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         #expect(e.view.text == "zero\none\ntwo\nmy three\n")
         #expect((e.view.text as NSString).substring(with: e.view.selectedRange) == "three")
         #expect(body(e) == e.view.text)
@@ -76,9 +76,9 @@ struct NoteEditorTests {
         e.view.becomeFirstResponder()
         e.view.selectedRange = NSRange(location: 3, length: 0)
         e.view.insertText(" mine")
-        try await Task.sleep(for: .milliseconds(50))
+        try await quiet()
         try arrive(e.id, "one\ntwo\nthree, theirs\n")
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         #expect(e.view.text == "one mine\ntwo\nthree, theirs\n")
         let undo = try #require(e.view.undoManager)
         #expect(undo.canUndo)
@@ -92,7 +92,7 @@ struct NoteEditorTests {
         // An edit alone, with nothing of mine, leaves nothing to undo.
         while undo.canUndo { undo.undo() }
         try arrive(e.id, "one\ntwo\nthree, theirs again\n")
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         #expect(!undo.canUndo)
     }
 
@@ -143,7 +143,7 @@ struct NoteEditorTests {
             #expect(e.session.text == "one\n", "half a word was handed over")
         }
         e.view.unmarkText()
-        try await Task.sleep(for: .milliseconds(50))
+        try await quiet()
         #expect(e.session.text == "one日本\n")
         undo.undo()
         #expect(e.view.text == "one\n" && e.session.text == "one\n")
@@ -185,7 +185,7 @@ struct NoteEditorTests {
         #expect(e.session.title == "Trip to Rome" && e.view.title.undoManager?.canUndo == true)
         e.session.save()
         library.set(RecordRef(.note, e.id), ["title": "Summer holiday"])
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         #expect(e.view.title.text == "Summer holiday" && e.view.title.undoManager?.canUndo == false)
     }
 
@@ -206,13 +206,13 @@ struct NoteEditorTests {
         e.view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
         #expect(e.view.markedTextRange != nil)
         try arrive(e.id, "one, theirs\ntwo\nthree\n")
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         #expect(e.view.markedTextRange != nil, "the word ended")
         #expect(e.view.text == "one\ntwo\nthreeに\n")
         e.view.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0))
         e.view.unmarkText()
         e.view.insertText("!")
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         #expect(e.view.text == "one, theirs\ntwo\nthree日本!\n")
         #expect(e.session.text == e.view.text)
         #expect(e.session.conflict == nil)
@@ -224,9 +224,9 @@ struct NoteEditorTests {
         e.view.selectedRange = NSRange(location: 13, length: 0)
         e.view.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0))
         try arrive(e.id, "one, theirs\ntwo\nthree\n")
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         e.view.unmarkText()
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         #expect(e.view.text == "one, theirs\ntwo\nthree日本\n")
         #expect(e.session.text == e.view.text)
     }
@@ -271,7 +271,7 @@ struct NoteEditorTests {
         try arrive(e.id, "one, theirs\ntwo\nthree\n")
         // Before the editor has heard of it.
         e.view.insertText("!")
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         #expect(e.view.text == "one, theirs\ntwo\nthree!\n")
         e.session.save()
         #expect(body(e) == e.view.text)
@@ -538,9 +538,9 @@ struct NoteEditorTests {
         e.view.becomeFirstResponder()
         let word = try #require(e.view.textRange(NSRange(location: 0, length: 3)))
         try arrive(e.id, "one\nteh cat\n")
-        try await Task.sleep(for: .milliseconds(100))
+        try await quiet()
         if e.view.text(in: word) == "teh" { e.view.replace(word, withText: "the") }
-        try await Task.sleep(for: .milliseconds(50))
+        try await quiet()
         #expect(["one\nteh cat\n", "one\nthe cat\n"].contains(e.view.text))
         #expect(e.session.text == e.view.text)
     }
@@ -564,9 +564,14 @@ struct NoteEditorTests {
         e.view.becomeFirstResponder()
         e.page.covered.bottom = 300
         e.page.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(600))
-        let caret = e.view.caretRect(for: try #require(e.view.selectedTextRange?.end))
-        let seen = e.view.bounds.inset(by: e.view.contentInset)
+        func place() throws -> (caret: CGRect, seen: CGRect) {
+            (e.view.caretRect(for: try #require(e.view.selectedTextRange?.end)), e.view.bounds.inset(by: e.view.contentInset))
+        }
+        func isSeen() throws -> Bool { let (caret, seen) = try place(); return seen.contains(CGPoint(x: caret.midX, y: caret.midY)) }
+        for _ in 0..<100 where try !isSeen() { try await Task.sleep(for: .milliseconds(20)) }
+        // And it stays there.
+        try await Task.sleep(for: .milliseconds(150))
+        let (caret, seen) = try place()
         #expect(seen.contains(CGPoint(x: caret.midX, y: caret.midY)), "the cursor is at \(caret.midY), and \(seen.minY) to \(seen.maxY) shows")
     }
 

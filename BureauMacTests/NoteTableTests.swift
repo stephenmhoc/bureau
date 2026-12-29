@@ -20,16 +20,17 @@ struct NoteTableTests {
         window.contentView = NSHostingView(rootView: MainWindow().environment(library).environment(app))
         window.orderBack(nil)
         defer { window.close() }
-        try await settle(300)
+        try await quiet()
         let model = try #require(app.windows.allObjects.first), id = try #require(library.addNote("Trip", body: body))
         model.revealNote(id)
         let editor = try #require(model.noteEditor)
-        try await settle(200)
+        try await quiet()
         window.makeFirstResponder(editor.page)
         try await test(editor, window)
     }
 
-    private func settle(_ ms: Int = 60) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+    /// `ms` where something is timed or animated.
+    private func settle(_ ms: Int? = nil) async throws { if let ms { try await Task.sleep(for: .milliseconds(ms)) } else { try await quiet() } }
 
     private func arrive(_ id: UUID, _ body: String, kind: String = "note") throws {
         let ops = try library.store.pending()
@@ -530,7 +531,7 @@ struct NoteTableTests {
         try await withNote("one\n| a | b |\ntwo\n") { e, _ in
             e.page.setSelectedRange(NSRange(location: 7, length: 0))
             try arrive(e.id, remote)
-            try await settle(300)
+            try await settle()
             #expect(e.tables.isOpen && !e.history.canUndo)
             e.undo()
             try await settle()
@@ -548,11 +549,11 @@ struct NoteTableTests {
             open(e, 1, 0)
             compose("に", e.page.cell)
             try arrive(e.id, above + Self.simple)
-            try await settle(300)
+            try await settle()
             #expect(e.page.cell.hasMarkedText())
             e.page.cell.unmarkText()
             e.page.cell.didChangeText()
-            try await settle(300)
+            try await settle()
             #expect(e.tables.place == Place(1, 0) && window.firstResponder === e.page.cell)
             type("!", e)
             #expect(e.page.string == above + Self.simple.replacingOccurrences(of: "| c ", with: "| cに! ") && e.session.text == e.page.string)
@@ -635,7 +636,7 @@ struct NoteTableTests {
         let many = "|" + String(repeating: " h |", count: 9) + "\n|" + String(repeating: "---|", count: 9) + "\n" + (0..<1000).map { r in "|" + (0..<9).map { " cell \(r) \($0) |" }.joined() + "\n" }.joined()
         try await withNote(size.hasPrefix("1,000") ? many : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "\n| a |\n|---|\n| b |\n") { e, window in
             open(e, 1, 0)
-            try await settle(300)
+            try await settle()
             var keys: [Duration] = []
             for _ in 0..<30 { keys.append(ContinuousClock().measure { type("a", e); window.displayIfNeeded() }) }
             keys.sort()
@@ -666,7 +667,9 @@ struct NoteTableTests {
                 return (0..<s.length).filter { $0 == s.lineRange(for: NSRange(location: $0, length: 0)).location && MarkdownEditing.toggleCheck(page.string, at: $0) != nil }
             }
             for step in 0..<350 {
-                let before = page.string, s = before as NSString, tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }, what = Int.random(in: 0..<25, using: &random)
+                let before = page.string, s = before as NSString, what = Int.random(in: 0..<25, using: &random)
+                // Only when it's asked for: it goes through the whole page.
+                lazy var tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }
                 let isWriting = window.firstResponder === page
                 did.append(what)
                 switch what {

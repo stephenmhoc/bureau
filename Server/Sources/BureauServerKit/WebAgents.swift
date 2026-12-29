@@ -23,6 +23,8 @@ public struct WebAgentsConfig: Sendable {
     public var bodyTimeout = Duration.seconds(20)
     /// Keys nobody has, looked up in the database: for everyone together, since they may all come through one proxy.
     public var unknownKeys = RateLimiter.Rule(capacity: 20, perSecond: 2)
+    /// Once those run out, how many seconds apart the real keys are read again, for one just made.
+    var keysReadAgain = 5.0
     /// Requests read or answered at once, for all agents together, and the bytes of theirs held meanwhile: read into values,
     /// they can take thirty times the room.
     public var open = 12, heldBytes = 2 << 20
@@ -120,7 +122,7 @@ final class WebAgents: HTTPResponder {
         if !state.withLock({ $0.known.contains(hash) }), case .limited(let after) = unknown.take("all") {
             // It may be one I've just made: they're read again, but not for every stranger.
             let again = state.withLock { s in
-                let t = RateLimiter.now(), due = t - s.readAt >= 5
+                let t = RateLimiter.now(), due = t - s.readAt >= config.keysReadAgain
                 if due { s.readAt = t }
                 return due
             }

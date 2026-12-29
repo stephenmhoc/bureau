@@ -397,6 +397,7 @@ targets:
     platform: iOS
     sources:
       - BureauTests
+      - BureauMacTests/Quiet.swift
       - Packages/BureauKit/Tests/BureauKitTests/NoteSpeedTests.swift
     dependencies:
       - target: Bureau

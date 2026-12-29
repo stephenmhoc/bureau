@@ -29,17 +29,17 @@ struct PublishSheetTests {
         window.rootViewController = UIHostingController(rootView: PublishSheet(note: note, library: library) {}.environment(library).environment(app))
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        try await Task.sleep(for: .milliseconds(600))
+        try await quiet()
         #expect(library.snapshot.note(note)?.body == "Words, and more.")
         let row = try #require(Self.element("My Blog", in: window))
         #expect(Self.element("Updates the draft, which stays a draft", in: window) != nil)
         #expect(row.accessibilityActivate())
-        try await Task.sleep(for: .milliseconds(200))
+        try await quiet()
         #expect(Self.element("New public post: the whole note", in: window) != nil)
         // Changed on another device after the sheet opened.
         try library.store.editNote(.init(.note, note), body: "Changed since.")
         library.reload()
-        try await Task.sleep(for: .milliseconds(200))
+        try await quiet()
         #expect(Self.element("This note changed after you opened this.", in: window) != nil)
         #expect(try #require(Self.element("Publish Now", in: window)).accessibilityActivate())
         let jobs = publishing.jobs

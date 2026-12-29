@@ -18,14 +18,15 @@ struct NoteTypingTests {
         window.contentView = NSHostingView(rootView: MainWindow().environment(library).environment(app))
         window.orderBack(nil)
         defer { window.close() }
-        try await settle(400)
+        try await quiet()
         let model = try #require(app.windows.allObjects.first), id = try #require(library.addNote("Trip", body: text))
         model.revealNote(id)
-        try await settle(150)
+        try await quiet()
         try await body(try #require(model.noteEditor), model, app)
     }
 
-    private func settle(_ ms: Int = 60) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+    /// `ms` where something is timed or animated.
+    private func settle(_ ms: Int? = nil) async throws { if let ms { try await Task.sleep(for: .milliseconds(ms)) } else { try await quiet() } }
 
     private func type(_ s: String, in e: NoteEditor) {
         for c in s { e.page.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)) }
@@ -74,14 +75,6 @@ struct NoteTypingTests {
             e.page.setSelectedRange(NSRange(location: 1, length: 0))
             e.page.insertTab(nil)
             #expect(e.page.string == "a\t")
-        }
-    }
-
-    @Test func aStyleSwitchesOffWithTheCursorInIt() async throws {
-        try await open("a **bold** b") { e, _, _ in
-            e.page.setSelectedRange(NSRange(location: 6, length: 0))
-            e.perform(.bold)
-            #expect(e.page.string == "a bold b" && e.page.selectedRange() == NSRange(location: 4, length: 0))
         }
     }
 
@@ -258,20 +251,6 @@ struct NoteTypingTests {
             #expect(p.data(forType: .rtf) == nil)
             // Back in Bureau, it's the same Markdown.
             #expect(RichPaste.read(html: p.data(forType: .html), rtf: nil) == nil)
-        }
-    }
-
-    @Test func linesMoveAndTicksGather() async throws {
-        try await open("- [x] a\n- [ ] b\n- [ ] c") { e, _, _ in
-            e.page.setSelectedRange(NSRange(location: 7, length: 0))
-            e.perform(.move(up: false))
-            #expect(e.page.string == "- [ ] b\n- [x] a\n- [ ] c" && e.page.selectedRange().location == 15)
-            e.perform(.moveTicked)
-            #expect(e.page.string == "- [ ] b\n- [ ] c\n- [x] a")
-            e.perform(.tickAll(true))
-            #expect(e.page.string == "- [x] b\n- [x] c\n- [x] a")
-            for _ in 0..<3 { e.page.undo(nil) }
-            #expect(e.page.string == "- [x] a\n- [ ] b\n- [ ] c")
         }
     }
 

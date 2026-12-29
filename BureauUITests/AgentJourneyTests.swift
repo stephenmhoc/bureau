@@ -140,9 +140,9 @@ final class AgentJourneyTests: XCTestCase {
     private func text(_ text: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch }
 
     private func until<T>(_ body: () async throws -> T?) async throws -> T {
-        for _ in 0..<30 {
+        for _ in 0..<100 {
             if let found = try await body() { return found }
-            try await Task.sleep(for: .milliseconds(500))
+            try await Task.sleep(for: .milliseconds(150))
         }
         return try XCTUnwrap(nil as T?, "waited too long")
     }

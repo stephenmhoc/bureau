@@ -21,7 +21,7 @@ struct HandwrittenPageTests {
         window.contentView = NSHostingView(rootView: MainWindow().environment(library).environment(app))
         window.orderBack(nil)
         defer { window.close() }
-        try await settle(400)
+        try await quiet()
         try await body(try #require(app.windows.allObjects.first), app, window)
     }
 

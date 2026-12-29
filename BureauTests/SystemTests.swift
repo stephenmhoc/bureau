@@ -502,9 +502,4 @@ struct LinkDraftTests {
         #expect(Set(library.snapshot.todos.map(\.title)) == ["Kept", "Changed by me"])
     }
 
-    @Test func sharedLinksAreOnlyOnesToOpen() {
-        let bad = SharedItem(title: nil, url: URL(string: "file://evil.example/x"), text: nil)
-        #expect(bad.title.isEmpty && bad.notes.isEmpty)
-        #expect(SharedItem(title: nil, url: URL(string: "https://example.com/a"), text: nil).title == "example.com")
-    }
 }

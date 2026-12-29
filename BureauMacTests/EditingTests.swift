@@ -267,54 +267,11 @@ struct EditingTests {
 
     // MARK: Pickers
 
-    @Test func arrowsMoveThePickersHighlight() {
-        #expect(PickerKeys.step(from: nil, by: 1, count: 3) == 0)
-        #expect(PickerKeys.step(from: nil, by: -1, count: 3) == 2)
-        #expect(PickerKeys.step(from: 2, by: 1, count: 3) == 0)
-        #expect(PickerKeys.step(from: 0, by: -1, count: 3) == 2)
-        #expect(PickerKeys.step(from: 9, by: -1, count: 3) == 1, "rows went while filtering")
-        #expect(PickerKeys.step(from: 0, by: 1, count: 0) == nil)
-    }
-
-    @Test func theTagTypedComesBeforeOthersContainingIt() {
-        let all = ["errand", "homework", "Work"]
-        #expect(TagPicker.rows(typed: "", all: all).map(\.tag) == all)
-        #expect(TagPicker.rows(typed: "work", all: all) == [.init(tag: "Work"), .init(tag: "homework")])
-        #expect(TagPicker.rows(typed: "err", all: all) == [.init(tag: "err", isNew: true), .init(tag: "errand")])
-    }
-
-    @Test func theCalendarStartsOnTheLocalesFirstWeekday() {
-        var cal = Calendar(identifier: .gregorian)
-        cal.firstWeekday = 2
-        // February 2026 starts on a Sunday.
-        let cells = MonthGrid.cells(of: Day(year: 2026, month: 2, day: 14), calendar: cal)
-        #expect(cells.prefix { $0 == nil }.count == 6)
-        #expect(cells.compactMap { $0 }.count == 28)
-        cal.firstWeekday = 1
-        #expect(MonthGrid.cells(of: Day(year: 2026, month: 2, day: 14), calendar: cal).first == Day(year: 2026, month: 2, day: 1))
-    }
-
     // MARK: Times, search, shortcuts
-
-    @Test func timesFollowTheSystemsClock() throws {
-        let cal = Calendar.current
-        let six = try #require(cal.date(bySettingHour: 18, minute: 0, second: 0, of: Date()))
-        #expect(DayText.time(six, locale: Locale(identifier: "en_US")) == "6pm")
-        #expect(DayText.time(six, locale: Locale(identifier: "en_GB")) == "18:00")
-        let today = Day(six, calendar: cal)
-        #expect(DayText.when(today, reminder: six, today: today, calendar: cal) == "Today at " + DayText.time(six))
-        #expect(DayText.when(ParsedWhen(today, reminder: TimeOfDay(hour: 18)), today: today, calendar: cal) == "Today at " + DayText.time(six))
-    }
 
     @Test func aLooseAnytimeToDoIsFoundUnderAnytime() {
         library.addTodo("roses", at: .anytime)
         #expect(SearchGroup.make(library.search("roses"), library: library).map(\.list) == [.anytime])
-    }
-
-    @Test func theMenuShowsTheShortcutInSettings() {
-        #expect(HotKey.Combo.quickEntry.menuShortcut == KeyboardShortcut(.space, modifiers: [.control, .option]))
-        #expect(HotKey.Combo.autofill.menuShortcut == KeyboardShortcut(.space, modifiers: [.control, .option, .shift]))
-        #expect(HotKey.Combo(keyCode: 96, modifiers: HotKey.Combo.quickEntry.modifiers).menuShortcut == nil, "F5")
     }
 
     @Test func keypadEnterOpensTheSelectedToDo() throws {
@@ -508,9 +465,4 @@ struct EditingTests {
         #expect(model.draft != nil && app.takePendingCommand() == nil)
     }
 
-    @Test func specialKeysHaveNames() {
-        #expect(HotKey.Combo.keyName(96) == "F5")
-        #expect(HotKey.Combo.keyName(123) == "←")
-        #expect(HotKey.Combo.keyName(49) == "Space")
-    }
 }

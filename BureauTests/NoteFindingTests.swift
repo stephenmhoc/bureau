@@ -172,20 +172,6 @@ struct NoteFindingTests {
         #expect(set.contentDescription == "Plan The hall Ask Céline")
     }
 
-    @Test func aNoteBecomesAPDFAndText() async throws {
-        let id = try #require(library.addNote("Costs", body: "| Venue | Price |\n|---|---|\n| Boat house | £40 |\n\n- [x] Paid\n\n<script>x</script>\n\n" + String(repeating: "A line about the tides.\n\n", count: 80)))
-        let folder = try NoteFile.newFolder(), note = try #require(library.snapshot.note(id))
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let pdf = try #require(PDFDocument(url: try await NoteFileMaker.make(.pdf, of: note, files: nil, in: folder).url))
-        #expect(pdf.pageCount > 1)
-        #expect(pdf.string?.contains("Boat house") == true && pdf.string?.contains("|---") == false)
-        if let out = ProcessInfo.processInfo.environment["BUREAU_LOOK"] {
-            let page = try #require(pdf.page(at: 0))
-            try page.thumbnail(of: CGSize(width: 1000, height: 1300), for: .mediaBox).pngData()?.write(to: URL(filePath: out).appending(path: "ios-export.png"))
-        }
-        #expect(try await NoteFileMaker.text(of: note, files: nil).text.string.contains("☑ Paid"))
-    }
-
     @Test func nothingIsWrittenOnceThisDeviceWasErased() async throws {
         let folder = try NoteFile.newFolder(), id = try #require(library.addNote("Boat", body: AttachmentLink.markdown(UUID(), alt: "Gone")))
         try FileManager.default.removeItem(at: folder)

@@ -19,11 +19,12 @@ struct NoteEditorTests {
         window.contentView = NSHostingView(rootView: MainWindow().environment(library).environment(app))
         window.orderBack(nil)
         defer { window.close() }
-        try await settle(400)
+        try await quiet()
         try await body(try #require(app.windows.allObjects.first), window)
     }
 
-    private func settle(_ ms: Int = 60) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+    /// `ms` where something is timed or animated.
+    private func settle(_ ms: Int? = nil) async throws { if let ms { try await Task.sleep(for: .milliseconds(ms)) } else { try await quiet() } }
 
     /// A pull that carries another device's version of a note.
     private func arrive(_ id: UUID, _ change: (inout RecordState) -> Void) throws {

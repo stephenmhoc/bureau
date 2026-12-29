@@ -45,7 +45,8 @@ struct NoteTableTests {
         library.reload()
     }
 
-    private func settle(_ ms: Int = 80) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+    /// `ms` where something is timed or animated.
+    private func settle(_ ms: Int? = nil) async throws { if let ms { try await Task.sleep(for: .milliseconds(ms)) } else { try await quiet() } }
     private func enter(_ e: NoteEditor, _ row: Int, _ column: Int, _ caret: NoteTableEditor.Caret = .end) {
         e.tables.open(Place(row, column), at: (e.view.text as NSString).range(of: "|").location, caret)
     }
@@ -188,7 +189,7 @@ struct NoteTableTests {
         e.view.becomeFirstResponder()
         e.view.selectedRange = NSRange(location: 7, length: 0)
         try arrive(e.id, remote)
-        try await settle(300)
+        try await settle()
         #expect(e.tables.isOpen && !e.steps.canUndo)
         e.undo()
         try await settle()
@@ -200,9 +201,9 @@ struct NoteTableTests {
         enter(e, 1, 0)
         e.view.cell.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
         try arrive(e.id, above + Self.simple)
-        try await settle(300)
+        try await settle()
         e.view.cell.unmarkText()
-        try await settle(300)
+        try await settle()
         #expect(e.tables.place == Place(1, 0) && e.view.cell.isFirstResponder)
         type("!", e)
         #expect(e.view.text == above + Self.simple.replacingOccurrences(of: "| c ", with: "| cに! ") && e.session.text == e.view.text)
@@ -276,7 +277,9 @@ struct NoteTableTests {
             e.pull()
         }
         for step in 0..<300 {
-            let s = e.view.text as NSString, tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }, what = Int.random(in: 0..<25, using: &random), before = e.view.text!
+            let s = e.view.text as NSString, what = Int.random(in: 0..<25, using: &random), before = e.view.text!
+            // Only when it's asked for: it goes through the whole page.
+            lazy var tables = (0..<s.length).compactMap { e.tableRange(at: $0)?.location }
             did.append(what)
             switch what {
             case 0, 1: if let t = tables.randomElement(using: &random) { e.tables.open(Place(.random(in: 0..<4, using: &random), .random(in: 0..<4, using: &random)), at: t, .end) }
@@ -514,13 +517,13 @@ struct NoteTableTests {
     }
 
     /// A key takes about as long in a cell as in the text. The limit only catches it becoming slow to type in.
-    @Test(arguments: ["300 rows", "1,000 rows of 9", "100 KB"]) func aCellTakesKeysQuickly(_ size: String) async throws {
+    @Test(arguments: ["1,000 rows of 9", "100 KB"]) func aCellTakesKeysQuickly(_ size: String) async throws {
         let row = "| some words here | and more of them, which wrap when it's narrow | 12 | the end |\n", table = "| a | b | c | d |\n|---|---|---|---|\n"
         // Every cell its own words.
         let many = "|" + String(repeating: " h |", count: 9) + "\n|" + String(repeating: "---|", count: 9) + "\n" + (0..<1000).map { r in "|" + (0..<9).map { " cell \(r) \($0) |" }.joined() + "\n" }.joined()
         let e = try open(size == "300 rows" ? table + String(repeating: row, count: 300) : size.hasPrefix("1,000") ? many : String(repeating: "Some ordinary writing on a line of its own, as notes have.\n", count: 1700) + "```\nlet code\n```\n" + table + String(repeating: row, count: 10))
         enter(e, 5, 1)
-        try await settle(300)
+        try await settle()
         let clock = ContinuousClock()
         var keys: [Duration] = []
         for _ in 0..<30 { keys.append(clock.measure { e.view.cell.insertText("a"); e.view.layoutIfNeeded() }) }

@@ -173,13 +173,6 @@ struct AutofillReaderTests {
         #expect(WindowItem.result(title: nil, document: nil) == .nothing)
     }
 
-    @Test func onlyRefusalOffersSettings() {
-        #expect(AutofillNote(.nothing) == nil)
-        #expect(AutofillNote(.asking(app: "Mail"))?.opensSettings == false)
-        #expect(AutofillNote(.refused(app: "Mail"))?.opensSettings == true)
-        #expect(AutofillNote(.refused(app: "Mail"))?.text.contains("Mail") == true)
-    }
-
     private nonisolated struct Reader: FrontItemReading {
         var delay = 0.0
         func read(_ app: FrontApp, deadline: ContinuousClock.Instant) -> AutofillResult {

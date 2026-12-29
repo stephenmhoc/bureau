@@ -17,6 +17,8 @@ final class QuickNoteController {
     @ObservationIgnored var openMainWindow: () -> Void = {}
     @ObservationIgnored private(set) var panel: QuickNotePanel?
     @ObservationIgnored let app: AppModel
+    /// How long a note is kept for the window it's on its way to.
+    @ObservationIgnored var handoff = Duration.seconds(2)
     /// The last one, and when it was put away.
     @ObservationIgnored private var last: (id: UUID, at: Date)?
 
@@ -81,8 +83,8 @@ final class QuickNoteController {
         last = nil
         NSApp.activate()
         openWindow(id)
-        Task {
-            try? await Task.sleep(for: .seconds(2))
+        Task { [handoff] in
+            try? await Task.sleep(for: handoff)
             session.close()
         }
     }

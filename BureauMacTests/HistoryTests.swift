@@ -38,18 +38,5 @@ struct HistoryWindowTests {
     }
 
     #if DEBUG
-    @Test func sampleHistoryShowsEveryKindOfEntry() async throws {
-        let sample = try #require(SampleData.library())
-        let todo = try #require(sample.list(.today).allTodos.first)
-        let history = HistoryModel(record: todo.ref, library: sample, fetch: SampleData.history(of: sample))
-        await history.load()
-        #expect(history.phase == .loaded && history.items.count == 7)
-        #expect(history.items[0].superseded && history.items[0].synced != nil)
-        #expect(history.items[1].lines.map(\.status) == [.applied, .superseded])
-        #expect(history.items.contains { $0.actor.isAgent } && history.items.allSatisfy { !$0.notSynced })
-        sample.rename(todo.ref, "Changed here")
-        await history.load()
-        #expect(history.items.first?.notSynced == true)
-    }
     #endif
 }

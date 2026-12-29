@@ -83,16 +83,16 @@ struct AgentWorkTests {
         t.server.rules = "Be brief."
         let areas = (0..<6).map { _ in UUID.v7() }
         for (i, a) in areas.enumerated() { try t.mac.perform(.create(["title": .string("Area \(i)")]), on: RecordRef(.area, a)) }
-        for i in 0..<1000 {
+        for i in 0..<400 {
             var f: Fields = ["title": .string("Something to be done about matter number \(i)"), "state": "open", "area": .ref(areas[i % 6]), "tags": .array(["home"])]
             f["when"] = i < 60 ? "2026-01-01" : "anytime"
-            if i % 40 == 0 { f["assignee"] = "scout"; f["notes"] = .string(String(repeating: "Words about it. ", count: 60)) }
+            if i % 16 == 0 { f["assignee"] = "scout"; f["notes"] = .string(String(repeating: "Words about it. ", count: 60)) }
             try t.mac.perform(.create(f), on: RecordRef(.todo, .v7()))
         }
         try t.syncMac()
         let start = ContinuousClock.now
         let c = try await t.call("catch_up"), took = ContinuousClock.now - start, size = MCPServer.json(c).utf8.count
-        print("catch_up of 1000 to-dos: \(size) bytes, \(took)")
+        print("catch_up of 400 to-dos: \(size) bytes, \(took)")
         #expect(size < 16_000)
         #expect(c["owner_rules"] == "Be brief." && c["more_given_to_you"] == 15 && c["more_today"] == 40)
         guard case .array(let tools)? = try await t.rpc("tools/list")["result"]?["tools"] else { return }

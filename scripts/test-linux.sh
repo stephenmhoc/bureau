@@ -5,6 +5,9 @@
 #   scripts/test-linux.sh -- --filter Merge       extra arguments after -- go to swift test
 # Settings: BUREAU_CI_HOST (ssh host, default docker-server),
 #           BUREAU_CI_DIR  (remote directory, relative to its home, default bureau-ci)
+# On three of the host's four cores: the live server is there too. Not optimized: that saves little here, and building takes
+# much longer. The Mac tries all the random histories (`swift test` in BureauEngine); here it's the first five of
+# each, and those that once failed. BUREAU_CONVERGENCE_RUNS=40 tries more.
 # The remote .build directories are kept between runs, so later runs only rebuild what changed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -45,7 +48,7 @@ args=""
 failed=() passed=()
 for p in "${pkgs[@]}"; do
   echo "==> swift test: $p"
-  if ssh "$HOST" "docker run --rm -v \"\$HOME/$DIR\":/src -w /src/$p $IMAGE swift test $args"; then
+  if ssh "$HOST" "docker run --rm --cpus 3 -e BUREAU_CONVERGENCE_RUNS=${BUREAU_CONVERGENCE_RUNS:-5} -v \"\$HOME/$DIR\":/src -w /src/$p $IMAGE swift test -j 3 $args"; then
     passed+=("$p")
   else
     failed+=("$p")

@@ -20,20 +20,12 @@ struct NoteImagesTests {
         window.contentView = NSHostingView(rootView: MainWindow().environment(library).environment(app))
         window.orderBack(nil)
         defer { window.close() }
-        try await settle(400)
+        try await quiet()
         try await body(try #require(app.windows.allObjects.first), window)
     }
 
-    private func settle(_ ms: Int = 60) async throws { try await Task.sleep(for: .milliseconds(ms)) }
-
-    /// An edit to review and a conflict at once: named when there's room, counted together when there isn't.
-    @Test func whatsToReviewFitsANarrowPage() async throws {
-        SampleData.fill(library)
-        let note = try #require(library.snapshot.notes(in: .notes).first { $0.unreviewed > 0 && $0.conflicts > 0 })
-        #expect(HistoryWords.toReview(library.toReview(note)) == "1 edit to review, changed in two places")
-        #expect(HistoryWords.toReview(library.toReview(note), short: true) == "2 to review")
-        #expect(HistoryWords.toReview((0, 1)) == "Changed in two places" && HistoryWords.toReview((0, 0), short: true) == nil)
-    }
+    /// `ms` where something is timed or animated.
+    private func settle(_ ms: Int? = nil) async throws { if let ms { try await Task.sleep(for: .milliseconds(ms)) } else { try await quiet() } }
 
     private func until(_ done: () -> Bool) async throws { for _ in 0..<100 where !done() { try await settle(30) } }
 

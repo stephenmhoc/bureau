@@ -22,13 +22,13 @@ struct ListSwitchingTests {
         window.contentView = NSHostingView(rootView: MainWindow().environment(library).environment(app))
         window.orderBack(nil)
         defer { window.close() }
-        try await Task.sleep(for: .milliseconds(500))
+        try await quiet()
         let model = try #require(app.frontWindow ?? app.windows.allObjects.first)
         let lists: [ListID] = [.today, .anytime, .inbox, .today, .upcoming, .someday, .today, .logbook, .trash, .area(area), .today, .project(project), .anytime,
                                .notes, .today, .handwritten, .notes, .journal, .notes, .area(area)]
         for list in lists {
             model.go(to: list)
-            try await Task.sleep(for: .milliseconds(180))
+            try await quiet()
             #expect(model.list == list)
         }
     }
