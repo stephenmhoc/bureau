@@ -6,6 +6,18 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.6.1</title>
+      <pubDate>Tue, 29 Dec 2026 06:24:17 GMT</pubDate>
+      <sparkle:version>406</sparkle:version>
+      <sparkle:shortVersionString>0.6.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;The sidebar's spaces are even, whatever order its lists are in.&lt;/li&gt;
+&lt;li&gt;Upcoming opens a little quicker.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.6.1-mac/Bureau-0.6.1.dmg" length="22930312" type="application/octet-stream" sparkle:edSignature="ghgGAait7F8jn3l0pZf084yB/irkOzMkCS1SRurIIlS89xaW+GRpJbGnESnFuTiuBnrAen1STaBPLNDZ7204Ag==" />
+    </item>
+    <item>
       <title>Version 0.6.0</title>
       <pubDate>Tue, 29 Dec 2026 05:16:22 GMT</pubDate>
       <sparkle:version>404</sparkle:version>
@@ -135,15 +147,6 @@
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
       <description>&lt;ul&gt;&lt;li&gt;Fixes a crash when choosing another list in the sidebar.&lt;/li&gt;&lt;li&gt;Empty Trash no longer appears twice in the Bureau menu.&lt;/li&gt;&lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.1.1-mac/Bureau-0.1.1.dmg" length="12577273" type="application/octet-stream" sparkle:edSignature="9x6zgZh8IOaAfGdd1ADYpt+hJuJ+KghIKPRRSwHfWsQPHmBHvtqQj2SKuqXn6dyNAmvOXII547JUbrQbHgE5Aw==" />
-    </item>
-    <item>
-      <title>Version 0.1.0</title>
-      <pubDate>Tue, 22 Dec 2026 18:19:19 GMT</pubDate>
-      <sparkle:version>124</sparkle:version>
-      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;p&gt;Bug fixes and improvements.&lt;/p&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.1.0-mac/Bureau-0.1.0.dmg" length="12572495" type="application/octet-stream" sparkle:edSignature="jqAdljwOXbUq+K1C56D9AK291glxod/Oelv3VqZkSuUEkN8aK21wmckUrmeyDZBHfVTkxpnWYiqbiEP53W+ICA==" />
     </item>
   </channel>
 </rss>
