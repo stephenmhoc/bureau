@@ -53,7 +53,7 @@ struct SidebarView: View {
         .onKeyPress(.rightArrow) { foldSelected(false, outline) }
         // As in Things, double-clicking a list opens it in a window of its own.
         .contextMenu(forSelectionType: ListID.self) { ids in
-            if let id = ids.first { menu(for: id, outline) }
+            if let id = ids.first { menu(for: id) }
         } primaryAction: { ids in
             for id in ids { openInNewWindow(id) }
         }
@@ -163,13 +163,8 @@ struct SidebarView: View {
         openWindow(id: MainWindow.sceneID, value: id.storageKey)
     }
 
-    @ViewBuilder private func menu(for id: ListID, _ outline: SidebarOutline) -> some View {
+    @ViewBuilder private func menu(for id: ListID) -> some View {
         Button("Open in New Window") { openInNewWindow(id) }
-        if let space = outline.space(above: id) {
-            Button(space.isThere ? "Remove Space Above" : "Add Space Above") {
-                withAnimation(Motion.rows(reduce: reduceMotion)) { SidebarOrder.shared.apply(space: space.change, undo: undoManager) }
-            }
-        }
         switch id {
         case .project(let pid):
             if let p = library.snapshot.project(pid) {

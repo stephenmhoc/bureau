@@ -17,7 +17,7 @@ run() {
   fi
   local ok=0
   xcodebuild test-without-building -project Bureau.xcodeproj -scheme BureauUITests -destination "platform=iOS Simulator,name=$name" \
-    -derivedDataPath build/ios-signed "${sign[@]}" "${@:3}" > "build/$log.log" 2>&1 || ok=1
+    -derivedDataPath build/ios-signed "${sign[@]}" -skip-testing:BureauUITests/LagTests "${@:3}" > "build/$log.log" 2>&1 || ok=1
   [ -z "$rec" ] || { kill -INT "$rec"; wait "$rec" 2>/dev/null || true; }
   echo "== $name"; grep -E "Test Case .*(passed|failed|skipped)|: error:" "build/$log.log" | sed -E 's/^.*(Bureau\/|GestureTests )//' | cut -c1-220
   return $ok

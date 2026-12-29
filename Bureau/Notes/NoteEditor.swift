@@ -635,6 +635,9 @@ final class NoteEditor: NSObject {
 
     func stopEditing() {
         page.focus(nil)
+        // The title is inside the text, which UIKit would give the cursor to next: the keyboard would come back only to go again.
+        view.isLeaving = true
+        defer { view.isLeaving = false }
         view.endEditing(true)
         view.resignFirstResponder()
     }

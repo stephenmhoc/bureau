@@ -59,12 +59,10 @@ extension EnvironmentValues {
 struct MockupGlass<S: Shape>: ViewModifier {
     let shape: S
     var tint: Color?
-    @Environment(\.isNight) private var isNight
 
     func body(content: Content) -> some View {
         content
-            .glassEffect(.regular.tint(tint ?? (isNight ? Color(hex: 0x34304E, alpha: 0.66) : Palette.glass)).interactive(), in: shape)
-            .shadow(color: .black.opacity(0.14), radius: 9, y: 6)
+            .glassEffect(.regular.tint(tint).interactive(), in: shape)
     }
 }
 

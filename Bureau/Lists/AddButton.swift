@@ -16,11 +16,11 @@ struct AddButton: View {
     @State private var inboxWidth: CGFloat = 113
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let size: CGFloat = 62
+    static let size: CGFloat = 56
 
     var body: some View {
         AddMenu(model: model) { taps += 1 }
-            .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: dragging ? 18 : 12, y: dragging ? 14 : 8)
+            .shadow(color: Color(hex: 0x0050C8, alpha: dragging ? 0.4 : 0), radius: 18, y: 14)
             .scaleEffect(dragging && !reduceMotion ? 1.12 : 1)
             .offset(offset)
             // Where it is gets read as it's tapped: the lists under this one on an iPhone have a button too.
@@ -54,7 +54,7 @@ struct AddButton: View {
             }
             .font(.body)
             .padding(.horizontal, 18).frame(height: 46)
-            .modifier(MockupGlass(shape: .capsule, tint: overInbox ? Palette.blue : Palette.glass))
+            .modifier(MockupGlass(shape: .capsule, tint: overInbox ? Palette.blue : nil))
             .scaleEffect(overInbox && !reduceMotion ? 1.1 : 1)
             .animation(.spring(duration: 0.24, bounce: 0.4), value: overInbox)
             .fixedSize()
@@ -113,10 +113,10 @@ private struct AddMenu: View {
             Button("New Area", systemImage: "square.stack") { model.newArea() }
             Button("New Folder", systemImage: "folder") { model.newFolder() }
         } label: {
-            Circle().fill(Palette.blue)
-                .overlay { Glyph("plus", size: 30).foregroundStyle(.white) }
+            Glyph("plus", size: 26).foregroundStyle(.white)
                 .frame(width: AddButton.size, height: AddButton.size)
-                .contentShape(Circle())
+                .contentShape(.circle)
+                .modifier(MockupGlass(shape: .circle, tint: Palette.blue))
         } primaryAction: { add() }
             .buttonStyle(.plain)
             .accessibilityLabel("New To-Do")
@@ -131,7 +131,6 @@ struct ListsAddButton: View {
 
     var body: some View {
         AddMenu(model: model) { model.addButtonFrame = frame; model.newTodo() }
-            .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: 12, y: 8)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
     }
 }

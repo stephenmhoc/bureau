@@ -490,6 +490,10 @@ final class NoteTextView: UITextView {
     @objc private func tab() { onTab(1) }
     @objc private func backTab() { onTab(-1) }
 
+    /// Set while writing ends, when it takes no cursor.
+    var isLeaving = false
+    override var canBecomeFirstResponder: Bool { !isLeaving && super.canBecomeFirstResponder }
+
     override func toggleBoldface(_ sender: Any?) { onWrap("**") }
     override func toggleItalics(_ sender: Any?) { onWrap("*") }
 

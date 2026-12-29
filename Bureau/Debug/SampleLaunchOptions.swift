@@ -17,6 +17,7 @@ enum SampleLaunchOptions {
 
     static func apply(to model: ScreenModel) {
         let d = UserDefaults.standard
+        HitchMonitor.startIfAsked()
         guard d.bool(forKey: "BureauSampleData") else { return }
         if d.bool(forKey: "BureauSampleLandscape") {
             Task {

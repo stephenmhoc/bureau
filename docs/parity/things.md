@@ -293,7 +293,8 @@ re-check every "gap" below once they merge.
 - [x] Row density (38 pt, plain grey parent text; a "Sat" chip before the title of a later to-do) — deliberate
       difference (chosen by the user from mockups, 2026-12-21): the roomier 51 pt rows with icons and agent chips
 - [x] Sidebar: no "Areas" header, bold areas, projects lined up with areas, collapse chevron at the area's right —
-      matches (chosen by the user, 2026-12-21). One flat list (`SidebarOutline`). The gap between areas is a full
+      matches (chosen by the user, 2026-12-21). One flat list (`SidebarOutline`), in any order;
+      what a list is decides where there's space, so it's even however they're arranged. The gap between areas is a full
       row, taller than Things'
 - [ ] Notes Markdown menu — deliberate difference for M1: notes formatting lands with the notes
       editor in M4

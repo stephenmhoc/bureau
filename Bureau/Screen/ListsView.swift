@@ -14,7 +14,6 @@ struct ListsView: View {
     @State private var bottomGap: CGFloat = 0
     /// Scrolling down draws the search field in to its icon; scrolling up, or reaching the top, brings it back.
     @State private var isCompactBar = false
-    @Namespace private var glass
     @State private var drop = ListDrop()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -30,9 +29,6 @@ struct ListsView: View {
                 ForEach(outline.rows, id: \.self) { r in
                     if case .list(let id, _) = r {
                         row(id, in: s, folds: outline.hasFolded(id))
-                            .environment(\.listSpace, outline.space(above: id).map { space in
-                                ListSpace(isThere: space.isThere) { order.apply(space: space.change, undo: model.undo) }
-                            })
                             .onDrag {
                                 drop.moving = r
                                 let provider = NSItemProvider()
@@ -59,14 +55,14 @@ struct ListsView: View {
         .scrollIndicators(.hidden)
         .contentMargins(.horizontal, fillsWindow ? 14 : 12, for: .scrollContent)
         .contentMargins(.top, fillsWindow ? 28 : 22, for: .scrollContent)
-        .contentMargins(.bottom, fillsWindow ? 120 : 12, for: .scrollContent)
+        .contentMargins(.bottom, fillsWindow ? 24 : 12, for: .scrollContent)
         .background { if fillsWindow { Palette.pane.ignoresSafeArea() } }
         .overlay(alignment: .topLeading) { dropLine }
-        .overlay(alignment: .bottom) { if fillsWindow { buttons } }
-        // Outside the buttons, or something held over them would leave the lists: they'd neither scroll on nor take it.
+        .safeAreaBar(edge: .bottom, spacing: 0) { if fillsWindow { buttons } else { footer } }
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+        // Outside the bar, or something held over them would leave the lists: they'd neither scroll on nor take it.
         .onDrop(of: [.bureauTodos, .bureauListRow], delegate: ListDropDelegate(model: model, drop: drop, outline: outline, bottomEdge: fillsWindow ? 100 : 60))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drop.area = $0 }
-        .safeAreaBar(edge: .bottom, spacing: 0) { if !fillsWindow { footer } }
         .onGeometryChange(for: CGFloat.self) { max(0, 34 - $0.safeAreaInsets.bottom) } action: { bottomGap = $0 }
         .toolbarVisibility(.hidden, for: .navigationBar)
         .sheet(isPresented: $showsSettings) { SettingsView() }
@@ -84,50 +80,46 @@ struct ListsView: View {
         }
     }
 
-    /// Everything that isn't a list, along the bottom of an iPhone: a search field in reach of a thumb, which draws in to
-    /// its icon as the lists scroll, then the Trash and Settings, and the add button. The glass pieces flow in and out of
-    /// one another.
+    /// Everything that isn't a list, along the bottom of an iPhone: one piece of glass with a search field in reach of a
+    /// thumb, the Trash and Settings, which draws in to its icons as the lists scroll, and the add button.
     private var buttons: some View {
         GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 10) {
-                Button { model.isSearching = true } label: {
-                    HStack(spacing: 9) {
-                        Glyph("magnifyingglass", size: 21).foregroundStyle(Palette.ink)
-                        if !isCompactBar { Text("Search").font(.body).foregroundStyle(Palette.muted).lineLimit(1).transition(.opacity) }
-                    }
-                    .frame(maxWidth: isCompactBar ? nil : .infinity, alignment: .leading)
-                    .padding(.horizontal, isCompactBar ? 0 : 18)
-                    .frame(width: isCompactBar ? Self.barHeight : nil, height: Self.barHeight)
-                    .contentShape(.capsule)
-                    .modifier(MockupGlass(shape: .capsule))
-                    .glassEffectID("search", in: glass)
-                }
-                .accessibilityLabel("Search")
+            HStack(spacing: 12) {
                 HStack(spacing: 0) {
+                    Button { model.isSearching = true } label: {
+                        HStack(spacing: 9) {
+                            barIcon("magnifyingglass")
+                            if !isCompactBar { Text("Search").font(.body).foregroundStyle(.secondary).lineLimit(1).transition(.opacity) }
+                        }
+                        .padding(.leading, isCompactBar ? 13 : 18).padding(.trailing, isCompactBar ? 13 : 0)
+                        .frame(maxWidth: isCompactBar ? nil : .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Search")
                     barButton("Trash", "trash") { model.go(to: .trash) }
                     barButton("Settings", "gearshape") { showsSettings = true }
                 }
-                .padding(.horizontal, 4)
+                .padding(.trailing, 6).padding(.leading, isCompactBar ? 6 : 0)
+                .frame(height: AddButton.size)
                 .modifier(MockupGlass(shape: .capsule))
-                .glassEffectID("rest", in: glass)
                 if isCompactBar { Spacer(minLength: 0) }
-                ListsAddButton(model: model).padding(.leading, 4)
+                ListsAddButton(model: model)
             }
-            .buttonStyle(BarPress())
+            .buttonStyle(.plain)
         }
         .animation(Motion.release(reduce: reduceMotion), value: isCompactBar)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.leading, 20).padding(.trailing, 26)
-        .padding(.bottom, bottomGap)
+        .padding(.top, 8).padding(.bottom, bottomGap)
     }
 
-    private static let barHeight: CGFloat = 54
+    private func barIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
+    }
 
     private func barButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Glyph(symbol, size: 21).foregroundStyle(Palette.ink).frame(width: 48, height: Self.barHeight).contentShape(Rectangle())
-        }
-        .accessibilityLabel(title)
+        Button(action: action) { barIcon(symbol).frame(width: 46).frame(maxHeight: .infinity).contentShape(Rectangle()) }
+            .accessibilityLabel(title)
     }
 
     /// Under the iPad's lists: making a list, the Trash and Settings, quietly.
@@ -260,16 +252,6 @@ struct ListsView: View {
     }
 }
 
-/// Adding or taking away the space above a list, for its row's menu.
-private struct ListSpace {
-    let isThere: Bool
-    let change: () -> Void
-}
-
-private extension EnvironmentValues {
-    @Entry var listSpace: ListSpace?
-}
-
 /// How far the lists are scrolled, and how far they can be.
 private struct ScrollPlace: Equatable {
     var y: CGFloat
@@ -278,19 +260,6 @@ private struct ScrollPlace: Equatable {
     init(_ g: ScrollGeometry) {
         y = g.contentOffset.y + g.contentInsets.top
         end = g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom - g.containerSize.height
-    }
-}
-
-/// A button in the bar gives under the finger, and springs back.
-private struct BarPress: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.86 : 1)
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.45), value: configuration.isPressed)
-            .sensoryFeedback(.selection, trigger: configuration.isPressed) { _, down in down }
     }
 }
 
@@ -319,7 +288,6 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
     private var targeted: Bool { drop.target == list }
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
-    @Environment(\.listSpace) private var space
 
     init(model: ScreenModel, list: ListID, title: String, drop: ListDrop, fillsWindow: Bool, weight: Font.Weight = .regular, color: Color = Palette.ink,
          collapse: Fold? = nil,
@@ -367,9 +335,6 @@ private struct ListsRow<Icon: View, Trailing: View>: View {
             if let collapse {
                 if fillsWindow { Button("Open \(title)", systemImage: "arrow.right") { model.go(to: list) } }
                 Button(collapse.title, systemImage: "chevron.down", action: collapse.toggle)
-            }
-            if let space {
-                Button(space.isThere ? "Remove Space Above" : "Add Space Above", systemImage: "arrow.up.and.line.horizontal.and.arrow.down", action: space.change)
             }
         }
         .accessibilityElement(children: .combine)

@@ -42,13 +42,13 @@ struct SidebarOutlineTests {
 
     @Test func theUsualOrder() {
         #expect(outline().rows.map(\.list) == top + notes + projects)
-        #expect(outline([.notes, .area(work)]).rows.map(\.list) == top + [.notes, nil, .project(loose), nil, .area(work), .area(home), .project(h1)])
+        #expect(outline([.notes, .area(work)]).rows.map(\.list) == top + [.notes, nil, .project(loose), nil, .area(work), nil, .area(home), .project(h1)])
         #expect(outline([.notes]).hasFolded(.notes) == true && outline().hasFolded(.area(work)) == false && outline().hasFolded(.today) == nil)
     }
 
     @Test func aBuiltInListGoesAnywhere() throws {
-        #expect(try Array(drag(.logbook, before: .inbox).prefix(4)) == [.logbook, .inbox, nil, .today])
-        #expect(try Array(drag(.anytime, before: .today).prefix(7)) == [.logbook, .inbox, nil, .anytime, .today, .upcoming, nil])
+        #expect(try Array(drag(.logbook, before: .inbox).prefix(4)) == [.logbook, nil, .inbox, nil])
+        #expect(try Array(drag(.anytime, before: .today).prefix(8)) == [.logbook, nil, .inbox, nil, .anytime, .today, .upcoming, nil])
         // All Notes takes its folders along, and past an area is after the area's projects.
         let all = try drag(.notes, before: .project(w2))
         #expect(Array(all.suffix(11)) == [.area(work), .project(w1), .project(w2), nil, .notes, .journal, .folder(recipes), .folder(trips), nil, .area(home), .project(h1)])
@@ -68,7 +68,7 @@ struct SidebarOutlineTests {
         try drag(.project(loose), before: .area(home), aboveSpace: true)
         #expect(library.snapshot.project(loose)?.area == work)
         try drag(.project(loose), before: .area(home))
-        #expect(library.snapshot.project(loose)?.area == nil && Array(outline().rows.map(\.list).suffix(3)) == [nil, .project(loose), .area(home)])
+        #expect(library.snapshot.project(loose)?.area == nil && Array(outline().rows.map(\.list).suffix(4)) == [nil, .project(loose), nil, .area(home)])
         // Under an area whose projects are hidden it goes to their end.
         try drag(.project(loose), before: .project(loose), [.area(work)])
         try drag(.project(loose), before: nil, [.area(home)])
@@ -77,17 +77,13 @@ struct SidebarOutlineTests {
         #expect(library.snapshot.project(loose)?.area == nil && outline().rows.first?.list == .project(loose))
     }
 
-    @Test func spacesComeAndGo() throws {
-        func toggle(_ id: ListID) throws { order.apply(space: try #require(outline().space(above: id)).change, undo: nil) }
-        #expect(outline().space(above: .inbox) == nil && outline().space(above: .project(loose)) == nil && outline().space(above: .journal) == nil)
-        // Moved in with Today, Inbox gets its space back.
-        try drag(.inbox, before: .upcoming)
-        #expect(Array(outline().rows.map(\.list).prefix(5)) == [.today, .inbox, .upcoming, .anytime, nil])
-        try toggle(.upcoming)
-        #expect(Array(outline().rows.map(\.list).prefix(6)) == [.today, .inbox, nil, .upcoming, .anytime, nil])
-        #expect(outline().space(above: .upcoming)?.isThere == true)
-        try toggle(.upcoming)
-        #expect(Array(outline().rows.map(\.list).prefix(5)) == [.today, .inbox, .upcoming, .anytime, nil])
+    /// The spaces follow from what's beside what, also in an order 0.6.0 saved in groups.
+    @Test func theSpacesAreTheSameWhateverTheOrder() throws {
+        let saved = #"{"groups":[["inbox"],["today","upcoming"],["notes","AREA2"],["AREA1","anytime","logbook"]],"inside":{}}"#
+            .replacingOccurrences(of: "AREA1", with: ListID.area(work).token).replacingOccurrences(of: "AREA2", with: ListID.area(home).token)
+        let arrangement = try JSONDecoder().decode(SidebarArrangement.self, from: Data(saved.utf8))
+        let o = SidebarOutline(library.snapshot, arrangement: arrangement, collapsed: [.notes, .area(work), .area(home)], trash: false)
+        #expect(o.rows.map(\.list) == [.inbox, nil, .today, .upcoming, nil, .notes, nil, .project(loose), nil, .area(home), nil, .area(work), nil, .anytime, nil, .logbook])
     }
 
     /// Every place any row can be let go: nothing is lost or shown twice, and only a project's area is ever written.
@@ -122,7 +118,7 @@ struct SidebarOutlineTests {
         let new = try #require(library.addProject("W3", area: work)), area = try #require(library.addArea("Garden"))
         library.delete(RecordRef(.project, w1))
         let lists = outline().rows.map(\.list)
-        #expect(Array(lists.prefix(2)) == [.today, .inbox])
+        #expect(Array(lists.prefix(3)) == [.today, nil, .inbox])
         #expect(Array(lists.suffix(4)) == [.area(work), .project(w2), .project(new), nil] || lists.contains(.area(area)))
         #expect(!lists.contains(.project(w1)) && lists.contains(.project(new)) && lists.contains(.area(area)))
 

@@ -4,31 +4,23 @@ import Foundation
 
 /// The order I've put the sidebar in, on this device: it isn't synced.
 struct SidebarArrangement: Codable, Equatable {
-    /// What's at the outer level, in groups with space between them, as `ListID.token`s.
+    /// What's at the outer level, as `ListID.token`s. 0.6.0 kept them in groups, with a space between; now it's all one, and
+    /// what a list is decides where there's space.
     var groups: [[String]] = []
     /// What's under All Notes or an area, by its token.
     var inside: [String: [String]] = [:]
 
     /// `usual` in the order `saved` has it. What `saved` doesn't know goes after what usually comes before it, and what's gone
     /// is left out.
-    static func arranged(_ usual: [[ListID]], as saved: [[String]]) -> [[ListID]] {
-        let known = Set(usual.joined())
+    static func arranged(_ usual: [ListID], as saved: [String]) -> [ListID] {
         var placed: Set<ListID> = []
-        var out = saved.map { $0.compactMap(ListID.init(token:)).filter { known.contains($0) && placed.insert($0).inserted } }
-        func place(of id: ListID) -> (Int, Int)? {
-            for (g, group) in out.enumerated() { if let i = group.firstIndex(of: id) { return (g, i) } }
-            return nil
+        let known = Set(usual)
+        var out = saved.compactMap(ListID.init(token:)).filter { known.contains($0) && placed.insert($0).inserted }
+        for (i, id) in usual.enumerated() where placed.insert(id).inserted {
+            let before = i > 0 ? out.firstIndex(of: usual[i - 1]) : nil
+            out.insert(id, at: before.map { $0 + 1 } ?? 0)
         }
-        var before: ListID?   // the last of the group before
-        for group in usual {
-            for (i, id) in group.enumerated() where placed.insert(id).inserted {
-                if i > 0, let (g, at) = place(of: group[i - 1]) { out[g].insert(id, at: at + 1) }
-                else if let next = group[(i + 1)...].first(where: placed.contains), let (g, at) = place(of: next) { out[g].insert(id, at: at) }
-                else { out.insert([id], at: before.flatMap(place).map { $0.0 + 1 } ?? 0) }
-            }
-            before = group.last ?? before
-        }
-        return out.filter { !$0.isEmpty }
+        return out
     }
 }
 
@@ -52,36 +44,43 @@ struct SidebarOutline: Equatable {
     }
 
     let rows: [Row]
-    private let groups: [[ListID]]
+    private let outer: [ListID]
     /// Everything under All Notes and each area, whether it's shown or not.
     private let inside: [ListID: [ListID]]
     private let collapsed: Set<ListID>
 
     init(_ s: LibrarySnapshot, arrangement: SidebarArrangement = .init(), collapsed: Set<ListID> = [], trash: Bool) {
         let open = s.projects.filter(\.isOpen)
-        let usual: [[ListID]] = [[.inbox], [.today, .upcoming, .anytime], trash ? [.logbook, .trash] : [.logbook], [.notes],
-                                 open.filter { $0.area == nil }.map { .project($0.id) }, s.areas.map { .area($0.id) }]
-        func children(_ of: ListID, _ usual: [ListID]) -> (ListID, [ListID]) {
-            (of, SidebarArrangement.arranged([usual], as: [arrangement.inside[of.token] ?? []]).flatMap(\.self))
-        }
+        let usual: [ListID] = [.inbox, .today, .upcoming, .anytime, .logbook] + (trash ? [.trash] : []) + [.notes]
+            + open.filter { $0.area == nil }.map { .project($0.id) } + s.areas.map { .area($0.id) }
+        func children(_ of: ListID, _ usual: [ListID]) -> (ListID, [ListID]) { (of, SidebarArrangement.arranged(usual, as: arrangement.inside[of.token] ?? [])) }
         let inside = Dictionary(uniqueKeysWithValues: [children(.notes, ListID.noteFolders(in: s))]
             + s.areas.map { a in children(.area(a.id), open.filter { $0.area == a.id }.map { .project($0.id) }) })
-        let groups = SidebarArrangement.arranged(usual, as: arrangement.groups)
-        let rows = Self.rows(groups, inside, collapsed)
-        (self.rows, self.groups, self.inside, self.collapsed) = (rows, groups, inside, collapsed)
+        let outer = SidebarArrangement.arranged(usual, as: arrangement.groups.flatMap(\.self))
+        (rows, self.outer, self.inside, self.collapsed) = (Self.rows(outer, inside, collapsed), outer, inside, collapsed)
     }
 
-    private static func rows(_ groups: [[ListID]], _ inside: [ListID: [ListID]], _ collapsed: Set<ListID>) -> [Row] {
-        var rows: [Row] = []
-        for group in groups {
-            var needsGap = !rows.isEmpty
-            for id in group {
-                if needsGap { rows.append(.gap(before: id)) }
-                rows.append(.list(id, under: nil))
-                let under = collapsed.contains(id) ? [] : inside[id] ?? []
-                rows += under.map { .list($0, under: id) }
-                needsGap = !under.isEmpty
+    /// Lists of one kind are together wherever they stand side by side, and All Notes and every area stand alone.
+    private static func areTogether(_ a: ListID, _ b: ListID) -> Bool {
+        func kind(_ id: ListID) -> Int? {
+            switch id {
+            case .inbox: 0
+            case .today, .upcoming, .anytime: 1
+            case .logbook, .trash: 2
+            case .project: 3
+            default: nil
             }
+        }
+        return kind(a).map { $0 == kind(b) } ?? false
+    }
+
+    private static func rows(_ outer: [ListID], _ inside: [ListID: [ListID]], _ collapsed: Set<ListID>) -> [Row] {
+        var rows: [Row] = [], last: ListID?
+        for id in outer {
+            if let last, !areTogether(last, id) { rows.append(.gap(before: id)) }
+            rows.append(.list(id, under: nil))
+            if !collapsed.contains(id) { rows += (inside[id] ?? []).map { .list($0, under: id) } }
+            last = id
         }
         return rows
     }
@@ -109,40 +108,18 @@ struct SidebarOutline: Equatable {
             }
             if case .list(let previous, let area?)? = above, case .area = area { return insert(id, after: previous, under: area, from: was) }
         }
-        var groups = groups.map { $0.filter { $0 != id } }
-        switch above {
-        case nil:
-            if groups.isEmpty { groups = [[]] }
-            groups[0].insert(id, at: 0)
-        case .gap(let next)?:
-            // Back where it was.
-            guard next != id, let g = groups.firstIndex(where: { $0.contains(next) }), let i = groups[g].firstIndex(of: next) else { return nil }
-            groups[g].insert(id, at: i)
-        case .list(let previous, let under)?:
-            let outer = under ?? previous
-            guard let g = groups.firstIndex(where: { $0.contains(outer) }), let i = groups[g].firstIndex(of: outer) else { return nil }
-            groups[g].insert(id, at: i + 1)
+        var outer = outer.filter { $0 != id }
+        let at: Int? = switch above {
+        case nil: 0
+        // Back where it was.
+        case .gap(let next)?: outer.firstIndex(of: next)
+        case .list(let previous, let under)?: outer.firstIndex(of: under ?? previous).map { $0 + 1 }
         }
-        groups.removeAll(where: \.isEmpty)
+        guard let at else { return nil }
+        outer.insert(id, at: at)
         var inside = inside
         if let was { inside[was]?.removeAll { $0 == id } }
-        return made(groups, inside, id, from: was, to: nil)
-    }
-
-    /// Puts a space above a list at the outer level, or takes away the one there. nil where there's nothing to change: at
-    /// the top, or under an area with its projects showing, which always has one.
-    func space(above id: ListID) -> (isThere: Bool, change: SidebarArrangement)? {
-        guard let g = groups.firstIndex(where: { $0.contains(id) }), let i = groups[g].firstIndex(of: id), g + i > 0 else { return nil }
-        let above = i > 0 ? groups[g][i - 1] : groups[g - 1].last
-        guard above.map({ collapsed.contains($0) || (inside[$0] ?? []).isEmpty }) ?? false else { return nil }
-        var groups = groups
-        if i > 0 {
-            groups.insert(Array(groups[g][i...]), at: g + 1)
-            groups[g].removeSubrange(i...)
-        } else {
-            groups[g - 1] += groups.remove(at: g)
-        }
-        return made(groups, inside, id, from: nil, to: nil).map { (i == 0, $0.arrangement) }
+        return made(outer, inside, id, from: was, to: nil)
     }
 
     private func insert(_ id: ListID, after previous: ListID?, under: ListID, from was: ListID?) -> Move? {
@@ -151,12 +128,12 @@ struct SidebarOutline: Equatable {
         var there = inside[under] ?? []
         there.insert(id, at: previous.flatMap { there.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
         inside[under] = there
-        return made(groups.map { $0.filter { $0 != id } }.filter { !$0.isEmpty }, inside, id, from: was, to: under)
+        return made(outer.filter { $0 != id }, inside, id, from: was, to: under)
     }
 
-    private func made(_ groups: [[ListID]], _ inside: [ListID: [ListID]], _ id: ListID, from was: ListID?, to now: ListID?) -> Move? {
-        guard was != now || Self.rows(groups, inside, collapsed) != rows else { return nil }
-        var move = Move(arrangement: SidebarArrangement(groups: groups.map { $0.map(\.token) },
+    private func made(_ outer: [ListID], _ inside: [ListID: [ListID]], _ id: ListID, from was: ListID?, to now: ListID?) -> Move? {
+        guard was != now || Self.rows(outer, inside, collapsed) != rows else { return nil }
+        var move = Move(arrangement: SidebarArrangement(groups: [outer.map(\.token)],
                                                         inside: Dictionary(uniqueKeysWithValues: inside.filter { !$0.value.isEmpty }.map { ($0.key.token, $0.value.map(\.token)) })))
         if was != now, case .project(let p) = id {
             move.project = p
@@ -209,11 +186,6 @@ final class SidebarOrder {
         set(move.arrangement, undo: undo)
         undo?.endUndoGrouping()
         undo?.setActionName(move.project == nil ? "Rearrange Sidebar" : "Move Project")
-    }
-
-    func apply(space: SidebarArrangement, undo: UndoManager?) {
-        set(space, undo: undo)
-        undo?.setActionName("Rearrange Sidebar")
     }
 
     private func set(_ new: SidebarArrangement, undo: UndoManager?) {

@@ -36,7 +36,6 @@ enum Palette {
     static let rowSelection = dynamic(0xD5E6FB, 0x26425F)
     static let rim = dynamic(0x000000, 0xFFFFFF, alpha: 0.12, darkAlpha: 0.18)
     static let badge = Color(hex: 0xC4342B)
-    static let glass = dynamic(0xFFFFFF, 0x484644, alpha: 0.7, darkAlpha: 0.7)
 
     // The lists' icon colours.
     static let blue = Color(hex: 0x007AFF)

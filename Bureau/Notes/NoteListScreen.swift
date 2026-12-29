@@ -63,7 +63,15 @@ struct NoteListScreen: View {
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom > 60 ? 10 : max(0, 34 - $0.safeAreaInsets.bottom) } action: { bottomGap = $0 }
         .overlay {
             // It comes up with its own keyboard only, not the one of a note beside it or on its way out.
-            bottomBar.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(searching ? [] : .keyboard)
+            bottomBar.frame(maxWidth: .infinity)
+                .background(alignment: .bottom) {
+                    // Rows fade out under the glass, or their words would run through the search field's.
+                    let pane = isNight ? Palette.night : Palette.pane
+                    LinearGradient(stops: [.init(color: pane.opacity(0), location: 0), .init(color: pane.opacity(0.9), location: 0.45), .init(color: pane, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .padding(.top, -24).ignoresSafeArea().allowsHitTesting(false)
+                }
+                .frame(maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(searching ? [] : .keyboard)
         }
         .background((isNight ? Palette.night : Palette.pane).ignoresSafeArea())
         .environment(\.colorScheme, isNight ? .dark : scheme).environment(\.isNight, isNight)
@@ -220,12 +228,11 @@ private struct ComposeButton: View {
 
     var body: some View {
         Button(action: action) {
-            Circle().fill(Palette.blue)
-                .overlay { Image(systemName: "square.and.pencil").font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(.white).offset(x: 1, y: -1) }
+            Image(systemName: "square.and.pencil").font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(.white).offset(x: 1, y: -1)
                 .frame(width: size, height: size).contentShape(Circle())
+                .modifier(MockupGlass(shape: .circle, tint: Palette.blue))
         }
-        .buttonStyle(ChipStyle())
-        .shadow(color: Color(hex: 0x0050C8, alpha: 0.4), radius: 12, y: 8)
+        .buttonStyle(.plain)
         .accessibilityLabel("New Note")
     }
 }

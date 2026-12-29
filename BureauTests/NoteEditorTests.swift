@@ -555,6 +555,21 @@ struct NoteEditorTests {
         #expect(body(e) == "one!")
     }
 
+    /// The title is inside the text, which UIKit gives the cursor to when the title lets go of it: the keyboard then came
+    /// back only to leave again, and the app stood still for most of a second.
+    @Test func leavingTheTitleDoesntBringTheKeyboardBack() throws {
+        let e = try open("")
+        e.view.title.becomeFirstResponder()
+        #expect(e.view.title.isFirstResponder)
+        nonisolated(unsafe) var began = 0
+        let seen = NotificationCenter.default.addObserver(forName: UITextView.textDidBeginEditingNotification, object: e.view, queue: nil) { _ in began += 1 }
+        defer { NotificationCenter.default.removeObserver(seen) }
+        e.stopEditing()
+        #expect(began == 0 && !e.view.isWriting && !e.view.title.isFirstResponder)
+        e.view.becomeFirstResponder()
+        #expect(e.view.isFirstResponder, "it can be written in again")
+    }
+
     private static let wide = "| Option | What it costs |\n|---|---|\n| Keep going | Nothing now, but a day or two of somebody's time every month |\n| Buy | A lot of money, though someone else fixes it when it breaks |\n\nAfter\n"
 
     /// A long note isn't all laid out, so where its last line is can only be guessed at first.

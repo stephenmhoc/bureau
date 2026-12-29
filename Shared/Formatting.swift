@@ -77,10 +77,8 @@ nonisolated enum DayText {
     /// An Upcoming header's words beside its big day number: "Tomorrow", "Wednesday".
     static func upcomingWeekday(_ day: Day, today: Day, calendar: Calendar) -> String {
         if today.days(until: day, calendar: calendar) == 1 { return "Tomorrow" }
-        let f = DateFormatter()
-        f.calendar = calendar
-        f.setLocalizedDateFormatFromTemplate("EEEE")
-        return f.string(from: day.date(calendar: calendar))
+        // Not a `DateFormatter`, which takes a frame to make.
+        return day.date(calendar: calendar).formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).weekday(.wide))
     }
 
     /// A reminder time as the mockups write it: "10:30am", "6pm", or "18:00" when the system uses 24-hour time.
