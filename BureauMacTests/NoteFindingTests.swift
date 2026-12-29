@@ -161,6 +161,8 @@ struct NoteFindingTests {
                     view.cacheDisplay(in: view.bounds, to: rep)
                     try rep.representation(using: .png, properties: [:])!.write(to: folder.appending(path: "mac-\(name)-\(dark ? "dark" : "light").png"))
                 }
+                model.go(to: .folder(library.snapshot.folders[0].id))
+                try await shoot("folder")
                 model.searchText = "review"
                 try await shoot("search")
                 model.revealNote(offsite, finding: SearchWords("review"))

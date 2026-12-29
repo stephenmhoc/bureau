@@ -81,6 +81,9 @@ enum SampleData {
         lib.addTodo("Get three quotes", at: .project(kitchen))
 
         // Logbook
+        for (folder, note, body) in [("Recipes", "Lentil soup", "Red lentils, cumin, a lemon at the end."), ("Travel", "Lisbon", "- Tram 28 early\n- The tile museum")] {
+            if let id = lib.addFolder(folder) { lib.addNote(note, body: body, in: NotePlace(.folder(id))) }
+        }
         for (title, daysAgo, place) in [("Send the invoice", 0, TodoPlacement.area(work)),
                                         ("Fix the leaking tap", 1, .area(personal)),
                                         ("Write the weekly update", 1, .project(roadmap)),

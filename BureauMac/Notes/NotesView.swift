@@ -209,7 +209,7 @@ private struct NoteRow: View {
             }
             .font(.system(size: 12))
             .foregroundStyle(quiet)
-            let place = library.snapshot.place(of: note)
+            let place = library.snapshot.place(of: note).flatMap { $0.list == list ? nil : $0 }
             if place != nil || note.agentName != nil || !note.tags.isEmpty || (note.kind == .handwritten && list != .handwritten) {
                 HStack(spacing: 8) {
                     if let place { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }

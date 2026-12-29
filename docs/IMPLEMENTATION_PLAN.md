@@ -68,7 +68,7 @@ The first slice that goes from the server all the way to the Mac.
 
 **Mac app**
 - **The local replica** and a sync engine (an `actor`).
-- **The sidebar:** Inbox, Today, Upcoming, Anytime, Someday, Logbook, Areas, Projects and Headings.
+- **The sidebar:** Inbox, Today, Upcoming, Anytime, Logbook, Areas, Projects and Headings.
 - **Today**, including This Evening.
 - **To-do rows** with checklists, tags, repeating to-dos, deadlines and reminders.
 - **Drag to reorder.**

@@ -20,7 +20,7 @@ I want one app for all three. Agents should reach it as easily as they reach Not
 
 A native Mac and iPhone app (SwiftUI) that combines:
 
-- **To-dos like Things 3:** Today, Upcoming, Anytime, Someday and Logbook, with Areas and Projects. Today is home. To-dos are always visible.
+- **To-dos like Things 3:** Today, Upcoming, Anytime and Logbook, with Areas and Projects. Today is home. To-dos are always visible.
 - **Notes like Apple Notes:** Markdown, images and tables. Notes agents write sit alongside mine. Any note can be pinned to Today.
 - **Blogging like Quill:** any note can be published to Ghost or Micro.blog, reusing Quill's publishing code.
 - **reMarkable pages:** pages synced from the tablet become normal notes. Each note keeps the page image plus a transcript, and search finds handwriting.

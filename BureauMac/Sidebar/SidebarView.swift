@@ -93,9 +93,8 @@ struct SidebarView: View {
 
     /// Clicked while it's the list shown, it hides or shows the folders.
     private func allNotesRow(_ folds: Bool?) -> some View {
-        FoldingRow(title: "All Notes", what: "Folders", selected: selection.wrappedValue == .notes, folds: folds) { fold(.notes, $0) } icon: { icon(.notes) }
+        FoldingRow(title: "All Notes", what: "Folders", selected: selection.wrappedValue == .notes, foldsWhenClickedAgain: true, folds: folds) { fold(.notes, $0) } icon: { icon(.notes) }
             trailing: { counts(.notes) }
-            .background { if let folds { ClickAgain(isSelected: selection.wrappedValue == .notes) { fold(.notes, !folds) } } }
             .tag(ListID.notes)
             .modifier(SidebarDrop(model: model, target: .notes))
     }
@@ -250,16 +249,22 @@ private struct SidebarRow<Icon: View, Trailing: View>: View {
     let title: String
     let selected: Bool
     var weight: Font.Weight? = nil
+    /// What clicking it does while it's selected.
+    var clickedAgain: (() -> Void)?
     @ViewBuilder let icon: Icon
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
         HStack(spacing: 8) {
-            icon
-            Text(title)
-                .fontWeight(weight)
-                .lineLimit(1)
-            Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                icon
+                Text(title)
+                    .fontWeight(weight)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .frame(maxHeight: .infinity)
+            .background { if let clickedAgain { ClickAgain(isSelected: selected, action: clickedAgain) } }
             trailing
         }
     }
@@ -273,6 +278,7 @@ private struct FoldingRow<Icon: View, Trailing: View>: View {
     let what: String
     let selected: Bool
     var weight: Font.Weight?
+    var foldsWhenClickedAgain = false
     /// Whether they're hidden. Nil when there are none.
     let folds: Bool?
     let fold: (Bool) -> Void
@@ -281,10 +287,9 @@ private struct FoldingRow<Icon: View, Trailing: View>: View {
     @State private var hovering = false
 
     var body: some View {
-        SidebarRow(title: title, selected: selected, weight: weight) {
+        SidebarRow(title: title, selected: selected, weight: weight, clickedAgain: foldsWhenClickedAgain ? folds.map { hides in { fold(!hides) } } : nil) {
             icon
         } trailing: {
-            trailing
             if let folds {
                 Button { fold(!folds) } label: {
                     Image(systemName: "chevron.right")
@@ -299,6 +304,7 @@ private struct FoldingRow<Icon: View, Trailing: View>: View {
                 .help(folds ? "Show \(what)" : "Hide \(what)")
                 .accessibilityLabel("\(folds ? "Show" : "Hide") \(what) in \(title)")
             }
+            trailing
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -325,8 +331,6 @@ private struct ClickAgain: NSViewRepresentable {
         private var monitor: Any?
         /// Where the button went down, if the row was selected then.
         private var down: NSPoint?
-        /// The chevron's end of the row, which has its own click.
-        private static let chevron: CGFloat = 24
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -358,11 +362,7 @@ private struct ClickAgain: NSViewRepresentable {
             }
         }
 
-        private func isOver(_ p: NSPoint) -> Bool {
-            var row = bounds
-            row.size.width -= Self.chevron
-            return row.contains(convert(p, from: nil)) && !visibleRect.isEmpty
-        }
+        private func isOver(_ p: NSPoint) -> Bool { visibleRect.contains(convert(p, from: nil)) }
     }
 }
 

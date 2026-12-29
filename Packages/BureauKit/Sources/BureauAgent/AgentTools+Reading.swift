@@ -130,12 +130,12 @@ extension AgentTools {
     func list(_ a: Arguments) throws -> Value {
         let name = try a.required("list"), limit = try a.limit(100)
         switch name.lowercased().trimmingCharacters(in: .whitespaces) {
-        case "journal": try needs(.readJournal, "the journal")
+        case "journal", "agent notes": try needs(.readJournal, "the journal")
         case "notes", "handwritten": try needs(.readNotes, "notes")
         case let name where Resolve.builtins[name] != nil: try needs(.readTodos, "to-dos")
         default: break
         }
-        if let id = ["notes": ListID.notes, "journal": .journal, "handwritten": .handwritten][name.lowercased().trimmingCharacters(in: .whitespaces)] {
+        if let id = ["notes": ListID.notes, "journal": .journal, "agent notes": .journal, "handwritten": .handwritten][name.lowercased().trimmingCharacters(in: .whitespaces)] {
             var out: Fields = ["list": .string(name.lowercased())]
             addNotes(in: id, limit, to: &out)
             return .object(out)
@@ -209,7 +209,7 @@ extension AgentTools {
         guard type == nil || ["todos", "notes", "handwritten", "journal"].contains(type) else { throw ToolFailure("type must be todos, notes, handwritten or journal.") }
         switch type {
         case "todos": try needs(.readTodos, "to-dos")
-        case "journal": try needs(.readJournal, "the journal")
+        case "journal", "agent notes": try needs(.readJournal, "the journal")
         case .some: try needs(.readNotes, "notes")
         case nil: break
         }

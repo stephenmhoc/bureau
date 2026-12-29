@@ -1,5 +1,7 @@
 # Things 3 parity checklist
 
+> Bureau has had no Someday since 0.6, by choice: what was there is in Anytime. Mentions of it below describe Things.
+
 Bureau aims to replace Things 3 for to-dos. This file lists Things 3 behaviours to compare hands-on against Bureau.
 
 - **Mac** behaviours are compared during **M1**; items tagged **(iOS)** are compared during **M2**.

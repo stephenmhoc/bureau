@@ -84,7 +84,7 @@ struct ListsView: View {
     /// its icon as the lists scroll, then the Trash and Settings, and the add button. The glass pieces flow in and out of
     /// one another.
     private var buttons: some View {
-        GlassEffectContainer(spacing: 16) {
+        GlassEffectContainer(spacing: 8) {
             HStack(spacing: 10) {
                 Button { model.isSearching = true } label: {
                     HStack(spacing: 9) {

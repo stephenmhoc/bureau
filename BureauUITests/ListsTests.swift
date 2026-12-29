@@ -48,6 +48,56 @@ final class ListsTests: XCTestCase {
         XCTAssert(row("Q1 Roadmap").exists)
     }
 
+    func testTappingAllNotesHidesAndShowsItsFolders() {
+        row("All Notes").tap()
+        pause()
+        XCTAssertFalse(row("Recipes").exists)
+        XCTAssertFalse(row("Agent Notes").exists)
+        row("All Notes").tap()
+        pause()
+        XCTAssert(row("Agent Notes").exists)
+        app.buttons["New To-Do"].firstMatch.press(forDuration: 1)
+        app.buttons["New Folder"].tap()
+        XCTAssert(app.textFields["New Folder"].waitForExistence(timeout: 3), "no new folder to name")
+        app.typeText("Garden\n")
+        app.buttons["Lists"].firstMatch.tap()
+        XCTAssert(row("Garden").waitForExistence(timeout: 3))
+    }
+
+    func testDraggingAListMovesIt() {
+        func drag(_ from: String, to: String, below: Bool) {
+            let end = row(to).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: below ? 0.9 : 0.1))
+            row(from).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).press(forDuration: 0.9, thenDragTo: end, withVelocity: 250, thenHoldForDuration: 0.5)
+            pause(1)
+        }
+        drag("Logbook", to: "Inbox", below: false)
+        XCTAssertLessThan(row("Logbook").frame.midY, row("Inbox").frame.midY)
+        drag("Travel", to: "Recipes", below: false)
+        XCTAssertLessThan(row("Travel").frame.midY, row("Recipes").frame.midY)
+        // A folder stays with the notes.
+        drag("Travel", to: "Anytime", below: false)
+        XCTAssertLessThan(row("All Notes").frame.midY, row("Travel").frame.midY)
+    }
+
+    /// `TEST_RUNNER_SHOTS=<folder>` keeps pictures of it.
+    func testTheBarDrawsInAsTheListsScroll() {
+        func shot(_ name: String) {
+            guard let folder = ProcessInfo.processInfo.environment["SHOTS"] else { return }
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(filePath: folder).appending(path: "bar-\(name).png"))
+        }
+        let search = app.buttons["Search"].firstMatch, wide = search.frame.width
+        shot("wide")
+        app.swipeUp(velocity: .slow)
+        pause()
+        shot("scrolled")
+        XCTAssertLessThan(search.frame.width, wide / 2)
+        app.swipeDown(velocity: .slow)
+        pause()
+        XCTAssertEqual(search.frame.width, wide, accuracy: 1)
+        search.tap()
+        XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 3) || app.textFields.firstMatch.exists)
+    }
+
     func testSwipingAProjectAwayAndPuttingItBack() {
         let r = row("Q1 Roadmap"), from = r.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
         from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: 350, thenHoldForDuration: 0.1)

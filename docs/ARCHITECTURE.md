@@ -130,7 +130,12 @@ Notes on the fields:
   | `canceled` | Dropped |
 
   Agent to-dos start as `suggested`. Add makes them `open` and places them at the end of their list.
-- **`Todo.when`** is a day, `someday`, `anytime` or null. A to-do with no list (area, project or heading) and a
+- **A folder of notes** is an `area` with `holds: "notes"`, and its notes say so with their `area`. It isn't a record type of
+  its own because an older app stops syncing at a type it doesn't know; it shows a folder as an area. Agent Notes (the
+  journal) looks like a folder but is the notes whose `kind` is `journal`.
+- **The sidebar's order** is each device's own (`SidebarOrder`, in its defaults) and never syncs. Only dragging a project
+  into or out of an area changes a record.
+- **`Todo.when`** is a day, `anytime` or null. (`someday`, from apps before 0.6, reads as `anytime`.) A to-do with no list (area, project or heading) and a
   null `when` is in the **Inbox**. `anytime` says a to-do has been sorted out of the Inbox without a date: Start
   Anytime, dropping on Anytime, making one in Anytime and moving one out of the Inbox into a list all set it. With a
   list, null and `anytime` mean the same. Today's rules don't look at it: a day on or before today, or a deadline,
@@ -483,7 +488,7 @@ A local stdio MCP server in the CLI.
 | `catch_up` | The first call: what's waiting for the agent, who it is and may be, the owner's rules, to-dos given to it with the owner's replies, its open questions, Today, what's due within a week, and what others changed. With `since`, only what's new; its `next_since` counts by the server's sequence, so it finds what an offline device sent late. |
 | `skill` | One of Bureau's skills (`AgentSkill.all`), for agents with no files to install them in. Left out where they're installed. |
 | `today` | Today, This Evening and the tray, in full |
-| `list` | Any list: Inbox, Upcoming, Anytime, Someday, Logbook, Deadlines, Repeating, notes, a project or an area |
+| `list` | Any list: Inbox, Upcoming, Anytime, Logbook, Deadlines, Repeating, notes, a project, an area or a folder of notes |
 | `projects` | Areas, projects and headings, with their ids, and the tags in use |
 | `find` | Full-text search of to-dos and notes, with the line that matched, by type and list |
 | `read_todo`, `read_note` | One record in full; a note with its `seq` |

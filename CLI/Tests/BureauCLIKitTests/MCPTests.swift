@@ -382,6 +382,26 @@ struct MCPTests {
         #expect(!"\(lists)\(list)".contains("hidden"))
     }
 
+    @Test func filesNotesInFoldersAndNotToDos() async throws {
+        let folder = RecordRef(.area, .v7())
+        try mac.perform(.create(["title": "Recipes", "holds": "notes"]), on: folder)
+        try syncMac()
+        let lists = try await call("projects")
+        #expect(lists["note_folders"]?[0]?["title"] == "Recipes" && lists["areas"] == .array([]))
+        #expect(try await call("write_note", ["title": "Soup", "body": "lentils", "list": "recipes"])["folder"]?["title"] == "Recipes")
+        #expect(try await call("list", ["list": "Recipes"])["notes"]?[0]?["title"] == "Soup")
+        #expect(try await call("find", ["query": "lentils", "list": "Recipes"])["notes"]?[0]?["folder"] == "Recipes")
+        #expect(try await call("add_todo", ["title": "Buy lentils", "list": "Recipes"])["error"]?.string?.contains("holds no to-dos") == true)
+        #expect(link.library.snapshot.todos.isEmpty)
+        #expect(try await call("list", ["list": "Agent Notes"])["error"] == nil, "as the owner calls the journal")
+
+        // One that may see only a folder files what it writes there.
+        let scoped = try MCPTests(Set(Permission.allCases), scope: Scope(everything: false, areas: [folder.id], projects: [], journal: false, unfiled: false))
+        try scoped.mac.perform(.create(["title": "Recipes", "holds": "notes"]), on: folder)
+        try scoped.syncMac()
+        #expect(try await scoped.call("write_note", ["title": "Bread", "body": "flour"])["folder"]?["title"] == "Recipes")
+    }
+
     /// The server is restored from a backup while an agent is at work: it reads what's there now, and its next change goes in.
     @Test func goesOnAfterARestore() async throws {
         #expect(try await call("write_note", ["title": "Kept", "body": "x"])["done"] == true)
