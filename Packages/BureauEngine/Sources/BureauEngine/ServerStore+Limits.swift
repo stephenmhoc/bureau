@@ -12,6 +12,8 @@ extension ServerStore {
         try db.read { try load(Schema.settings, $0)?.fields[Schema.agentRules]?.string }.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
     }
 
+    func timeZone(known db: Database) throws -> TimeZone? { try knownZone(db) }
+
     private func knownZone(_ db: Database) throws -> TimeZone? {
         try load(Schema.settings, db)?.fields["timeZone"]?.string.flatMap(TimeZone.init(identifier:)) ?? fallbackZone
     }

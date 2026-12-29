@@ -96,9 +96,11 @@ public final class ServerStore: Sendable {
     public let beganAfterRestore: Bool
     /// Whose day it is while Settings names no time zone.
     let fallbackZone: TimeZone?
+    /// Works out a repeating to-do's next copy when an agent completes one. Without it, agents can't.
+    let nextCopy: NextCopyMaker?
 
-    public init(path: String? = nil, timeZone: TimeZone? = nil) throws {
-        fallbackZone = timeZone
+    public init(path: String? = nil, timeZone: TimeZone? = nil, nextCopy: NextCopyMaker? = nil) throws {
+        (fallbackZone, self.nextCopy) = (timeZone, nextCopy)
         var config = Configuration()
         config.foreignKeysEnabled = true
         // `BureauServer admin …` and the backup job open the same file from other processes; wait for their locks.
@@ -599,7 +601,7 @@ public final class ServerStore: Sendable {
             let current = try existing.map { ExistingRecord(fields: $0.fields, createdBy: $0.createdBy, deleted: $0.deleted,
                                                                   changedByOthers: try op.record.type == .note ? isWrittenInByMe(op.record, db) : changed(op.record, byOthersThan: policy.name, db)) }
             let placement = Placing.placements(of: op.record, fields: after, lookup: lookup).first ?? .init()
-            try AccessCheck.check(op, agent: policy, existing: current, placement: placement)
+            try AccessCheck.check(op, agent: policy, existing: current, placement: placement, makesNextCopy: nextCopy != nil)
             isTidying = AccessCheck.isTidying(op, agent: policy, existing: current)
             try checkPointers(op, after, by: policy.name, as: principal, db)
         }
@@ -636,6 +638,9 @@ public final class ServerStore: Sendable {
         }
 
         let committed = try commit(op, outcome, isNew: existing == nil, now: now, db)
+        if op.actor.isAgent, let existing, outcome.before["state"] != nil, committed.state.fields["state"] == "completed" {
+            try makeNextCopy(of: committed.state, was: existing, op, now: now, db)
+        }
         if case .create(let f) = op.kind, op.record.type == .note, f["kind"]?.string == NoteKind.handwritten.rawValue, case .device = principal, scope.everything {
             try db.execute(sql: "INSERT OR IGNORE INTO scan_sent (note) SELECT ? WHERE EXISTS (SELECT 1 FROM restored)", arguments: [op.record.id.uuidString])
         }

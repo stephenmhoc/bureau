@@ -18,7 +18,7 @@ public extension AgentSkill {
 
             With the same path and `--agent \(agent)` each time:
 
-            - `add "Call the bank" --when fri --list "House repairs"`; `find boiler`; `list inbox`; `note show <id>`
+            - `add "Call the bank" --when fri --list "House repairs"`; `add "Water plants" --repeat "every 3 days"`; `find boiler`; `list inbox`; `note show <id>`
             - `start <id> "Comparing three"`; `ask <id> "The 9:10 or the 11:30?"`; `done <id> --note "Three hotels" < hotels.md`
             - `add-project < plan.md`, in the form `add-project --help` shows; `images <id> --to <folder>`
             - Any other tool: `tool` lists them, `tool <name> --help-tool` shows what one takes, `tool <name> '<JSON>'` uses it.
@@ -29,6 +29,7 @@ public extension AgentSkill {
 
             - **Start with catch_up.** One call answers "what's on my plate?": answer in the owner's own words, today's things first, in a few lines. At a later check-in pass its last `next_since` as `since`.
             - **"Remind me to…"** in the middle of something else: one add_todo, with a day only if they gave one and a list only if it's plain which. Say so in a line and go on with the work. Bureau doesn't add what's there already.
+            - **Something that comes round again** is one to-do with `repeat` ("every weekday", "3 days after completion"), not one for each time.
             - **Several steps** make a project, in one add_project call, not many to-dos.
             - **Look before you ask or add.** find takes one or two telling words.
             - **Write down what the next conversation needs**: decisions and findings in a note, where things stand in start_todo's line. Link what belongs together: [title](bureau://show?id=ID).

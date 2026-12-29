@@ -215,6 +215,28 @@ import Testing
         #expect(throws: OpError.notFound) { try check(tidy, gone) }
     }
 
+    @Test func anAgentSaysHowOftenButNotWhenToRemindMe() throws {
+        let p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .tidyLists, .completeTodos], scope: .all)
+        let weekly: Fields = ["mode": "schedule", "interval": 1, "unit": "week", "weekdays": .array([2, 5]), "occurrence": 1]
+        let mine = ExistingRecord(fields: ["title": "Bins", "state": "open", "repeat": .object(weekly.merging(["reminder": "09:00"]) { $1 })],
+                                  createdBy: .user(device: "mac"), deleted: false, changedByOthers: true)
+        var given = mine
+        given.fields["assignee"] = "claude-code"
+        func check(_ f: Fields, _ existing: ExistingRecord, copies: Bool = true) throws(OpError) {
+            try AccessCheck.check(agentOp("claude-code", .todo, .set(f)), agent: p, existing: existing, placement: .init(), makesNextCopy: copies)
+        }
+        for existing in [mine, given] {
+            try check(["repeat": .object(weekly.merging(["interval": 2, "reminder": "09:00"]) { $1 })], existing)
+            try check(["repeat": .null], existing)
+            #expect(throws: OpError.self) { try check(["repeat": .object(weekly)], existing) }
+            for bad: Fields in [["reminder": "10:00"], ["interval": 1_000_000_000_000], ["unit": "blue moon"], ["weekdays": .array([9])], ["note": "x"], ["ends": .object(["on": "2027-02-30"])]] {
+                #expect(throws: OpError.self) { try check(["repeat": .object(weekly.merging(["reminder": "09:00"]) { $1 }.merging(bad) { $1 })], existing) }
+            }
+        }
+        try check(["state": "completed"], given)
+        #expect(throws: OpError.self, "there'd be no next one") { try check(["state": "completed"], given, copies: false) }
+    }
+
     @Test func anAgentSaysHowItsWorkIsGoing() throws {
         var p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .completeTodos], scope: .all)
         var given = ExistingRecord(fields: ["title": "Roadmap", "state": "open", "assignee": "claude-code"], createdBy: .user(device: "mac"), deleted: false, changedByOthers: true)

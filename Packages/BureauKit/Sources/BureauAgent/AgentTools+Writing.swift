@@ -23,6 +23,26 @@ extension AgentTools {
         return f
     }
 
+    /// How it repeats, as the apps' own field reads it. Like there, one with no day starts today.
+    private func repeats(_ a: Arguments, of t: Todo?, _ f: inout Fields) throws {
+        guard let text = try a.string("repeat")?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        guard !text.isEmpty else { if t != nil { f["repeat"] = .null }; return }
+        guard var rule = RepeatRule.parse(text), Schema.checkRepeat(rule.value) == nil else {
+            throw ToolFailure("Couldn't read repeat. Say it like: every weekday, every 2 weeks on mon, monthly on the last day, every 2nd tuesday, 3 days after completion, or weekly 5 times.")
+        }
+        guard rule.reminder == nil else { throw ToolFailure("Leave the time out of repeat: only the owner sets when they're reminded.") }
+        if let old = t?.rule, old.summary == rule.summary { f["repeat"] = t?.repeatRule } else {
+            // The time the owner wants to be reminded at stays theirs.
+            rule.reminder = t?.rule?.reminder
+            f["repeat"] = rule.value
+        }
+        switch f["when"] {
+        case nil: if t?.when == nil { f["when"] = .string(library.today.description) }
+        case .string(let s)? where Day(s) != nil: break
+        default: throw ToolFailure("A to-do that repeats needs a day for its first time: give when as a day, or leave it out to start today.")
+        }
+    }
+
     /// As they're written already, where there's one that differs only in its capitals.
     private func tags(_ a: Arguments) throws -> Value? {
         guard let words = try a.strings("tags") else { return nil }
@@ -34,8 +54,9 @@ extension AgentTools {
         return .array(out.map(Value.string))
     }
 
-    func todoFields(_ a: Arguments, new: Bool) throws -> Fields {
+    func todoFields(_ a: Arguments, new: Bool, of t: Todo? = nil) throws -> Fields {
         var f = try dates(a, new: new)
+        try repeats(a, of: t, &f)
         if new || a.has("title") { f["title"] = .string(try a.line("title")) }
         if let notes = try a.string("notes"), !(new && notes.isEmpty) { f["notes"] = notes.isEmpty ? .null : .string(try linked(notes)) }
         f["tags"] = try tags(a)
@@ -175,7 +196,7 @@ extension AgentTools {
 
     func updateTodo(_ a: Arguments) async throws -> Value {
         let t = try own(a)
-        var f = try todoFields(a, new: false)
+        var f = try todoFields(a, new: false, of: t)
         if a.has("checklist") {
             var had = t.checklist
             f["checklist"] = .array(try a.objects("checklist").map { step in
@@ -233,8 +254,13 @@ extension AgentTools {
         if a.has("note"), a.has("note_id") { throw ToolFailure("Give note or note_id, not both.") }
         guard t.isOpen || t.state == .completed || t.state == .suggested else { throw ToolFailure("That to-do was \(t.state.rawValue) by the owner. Leave it.") }
         if t.state == .completed, t.result != nil || written == nil && !a.has("note_id") { return .object(["id": short(t.id), "done": true, "message": "It was already done."]) }
-        // The owner's device makes the next one when they complete it; done here, there'd be no next one.
-        if t.isRepeating { throw ToolFailure("This to-do repeats, so only the owner can complete it. Say it's ready with start_todo, and leave it: it then waits for them.") }
+        // The server makes the next one. Asked here first, so that no note is written for one it won't complete.
+        if t.isRepeating, let state = try link.store.record(t.ref) {
+            do throws(OpError) { _ = try NextCopy.onServer(state, link.me?.timeZone.flatMap(TimeZone.init(identifier:)), library.now()) } catch {
+                guard case .forbidden(let why) = error else { throw error }
+                throw ToolFailure("Not finished: \(why). Say how it stands with start_todo, and leave it.")
+            }
+        }
 
         var result = a.has("note_id") ? try note(a, "note_id").id : nil
         if let written {
@@ -251,7 +277,10 @@ extension AgentTools {
             guard written != nil, let result else { throw e }
             throw ToolFailure("The note was written (\(ShortID.of(result))), but the to-do wasn't finished: \(e.message)")
         }
-        return try await after(t.ref)
+        let answer = try await after(t.ref)
+        guard t.isRepeating, case .object(var out) = answer, let next = NextCopy.id(of: t).flatMap(library.snapshot.todo), next.isOpen else { return answer }
+        out["next"] = .object(["id": short(next.id), "when": next.when.map { .string($0.description) } ?? .null])
+        return .object(out)
     }
 
     // MARK: Tidying
@@ -289,6 +318,7 @@ extension AgentTools {
         guard t.isOpen else { throw ToolFailure("That to-do isn't open.") }
         var f = try dates(a, new: false), project = library.snapshot.projectID(of: t), hasList = project != nil || t.area != nil
         f["tags"] = try tags(a)
+        try repeats(a, of: t, &f)
         if let name = try a.string("list")?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
             if name.lowercased() == "inbox" {
                 guard f["when"] ?? .null == .null else { throw ToolFailure("The Inbox is for what has no day. Leave when out, or move it to another list.") }
@@ -383,6 +413,7 @@ extension AgentTools {
         if plan.fields["evening"] != nil || plan.fields["reminder"] != nil { throw ToolFailure("Agents can give a to-do a day, but not an evening or a time.") }
         var a: Fields = ["title": .string(plan.title)]
         for key in ["notes", "when", "deadline", "tags"] { a[key] = plan.fields[key] }
+        a["repeat"] = plan.repeats.map(Value.string)
         switch plan.placement {
         case .project(let id, _), .area(let id): a["list"] = .ref(id)
         default: break

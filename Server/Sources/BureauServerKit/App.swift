@@ -1,6 +1,7 @@
 import BureauWire
 import BureauCore
 import BureauEngine
+import BureauKit
 import Foundation
 import Hummingbird
 import Logging
@@ -22,7 +23,7 @@ public struct ServerParts: Sendable {
 
     public init(config: ServerConfig, logger: Logger = Logger(label: "bureau")) throws {
         self.config = config
-        store = try ServerStore(path: config.databasePath, timeZone: config.timeZone)
+        store = try ServerStore(path: config.databasePath, timeZone: config.timeZone, nextCopy: NextCopy.onServer)
         auth = try AuthStore(db: store.db)
         let skipped = try auth.importLegacy(config.devices.entries)
         for name in skipped {

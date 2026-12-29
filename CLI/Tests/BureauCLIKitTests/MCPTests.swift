@@ -69,7 +69,7 @@ struct MCPTests {
     init() throws { try self.init(Set(Permission.allCases)) }
 
     init(_ permissions: Set<Permission>, scope: Scope = .all) throws {
-        store = try ServerStore()
+        store = try ServerStore(nextCopy: NextCopy.onServer)
         server = LocalServer(store, AgentPolicy(name: "scout", permissions: permissions, scope: scope), session: "s1")
         link = try AgentLink(transport: server, session: "s1")
         mcp = MCPServer(host: AgentTools(link))

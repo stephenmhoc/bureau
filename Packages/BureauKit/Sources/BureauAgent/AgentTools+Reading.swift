@@ -12,6 +12,7 @@ extension AgentTools {
         if t.state != .open { f["state"] = .string(t.state.rawValue) }
         if !(t.when.map { $0 <= library.today } == true && list == .builtin(.today)) { f["when"] = t.isSomeday ? "someday" : t.when.map { .string($0.description) } }
         f["deadline"] = t.deadline.map { .string($0.description) }
+        f["repeats"] = repeats(t)
         if list?.listID != project.map(ListID.project) { f["project"] = s.project(project).map { .string($0.title) } }
         if project == nil, list?.listID != t.area.map(ListID.area) { f["area"] = s.area(t.area).map { .string($0.title) } }
         if !t.tags.isEmpty { f["tags"] = .array(t.tags.map(Value.string)) }
@@ -21,6 +22,9 @@ extension AgentTools {
         if !t.notes.isEmpty { f["has_notes"] = true }
         return .object(f)
     }
+
+    /// In words, or only that it does where this version can't read how.
+    private func repeats(_ t: Todo) -> Value? { t.isRepeating ? t.rule.map { .string($0.summary) } ?? true : nil }
 
     func row(_ n: Note) -> Value {
         let s = library.snapshot
@@ -53,7 +57,7 @@ extension AgentTools {
         f["heading"] = s.heading(t.heading).map { .string($0.title) }
         if !t.tags.isEmpty { f["tags"] = .array(t.tags.map(Value.string)) }
         if !t.checklist.isEmpty { f["checklist"] = .array(t.checklist.map { .object($0.done ? ["title": .string($0.title), "done": true] : ["title": .string($0.title)]) }) }
-        if t.isRepeating { f["repeats"] = true }
+        f["repeats"] = repeats(t)
         if t.needsYou { f["needsYou"] = true }
         f["given_to"] = t.assignee.map(Value.string)
         f["progress"] = t.progress.map(Value.string)
@@ -324,9 +328,10 @@ extension AgentTools {
         if p.contains(.readTodos) {
             let mine = library.snapshot.todos.filter { $0.isOpen && $0.worker == me.name }
             func order(_ t: Todo) -> Int { isAnswered(t) ? 0 : t.work == .given ? 1 : 2 }
-            // One that repeats is the owner's to complete, once this agent has said how it stands.
-            let waiting = mine.filter { t in if case .asking? = t.work { true } else { t.isRepeating && t.progress != nil && !isAnswered(t) } }, waitingIDs = Set(waiting.map(\.id))
-            let given = mine.filter { !waitingIDs.contains($0.id) }.sorted { (order($0), $0.deadline?.description ?? "9") < (order($1), $1.deadline?.description ?? "9") }
+            let waiting = mine.filter { t in if case .asking? = t.work { true } else { false } }, waitingIDs = Set(waiting.map(\.id))
+            // The next copy of one that repeats is there as soon as the last is done, and can't be finished before its day.
+            func isLaterCopy(_ t: Todo) -> Bool { t.isRepeating && !isAnswered(t) && (t.when.map { $0 > library.today } ?? false) }
+            let given = mine.filter { !waitingIDs.contains($0.id) && !isLaterCopy($0) }.sorted { (order($0), $0.deadline?.description ?? "9") < (order($1), $1.deadline?.description ?? "9") }
             part("given_to_you", given.map(work), Most.given, &out)
             part("waiting_for_owner", waiting.map(work), Most.waiting, &out)
             let today = library.list(.today), new = Set(changes.map(\.ref.id)), seen = Day(since.date, calendar: library.calendar)
@@ -371,8 +376,6 @@ extension AgentTools {
             f["owner_reply"] = .string(Self.cut(reply, 1000))
         case .asking(let question)?:
             f["your_question"] = .string(Self.cut(question, 300))
-        case .working(let progress)? where t.isRepeating:
-            (f["progress"], f["repeats"]) = (.string(progress), true)
         case .working(let progress)?:
             (f["status"], f["progress"]) = ("started", .string(progress))
             f["progress_at"] = progressDate(t).map { .string(local($0)) }

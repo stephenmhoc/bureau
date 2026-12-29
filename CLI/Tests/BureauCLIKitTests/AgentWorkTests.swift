@@ -63,6 +63,54 @@ struct AgentWorkTests {
         #expect(try t.store.usage(of: "scout").notes == 1)
     }
 
+    @Test func aToDoItAddsCanComeRoundAgain() async throws {
+        let id = try #require(try await t.call("add_todo", ["title": "Water plants", "repeat": "every 2 weeks on mon"])["id"])
+        let made = try #require(t.link.library.snapshot.todos.first)
+        #expect(made.rule == RepeatRule.parse("every 2 weeks on mon") && made.when == t.link.library.today, "the first is today, as in the apps")
+        #expect(try await t.call("list", ["list": "repeating"])["sections"]?[0]?["todos"]?[0]?["repeats"] == made.rule.map { .string($0.summary) })
+        for bad in ["now and then", "every day at 9am", "every 5000 years"] {
+            #expect(try await t.call("update_todo", ["id": id, "repeat": .string(bad)])["error"] != nil)
+        }
+        #expect(try await t.call("update_todo", ["id": id, "repeat": "daily", "when": "anytime"])["error"] != nil, "it needs a first day")
+        #expect(try await t.call("update_todo", ["id": id, "repeat": ""])["repeats"] == nil)
+        #expect(t.link.library.snapshot.todos.first?.isRepeating == false)
+
+        // One of the owner's keeps the time they're reminded at.
+        let mine = RecordRef(.todo, .v7())
+        let nine = try #require(RepeatRule.parse("daily at 9am"))
+        try t.mac.perform(.create(["title": "Stretch", "state": "open", "when": "2026-01-01", "repeat": nine.value]), on: mine)
+        try t.syncMac()
+        #expect(try await t.call("tidy", ["changes": .array([.object(["id": .ref(mine.id), "repeat": "every weekday"])])])["done"] == true)
+        try t.syncMac()
+        let rule = try #require(t.mac.record(mine)?.fields["repeat"].flatMap { RepeatRule($0) })
+        #expect(rule.reminder != nil && rule.reminder == nine.reminder && rule.weekdays?.count == 5)
+    }
+
+    @Test func finishingOneThatRepeatsLeavesTheNext() async throws {
+        let daily = try #require(RepeatRule.parse("every day")).value
+        let id = try give("Check the mail", ["when": .string(t.link.library.today.adding(days: -1).description), "repeat": daily])
+        let words: Fields = ["id": .ref(id), "note": .object(["title": "Mail", "body": "Nothing new"])]
+        #expect(try await t.call("finish_todo", words)["error"] != nil, "whose day it is isn't known")
+        #expect(try t.store.usage(of: "scout").notes == 0)
+
+        try t.mac.perform(.create(["timeZone": "Asia/Tokyo"]), on: Schema.settings)
+        try t.syncMac()
+        _ = try await t.link.identify()
+        let done = try await t.call("finish_todo", words)
+        #expect(done["state"] == "completed" && done["next"]?["when"] == .string(t.link.library.today.adding(days: 1, calendar: t.link.library.calendar).description))
+        let next = try #require(done["next"]?["id"])
+        #expect(try await t.call("finish_todo", ["id": next])["error"] != nil, "or it would never be done")
+        #expect(try await t.call("catch_up")["given_to_you"] == nil)
+        #expect(try await t.call("read_todo", ["id": next])["given_to"] == "scout")
+
+        // Undoing the session reopens it, and takes the next one back.
+        try t.syncMac()
+        try t.mac.perform(.undoSession("s1"), on: .session("s1", of: "scout"))
+        try t.syncMac()
+        #expect(try t.store.allRecords().filter { $0.ref.type == .todo && !$0.deleted }.map(\.ref.id) == [id])
+        #expect(try t.mac.record(RecordRef(.todo, id))?.fields["state"] == "open")
+    }
+
     @Test func aCheckInWithNothingNewCostsAlmostNothing() async throws {
         for i in 0..<8 { try t.mac.perform(.create(["title": .string("Mine \(i)"), "state": "open", "when": "2026-01-01"]), on: RecordRef(.todo, .v7())) }
         try t.syncMac()

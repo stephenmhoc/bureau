@@ -30,6 +30,7 @@ let package = Package(
                 .product(name: "BureauEngine", package: "BureauEngine"),
                 .product(name: "BureauWire", package: "BureauClient"),
                 .product(name: "BureauClient", package: "BureauClient"),
+                .product(name: "BureauKit", package: "BureauKit"),
                 .product(name: "BureauAgent", package: "BureauKit"),
                 .product(name: "Hummingbird", package: "hummingbird"),
                 .product(name: "HummingbirdCore", package: "hummingbird"),

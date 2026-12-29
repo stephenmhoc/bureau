@@ -215,12 +215,12 @@ public struct ExistingRecord: Sendable {
 public enum AccessCheck {
     /// Agent-writable to-do fields on a to-do it made or was assigned.
     /// Completion time and attribution are stamped by the server, never claimed by an agent.
-    static let agentTodoFields = agentWorkFields.union(["title", "notes", "when", "deadline", "checklist", "tags", "state", "needsYou"])
+    static let agentTodoFields = agentWorkFields.union(["title", "notes", "when", "deadline", "checklist", "tags", "state", "needsYou", "repeat"])
     /// How an agent says how a to-do is going: one line, what it needs to know, and the note it made. `reply` is mine: it may
     /// only clear it, with the next question.
     static let agentWorkFields: Set<String> = ["progress", "question", "result", "reply"]
     /// What `tidyLists` allows on any of my to-dos.
-    static let tidyFields: Set<String> = ["when", "deadline", "tags", "area", "project", "heading"]
+    static let tidyFields: Set<String> = ["when", "deadline", "tags", "area", "project", "heading", "repeat"]
     public static let maxProgressBytes = 300, maxQuestionBytes = 4000
     static let agentProjectFields: Set<String> = ["title", "notes", "when", "deadline"]
     /// Fields an agent may give a to-do or note it makes: those it may change later, and what makes it what it is.
@@ -281,8 +281,22 @@ public enum AccessCheck {
         if f["reply"].map({ !$0.isNull }) ?? false { throw .forbidden("the reply is the owner's to write") }
     }
 
+    /// How often a to-do comes round is an agent's to set where its dates are. The time it reminds me at isn't: that stays
+    /// what it was, or none.
+    private static func checkRepeat(_ f: Fields, _ existing: ExistingRecord?) throws(OpError) {
+        guard let rule = f["repeat"], case .object(let new) = rule else {
+            if let value = f["repeat"], !value.isNull { throw .invalid("repeat must be a rule") }
+            return
+        }
+        if let problem = Schema.checkRepeat(rule) { throw .invalid(problem) }
+        let had: Value = if case .object(let old)? = existing?.fields["repeat"] { old["reminder"] ?? .null } else { .null }
+        guard new["reminder"] ?? .null == had else { throw .forbidden("only the owner can set the time a to-do reminds them") }
+    }
+
     /// Decides whether an agent may apply an operation. `placement` is where the record is (or would be) filed.
-    public static func check(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?, placement: Scope.Placement) throws(OpError) {
+    /// - Parameter makesNextCopy: whether what checks this also makes a repeating to-do's next copy. Completed where nothing
+    ///   does, there'd be none.
+    public static func check(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?, placement: Scope.Placement, makesNextCopy: Bool = false) throws(OpError) {
         guard !agent.revoked else { throw .forbidden("key revoked") }
         guard !agent.paused else { throw .agentPaused }
         guard agent.scope.contains(placement) else { throw .outOfScope }
@@ -303,6 +317,7 @@ public enum AccessCheck {
             if f["assignee"].map({ !$0.isNull }) ?? false { throw .forbidden("agents can't assign to-dos") }
             for key in f.keys.sorted() where !agentNewTodoFields.contains(key) { throw .forbidden("agents can't set \(key)") }
             try checkWork(f, p)
+            try checkRepeat(f, nil)
             let needsYou = f["needsYou"]?.bool ?? false
             switch (f["state"]?.string, needsYou) {
             case ("suggested", false):
@@ -322,6 +337,7 @@ public enum AccessCheck {
                 guard existing.fields["state"] == "open" else { throw .forbidden("only open to-dos can be tidied") }
                 // A reminder is at a time on that day, which an agent can't move along with it.
                 if f["when"] != nil, !(existing.fields["reminder"] ?? .null).isNull { throw .forbidden("it has a reminder, so only the owner can change its day") }
+                try checkRepeat(f, existing)
                 return
             }
             guard madeIt || assigned else { throw .forbidden("only to-dos it made or was assigned") }
@@ -329,10 +345,10 @@ public enum AccessCheck {
             guard !p.isDisjoint(with: Permission.workOnTodos) else { throw .forbidden("can't change to-dos") }
             for key in f.keys where !agentTodoFields.contains(key) { throw .forbidden("agents can't change \(key)") }
             try checkWork(f, p)
+            try checkRepeat(f, existing)
             guard !["canceled", "dismissed"].contains(existing.fields["state"]?.string) else { throw .forbidden("the owner has dropped that to-do") }
             if !assigned, let other = existing.fields["assignee"]?.string, !other.isEmpty { throw .forbidden("that to-do is another agent's now") }
-            // My device makes the next one when I complete it. Completed here, there'd be none.
-            if f["state"] != nil, !(existing.fields["repeat"] ?? .null).isNull { throw .forbidden("it repeats, so only the owner can complete it") }
+            if f["state"] != nil, !makesNextCopy, !(existing.fields["repeat"] ?? .null).isNull { throw .forbidden("it repeats, so only the owner can complete it") }
             // What it suggested is mine once I've accepted or changed it. It may still say it's done, or flag it.
             if existing.changedByOthers, !assigned {
                 guard f.keys.allSatisfy(agentWorkFields.union(["state", "needsYou"]).contains) else { throw .forbidden("that to-do is the owner's now") }
@@ -411,7 +427,7 @@ public enum SameTodo {
         func titles(_ v: Value?) -> [String] {
             if case .array(let items)? = v { items.compactMap { if case .object(let o) = $0 { o["title"]?.string } else { $0.string } } } else { [] }
         }
-        return ["notes", "when", "deadline", "checklist", "tags"].filter { key in
+        return ["notes", "when", "deadline", "checklist", "tags", "repeat"].filter { key in
             guard let v = new[key], !v.isNull, v != "", !(key == "when" && v == "anytime") else { return false }
             if key == "checklist" || key == "tags" { return !Set(titles(v)).isSubset(of: titles(there[key])) }
             return v != there[key]

@@ -10,14 +10,16 @@ public struct AddRequest: Sendable, Equatable {
     public var when: String?
     public var deadline: String?
     public var tags: [String]
+    public var repeats: String?
 
-    public init(text: String, notes: String? = nil, list: String? = nil, when: String? = nil, deadline: String? = nil, tags: [String] = []) {
+    public init(text: String, notes: String? = nil, list: String? = nil, when: String? = nil, deadline: String? = nil, tags: [String] = [], repeats: String? = nil) {
         self.text = text
         self.notes = notes
         self.list = list
         self.when = when
         self.deadline = deadline
         self.tags = tags
+        self.repeats = repeats
     }
 }
 
@@ -26,6 +28,8 @@ public struct AddPlan: Equatable, Sendable {
     public var title: String
     public var placement: TodoPlacement
     public var fields: Fields
+    /// How it repeats as it was asked for, which `fields` has as a rule.
+    public var repeats: String?
 }
 
 public enum AddPlanner {
@@ -105,7 +109,20 @@ public enum AddPlanner {
                 }
             }
         }
-        return AddPlan(title: title, placement: placement, fields: fields)
+        let repeats = r.repeats?.trimmingCharacters(in: .whitespaces)
+        if let repeats {
+            guard let rule = RepeatRule.parse(repeats), Schema.checkRepeat(rule.value) == nil else {
+                throw CLIError.usage("Couldn't read --repeat, such as every weekday, every 2 weeks on mon, monthly on the last day, 3 days after completion or weekly 5 times.")
+            }
+            // Its first time is its day, or today, as in the apps.
+            let first = fields["when"]?.string.flatMap(Day.init) ?? today
+            if fields["when"].map({ $0 != .string(first.description) }) ?? false { throw CLIError.usage("A to-do that repeats needs a day for its first time, or none to start today.") }
+            (fields["repeat"], fields["when"]) = (rule.value, .string(first.description))
+            if let time = rule.reminder, let at = calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: first.date(calendar: calendar)) {
+                fields["reminder"] = .string(ISO8601DateFormatter().string(from: at))
+            }
+        }
+        return AddPlan(title: title, placement: placement, fields: fields, repeats: repeats)
     }
 }
 
