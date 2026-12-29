@@ -6,6 +6,21 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.8.0</title>
+      <pubDate>Tue, 29 Dec 2026 18:02:38 GMT</pubDate>
+      <sparkle:version>413</sparkle:version>
+      <sparkle:shortVersionString>0.8.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;Folders for notes, in any area or project and inside each other. An area's page shows them with its to-dos.&lt;/li&gt;
+&lt;li&gt;Make one with New Folder, then drag notes and folders into it. Rename, move or delete it from its menu.&lt;/li&gt;
+&lt;li&gt;Deleting a folder can keep what's in it.&lt;/li&gt;
+&lt;li&gt;On iPhone, deleting or completing a project from its own page goes back to your lists.&lt;/li&gt;
+&lt;li&gt;Update every device: older versions stop getting changes once there's a folder.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.8.0-mac/Bureau-0.8.0.dmg" length="23258331" type="application/octet-stream" sparkle:edSignature="lBCKYDCYLqE8AeVaK2ll+Odn3Ps/m29SKneGbjbtpQN7pUsGDqaRyihSIAsa14mQHdyRYIhabcYfeP8UldbeDg==" />
+    </item>
+    <item>
       <title>Version 0.7.0</title>
       <pubDate>Tue, 29 Dec 2026 15:30:58 GMT</pubDate>
       <sparkle:version>411</sparkle:version>
@@ -128,25 +143,6 @@
 &lt;li&gt;&lt;b&gt;Dark Mode&lt;/b&gt; shows pages as dark paper. Copies and prints use the original.&lt;/li&gt;
 &lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.4.0-mac/Bureau-0.4.0.dmg" length="20693317" type="application/octet-stream" sparkle:edSignature="lP+NJ478narP14vuT7mAMHFwSvJPPv75h3NnJYPKZRDAc8OOahIcZd4zn2Zorq/jYVlHM85yJNQqo5+MRUDEDA==" />
-    </item>
-    <item>
-      <title>Version 0.3.0</title>
-      <pubDate>Wed, 23 Dec 2026 18:48:31 GMT</pubDate>
-      <sparkle:version>297</sparkle:version>
-      <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;ul&gt;
-&lt;li&gt;&lt;b&gt;Tables.&lt;/b&gt; A table stays a table while you write in it. Tab and Return move between cells, the handles add, move and delete rows and columns, and wide tables scroll.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;Links between notes.&lt;/b&gt; Type &amp;gt;&amp;gt; or press ⌘K. Each note shows what links to it.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;Quick Note.&lt;/b&gt; Press ⌃⌥N in any app. You can change the shortcut in Settings.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;Paste and copy&lt;/b&gt; keep headings, lists, links and tables. Paste and Match Style is still plain.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;Find your place.&lt;/b&gt; Search shows the words it found and opens the note there, and notes reopen where you left them.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;Tags and sorting&lt;/b&gt; for notes, and export as PDF, Markdown or HTML.&lt;/li&gt;
-&lt;li&gt;Lists number themselves, ⌘Z takes back the latest thing you did, and ⇧⌘U ticks an item.&lt;/li&gt;
-&lt;li&gt;Keep Mine no longer drops changes made on another device.&lt;/li&gt;
-&lt;li&gt;A note with a Bureau setup link in it can't be published, and copying from a note leaves Bureau's private links out of other apps.&lt;/li&gt;
-&lt;/ul&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.3.0-mac/Bureau-0.3.0.dmg" length="19767772" type="application/octet-stream" sparkle:edSignature="AsekTU59qxBBk8cwzCzw5c5zVJOrChyyUima5/ORaJF52oK5O1wYg++NUuPtNrOf1+h4f15g0XReqgwg/xeMCw==" />
     </item>
   </channel>
 </rss>
