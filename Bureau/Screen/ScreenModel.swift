@@ -354,7 +354,6 @@ final class ScreenModel {
         let when: ParsedWhen? = switch placement {
         case .today(let evening): ParsedWhen(library.today, evening: evening)
         case .day(let d): ParsedWhen(d)
-        case .someday: .someday
         // Whatever group of Today it's in, it's for today.
         default: session.list == .today ? ParsedWhen(library.today) : nil
         }

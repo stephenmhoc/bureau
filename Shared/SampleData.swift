@@ -32,7 +32,6 @@ enum SampleData {
               let kitchen = lib.addProject("Kitchen Renovation", area: personal),
               let planning = lib.addHeading("Planning", project: roadmap),
               let review = lib.addHeading("Review", project: roadmap) else { return }
-        lib.set(RecordRef(.project, kitchen), ["when": "someday"])
         lib.set(RecordRef(.project, roadmap), ["notes": "Goals, owners and dates for the first quarter. Review with the team before the offsite."])
 
         // Inbox
@@ -78,8 +77,7 @@ enum SampleData {
         lib.addTodo("Sort the photo library", at: .area(personal))
         lib.addTodo("Ideas for the next post", at: .project(blog), fields: ["notes": "Offline-first sync; keyboard shortcuts."])
 
-        // Someday
-        lib.addTodo("Learn to play the piano", at: .someday)
+        lib.addTodo("Learn to play the piano", at: .anytime)
         lib.addTodo("Get three quotes", at: .project(kitchen))
 
         // Logbook

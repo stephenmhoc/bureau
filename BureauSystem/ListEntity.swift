@@ -22,7 +22,6 @@ struct ListEntity: AppEntity {
         case .today: "star"
         case .upcoming: "calendar"
         case .anytime: "menubar.rectangle"
-        case .someday: "archivebox"
         case .deadlines: "flag"
         default: "list.bullet"
         }
@@ -37,7 +36,7 @@ struct ListEntity: AppEntity {
 
     /// The lists worth a widget or a shortcut. The Logbook and Trash aren't.
     static let builtIn: [ListEntity] = [ListEntity(.today, name: "Today"), ListEntity(.inbox, name: "Inbox"), ListEntity(.upcoming, name: "Upcoming"),
-                                        ListEntity(.anytime, name: "Anytime"), ListEntity(.someday, name: "Someday"), ListEntity(.deadlines, name: "Deadlines")]
+                                        ListEntity(.anytime, name: "Anytime"), ListEntity(.deadlines, name: "Deadlines")]
 
     static func all(in s: LibrarySnapshot) -> [ListEntity] {
         builtIn + s.projects.filter { $0.isOpen && !$0.title.isEmpty }.map { ListEntity(.project($0.id), name: $0.title, area: s.area($0.area)?.title) }

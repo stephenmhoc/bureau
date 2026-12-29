@@ -134,7 +134,7 @@ struct Tidy: ParsableCommand, Runnable {
     @Argument(help: "The to-do's id.")
     var id: String
 
-    @Option(help: "Day to do it, someday or anytime; \"\" clears it.")
+    @Option(help: "Day to do it, or anytime; \"\" clears it.")
     var when: String?
 
     @Option(help: "Day it's due; \"\" clears it.")

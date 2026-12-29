@@ -54,7 +54,6 @@ extension ListID {
         case .today: "today"
         case .upcoming: "upcoming"
         case .anytime: "anytime"
-        case .someday: "someday"
         case .logbook: "logbook"
         case .trash: "trash"
         case .allProjects: "all-projects"
@@ -70,6 +69,7 @@ extension ListID {
 
     init?(storageKey key: String) {
         if let id = (ListID.builtIn + ListID.goToOnly + [.notes, .handwritten, .journal]).first(where: { $0.storageKey == key }) { self = id; return }
+        if key == "someday" { self = .anytime; return }   // there was one once
         let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
         guard parts.count == 2, let id = UUID(uuidString: parts[1]) else { return nil }
         switch parts[0] {

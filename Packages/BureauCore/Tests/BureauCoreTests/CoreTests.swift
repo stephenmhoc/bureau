@@ -83,7 +83,7 @@ import Testing
         #expect(throws: OpError.invalid("state must be one of suggested, open, dismissed, completed, canceled")) {
             try OpValidator.validate(op(.todo, .create(["title": "x", "state": "maybe"])))
         }
-        #expect(throws: OpError.invalid("when must be a day, someday or anytime")) {
+        #expect(throws: OpError.invalid("when must be a day or anytime")) {
             try OpValidator.validate(op(.todo, .create(["title": "x", "state": "open", "when": "tomorrow"])))
         }
         #expect(throws: OpError.invalid("deadline must be a day like 2026-12-21")) {

@@ -9,7 +9,6 @@ public enum TodoPlacement: Hashable, Sendable {
     case inbox
     case today(evening: Bool)
     case day(Day)
-    case someday
     case anytime
     case area(UUID)
     case project(UUID, heading: UUID? = nil)
@@ -239,7 +238,6 @@ public final class Library {
             fields["when"] = .string(today.description)
             if evening { fields["evening"] = true }
         case .day(let d): fields["when"] = .string(d.description)
-        case .someday: fields["when"] = "someday"
         case .area(let a): fields["area"] = .ref(a)
         case .project(let p, let h):
             fields["project"] = .ref(p)
@@ -311,7 +309,6 @@ public final class Library {
                 let hasList = t.area != nil || t.project != nil || t.heading != nil
                 f["when"] = hasList || t.inInbox ? .null : "anytime"
             case .anytime: f["when"] = "anytime"
-            case .someday: f["when"] = "someday"
             case .day(let d, let evening):
                 f["when"] = .string(d.description)
                 f["evening"] = .bool(evening && d == today)
@@ -357,7 +354,6 @@ public final class Library {
             // A date keeps the to-do in its list.
             case .today(let evening): f = ["when": .string(today.description), "evening": .bool(evening)]
             case .day(let d): f = ["when": .string(d.description), "evening": false]
-            case .someday: f = ["when": "someday", "evening": false]
             case .anytime: f = ["when": "anytime", "evening": false]
             // A list replaces the old one. The Inbox is no list and no date.
             case .inbox: f = ["area": .null, "project": .null, "heading": .null, "when": .null, "evening": false]
@@ -377,7 +373,7 @@ public final class Library {
             switch placement {
             case .today: moveReminder(of: t, to: today, &f)
             case .day(let d): moveReminder(of: t, to: d, &f)
-            case .someday, .anytime, .inbox: moveReminder(of: t, to: nil, &f)
+            case .anytime, .inbox: moveReminder(of: t, to: nil, &f)
             case .area, .project: break
             }
             set(t.ref, f, undo: undo)
@@ -538,7 +534,7 @@ public final class Library {
         refs += s.todos.filter { s.projectID(of: $0).map(projects.contains) ?? false }.map(\.ref)
         refs += s.notes.filter { $0.project.map(projects.contains) ?? false }.map(\.ref)
         undo?.beginUndoGrouping()
-        defer { undo?.endUndoGrouping(); undo?.setActionName(ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : "Delete") }
+        defer { undo?.endUndoGrouping(); undo?.setActionName(s.folder(ref.id) != nil ? "Delete Folder" : ref.type == .area ? "Delete Area" : ref.type == .project ? "Delete Project" : "Delete") }
         setDeleted(true, refs, undo: undo)
     }
 
@@ -691,6 +687,12 @@ public final class Library {
     public func addArea(_ title: String, undo: UndoManager? = nil) -> UUID? {
         create(.area, ["title": .string(title), "sortKey": .string(key(after: nil, in: snapshot.areas.map(\.sortKey), ids: []))],
                undo: undo, action: "New Area")
+    }
+
+    @discardableResult
+    public func addFolder(_ title: String, undo: UndoManager? = nil) -> UUID? {
+        create(.area, ["title": .string(title), "holds": "notes", "sortKey": .string(key(after: nil, in: snapshot.folders.map(\.sortKey), ids: []))],
+               undo: undo, action: "New Folder")
     }
 
     @discardableResult
@@ -905,7 +907,6 @@ private extension RecordState {
 /// A When choice from the picker or Quick Entry.
 public enum WhenChoice: Hashable, Sendable {
     case day(Day, evening: Bool = false)
-    case someday
     /// Start Anytime: no date, and out of the Inbox.
     case anytime
 }

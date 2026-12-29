@@ -15,7 +15,7 @@ extension LibraryTests {
 
     /// The lists a to-do shows in.
     private func lists(with id: UUID) -> [ListID] {
-        let all: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday, .logbook]
+        let all: [ListID] = [.inbox, .today, .upcoming, .anytime, .logbook]
             + library.snapshot.projects.map { .project($0.id) } + library.snapshot.areas.map { .area($0.id) }
         return all.filter { library.list($0).allTodos.contains { $0.id == id } }
     }
@@ -126,7 +126,6 @@ extension LibraryTests {
         let under = try #require(library.addTodo("under heading", at: .project(p, heading: h)))
         let loose = try #require(library.addTodo("in Other", at: .project(other)))
         let dated = try #require(library.addTodo("in Other today", at: .project(other), fields: ["when": .string(today.description)]))
-        let someday = try #require(library.addTodo("in Other someday", at: .project(other), fields: ["when": "someday"]))
         let ops = try library.store.pending().count
         // Only the lists go, as when the to-dos were added on a device that hadn't heard.
         for ref in [RecordRef(.heading, h), RecordRef(.project, other), RecordRef(.area, area)] { library.delete(ref) }
@@ -134,7 +133,6 @@ extension LibraryTests {
         #expect(library.list(.project(p)).sections.map(\.kind) == [.plain])
         #expect(lists(with: loose) == [.anytime])
         #expect(lists(with: dated) == [.today, .anytime])
-        #expect(lists(with: someday) == [.someday])
         #expect(lists(with: inArea) == [.anytime])
         #expect(ListSession(library: library).home(of: loose) == .anytime)
         #expect(try library.store.pending().count == ops + 3, "showing them writes nothing")

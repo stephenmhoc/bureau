@@ -219,7 +219,7 @@ struct NoteQuery: EntityStringQuery {
 // MARK: Intents
 
 enum WhenOption: String, AppEnum {
-    case today, evening, tomorrow, anytime, someday
+    case today, evening, tomorrow, anytime
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "When"
     static let caseDisplayRepresentations: [WhenOption: DisplayRepresentation] = [
@@ -227,7 +227,6 @@ enum WhenOption: String, AppEnum {
         .evening: .init(title: "This Evening", image: .init(systemName: "moon")),
         .tomorrow: .init(title: "Tomorrow", image: .init(systemName: "sunrise")),
         .anytime: .init(title: "Anytime", image: .init(systemName: "menubar.rectangle")),
-        .someday: .init(title: "Someday", image: .init(systemName: "archivebox")),
     ]
 
     func choice(today: Day, calendar: Calendar) -> WhenChoice {
@@ -236,7 +235,6 @@ enum WhenOption: String, AppEnum {
         case .evening: .day(today, evening: true)
         case .tomorrow: .day(today.adding(days: 1, calendar: calendar))
         case .anytime: .anytime
-        case .someday: .someday
         }
     }
 }
@@ -291,7 +289,7 @@ struct AddTodoIntent: AppIntent {
         case let (list?, day?): "\(list), \(day)"
         case let (list?, nil): list
         case let (nil, day?): day
-        case (nil, nil): t.isSomeday ? "Someday" : t.isAnytime ? "Anytime" : "Inbox"
+        case (nil, nil): t.isAnytime ? "Anytime" : "Inbox"
         }
     }
 }

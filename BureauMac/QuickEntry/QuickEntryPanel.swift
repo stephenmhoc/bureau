@@ -296,7 +296,6 @@ final class QuickEntryDraft {
         if saveTo == .today, p.when == nil, p.container != nil { fields["when"] = .string(library.today.description) }
         if let w = p.when {
             switch w.when {
-            case .someday: fields["when"] = "someday"
             case .day(let d):
                 fields["when"] = .string(d.description)
                 if w.evening { fields["evening"] = true }
@@ -345,7 +344,7 @@ struct QuickEntryView: View {
             HStack(spacing: 6) {
                 let p = parsed
                 if let when = p.when {
-                    Chip(icon: when.evening ? "moon.fill" : (when.when == .someday ? "archivebox" : "calendar"),
+                    Chip(icon: when.evening ? "moon.fill" : "calendar",
                          text: DayText.when(when, today: library.today, calendar: library.calendar), tint: .yellow)
                 }
                 if let c = p.container { Chip(icon: "list.bullet", text: c, tint: .blue) }

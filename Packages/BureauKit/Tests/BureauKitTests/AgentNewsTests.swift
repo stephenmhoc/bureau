@@ -16,9 +16,9 @@ import Testing
     private var news: [AgentNews] { AgentNews.all(in: library.snapshot) }
 
     @Test func aToDoThatNeedsMeIsInTodayUntilAnswered() throws {
-        let someday = try #require(library.addProject("Later", area: nil))
-        library.set(RecordRef(.project, someday), ["when": "someday"])
-        let id = try #require(library.addTodo("Plan the offsite", at: .inbox)), hidden = try #require(library.addTodo("Book it", at: .project(someday)))
+        let later = try #require(library.addProject("Later", area: nil))
+        library.set(RecordRef(.project, later), ["when": .string(library.today.adding(days: 9, calendar: library.calendar).description)])
+        let id = try #require(library.addTodo("Plan the offsite", at: .inbox)), hidden = try #require(library.addTodo("Book it", at: .project(later)))
         #expect(library.badge(.today) == 0)
         ask("May or June?", id)
         ask("Which one?", hidden)

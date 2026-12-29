@@ -10,7 +10,7 @@ struct ShortcutsWindow: View {
         ("Edit", [("Open", "Return"), ("Close", "Esc"), ("Complete", "⌘K"), ("Cancel", "⌥⌘K"), ("Duplicate", "⌘D"),
                   ("Delete", "⌫ or ⌘⌫"), ("Move Up / Down", "⌘↑ / ⌘↓"), ("Log Completed", "⇧⌘Y"), ("Empty Trash", "⇧⌘⌫"), ("Undo / Redo", "⌘Z / ⇧⌘Z")]),
         ("Dates", [("When", "⌘S"), ("Start Today", "⌘T"), ("Start This Evening", "⌘E"), ("Clear When", "⌘R"),
-                   ("Start Someday", "⌘O"), ("A Day Later / Earlier", "⌃] / ⌃["), ("Deadline", "⇧⌘D"), ("Repeat", "⇧⌘R")]),
+                   ("A Day Later / Earlier", "⌃] / ⌃["), ("Deadline", "⇧⌘D"), ("Repeat", "⇧⌘R")]),
         ("Organise", [("Tags", "⇧⌘T"), ("Checklist", "⇧⌘C"), ("Move", "⇧⌘M")]),
         ("In a Note", [("Title / Heading / Subheading / Body", "⇧⌘T / ⇧⌘H / ⇧⌘J / ⇧⌘B"), ("Bold / Italic", "⌘B / ⌘I"), ("Strikethrough", "⇧⌘X"),
                        ("Add or Edit Link", "⌘K"), ("Link to a Note", ">>"), ("Open Link", "⌘-click"), ("Checklist", "⇧⌘L"), ("Bulleted / Numbered List", "⇧⌘7 / ⇧⌘9"), ("Quote", "⌘'"),

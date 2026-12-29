@@ -185,11 +185,10 @@ public final class ListSession {
         case .upcoming:
             { let d = library.today.adding(days: 1, calendar: library.calendar); return (.day(d), .day(d)) }()
         case .anytime: (.anytime, .plain)
-        case .someday: (.someday, .plain)
         case .area(let a): (.area(a), .plain)
         case .project(let p): (.project(p), .plain)
         // Deadlines and Repeating gather to-dos by a field a new one wouldn't have; All Projects lists projects.
-        case .logbook, .trash, .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal: nil
+        case .logbook, .trash, .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .folder: nil
         }
     }
 
@@ -211,10 +210,8 @@ public final class ListSession {
         case .upcoming:
             if let w = t.when, let sectionKind { return (.day(w), sectionKind) }
         case .project(let p):
-            if t.isSomeday { return (.someday, sectionKind ?? .plain) }
             if let w = t.when, w > library.today { return (.day(w), sectionKind ?? .plain) }
             return (.project(p, heading: t.heading), t.heading.map { .heading($0) } ?? .plain)
-        case .someday: return (.someday, sectionKind ?? .plain)
         default: break
         }
         if let h = t.heading, let p = s.heading(h)?.project { return (.project(p, heading: h), sectionKind ?? .plain) }
@@ -247,15 +244,14 @@ public final class ListSession {
         if let p = s.projectID(of: t) { return .project(p) }
         if let a = t.area { return .area(a) }
         if let w = t.when { return w <= library.today ? .today : .upcoming }
-        if t.isSomeday { return .someday }
         if t.isAnytime { return .anytime }
         return .inbox
     }
 
     // MARK: Making to-dos
 
-    /// Makes a to-do per title, in order, below `after` (or at the end of `section`), as one undo step. A project's
-    /// Upcoming or Someday section, or a day, also gives the to-do that date.
+    /// Makes a to-do per title, in order, below `after` (or at the end of `section`), as one undo step. A day also
+    /// gives the to-do that date.
     @discardableResult
     public func add(_ titles: [String], at placement: TodoPlacement, after: UUID? = nil, section: ListSection.Kind,
                     notes: String = "") -> [UUID] {
@@ -275,7 +271,6 @@ public final class ListSession {
             if case .project(let p) = list {
                 let heading = after.flatMap(library.snapshot.todo)?.heading
                 switch placement {
-                case .someday: place = .project(p, heading: heading); extra["when"] = "someday"
                 case .day(let d): place = .project(p, heading: heading); extra["when"] = .string(d.description)
                 default: break
                 }
@@ -345,7 +340,7 @@ public final class ListSession {
             // A date inside a project is that project's, as in `add`.
             if case .project(let p) = list {
                 switch placement {
-                case .someday, .day: library.move(ids, to: .project(p, heading: after.flatMap(library.snapshot.todo)?.heading), undo: undo)
+                case .day: library.move(ids, to: .project(p, heading: after.flatMap(library.snapshot.todo)?.heading), undo: undo)
                 default: break
                 }
             }
@@ -414,8 +409,7 @@ public final class ListSession {
     // MARK: Drag and drop
 
     /// To-dos dropped into a section at `index` (counted among the section's rows as shown). Changing section changes
-    /// what it means: This Evening sets evening, a heading moves into it, an Upcoming day or month reschedules, a
-    /// project's Someday section makes them Someday.
+    /// what it means: This Evening sets evening, a heading moves into it, an Upcoming day or month reschedules.
     ///
     /// A grouped Today is the exception: its groups only show where to-dos belong, so a drop there never changes a
     /// to-do's project or area. One dropped on another group stays in its own; from This Evening or another list it
@@ -468,10 +462,6 @@ public final class ListSession {
             // One that's there because it needs me keeps its date, or its having none.
             let ids = todos.filter { $0.evening || !$0.needsMe && ($0.when.map { $0 > today } ?? true) }.map(\.id)
             if !ids.isEmpty { library.setWhen(ids, .day(today), undo: undo) }
-        case (.project(let p), ListSection.projectSomeday):
-            let ids = todos.filter { !$0.isSomeday || s.projectID(of: $0) != p }.map(\.id)
-            moveInto(project: p, heading: nil, ids)
-            if !ids.isEmpty { library.setWhen(ids, .someday, undo: undo) }
         case (.project(let p), ListSection.projectUpcoming):
             // Takes the date of the to-do it lands beside.
             moveInto(project: p, heading: nil, todos.map(\.id))
@@ -514,7 +504,7 @@ public final class ListSession {
 
     /// Dropped among a project's active to-dos: no longer for later.
     private func activate(_ todos: [Todo]) {
-        let ids = todos.filter { $0.isSomeday || ($0.when.map { $0 > library.today } ?? false) }.map(\.id)
+        let ids = todos.filter { $0.when.map { $0 > library.today } ?? false }.map(\.id)
         if !ids.isEmpty { library.setWhen(ids, nil, undo: undo) }
     }
 
@@ -531,12 +521,11 @@ public final class ListSession {
             case .today: library.setWhen(ids, .day(library.today), undo: undo)
             case .upcoming: library.setWhen(ids, .day(library.today.adding(days: 1, calendar: library.calendar)), undo: undo)
             case .anytime: library.setWhen(ids, .anytime, undo: undo)
-            case .someday: library.setWhen(ids, .someday, undo: undo)
             case .logbook: group("Complete") { for t in todos where t.isOpen { library.complete(t.id, undo: undo) } }
             case .trash: group("Delete") { for t in todos { library.delete(t.ref, undo: undo) } }
             case .area(let a): library.move(ids, to: .area(a), undo: undo)
             case .project(let p): library.move(ids, to: .project(p), undo: undo)
-            case .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal: break
+            case .allProjects, .deadlines, .repeating, .notes, .handwritten, .journal, .folder: break
             }
         }
         return true

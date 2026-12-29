@@ -24,7 +24,7 @@ extension WindowModel {
         groupUndo("Remove From Project") {
             for t in todos {
                 var f: Fields = ["area": .null, "project": .null, "heading": .null]
-                if t.when == nil && !t.isSomeday { f["when"] = "anytime" }
+                if t.when == nil { f["when"] = "anytime" }
                 library.set(t.ref, f, undo: undo)
             }
         }
@@ -49,7 +49,7 @@ extension WindowModel {
             made = p
             var f: Fields = [:]
             if !t.notes.isEmpty { f["notes"] = .string(t.notes) }
-            if t.isSomeday { f["when"] = "someday" } else if let w = t.when { f["when"] = .string(w.description) }
+            if let w = t.when { f["when"] = .string(w.description) }
             if let d = t.deadline { f["deadline"] = .string(d.description) }
             if !f.isEmpty { library.set(RecordRef(.project, p), f, undo: undo) }
             var after: UUID?
@@ -87,7 +87,6 @@ extension WindowModel {
     /// to-do without a day has none.
     func choose(_ p: ParsedWhen) {
         switch p.when {
-        case .someday: setWhen(.someday)
         case .day(let d): setWhen(.day(d, evening: p.evening), at: p.reminder)
         }
     }

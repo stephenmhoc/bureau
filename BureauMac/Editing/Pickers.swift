@@ -72,7 +72,7 @@ struct PickerKeys: ViewModifier {
 
 // MARK: When
 
-/// Things' When picker: Today, This Evening, a calendar and Someday, or type ("fri", "tomorrow 6pm", "in 3 days").
+/// Things' When picker: Today, This Evening, a calendar, or type ("fri", "tomorrow 6pm", "in 3 days").
 struct WhenPicker: View {
     let model: WindowModel
     @State private var query = ""
@@ -85,7 +85,7 @@ struct WhenPicker: View {
 
     private func rows(_ options: [ParsedWhen]) -> [Choice] {
         guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return options.map { .when($0) } }
-        let presets = [ParsedWhen(library.today), ParsedWhen(library.today, evening: true), .someday]
+        let presets = [ParsedWhen(library.today), ParsedWhen(library.today, evening: true)]
         return presets.map { .when($0) } + (reminder != nil ? [.clearReminder] : []) + (hasWhen ? [.clear] : [])
     }
 
@@ -111,7 +111,6 @@ struct WhenPicker: View {
                 PickerRow(title: "This Evening", symbol: "moon.fill", tint: .indigo, highlighted: picked == choices[1]) { take(choices[1]) }
                 MonthGrid(selected: model.targets.first.flatMap(library.snapshot.todo)?.when, today: library.today,
                           calendar: library.calendar, from: library.today) { take(.when(ParsedWhen($0))) }
-                PickerRow(title: "Someday", symbol: "archivebox.fill", tint: .brown, highlighted: picked == choices[2]) { take(choices[2]) }
                 if hasWhen || reminder != nil { Divider() }
                 if let reminder {
                     PickerRow(title: "Clear Reminder", symbol: "clock", detail: DayText.time(reminder), highlighted: picked == .clearReminder) {
@@ -149,19 +148,17 @@ struct WhenPicker: View {
     }
 
     private var hasWhen: Bool {
-        model.targets.compactMap(library.snapshot.todo).contains { $0.when != nil || $0.isSomeday }
+        model.targets.compactMap(library.snapshot.todo).contains { $0.when != nil }
     }
 
     private func symbol(_ p: ParsedWhen) -> String {
         switch p.when {
-        case .someday: "archivebox.fill"
         case .day(let d): d == library.today ? (p.evening ? "moon.fill" : "star.fill") : "calendar"
         }
     }
 
     private func tint(_ p: ParsedWhen) -> Color {
         switch p.when {
-        case .someday: .brown
         case .day(let d): d == library.today ? (p.evening ? .indigo : .yellow) : .red
         }
     }

@@ -257,19 +257,17 @@ extension LibraryTests {
         #expect(sections.map(\.area) == [nil, nil, nil, work, nil, home])
     }
 
-    /// As in Things: a to-do for later stays in place, and only Someday to-dos wait at the end.
+    /// As in Things: a to-do for later stays in place.
     @Test func aProjectKeepsLaterToDosInPlace() throws {
         let p = try #require(library.addProject("P", area: nil))
         library.addTodo("now", at: .project(p))
         let soon = try #require(library.addTodo("soon", at: .project(p)))
         library.setWhen([soon], .day(today.adding(days: 3, calendar: calendar)))
-        let someday = try #require(library.addTodo("one day", at: .project(p)))
-        library.setWhen([someday], .someday)
         let today = try #require(library.addTodo("today", at: .project(p)))
         library.setWhen([today], .day(self.today))
         let sections = library.list(.project(p)).sections
-        #expect(sections.map(\.kind) == [.plain, ListSection.projectSomeday])
-        #expect(sections.map { $0.todos.map(\.title) } == [["now", "soon", "today"], ["one day"]])
+        #expect(sections.map(\.kind) == [.plain])
+        #expect(sections.map { $0.todos.map(\.title) } == [["now", "soon", "today"]])
         #expect(library.later(inProject: p).map(\.title) == ["soon"])
     }
 
@@ -285,8 +283,8 @@ extension LibraryTests {
         #expect(library.list(.project(p)).allTodos.map(\.title) == ["c"])
     }
 
-    @Test func aSomedayToDoDueTodayIsInToday() throws {
-        let id = try #require(library.addTodo("tax", at: .someday))
+    @Test func aToDoWithNoDateDueTodayIsInToday() throws {
+        let id = try #require(library.addTodo("tax", at: .anytime))
         #expect(titles(.today).isEmpty)
         library.setDeadline(id, today)
         #expect(titles(.today) == ["tax"])

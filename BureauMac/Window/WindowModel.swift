@@ -303,7 +303,6 @@ final class WindowModel {
         let tag = activeTag
         for i in c.sections.indices { c.sections[i].todos.removeAll { !isShown($0, tag: tag) } }
         if tag != nil { c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty } }
-        if hidesLater { c.sections.removeAll { $0.kind == ListSection.projectSomeday && $0.todos.isEmpty } }
         return c
     }
 
@@ -313,7 +312,7 @@ final class WindowModel {
     private func isShown(_ t: Todo, tag: String?) -> Bool {
         if t.id == openCard { return true }
         if let tag, !t.tags.contains(tag) { return false }
-        return !(hidesLater && t.isOpen && (t.isSomeday || (t.when.map { $0 > library.today } ?? false)))
+        return !(hidesLater && t.isOpen && (t.when.map { $0 > library.today } ?? false))
     }
 
     /// The whole list, whatever is filtered, with the open card where it was opened.

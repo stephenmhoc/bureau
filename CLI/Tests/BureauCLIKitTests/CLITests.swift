@@ -222,14 +222,13 @@ struct CLITests {
         #expect(try plan(AddRequest(text: "Read tomorrow", when: "none")).fields["when"] == nil)
         let inbox = try plan(AddRequest(text: "Thing #Work", list: "inbox"))
         #expect(inbox.placement == .inbox)
-        let someday = try plan(AddRequest(text: "Learn Welsh", when: "someday"))
-        #expect(someday.fields["when"] == "someday")
+        #expect(try plan(AddRequest(text: "Learn Welsh", when: "someday")).fields["when"] == "anytime", "there was a Someday once")
     }
 
     @Test func badAddArguments() throws {
         library.addProject("Garden", area: nil)
         library.addProject("Garage", area: nil)
-        #expect(throws: CLIError.usage("Couldn't read --when as a date, such as today, tonight, tomorrow 9am, fri, someday, 2027-01-05 or anytime.")) {
+        #expect(throws: CLIError.usage("Couldn't read --when as a date, such as today, tonight, tomorrow 9am, fri, 2027-01-05 or anytime.")) {
             try plan(AddRequest(text: "x", when: "whenever"))
         }
         #expect((try? plan(AddRequest(text: "x", deadline: "someday"))) == nil)

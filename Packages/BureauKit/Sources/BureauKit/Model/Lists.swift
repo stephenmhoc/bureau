@@ -5,6 +5,8 @@ import Foundation
 /// tested without a database and every device computes them the same way.
 public struct LibrarySnapshot: Sendable, Equatable {
     public var areas: [Area] = []
+    /// Folders of notes, which aren't among the areas.
+    public var folders: [NoteFolder] = []
     public var projects: [Project] = []
     public var headings: [Heading] = []
     public var todos: [Todo] = []
@@ -20,7 +22,7 @@ public struct LibrarySnapshot: Sendable, Equatable {
         var todos: [Todo] = [], notes: [Note] = []
         for s in states where !s.deleted {
             switch s.ref.type {
-            case .area: if let a = Area(s) { areas.append(a) }
+            case .area: if let a = Area(s) { areas.append(a) } else if let f = NoteFolder(s) { folders.append(f) }
             case .project: if let p = Project(s) { projects.append(p) }
             case .heading: if let h = Heading(s) { headings.append(h) }
             case .todo: if let t = Todo(s) { todos.append(t) }
@@ -31,6 +33,8 @@ public struct LibrarySnapshot: Sendable, Equatable {
         }
         areas.sort(by: byKey(\.sortKey, \.id))
         areasByID = Dictionary(uniqueKeysWithValues: areas.map { ($0.id, $0) })
+        folders.sort(by: byKey(\.sortKey, \.id))
+        foldersByID = Dictionary(uniqueKeysWithValues: folders.map { ($0.id, $0) })
         for i in projects.indices where area(projects[i].area) == nil { projects[i].area = nil }
         projects.sort(by: byKey(\.sortKey, \.id))
         projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
@@ -57,12 +61,13 @@ public struct LibrarySnapshot: Sendable, Equatable {
         return t
     }
 
-    /// A note whose project or area is gone is in none.
+    /// A note whose project, area or folder is gone is in none.
     func placed(_ n: Note) -> Note {
-        guard n.project != nil && project(n.project) == nil || n.area != nil && area(n.area) == nil else { return n }
+        let hasArea = area(n.area) != nil || folder(n.area) != nil
+        guard n.project != nil && project(n.project) == nil || n.area != nil && !hasArea else { return n }
         var n = n
         if project(n.project) == nil { n.project = nil }
-        if area(n.area) == nil { n.area = nil }
+        if !hasArea { n.area = nil }
         return n
     }
 
@@ -90,6 +95,7 @@ public struct LibrarySnapshot: Sendable, Equatable {
     public private(set) var todosByID: [UUID: Todo] = [:]
     public private(set) var projectsByID: [UUID: Project] = [:]
     public private(set) var areasByID: [UUID: Area] = [:]
+    public private(set) var foldersByID: [UUID: NoteFolder] = [:]
     public private(set) var headingsByID: [UUID: Heading] = [:]
 
     public private(set) var notesByID: [UUID: Note] = [:]
@@ -98,6 +104,9 @@ public struct LibrarySnapshot: Sendable, Equatable {
     public func note(_ id: UUID?) -> Note? { id.flatMap { notesByID[$0] } }
     public func project(_ id: UUID?) -> Project? { id.flatMap { projectsByID[$0] } }
     public func area(_ id: UUID?) -> Area? { id.flatMap { areasByID[$0] } }
+    public func folder(_ id: UUID?) -> NoteFolder? { id.flatMap { foldersByID[$0] } }
+    /// What the project, area or folder something is in is called.
+    public func homeTitle(project id: UUID?, area: UUID?) -> String? { project(id)?.title ?? self.area(area)?.title ?? folder(area)?.title }
     public func heading(_ id: UUID?) -> Heading? { id.flatMap { headingsByID[$0] } }
 
     /// The project a to-do is in, directly or through its heading.
@@ -106,22 +115,32 @@ public struct LibrarySnapshot: Sendable, Equatable {
     /// The area a to-do belongs to, directly or through its project.
     public func areaID(of t: Todo) -> UUID? { t.area ?? project(projectID(of: t))?.area }
 
-    /// A to-do's project is someday or finished, which hides it from Today and Anytime as in Things.
+    /// A to-do's project is finished or starts later, which hides it from Today and Anytime as in Things.
     func parentHidden(_ t: Todo, today: Day) -> Bool {
         guard let p = project(projectID(of: t)) else { return false }
-        return p.isSomeday || !p.isOpen || (p.when.map { $0 > today } ?? false)
+        return !p.isOpen || (p.when.map { $0 > today } ?? false)
     }
 }
 
 /// The lists in the sidebar, plus areas and projects, and the built-in lists Things keeps out of the sidebar and
 /// only offers under View › Go To: All Projects, Deadlines and Repeating.
 public enum ListID: Hashable, Sendable, Codable {
-    case inbox, today, upcoming, anytime, someday, logbook, trash
+    case inbox, today, upcoming, anytime, logbook, trash
     case allProjects, deadlines, repeating
     /// Every note but the journal; handwritten pages; what agents write for me each night.
     case notes, handwritten, journal
     case area(UUID)
     case project(UUID)
+    /// A folder of notes.
+    case folder(UUID)
+
+    /// The lists that hold notes and nothing else.
+    public var isNotes: Bool {
+        switch self {
+        case .notes, .handwritten, .journal, .folder: true
+        default: false
+        }
+    }
 }
 
 /// One section of a list: Today's This Evening, a heading in a project, a day in Upcoming, a project in Anytime.
@@ -134,19 +153,17 @@ public struct ListSection: Identifiable, Sendable, Equatable {
         case project(UUID)
         case area(UUID)
         /// A later grouping: Upcoming's months and years (`2027-02`), or the end of a project, where its to-dos
-        /// scheduled for later (`ListSection.projectUpcoming`) and for Someday (`ListSection.projectSomeday`) wait
-        /// apart from the active ones, as in Things.
+        /// scheduled for later (`ListSection.projectUpcoming`) wait apart from the active ones.
         case later(String)
     }
     public static let projectUpcoming = Kind.later("upcoming")
-    public static let projectSomeday = Kind.later("someday")
     /// Deadlines' first section: to-dos due today or overdue.
     public static let deadlinesToday = Kind.later("today")
 
     public var kind: Kind
     public var title: String?
     public var todos: [Todo]
-    /// For a project's section in Anytime or Someday: the area the project is in, whose section comes just before.
+    /// For a project's section in Anytime: the area the project is in, whose section comes just before.
     public var area: UUID?
     public var id: Kind { kind }
 
@@ -162,7 +179,7 @@ public struct ListContent: Sendable, Equatable {
     public var sections: [ListSection]
     /// Agent to-dos waiting for me (Today's tray), and in Inbox.
     public var suggested: [Todo]
-    /// Projects shown as rows in this list (Anytime, Someday, an area).
+    /// Projects shown as rows in this list (an area).
     public var projects: [Project]
 
     public var allTodos: [Todo] { sections.flatMap(\.todos) }
@@ -191,7 +208,7 @@ public extension LibrarySnapshot {
 
         case .today:
             let items = todos.filter { t in
-                // A deadline brings a to-do into Today even from Someday, as in Things. One that needs me is there until it
+                // A deadline brings a to-do into Today whatever its When, as in Things. One that needs me is there until it
                 // doesn't, whatever its date or its project's.
                 visible(t) && (t.needsMe || !parentHidden(t, today: today)
                     && ((t.when.map { $0 <= today } ?? false) || (t.deadline.map { $0 <= today } ?? false)))
@@ -230,16 +247,10 @@ public extension LibrarySnapshot {
 
         case .anytime:
             let items = todos.filter { t in
-                visible(t) && !t.isSomeday && !parentHidden(t, today: today) && (t.when.map { $0 <= today } ?? true)
+                visible(t) && !parentHidden(t, today: today) && (t.when.map { $0 <= today } ?? true)
                     && !t.inInbox
             }
             return grouped(items, emptyFirst: true)
-
-        case .someday:
-            let items = todos.filter { t in visible(t) && (t.isSomeday || (project(projectID(of: t))?.isSomeday ?? false)) }
-            var content = grouped(items.filter { !(project(projectID(of: $0))?.isSomeday ?? false) }, emptyFirst: true)
-            content.projects = projects.filter { $0.isOpen && $0.isSomeday }
-            return content
 
         case .logbook:
             let done = todos.filter(\.isDone).sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
@@ -247,7 +258,7 @@ public extension LibrarySnapshot {
             let sections = byDay.keys.sorted(by: >).map { ListSection(kind: .day($0), title: nil, todos: byDay[$0]!) }
             return ListContent(sections: sections, suggested: [], projects: [])
 
-        case .trash, .notes, .handwritten, .journal:
+        case .trash, .notes, .handwritten, .journal, .folder:
             // Notes aren't to-dos: `notes(in:)`.
             return ListContent(sections: [], suggested: [], projects: [])
 
@@ -271,22 +282,19 @@ public extension LibrarySnapshot {
             return ListContent(sections: [], suggested: [], projects: [])
 
         case .project(let pid):
-            let all = todos.filter { visible($0) && projectID(of: $0) == pid }
+            let mine = todos.filter { visible($0) && projectID(of: $0) == pid }
             // As in Things, to-dos scheduled for later stay in place under their heading, showing their date, and
-            // "Hide later items" hides them there. Someday to-dos wait at the end.
-            let someday = all.filter(\.isSomeday)
-            let mine = all.filter { !$0.isSomeday }
+            // "Hide later items" hides them there.
             var sections = [ListSection(kind: .plain, title: nil, todos: mine.filter { $0.heading == nil })]
             for h in headings where h.project == pid && !h.archived {
                 sections.append(ListSection(kind: .heading(h.id), title: h.title, todos: mine.filter { $0.heading == h.id }))
             }
-            if !someday.isEmpty { sections.append(ListSection(kind: ListSection.projectSomeday, title: "Someday", todos: someday)) }
             return ListContent(sections: sections, suggested: [], projects: [])
 
         case .area(let aid):
-            let items = todos.filter { visible($0) && $0.area == aid && $0.project == nil && $0.heading == nil && !$0.isSomeday }
+            let items = todos.filter { visible($0) && $0.area == aid && $0.project == nil && $0.heading == nil }
             return ListContent(sections: [ListSection(kind: .plain, title: nil, todos: items)], suggested: [],
-                               projects: projects.filter { $0.area == aid && $0.isOpen && !$0.isSomeday })
+                               projects: projects.filter { $0.area == aid && $0.isOpen })
         }
     }
 
@@ -383,7 +391,7 @@ public extension LibrarySnapshot {
         return out
     }
 
-    /// Anytime and Someday, in sidebar order as Things shows them: loose to-dos, then projects in no area, then each
+    /// Anytime, in sidebar order as Things shows them: loose to-dos, then projects in no area, then each
     /// area with its own to-dos followed by its projects. An area's section is there, maybe empty, whenever one of
     /// its projects has to-dos, so the projects show under it; each of those sections carries the area.
     private func grouped(_ items: [Todo], emptyFirst: Bool) -> ListContent {

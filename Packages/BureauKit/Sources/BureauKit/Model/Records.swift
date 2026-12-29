@@ -38,10 +38,10 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var title: String
     public var notes: String
     public var state: TodoState
-    /// `when`: a day, or nil for no date. Someday is `isSomeday`, and Anytime chosen on purpose is `isAnytime`.
+    /// `when`: a day, or nil for no date. Anytime chosen on purpose is `isAnytime`.
     public var when: Day?
-    public var isSomeday: Bool
     /// Stored as `when: "anytime"`: no date, but sorted out of the Inbox. Only matters for a to-do with no list.
+    /// `someday`, from when there was such a list or from an older app, reads the same.
     public var isAnytime: Bool
     public var evening: Bool
     public var deadline: Day?
@@ -75,12 +75,12 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var isOpen: Bool { state == .open }
     public var isDone: Bool { state == .completed || state == .canceled }
     public var isRepeating: Bool { repeatRule.map { !$0.isNull } ?? false }
-    /// In the Inbox: no list and no `when` at all, not even Someday or Anytime.
-    public var inInbox: Bool { area == nil && project == nil && heading == nil && when == nil && !isSomeday && !isAnytime }
+    /// In the Inbox: no list and no `when` at all, not even Anytime.
+    public var inInbox: Bool { area == nil && project == nil && heading == nil && when == nil && !isAnytime }
     /// `when` as stored.
     public var whenValue: Value {
         if let when { return .string(when.description) }
-        return isSomeday ? "someday" : isAnytime ? "anytime" : .null
+        return isAnytime ? "anytime" : .null
     }
     /// Made by an agent rather than me.
     public var agentName: String? { createdBy.agentName }
@@ -93,8 +93,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
         notes = f["notes"]?.string ?? ""
         state = f["state"]?.string.flatMap(TodoState.init(rawValue:)) ?? .open
         let w = f["when"]?.string
-        isSomeday = w == "someday"
-        isAnytime = w == "anytime"
+        isAnytime = w == "anytime" || w == "someday"
         when = w.flatMap(Day.init)
         evening = f["evening"]?.bool ?? false
         deadline = f["deadline"]?.string.flatMap(Day.init)
@@ -130,7 +129,6 @@ public struct Project: Hashable, Sendable, Identifiable {
     public var area: UUID?
     public var status: ProjectStatus
     public var when: Day?
-    public var isSomeday: Bool
     public var deadline: Day?
     public var sortKey: String
     public var createdBy: Actor
@@ -146,9 +144,7 @@ public struct Project: Hashable, Sendable, Identifiable {
         notes = f["notes"]?.string ?? ""
         area = f["area"]?.string.flatMap(UUID.init(uuidString:))
         status = f["status"]?.string.flatMap(ProjectStatus.init(rawValue:)) ?? .open
-        let w = f["when"]?.string
-        isSomeday = w == "someday"
-        when = w.flatMap(Day.init)
+        when = f["when"]?.string.flatMap(Day.init)
         deadline = f["deadline"]?.string.flatMap(Day.init)
         sortKey = f["sortKey"]?.string ?? ""
         createdBy = s.createdBy
@@ -163,11 +159,30 @@ public struct Area: Hashable, Sendable, Identifiable {
     public var ref: RecordRef { RecordRef(.area, id) }
 
     public init?(_ s: RecordState) {
-        guard s.ref.type == .area, !s.deleted else { return nil }
+        guard s.ref.type == .area, !s.deleted, !NoteFolder.isFolder(s) else { return nil }
         id = s.ref.id
         title = s.fields["title"]?.string ?? ""
         sortKey = s.fields["sortKey"]?.string ?? ""
     }
+}
+
+/// A folder of notes. It's stored as an area that `holds` notes, so a note says it's in one with its `area`.
+public struct NoteFolder: Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var title: String
+    public var sortKey: String
+
+    public var ref: RecordRef { RecordRef(.area, id) }
+
+    public init?(_ s: RecordState) {
+        guard s.ref.type == .area, !s.deleted, Self.isFolder(s) else { return nil }
+        id = s.ref.id
+        title = s.fields["title"]?.string ?? ""
+        sortKey = s.fields["sortKey"]?.string ?? ""
+    }
+
+    /// Whether an area's record, in the Trash or not, is a folder's.
+    public static func isFolder(_ s: RecordState) -> Bool { s.ref.type == .area && s.fields["holds"]?.string == "notes" }
 }
 
 public struct Heading: Hashable, Sendable, Identifiable {

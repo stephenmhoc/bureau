@@ -303,13 +303,13 @@ struct NewTodoTests {
     }
 
     @Test func listsSetWhen() throws {
-        for (list, home) in [(ListID.inbox, ListID.inbox), (.today, .today), (.anytime, .anytime), (.someday, .someday)] {
+        for (list, home) in [(ListID.inbox, ListID.inbox), (.today, .today), (.anytime, .anytime)] {
             let id = try NewTodo(title: "In \(list.token)", list: list).add(to: library)
             #expect(library.list(home).allTodos.contains { $0.id == id })
         }
         // A When of its own says more than the list.
-        let id = try NewTodo(title: "Later", list: .today, when: .someday).add(to: library)
-        #expect(library.snapshot.todo(id)?.isSomeday == true)
+        let id = try NewTodo(title: "Later", list: .today, when: .anytime).add(to: library)
+        #expect(library.snapshot.todo(id)?.isAnytime == true)
     }
 
     @Test func aListThatIsGoneIsAnError() {

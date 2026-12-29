@@ -266,14 +266,13 @@ struct SearchGroup: Identifiable {
         if let p = s.project(s.projectID(of: t)) { return .project(p.id) }
         if let a = s.area(t.area) { return .area(a.id) }
         if let w = t.when { return w <= library.today ? .today : .upcoming }
-        if t.isSomeday { return .someday }
         return t.inInbox ? .inbox : .anytime
     }
 
     /// Groups results by where each to-do lives, in sidebar order, with the Logbook last.
     static func make(_ results: [Todo], library: Library) -> [SearchGroup] {
         let s = library.snapshot
-        var order: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday]
+        var order: [ListID] = [.inbox, .today, .upcoming, .anytime]
         order += s.projects.filter { $0.area == nil }.map { .project($0.id) }
         for a in s.areas {
             order.append(.area(a.id))

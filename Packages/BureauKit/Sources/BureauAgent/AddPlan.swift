@@ -54,7 +54,7 @@ public enum AddPlanner {
                 switch Resolve.list(list, in: s, builtins: false) {
                 case .success(.project(let p)): placement = .project(p.id)
                 case .success(.area(let a)): placement = .area(a.id)
-                case .success(.builtin): placement = .inbox
+                case .success(.builtin), .success(.folder): placement = .inbox
                 case .failure(.none): throw CLIError(.notFound, "No project or area matches --list.")
                 case .failure(.ambiguous(let c)): throw AmbiguousList(candidates: c)
                 }
@@ -63,12 +63,12 @@ public enum AddPlanner {
 
         var when = parsed.when
         if let w = r.when {
-            if ["anytime", "none"].contains(w.lowercased().trimmingCharacters(in: .whitespaces)) {
+            if ["anytime", "someday", "none"].contains(w.lowercased().trimmingCharacters(in: .whitespaces)) {
                 when = nil
             } else if let p = WhenParser.parse(w, today: today, calendar: calendar) {
                 when = p
             } else {
-                throw CLIError.usage("Couldn't read --when as a date, such as today, tonight, tomorrow 9am, fri, someday, 2027-01-05 or anytime.")
+                throw CLIError.usage("Couldn't read --when as a date, such as today, tonight, tomorrow 9am, fri, 2027-01-05 or anytime.")
             }
         }
         var deadline = parsed.deadline
@@ -92,10 +92,9 @@ public enum AddPlanner {
         if !allTags.isEmpty { fields["tags"] = .array(allTags.map { .string($0) }) }
         if let deadline { fields["deadline"] = .string(deadline.description) }
         // With no list, no date would mean the Inbox.
-        if r.list == nil, placement == .inbox, r.when?.lowercased().trimmingCharacters(in: .whitespaces) == "anytime" { fields["when"] = "anytime" }
+        if r.list == nil, placement == .inbox, ["anytime", "someday"].contains(r.when?.lowercased().trimmingCharacters(in: .whitespaces)) { fields["when"] = "anytime" }
         if let w = when {
             switch w.when {
-            case .someday: fields["when"] = "someday"
             case .day(let d):
                 fields["when"] = .string(d.description)
                 if w.evening { fields["evening"] = true }

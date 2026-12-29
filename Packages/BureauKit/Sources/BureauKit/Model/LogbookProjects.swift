@@ -18,7 +18,7 @@ public struct DatedProjects: Sendable, Equatable {
 public extension LibrarySnapshot {
     /// Open projects that start after `today`, in start order.
     func scheduledProjects(today: Day) -> [Project] {
-        projects.filter { $0.isOpen && !$0.isSomeday && ($0.when.map { $0 > today } ?? false) }
+        projects.filter { $0.isOpen && ($0.when.map { $0 > today } ?? false) }
             .sorted { ($0.when!, $0.sortKey, $0.id.uuidString) < ($1.when!, $1.sortKey, $1.id.uuidString) }
     }
 

@@ -104,7 +104,6 @@ struct BureauCommands: Commands {
             Group {
                 Button("Today") { act { $0.setWhen($1, .day($0.library.today)) } }.keyboardShortcut("t")
                 Button("This Evening") { act { $0.setWhen($1, .day($0.library.today, evening: true)) } }.keyboardShortcut("e")
-                Button("Someday") { act { $0.setWhen($1, .someday) } }.keyboardShortcut("o")
                 Button("Clear Date") { act { $0.setWhen($1, nil) } }.keyboardShortcut("r")
                 Divider()
                 Button("Mark as Completed") { act { $0.complete($1) } }.keyboardShortcut(editor == nil ? KeyboardShortcut("k") : nil)
@@ -122,7 +121,7 @@ struct BureauCommands: Commands {
                 .disabled(screen == nil)
         }
         CommandMenu("Go") {
-            ForEach(Array([ListID.inbox, .today, .upcoming, .anytime, .someday, .logbook, .notes].enumerated()), id: \.element) { i, list in
+            ForEach(Array([ListID.inbox, .today, .upcoming, .anytime, .logbook, .notes].enumerated()), id: \.element) { i, list in
                 Button(list.title(in: LibrarySnapshot())) { screen?.go(to: list) }
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }

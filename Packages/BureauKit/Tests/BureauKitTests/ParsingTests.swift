@@ -42,19 +42,17 @@ struct ParsingWhenTests {
 
     @Test(arguments: ["", "  ", "anytime", "3", "monday newsletter", "feb 30", "2027-02-29", "13/01", "dec",
                       "next", "in", "in days", "the", "25:00", "13pm", "noon tomorrow evening extra", "6", "1830",
-                      "mondays", "12.25", "someday 6pm", "next someday"])
+                      "mondays", "12.25", "someday"])
     func rejects(_ text: String) {
         #expect(parse(text) == nil, "\(text)")
     }
 
-    @Test func eveningAndSomeday() {
+    @Test func evening() {
         for s in ["tonight", "this evening", "today evening", "Tonight."] {
             #expect(parse(s) == ParsedWhen(wed, evening: true), "\(s)")
         }
         #expect(parse("tomorrow evening") == ParsedWhen(d("2026-12-17"), evening: true))
         #expect(parse("friday night") == ParsedWhen(d("2026-12-18"), evening: true))
-        #expect(parse("someday") == .someday)
-        #expect(parse("Some day") == .someday)
     }
 
     @Test(arguments: [
@@ -139,7 +137,6 @@ struct ParsingWhenTests {
         #expect(s("next").contains(ParsedWhen(d("2026-12-21"))))
         #expect(s("next").contains(ParsedWhen(d("2027-01-01"))))
         #expect(s("next f") == [ParsedWhen(d("2026-12-25"))])
-        #expect(s("some") == [.someday])
         #expect(s("zzz").isEmpty)
         for p in ["t", "n", "1", "12", "m", "this", "s", "w", "d", "eve"] {
             let r = s(p)
@@ -153,7 +150,6 @@ struct ParsingWhenTests {
         (ParsedWhen(Day("2026-12-16")!, evening: true), "This Evening"),
         (ParsedWhen(Day("2026-12-17")!), "Tomorrow"),
         (ParsedWhen(Day("2026-12-17")!, evening: true), "Tomorrow Evening"),
-        (ParsedWhen.someday, "Someday"),
         (ParsedWhen(Day("2026-12-18")!), "Friday"),
         (ParsedWhen(Day("2026-12-22")!), "Tuesday"),
         (ParsedWhen(Day("2026-12-23")!), "Wed 23 Dec"),

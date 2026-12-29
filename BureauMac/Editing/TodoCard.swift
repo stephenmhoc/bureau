@@ -191,8 +191,6 @@ private struct CardFooter: View {
                      tint: w <= today ? (todo.evening ? .indigo : .yellow) : .red, kind: .when) {
                     library.setWhen([todo.id], nil, undo: undoManager)
                 }
-            } else if todo.isSomeday {
-                chip("Someday", symbol: "archivebox.fill", tint: .brown, kind: .when) { library.setWhen([todo.id], nil, undo: undoManager) }
             }
             if let d = todo.deadline {
                 chip("Deadline: " + DayText.when(d, today: today, calendar: cal), symbol: "flag.fill",
@@ -222,7 +220,7 @@ private struct CardFooter: View {
             iconButton("note.text", help: "Link to Note", kind: .linkNote)
             iconButton("flag", help: "Deadline (⇧⌘D)", kind: .deadline, hidden: todo.deadline != nil)
             iconButton("repeat", help: "Repeat (⇧⌘R)", kind: .repeatRule, hidden: todo.isRepeating)
-            iconButton("calendar", help: "When (⌘S)", kind: .when, hidden: todo.when != nil || todo.isSomeday)
+            iconButton("calendar", help: "When (⌘S)", kind: .when, hidden: todo.when != nil)
             iconButton("arrow.right", help: "Move (⇧⌘M)", kind: .move)
             if todo.isOpen, model.list != .trash {
                 Menu {
@@ -450,7 +448,6 @@ struct DraftCard: View {
         guard let d = model.draft else { return nil }
         switch d.placement {
         case .today(let evening): return evening ? ("This Evening", "moon.fill") : ("Today", "star.fill")
-        case .someday: return ("Someday", "archivebox")
         case .day(let day): return (DayText.when(day, today: model.library.today, calendar: model.library.calendar), "calendar")
         case .project, .area:
             // In a group of Today, it's for today.

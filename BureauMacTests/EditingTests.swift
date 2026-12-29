@@ -194,7 +194,7 @@ struct EditingTests {
         let b = try #require(library.addTodo("b", at: .today(evening: true)))
         model.go(to: .today)
         model.open(b)
-        model.setWhen(.someday)
+        model.setWhen(.anytime)
         #expect(model.content.sections.map(\.kind) == [.plain, .evening])
         #expect(model.content.sections.last?.todos.map(\.title) == ["b"])
         model.setWhen(.day(library.today))
@@ -244,7 +244,7 @@ struct EditingTests {
     @Test(arguments: [ListID.inbox, .today]) func pastedAndMovedToDosGoBelowTheSelection(_ list: ListID) throws {
         let place: TodoPlacement = list == .today ? .today(evening: false) : .inbox
         for t in ["a", "b", "c"] { library.addTodo(t, at: place) }
-        let x = try #require(library.addTodo("x", at: .someday))
+        let x = try #require(library.addTodo("x", at: .anytime))
         model.go(to: list)
         let a = model.content.allTodos[0].id, c = model.content.allTodos[2].id
         model.session.place([x], at: place, after: a)
@@ -382,7 +382,7 @@ struct EditingTests {
         model.selection = [id]
         model.choose(ParsedWhen(tomorrow, reminder: TimeOfDay(hour: 9)))
         #expect(library.snapshot.todo(id)?.reminder == at(9, tomorrow))
-        model.choose(.someday)
+        model.clearWhen()
         #expect(library.snapshot.todo(id)?.reminder == nil)
     }
 

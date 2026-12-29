@@ -14,8 +14,8 @@ public extension Library {
         guard !parts.isEmpty else { return nil }
         let what = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and \(parts.last!)"
         let goes = parts.count == 1 && what.hasPrefix("1 ") ? "goes" : "go"
-        let name = (isArea ? s.area(ref.id)?.title : s.project(ref.id)?.title) ?? ""
-        return (name.isEmpty ? "Delete this \(isArea ? "area" : "project")?" : "Delete “\(name)”?",
+        let name = (isArea ? s.homeTitle(project: nil, area: ref.id) : s.project(ref.id)?.title) ?? ""
+        return (name.isEmpty ? "Delete this \(s.folder(ref.id) != nil ? "folder" : isArea ? "area" : "project")?" : "Delete “\(name)”?",
                 "\(what) \(goes) to the Trash with it. You can put it all back from there.")
     }
 }

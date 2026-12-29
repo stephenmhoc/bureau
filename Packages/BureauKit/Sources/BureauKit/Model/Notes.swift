@@ -73,7 +73,7 @@ public struct Note: Hashable, Sendable, Identifiable {
         case .notes: kind == .note || kind == .handwritten
         case .handwritten: kind == .handwritten
         case .journal: kind == .journal
-        case .area(let id): area == id && project == nil && kind != .journal && kind != .nightlyNote
+        case .area(let id), .folder(let id): area == id && project == nil && kind != .journal && kind != .nightlyNote
         case .project(let id): project == id && kind != .journal && kind != .nightlyNote
         default: false
         }
@@ -187,16 +187,16 @@ public struct NoteSection: Identifiable, Hashable, Sendable {
     public var rows: Rows { Rows(section: id, notes: notes.map(\.id)) }
 }
 
-/// Where a new note goes, or an old one moves to. `nil` area and project is no list, which is fine for a note.
+/// Where a new note goes, or an old one moves to. A folder is an `area` here, as it's stored. `nil` area and project is no list, which is fine for a note.
 public struct NotePlace: Hashable, Sendable {
     public var area: UUID?
     public var project: UUID?
     public init(area: UUID? = nil, project: UUID? = nil) { (self.area, self.project) = (area, project) }
 
-    /// The place a list stands for: an area or project, or no list.
+    /// The place a list stands for: an area, project or folder, or no list.
     public init(_ list: ListID) {
         switch list {
-        case .area(let id): self.init(area: id)
+        case .area(let id), .folder(let id): self.init(area: id)
         case .project(let id): self.init(project: id)
         default: self.init()
         }

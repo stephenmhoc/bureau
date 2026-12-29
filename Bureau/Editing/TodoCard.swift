@@ -180,7 +180,6 @@ struct WhenLook {
 
     init(_ when: ParsedWhen?, today: Day) {
         switch when?.when {
-        case .someday: (symbol, tint) = ("archivebox", Palette.someday)
         case .day(let d) where d <= today: (symbol, tint) = when!.evening ? ("moon.fill", Palette.evening) : ("star.fill", Palette.star)
         case .day: tint = Palette.upcoming
         case nil: break

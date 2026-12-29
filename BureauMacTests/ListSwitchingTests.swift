@@ -24,7 +24,7 @@ struct ListSwitchingTests {
         defer { window.close() }
         try await quiet()
         let model = try #require(app.frontWindow ?? app.windows.allObjects.first)
-        let lists: [ListID] = [.today, .anytime, .inbox, .today, .upcoming, .someday, .today, .logbook, .trash, .area(area), .today, .project(project), .anytime,
+        let lists: [ListID] = [.today, .anytime, .inbox, .today, .upcoming, .today, .logbook, .trash, .area(area), .today, .project(project), .anytime,
                                .notes, .today, .handwritten, .notes, .journal, .notes, .area(area)]
         for list in lists {
             model.go(to: list)

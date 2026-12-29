@@ -10,14 +10,12 @@ extension AgentTools {
         for name in ["when", "deadline"] {
             guard let text = try a.string(name)?.trimmingCharacters(in: .whitespaces) else { continue }
             if text.isEmpty { if !new { f[name] = .null }; continue }
-            if name == "when", text.lowercased() == "anytime" { f[name] = "anytime"; continue }
+            if name == "when", ["anytime", "someday"].contains(text.lowercased()) { f[name] = "anytime"; continue }
             guard let p = WhenParser.parse(text, today: library.today, calendar: library.calendar), !p.evening, p.reminder == nil else {
                 throw ToolFailure("\(name) must be a day, such as tomorrow or 2027-01-05, with no time.")
             }
             switch p.when {
             case .day(let d): f[name] = .string(d.description)
-            case .someday where name == "when": f[name] = "someday"
-            case .someday: throw ToolFailure("deadline must be a day.")
             }
         }
         return f
@@ -304,7 +302,7 @@ extension AgentTools {
                     f.merge(["area": .null, "project": .ref(p.id)]) { $1 }
                     if p.id != project { f["heading"] = .null }
                     project = p.id
-                case .builtin: break
+                case .builtin, .folder: break
                 }
                 hasList = true
                 // Out of the Inbox for good, even if the list goes away later.

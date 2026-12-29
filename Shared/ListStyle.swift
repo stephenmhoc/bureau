@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// How each list looks in the sidebar and as a page title: Things' icons and colours.
 extension ListID {
     /// The built-in lists, in sidebar order. ⌘1…⌘6 go to the first six.
-    static let builtIn: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday, .logbook, .trash]
+    static let builtIn: [ListID] = [.inbox, .today, .upcoming, .anytime, .logbook, .trash]
 
     /// The built-in lists Things keeps out of the sidebar, in its View › Go To order.
     static let goToOnly: [ListID] = [.allProjects, .deadlines, .repeating]
@@ -22,7 +22,6 @@ extension ListID {
         case .today: "Today"
         case .upcoming: "Upcoming"
         case .anytime: "Anytime"
-        case .someday: "Someday"
         case .logbook: "Logbook"
         case .trash: "Trash"
         case .allProjects: "All Projects"
@@ -43,7 +42,6 @@ extension ListID {
         case .today: "star"
         case .upcoming: "calendar"
         case .anytime: "menubar.rectangle"
-        case .someday: "archivebox"
         case .logbook: "checkmark"
         case .trash: "trash"
         case .allProjects: "circle.grid.2x1"
@@ -66,7 +64,6 @@ extension ListID {
         case .today: Palette.star
         case .upcoming: Palette.upcoming
         case .anytime: Palette.anytime
-        case .someday: Palette.someday
         case .logbook: Palette.logbook
         case .trash, .area: Palette.metaIcon
         case .project, .allProjects, .repeating: Palette.blue
@@ -81,7 +78,7 @@ extension ListID {
     var showsContext: Bool {
         switch self {
         case .today, .upcoming, .logbook, .trash, .inbox, .deadlines, .repeating: true
-        case .anytime, .someday, .area, .project, .allProjects, .notes, .handwritten, .journal: false
+        case .anytime, .area, .project, .allProjects, .notes, .handwritten, .journal: false
         }
     }
 

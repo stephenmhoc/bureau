@@ -26,7 +26,6 @@ nonisolated struct NewTodo: Equatable, Sendable {
         when = entry.when.map { w in
             switch w.when {
             case .day(let d): .day(d, evening: w.evening)
-            case .someday: .someday
             }
         }
         if let name = entry.container {
@@ -64,9 +63,6 @@ nonisolated struct NewTodo: Equatable, Sendable {
             // A When of its own says more than the list does.
             if when == nil { when = .day(today) }
             placement = .inbox
-        case .someday:
-            if when == nil { when = .someday }
-            placement = .inbox
         case .anytime:
             if when == nil { when = .anytime }
             placement = .inbox
@@ -75,7 +71,6 @@ nonisolated struct NewTodo: Equatable, Sendable {
         switch when {
         case nil: break
         case .anytime: fields["when"] = "anytime"
-        case .someday: fields["when"] = "someday"
         case .day(let d, let evening):
             fields["when"] = .string(d.description)
             if evening { fields["evening"] = true }

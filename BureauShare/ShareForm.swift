@@ -244,7 +244,6 @@ struct ShareForm: View {
         Button("Choose a Date…", systemImage: "calendar") { picksDate = true }
         Divider()
         Button("Anytime", systemImage: "menubar.rectangle") { when = .anytime }
-        Button("Someday", systemImage: "archivebox") { when = .someday }
         if when != nil {
             Divider()
             Button("Clear", systemImage: "xmark", role: .destructive) { when = nil }
@@ -255,7 +254,6 @@ struct ShareForm: View {
         switch when {
         case nil: "When"
         case .anytime: "Anytime"
-        case .someday: "Someday"
         case .day(let d, let evening): DayText.when(d, evening: evening, today: .today(), calendar: .current)
         }
     }
@@ -263,7 +261,6 @@ struct ShareForm: View {
     private var whenSymbol: String {
         switch when {
         case .anytime: "menubar.rectangle"
-        case .someday: "archivebox"
         case .day(_, evening: true): "moon.fill"
         case .day(let d, _) where d == .today(): "star.fill"
         default: "calendar"
@@ -274,7 +271,6 @@ struct ShareForm: View {
         switch when {
         case nil: Palette.metaIcon
         case .anytime: Palette.anytime
-        case .someday: Palette.someday
         case .day(_, evening: true): Palette.evening
         case .day(let d, _): d == .today() ? Palette.star : Palette.upcoming
         }

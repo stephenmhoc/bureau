@@ -179,7 +179,6 @@ struct ListsView: View {
                         .frame(width: 17, height: 17).frame(width: 21)
                         .animation(.spring(duration: 0.6, bounce: 0.2), value: progress.done)
                 } trailing: { _ in EmptyView() }
-                .opacity(p.isSomeday ? 0.5 : 1)
                 .modifier(SwipeToDelete(list: .project(id), title: "Delete Project", drop: drop) { model.askToDeleteList(RecordRef(.project, id)) })
             }
         case .area(let id):

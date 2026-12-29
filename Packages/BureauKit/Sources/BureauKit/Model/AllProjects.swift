@@ -7,7 +7,7 @@ public struct ProjectGroup: Sendable, Equatable, Identifiable {
     public var area: Area?
     /// Open projects that are active now: anytime, or started already.
     public var active: [Project]
-    /// Open projects scheduled for later or set aside for Someday, behind "Show N later projects".
+    /// Open projects scheduled for later, behind "Show N later projects".
     public var later: [Project]
     /// Completed and canceled projects, behind "Show logged projects".
     public var logged: [Project]
@@ -30,7 +30,7 @@ public extension LibrarySnapshot {
             let mine = projects.filter { (self.area($0.area)?.id) == area?.id }
             guard !mine.isEmpty else { return nil }
             let open = mine.filter(\.isOpen)
-            let isLater = { (p: Project) in p.isSomeday || (p.when.map { $0 > today } ?? false) }
+            let isLater = { (p: Project) in p.when.map { $0 > today } ?? false }
             return ProjectGroup(area: area, active: open.filter { !isLater($0) }, later: open.filter(isLater),
                                 logged: mine.filter { !$0.isOpen })
         }

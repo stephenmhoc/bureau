@@ -66,7 +66,6 @@ nonisolated extension ListID {
         case .today: "today"
         case .upcoming: "upcoming"
         case .anytime: "anytime"
-        case .someday: "someday"
         case .logbook: "logbook"
         case .trash: "trash"
         case .allProjects: "all-projects"
@@ -81,9 +80,11 @@ nonisolated extension ListID {
     }
 
     init?(token: String) {
-        let builtIn: [ListID] = [.inbox, .today, .upcoming, .anytime, .someday, .logbook, .trash, .allProjects, .deadlines, .repeating,
+        let builtIn: [ListID] = [.inbox, .today, .upcoming, .anytime, .logbook, .trash, .allProjects, .deadlines, .repeating,
                                  .notes, .handwritten, .journal]
         if let list = builtIn.first(where: { $0.token == token.lowercased() }) { self = list; return }
+        // A widget or link from when there was a Someday, whose to-dos are in Anytime now.
+        if token.lowercased() == "someday" { self = .anytime; return }
         let parts = token.split(separator: ":", maxSplits: 1)
         guard parts.count == 2, let id = UUID(uuidString: String(parts[1])) else { return nil }
         switch parts[0] {

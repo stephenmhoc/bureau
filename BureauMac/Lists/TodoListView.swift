@@ -181,7 +181,7 @@ struct TodoListView: View {
     private func projectEnd(_ id: UUID, inset: CGFloat, trail: CGFloat) -> some View {
         let logged = showLogged ? library.logged(inProject: id) : []
         let loggedCount = library.loggedCount(inProject: id)
-        let hasLater = !library.later(inProject: id).isEmpty || model.wholeContent.sections.contains { $0.kind == ListSection.projectSomeday }
+        let hasLater = !library.later(inProject: id).isEmpty
         if !logged.isEmpty {
             ForEach(logged) { t in
                 TodoRow(todo: t, list: .logbook, model: model)
@@ -529,7 +529,6 @@ struct ListHeader: View {
             Button("Complete Project") { model.completeProject(id) }
             Button("New Heading") { model.newHeading() }
             Divider()
-            Button("Someday") { library.set(RecordRef(.project, id), ["when": "someday"], undo: undoManager, action: "Change When") }
             Button("Anytime") { library.set(RecordRef(.project, id), ["when": nil], undo: undoManager, action: "Change When") }
             Divider()
             Button("Delete Project", role: .destructive) { model.askToDeleteList(RecordRef(.project, id)) }
@@ -717,7 +716,7 @@ private struct HeadingActions: ViewModifier {
     }
 }
 
-/// A project listed inside an area or Someday: its pie and name, opening it on click. All Projects' rows are
+/// A project listed inside an area: its pie and name, opening it on click. All Projects' rows are
 /// `detailed`, as in Things: a finished project's check, a notes glyph, and the open count in a small grey box.
 private struct ProjectLinkRow: View {
     let project: Project
@@ -927,7 +926,6 @@ private extension ListID {
         case .today: "star"
         case .upcoming: "calendar"
         case .anytime: "square.stack"
-        case .someday: "archivebox"
         case .logbook: "checkmark.square"
         case .trash: "trash"
         case .allProjects: "circle.grid.2x1"
@@ -945,7 +943,6 @@ private extension ListID {
         case .today: "Nothing planned for today."
         case .upcoming: "Nothing scheduled."
         case .anytime: "Nothing to do right now."
-        case .someday: "Nothing set aside for someday."
         case .logbook: "Completed to-dos will appear here."
         case .trash: "Trash is empty."
         case .allProjects: "No projects yet."

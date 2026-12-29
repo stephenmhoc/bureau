@@ -226,7 +226,7 @@ struct Today: ParsableCommand, Runnable {
 struct ListCommand: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(
         commandName: "list",
-        abstract: "Show a list: inbox, today, upcoming, anytime, someday, logbook, deadlines, repeating, or a project or area by name or id.")
+        abstract: "Show a list: inbox, today, upcoming, anytime, logbook, deadlines, repeating, or a project or area by name or id.")
     @OptionGroup var common: Common
 
     @Argument(help: "The list. Project and area names match case-insensitively, or by a unique prefix.")
@@ -272,7 +272,7 @@ struct Add: ParsableCommand, Runnable {
     @Option(help: "A project or area (name or id), or inbox.")
     var list: String?
 
-    @Option(help: "When: today, tonight, tomorrow 9am, fri, someday, 2027-01-05, or anytime for no date.")
+    @Option(help: "When: today, tonight, tomorrow 9am, fri, 2027-01-05, or anytime for no date.")
     var when: String?
 
     @Option(help: "Deadline: fri, dec 24, 2027-01-05, or none.")

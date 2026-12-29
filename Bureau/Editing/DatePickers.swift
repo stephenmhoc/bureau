@@ -1,7 +1,7 @@
 import BureauKit
 import SwiftUI
 
-/// Things' When picker: Today, This Evening, a calendar, Someday and a reminder, or type ("fri", "tomorrow 6pm").
+/// Things' When picker: Today, This Evening, a calendar and a reminder, or type ("fri", "tomorrow 6pm").
 struct WhenPicker: View {
     let request: EditorRequest
     let model: ScreenModel
@@ -14,7 +14,7 @@ struct WhenPicker: View {
     @State private var option = 0
     @State private var settingTime = false
 
-    private nonisolated enum Stop: Hashable { case today, evening, day(Day), someday, reminder, clear }
+    private nonisolated enum Stop: Hashable { case today, evening, day(Day), reminder, clear }
 
     init(request: EditorRequest, model: ScreenModel, inPopover: Bool) {
         (self.request, self.model, self.inPopover) = (request, model, inPopover)
@@ -51,8 +51,6 @@ struct WhenPicker: View {
                 PickerRow(title: "This Evening", symbol: "moon.fill", tint: Palette.evening, isOn: current?.when.day == today && current?.evening == true,
                           isHighlighted: stop == .evening) { act(.evening) }.id(Stop.evening)
                 MonthGrid(month: $month, selected: current?.when.day, cursor: day(stop), today: today, calendar: cal, from: today) { act(.day($0)) }
-                PickerRow(title: "Someday", symbol: "archivebox", tint: Palette.someday, isOn: current == .someday,
-                          isHighlighted: stop == .someday) { act(.someday) }.id(Stop.someday)
                 HStack(spacing: 0) {
                     PickerRow(title: reminder == nil ? "Add Reminder" : "Reminder", symbol: "bell",
                               detail: reminder.map { DayText.time($0) }, isHighlighted: stop == .reminder) { act(.reminder) }
@@ -97,7 +95,6 @@ struct WhenPicker: View {
         case .today: choose(ParsedWhen(today))
         case .evening: choose(ParsedWhen(today, evening: true))
         case .day(let d): choose(ParsedWhen(d))
-        case .someday: choose(.someday)
         case .reminder: withAnimation(EditMotion.rows) { settingTime = true }
         case .clear: choose(nil)
         }
@@ -132,16 +129,15 @@ struct WhenPicker: View {
             return up < first ? .evening : .day(up)
         case (.day(let d), .down):
             let down = d.adding(days: 7, calendar: cal)
-            return down > last ? .someday : .day(down)
+            return down > last ? .reminder : .day(down)
         case (nil, .left), (nil, .right): return .day(max(first, today))
         case (nil, .up): return canClear ? .clear : .reminder
         case (nil, _), (.today, .up): return .today
         case (.today, .down), (.evening, .left), (.evening, .right): return .evening
         case (.today, _), (.evening, .up): return .today
         case (.evening, _): return .day(first)
-        case (.someday, .up): return .day(last)
-        case (.someday, .down), (.reminder, .left), (.reminder, .right): return .reminder
-        case (.reminder, .up), (.someday, _): return .someday
+        case (.reminder, .up): return .day(last)
+        case (.reminder, .left), (.reminder, .right): return .reminder
         case (.reminder, _): return canClear ? .clear : .reminder
         case (.clear, .up): return .reminder
         case (.clear, _): return .clear

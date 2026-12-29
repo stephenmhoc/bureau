@@ -18,7 +18,7 @@ public struct TodoJSON: Codable, Equatable, Sendable {
     public var notes: String
     /// open, completed, canceled, suggested or dismissed.
     public var state: String
-    /// `YYYY-MM-DD`, `someday`, or null for none.
+    /// `YYYY-MM-DD`, `anytime`, or null for none.
     public var when: String?
     public var evening: Bool
     public var deadline: String?
@@ -39,7 +39,7 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         title = t.title
         notes = t.notes
         state = t.state.rawValue
-        when = t.isSomeday ? "someday" : t.isAnytime ? "anytime" : t.when?.description
+        when = t.isAnytime ? "anytime" : t.when?.description
         evening = t.evening
         deadline = t.deadline?.description
         reminder = t.reminder.map { ISO8601DateFormatter().string(from: $0) }
@@ -109,14 +109,14 @@ public struct ProjectJSON: Codable, Equatable, Sendable {
 
 /// `bureau list` and `bureau today`.
 public struct ListJSON: Codable, Equatable, Sendable {
-    /// inbox, today, upcoming, anytime, someday, logbook, project or area.
+    /// inbox, today, upcoming, anytime, logbook, project or area.
     public var list: String
     /// The project or area's id and title.
     public var id: String?
     public var title: String
     public var today: String
     public var sections: [SectionJSON]
-    /// Projects shown as rows (an area, Someday).
+    /// Projects shown as rows (an area).
     public var projects: [ProjectJSON]
     /// Agent to-dos waiting for me (Today only).
     public var suggested: [TodoJSON]
@@ -195,9 +195,7 @@ public struct Printer {
         } else if context.hidesWhen {
             if let r = t.reminder { details.append("at " + TimeOfDay(hour: calendar.component(.hour, from: r), minute: calendar.component(.minute, from: r)).label) }
         } else {
-            if t.isSomeday {
-                details.append("Someday")
-            } else if let w = t.when {
+            if let w = t.when {
                 let isToday = w <= today
                 let reminderTime = t.reminder.map { TimeOfDay(hour: calendar.component(.hour, from: $0), minute: calendar.component(.minute, from: $0)) }
                 if isToday && context.hidesToday {
@@ -248,7 +246,6 @@ public struct Printer {
             case .today: "Today"
             case .upcoming: "Upcoming"
             case .anytime: "Anytime"
-            case .someday: "Someday"
             case .logbook: "Logbook"
             case .trash: "Trash"
             case .allProjects: "All Projects"
@@ -256,12 +253,14 @@ public struct Printer {
             case .repeating: "Repeating"
             case .notes: "All Notes"
             case .handwritten: "Handwritten"
-            case .journal: "Agent Journal"
+            case .journal: "Agent Notes"
             case .project(let p): snapshot.project(p)?.title ?? "Project"
             case .area(let a): snapshot.area(a)?.title ?? "Area"
+            case .folder(let f): snapshot.folder(f)?.title ?? "Folder"
             }
         case .project(let p): p.title
         case .area(let a): a.title
+        case .folder(let f): f.title
         }
     }
 
@@ -269,13 +268,13 @@ public struct Printer {
         switch target {
         case .project: "project"
         case .area: "area"
+        case .folder: "folder"
         case .builtin(let id):
             switch id {
             case .inbox: "inbox"
             case .today: "today"
             case .upcoming: "upcoming"
             case .anytime: "anytime"
-            case .someday: "someday"
             case .logbook: "logbook"
             case .trash: "trash"
             case .allProjects: "all-projects"
@@ -286,6 +285,7 @@ public struct Printer {
             case .journal: "journal"
             case .project: "project"
             case .area: "area"
+            case .folder: "folder"
             }
         }
     }
@@ -311,6 +311,7 @@ public struct Printer {
         switch target {
         case .project(let p): result.id = ShortID.full(p.id)
         case .area(let a): result.id = ShortID.full(a.id)
+        case .folder(let f): result.id = ShortID.full(f.id)
         case .builtin: break
         }
 

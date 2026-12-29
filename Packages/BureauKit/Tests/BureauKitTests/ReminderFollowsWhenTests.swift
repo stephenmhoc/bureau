@@ -36,8 +36,8 @@ extension LibraryTests {
 
     @Test func aReminderGoesWithTheDate() throws {
         let area = try #require(library.addArea("Home"))
-        let changes: [(UUID) -> Void] = [{ self.library.setWhen([$0], .someday) }, { self.library.setWhen([$0], .anytime) },
-                                         { self.library.setWhen([$0], nil) }, { self.library.move([$0], to: .someday) },
+        let changes: [(UUID) -> Void] = [{ self.library.setWhen([$0], .anytime) },
+                                         { self.library.setWhen([$0], nil) }, { self.library.move([$0], to: .anytime) },
                                          { self.library.move([$0], to: .anytime) }, { self.library.move([$0], to: .inbox) }]
         for change in changes {
             let id = try #require(library.addTodo("r", at: .today(evening: false), fields: ["reminder": .string(ISO.string(at(today, 18)))]))

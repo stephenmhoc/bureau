@@ -160,9 +160,6 @@ struct BureauCommands: Commands {
                 Button("This Evening") { model?.setWhen(.day(Day.today(), evening: true)) }
                     .keyboardShortcut("e")
                     .disabled(!canAct)
-                Button("Someday") { model?.setWhen(.someday) }
-                    .keyboardShortcut("o")
-                    .disabled(!canAct)
                 Button("Clear") { model?.setWhen(nil) }
                     .keyboardShortcut("r")
                     .disabled(!canAct)

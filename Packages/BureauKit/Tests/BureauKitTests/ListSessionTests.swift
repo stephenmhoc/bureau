@@ -224,30 +224,12 @@ struct ListSessionTests {
         #expect(s.placement(beside: try #require(library.snapshot.todo(loose))).placement == .inbox)
     }
 
-    @Test func aNewToDoInAProjectsSomedaySectionIsSomeday() throws {
-        let p = try #require(library.addProject("P", area: nil))
-        let later = try #require(library.addTodo("later", at: .project(p)))
-        library.setWhen([later], .someday)
-        let s = ListSession(library: library, list: .project(p))
-        let place = s.placement(beside: try #require(library.snapshot.todo(later)))
-        let id = try #require(s.add(["also later"], at: place.placement, after: later, section: place.section).first)
-        let t = try #require(library.snapshot.todo(id))
-        #expect(t.isSomeday)
-        #expect(t.project == p)
-        // Dropping it among the active ones makes it active again.
-        #expect(s.drop([id], into: .plain, at: 0))
-        #expect(library.snapshot.todo(id)?.isSomeday == false)
-        #expect(s.content.sections.first?.todos.map(\.title) == ["also later"])
-    }
-
     @Test func revealFindsTheHome() throws {
         let s = ListSession(library: library)
         let a = try #require(library.addTodo("a", at: .anytime))
         let b = try #require(library.addTodo("b", at: .inbox))
-        let c = try #require(library.addTodo("c", at: .someday))
         #expect(s.home(of: a) == .anytime)
         #expect(s.home(of: b) == .inbox)
-        #expect(s.home(of: c) == .someday)
         library.complete(a)
         #expect(s.home(of: a) == .logbook)
     }

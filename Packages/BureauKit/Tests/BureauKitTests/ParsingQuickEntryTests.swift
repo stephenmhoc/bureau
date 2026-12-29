@@ -25,7 +25,6 @@ struct ParsingQuickEntryTests {
         #expect(q("Meet Anna on friday").when == ParsedWhen(Day("2026-12-18")!))
         #expect(q("Pay rent next month").when == ParsedWhen(Day("2027-01-01")!))
         #expect(q("Water plants tonight").when == ParsedWhen(wed, evening: true))
-        #expect(q("Book flights someday").when == .someday)
         #expect(q("Renew passport dec 25").when == ParsedWhen(Day("2026-12-25")!))
         #expect(q("Call mom, tomorrow").title == "Call mom")
         #expect(q("Call mom tomorrow.").when == ParsedWhen(Day("2026-12-17")!))

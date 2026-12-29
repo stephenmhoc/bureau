@@ -24,16 +24,14 @@ struct LibraryTests {
 
     func titles(_ id: ListID) -> [String] { library.list(id).allTodos.map(\.title) }
 
-    @Test func inboxTodayEveningSomeday() throws {
+    @Test func inboxTodayEvening() throws {
         library.addTodo("loose", at: .inbox)
         library.addTodo("today", at: .today(evening: false))
         library.addTodo("tonight", at: .today(evening: true))
-        library.addTodo("later", at: .someday)
         library.addTodo("next week", at: .day(today.adding(days: 7, calendar: calendar)))
         #expect(titles(.inbox) == ["loose"])
         #expect(titles(.today) == ["today", "tonight"])
         #expect(library.list(.today).sections.map(\.kind) == [.plain, .evening])
-        #expect(titles(.someday) == ["later"])
         #expect(titles(.upcoming) == ["next week"])
         #expect(!titles(.anytime).contains("loose"))
         #expect(titles(.anytime).contains("today"))
@@ -48,13 +46,22 @@ struct LibraryTests {
         #expect(titles(.today) == ["due"])
     }
 
-    @Test func someDayProjectHidesItsTodos() throws {
+    /// There was a Someday list once, and an older app still writes it.
+    @Test func whatWasForSomedayIsInAnytime() throws {
+        let p = try #require(library.addProject("One day", area: nil))
+        library.addTodo("inside", at: .project(p))
+        library.set(RecordRef(.project, p), ["when": "someday"])
+        library.addTodo("loose", at: .inbox, fields: ["when": "someday"])
+        #expect(Set(titles(.anytime)) == ["inside", "loose"] && titles(.inbox).isEmpty)
+        #expect(library.projectGroups().first?.active.map(\.id) == [p])
+    }
+
+    @Test func aProjectForLaterHidesItsTodos() throws {
         let p = try #require(library.addProject("Later project", area: nil))
         library.addTodo("inside", at: .project(p))
         #expect(titles(.anytime) == ["inside"])
-        library.set(RecordRef(.project, p), ["when": "someday"])
+        library.set(RecordRef(.project, p), ["when": .string(today.adding(days: 9, calendar: calendar).description)])
         #expect(titles(.anytime).isEmpty)
-        #expect(library.list(.someday).projects.map(\.title) == ["Later project"])
     }
 
     @Test func completedStaysUntilListIsLeft() throws {

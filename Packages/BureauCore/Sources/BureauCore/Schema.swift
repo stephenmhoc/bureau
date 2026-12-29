@@ -9,7 +9,7 @@ public enum FieldKind: Sendable, Hashable {
     case int
     /// A calendar day, `YYYY-MM-DD`.
     case day
-    /// A calendar day, or the word `someday` or `anytime`. Null means no date: a to-do with no list and no `when` is
+    /// A calendar day, or the word `anytime`. Older apps also write `someday`, which reads as `anytime`. Null means no date: a to-do with no list and no `when` is
     /// in the Inbox, and `anytime` is how a to-do with no list says it has been sorted out of it.
     case when
     /// An ISO 8601 instant.
@@ -74,6 +74,9 @@ public enum Schema {
         .area: [
             FieldSpec("title", .string, required: true),
             FieldSpec("sortKey", .sortKey),
+            // `notes` for a folder of notes: an area that shows with the notes, not among the to-dos' areas. Not a type of
+            // its own, which would stop older apps from syncing. Those show it as an area.
+            FieldSpec("holds", .oneOf(["notes"])),
             FieldSpec(discarded, .bool),
         ],
         .project: [
@@ -211,7 +214,7 @@ public enum Schema {
         case (.day, .string(let s)):
             return isDay(s) ? nil : "\(spec.name) must be a day like 2026-12-21"
         case (.when, .string(let s)):
-            return s == "someday" || s == "anytime" || isDay(s) ? nil : "\(spec.name) must be a day, someday or anytime"
+            return s == "someday" || s == "anytime" || isDay(s) ? nil : "\(spec.name) must be a day or anytime"
         case (.timestamp, .string(let s)):
             return isTimestamp(s) ? nil : "\(spec.name) must be an ISO 8601 time"
         case (.ref, .string(let s)):

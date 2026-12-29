@@ -33,8 +33,7 @@ extension ScreenModel {
     }
 
     func when(of t: Todo) -> ParsedWhen? {
-        if t.isSomeday { return .someday }
-        return t.when.map { ParsedWhen($0, evening: t.evening, reminder: t.reminder.map(time)) }
+        t.when.map { ParsedWhen($0, evening: t.evening, reminder: t.reminder.map(time)) }
     }
 
     private func time(_ date: Date) -> TimeOfDay {
@@ -137,7 +136,6 @@ extension ScreenModel {
         let times = Dictionary(ids.compactMap(library.snapshot.todo).map { ($0.id, p?.reminder ?? $0.reminder.map(time)) }) { a, _ in a }
         let choice: WhenChoice? = switch p?.when {
         case nil: nil
-        case .someday: .someday
         case .day(let d): .day(d, evening: p?.evening ?? false)
         }
         library.setWhen(ids, choice, undo: undo)
@@ -166,7 +164,6 @@ extension ScreenModel {
     func setWhen(_ ids: [UUID], _ when: WhenChoice?) {
         let p: ParsedWhen? = switch when {
         case .day(let d, let evening): ParsedWhen(d, evening: evening)
-        case .someday: .someday
         case .anytime, nil: nil
         }
         change("Change When", ids) {

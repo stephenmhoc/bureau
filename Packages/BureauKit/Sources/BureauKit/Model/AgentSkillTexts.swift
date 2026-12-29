@@ -76,7 +76,7 @@ public extension AgentSkill {
                - **Must**: due today or late, or someone is waiting.
                - **Three that matter**: what they'd be glad to have done.
                - **Small**: under ten minutes, together in one go.
-               - **Not today**: the rest, each with the day you'd give it, or Someday if it has moved again and again.
+               - **Not today**: the rest, each with the day you'd give it, or Anytime if it has moved again and again.
             3. Show it in under fifteen lines, in the owner's words, with the first thing to start on. Guess times roughly and leave a third of the day free.
             4. Ask once: "Shall I move the rest?" Change nothing before they answer.
             5. When they agree, one tidy call with every change. A to-do with a reminder is only theirs to move: name those.

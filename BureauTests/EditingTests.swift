@@ -47,7 +47,7 @@ struct EditingTests {
         case "scene": model.saveEdits()
         case "complete": model.toggleDone(id)
         case "duplicate": model.duplicate([id])
-        case "when": model.setWhen([id], .someday)
+        case "when": model.setWhen([id], .anytime)
         case "delete": model.delete([id])
         case "open another": model.open(other)
         case "new": model.newTodo()
@@ -323,7 +323,7 @@ struct EditingTests {
 
     /// Checked off, or moved away by another device: the card stays on screen until it's closed, then the row goes.
     @Test func aCardWhoseToDoLeavesTheList() throws {
-        for leaves in [{ library.setWhen([$0], .someday) }, { library.complete($0) }] as [(UUID) -> Void] {
+        for leaves in [{ library.setWhen([$0], .anytime) }, { library.complete($0) }] as [(UUID) -> Void] {
             let id = add("One")
             _ = try openCard(id)
             leaves(id)

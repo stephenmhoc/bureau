@@ -43,10 +43,9 @@ public struct TimeOfDay: Hashable, Sendable, Comparable, Codable, CustomStringCo
     }
 }
 
-/// What the When field holds: a day, or Someday. No date at all ("Anytime") is `nil` at the call site.
+/// What the When field holds: a day. No date at all ("Anytime") is `nil` at the call site.
 public enum WhenValue: Hashable, Sendable {
     case day(Day)
-    case someday
 
     public var day: Day? { if case .day(let d) = self { d } else { nil } }
 }
@@ -68,7 +67,6 @@ public struct ParsedWhen: Hashable, Sendable {
         self.init(when: .day(day), evening: evening, reminder: reminder)
     }
 
-    public static let someday = ParsedWhen(when: .someday)
 }
 
 /// Natural-language dates for the When field and Quick Entry, after Things. Pure: every call takes `today` and the
@@ -77,7 +75,7 @@ public enum WhenParser {
     /// The whole string as a date, for the When field. Case-insensitive, trims whitespace. nil if it isn't one.
     ///
     /// Accepts, alone or combined with a time ("tomorrow 9am", "fri at 3pm", "tonight 8pm", "6pm tomorrow"):
-    /// today, tonight, (this|today|tomorrow|<weekday>) evening/night, tomorrow/tmrw/tmr, someday, weekday names and
+    /// today, tonight, (this|today|tomorrow|<weekday>) evening/night, tomorrow/tmrw/tmr, weekday names and
     /// abbreviations (the next one after today; "next fri" is Friday of next week, by `calendar.firstWeekday`),
     /// next week/month/year, (this|next) weekend, in 3 days / 2 weeks / 1 month, 3 days, 2w, +3, dec 25, 25 dec,
     /// december 25th, 25th of december, the 15th, 12/25, 12/25/27, 2027-01-05, with an optional leading "on".
@@ -189,7 +187,7 @@ public enum WhenParser {
         let todayWeekday = today.weekday(calendar: calendar)
         let upcoming = (1...7).map { (todayWeekday - 1 + $0) % 7 + 1 }
         vocabulary += upcoming.map { Grammar.weekdayNames[$0 - 1] }
-        vocabulary += ["next month", "someday", "next weekend"]
+        vocabulary += ["next month", "next weekend"]
         vocabulary += upcoming.map { "next " + Grammar.weekdayNames[$0 - 1] }
         vocabulary += upcoming.map { "this " + Grammar.weekdayNames[$0 - 1] }
         vocabulary += upcoming.map { Grammar.weekdayNames[$0 - 1] + " evening" }
@@ -198,13 +196,11 @@ public enum WhenParser {
         return out
     }
 
-    /// A short label: "Today", "This Evening", "Tomorrow", "Someday", a weekday name within the next six days
+    /// A short label: "Today", "This Evening", "Tomorrow", a weekday name within the next six days
     /// ("Friday"), otherwise "Fri 9 Jan" (with the year when it's far from today's), then " at 6:00 PM" for a reminder.
     public static func label(_ when: ParsedWhen, today: Day, calendar: Calendar) -> String {
         var s: String
         switch when.when {
-        case .someday:
-            s = "Someday"
         case .day(let d):
             let offset = today.days(until: d, calendar: calendar)
             let weekday = d.weekday(calendar: calendar)
@@ -384,7 +380,6 @@ struct Grammar {
         let joined = t.joined(separator: " ")
         switch joined {
         case "tonight", "this evening", "today evening", "evening", "this night", "today night": return (.day(today), true)
-        case "someday", "some day": return (.someday, false)
         default: break
         }
         if t.count >= 2, t.last == "evening" || t.last == "night" {

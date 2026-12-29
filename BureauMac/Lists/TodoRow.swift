@@ -135,8 +135,6 @@ struct TodoMeta: View {
             if let w = todo.when, w > today {
                 out.append(Part("when", Label(DayText.when(w, evening: todo.evening, today: today, calendar: cal), systemImage: "calendar")
                     .labelStyle(.tightIcon)))
-            } else if todo.isSomeday, list != .someday {
-                out.append(Part("when", Label("Someday", systemImage: "archivebox").labelStyle(.tightIcon)))
             }
         }
         if showsContext {
@@ -225,7 +223,6 @@ struct TodoContextMenu: View {
                 Button("This Evening") { act { model.setWhen(.day(library.today, evening: true)) } }
                 Button("Tomorrow") { act { model.setWhen(.day(library.today.adding(days: 1, calendar: library.calendar))) } }
                 Button("Anytime") { act { model.setWhen(nil) } }
-                Button("Someday") { act { model.setWhen(.someday) } }
                 Divider()
                 Button("Choose…") { act { model.show(.when) } }
             }
