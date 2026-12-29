@@ -5,8 +5,8 @@ import SwiftUI
 /// One step of an agent's setup page in Settings › Agents.
 struct AgentSetupStep: Identifiable, Equatable {
     enum Content: Equatable {
-        /// Something to paste elsewhere.
-        case copy(String)
+        /// Something to paste elsewhere, and whom it's for where that differs.
+        case copy(String, for: String? = nil)
         /// Values to fill in by hand, each with a name.
         case fields([Field])
         /// Makes the key and copies it, once.
@@ -22,69 +22,47 @@ struct AgentSetupStep: Identifiable, Equatable {
     var id: String { title }
 }
 
-extension AgentKind {
-    /// The name the server knows it by, for the first of its kind.
-    var agentName: String { self == .other ? "agent" : rawValue }
+extension AgentInfo {
+    var place: AgentPlace { remote ? .cloud : .mac }
+}
+
+extension AgentPlace {
+    var title: String { self == .mac ? "On your Mac" : "In the cloud" }
 
     /// One line on where it runs, and who can read what it reads.
     var whereItRuns: String {
         switch self {
-        case .claudeCode: "Runs on your Mac. Sealed all the way to your server."
-        case .claudeDuet: "Runs in Anthropic’s cloud, through your Claude account."
-        case .muse: "Runs in Meta’s cloud."
-        case .other: "Runs where you set it up, such as Codex, Cursor or a script."
+        case .mac: "Runs on your Mac. Sealed all the way to your server."
+        case .cloud: "Runs in the cloud. Whoever runs it can read what it reads and writes here."
         }
-    }
-
-    /// Shown before a key is made for one that runs in a cloud.
-    var whoCanRead: String? {
-        switch self {
-        case .claudeDuet: "Anthropic can read what Duet reads and writes here."
-        case .muse: "Meta can read what Muse reads and writes here."
-        case .claudeCode, .other: nil
-        }
-    }
-
-    /// Instead of the steps, over the switch, for one that runs in a cloud while the server's address for them is off.
-    var addressIsOff: String {
-        "\(title) runs in the cloud, so it can’t connect until you allow that here."
     }
 
     /// Under the skills on its page: how it gets them.
     var aboutSkills: String {
         switch self {
-        case .claudeCode: "The setup command installs these and keeps them up to date. To install them again, on your Mac, in Terminal:"
-        case .claudeDuet: "Your server gives Duet these when it connects, so there’s nothing to install. To have them in your other Claude chats too, save them, then in Claude open Customize › Skills, click Add and choose Upload skill."
-        case .muse: "Your server gives Muse these when it connects, so there’s nothing to install. You can also paste one into a chat."
-        case .other: "Your server gives an agent these when it asks. You can also paste one where the agent keeps its instructions."
+        case .mac: "The setup command installs these in Claude Code and keeps them up to date. For another agent, copy one to where it keeps its instructions."
+        case .cloud: "Your server gives an agent these when it connects, so there’s nothing to install. To have one elsewhere too, copy it as text, or use the zip that Claude takes under Customize › Skills."
         }
     }
 
     static let tool = "/Applications/Bureau.app/Contents/Helpers/bureau.app/Contents/MacOS/bureau"
+    static let cloudIsOff = "It runs in the cloud, so it can’t connect until you allow that here."
 
     /// - Parameter address: where agents on the web reach the server. nil: that's off.
     func steps(address: String?) -> [AgentSetupStep] {
         switch self {
-        case .claudeCode:
-            [AgentSetupStep(title: "Run one command", text: "Paste this in Terminal on your Mac. It sets up everything: it saves the key in your Keychain, adds Bureau’s tools to Claude Code, and installs its skills. Run it again any time to repair it.",
-                            contents: [.copy("\(Self.tool) setup claude-code")]),
+        case .mac:
+            [AgentSetupStep(title: "Run one command", text: "Paste the one that fits in Terminal on your Mac. It saves the key in your Keychain and adds Bureau’s tools. Run it again any time to repair it.",
+                            contents: [.copy("\(Self.tool) setup claude-code", for: "Claude Code"), .copy("\(Self.tool) setup other", for: "Any other, such as Codex, Cursor or a script")]),
              // After the command, whose own Copy would take the key off the clipboard.
              AgentSetupStep(title: "Paste its key", text: "When it asks for the key, copy it here and paste it there. Bureau doesn’t keep it.", contents: [.key(.link)])]
-        case .claudeDuet:
-            [AgentSetupStep(title: "Add Bureau as a connector", text: "In Claude, open Customize › Connectors, click +, then Add custom connector. Fill in:",
+        case .cloud:
+            [AgentSetupStep(title: "Add Bureau to it", text: "In its settings, add a custom connector (also called a remote MCP server) and fill in these. If it has no such settings, start with the next step.",
                             contents: [.fields([.init(name: "Name", value: "Bureau"), .init(name: "Server URL", value: address ?? "", copies: true),
                                                 .init(name: "Sign-in method", value: "API key"), .init(name: "Send as", value: "Authorization: Bearer")]),
                                        .key(.bare)]),
-             AgentSetupStep(title: "Tell Duet about it", text: "Paste this into a chat with Duet.",
-                            contents: [.copy("Use Bureau for my to-dos and notes. Start each check-in with its catch_up tool, work on what I’ve given you there, and put anything I need to do in it.")])]
-        case .muse:
-            [AgentSetupStep(title: "Ask Muse to connect", text: "Paste this into a chat in the Muse app. Muse builds its own connectors, so its screens may differ from these steps.",
-                            contents: [.copy("Build a custom connector called Bureau for this remote MCP server (streamable HTTP): \(address ?? "")\nIt uses an API key, sent as “Authorization: Bearer”. Ask me for the key in your secure prompt, not in chat. Then list its tools, call catch_up, and save how to use it as a skill.")]),
-             AgentSetupStep(title: "Give it the key", text: "Paste it only into Muse’s secure prompt, never into the chat.", contents: [.key(.bare)])]
-        case .other:
-            [AgentSetupStep(title: "Run one command", text: "Paste this in Terminal on your Mac. It sets up both ways in: the bureau command, for an agent that can run commands, and Bureau’s tools, with what to add to the agent’s own settings.",
-                            contents: [.copy("\(Self.tool) setup other")]),
-             AgentSetupStep(title: "Paste its key", text: "When it asks for the key, copy it here and paste it there. Bureau doesn’t keep it.", contents: [.key(.link)])]
+             AgentSetupStep(title: "Tell it about Bureau", text: "Paste this into a chat with it. The key isn’t in it: give that only where it asks for a key or a secret, never in the chat.",
+                            contents: [.copy("Use Bureau for my to-dos and notes. If you don’t have its tools yet, add it as a custom connector: a remote MCP server (streamable HTTP) at \(address ?? "") with an API key sent as “Authorization: Bearer”. Ask me for the key in a secure prompt, not in chat. Start each check-in with its catch_up tool, work on what I’ve given you there, and put anything I need to do in it.")])]
         }
     }
 }

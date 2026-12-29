@@ -36,8 +36,6 @@ extension DeviceAdmin {
     }
 }
 
-private struct AgentChoice: Hashable { var kind: AgentKind, name: String? }
-
 /// Settings › Agents: those that can reach the server, those that could, and what goes for all of them.
 struct AgentsView: View {
     @Environment(AppModel.self) private var app
@@ -45,16 +43,17 @@ struct AgentsView: View {
     @State private var admin = DeviceAdmin()
     /// Why the last choice on an agent's page didn't get through, when I'd already left it.
     @State private var unsaved: String?
-    @State private var shown: AgentChoice?
+    @State private var shown: String?
+    @State private var isNaming = false
+    @State private var typed = ""
 
     var body: some View {
         Form {
             if let problem { Section { Text(problem).foregroundStyle(admin.error == nil || isLimited ? Palette.muted : Palette.due) } }
             if let unsaved { Section { Text(unsaved).foregroundStyle(Palette.due) } }
             if let list = admin.agentList, !isLimited {
-                made(sorted(list.agents))
+                agents(list.agents.sorted { $0.name < $1.name })
                 if admin.makesAgents {
-                    unmade(list.agents)
                     if list.hasSwitch { CloudAgentsSection(list: list, admin: admin) }
                 }
             } else if admin.error == nil, !isLimited {
@@ -76,27 +75,40 @@ struct AgentsView: View {
         .refreshable { await admin.reload(app) }
         .onChange(of: admin.list) { _, list in if let list { AgentRoster.shared.learn(list) } }
         // Not by links: one would take its page away when its row goes, as it does once a key is made.
-        .navigationDestination(item: $shown) { AgentPage(kind: $0.kind, name: $0.name, admin: admin, unsaved: $unsaved) }
+        .navigationDestination(item: $shown) { AgentPage(name: $0, admin: admin, unsaved: $unsaved) }
+        .onChange(of: app.connection?.serverURL, initial: true) { _, url in if let url { AgentDrafts.shared.use(server: url.absoluteString) } }
+        .onChange(of: admin.list?.agents) { _, now in if let now { AgentDrafts.shared.drop(now.map(\.name)) } }
+        .alert("New Agent", isPresented: $isNaming) {
+            TextField("Name", text: $typed)
+            Button("Cancel", role: .cancel) {}
+            Button("Add", action: add).disabled(!DeviceName.isValid(AgentName.make(typed)))
+        } message: { Text("It signs what it adds with this name, which can’t be changed later.") }
     }
 
-    @ViewBuilder private func made(_ agents: [AgentInfo]) -> some View {
-        if !agents.isEmpty {
-            Section {
-                ForEach(agents) { a in
-                    let standing = AgentStanding(a)
-                    Button { shown = AgentChoice(kind: a.setupKind, name: a.name) } label: { AgentRow(title: a.title, detail: standing.text, isConnected: standing.isConnected) }.buttonStyle(.plain)
-                }
+    private func agents(_ known: [AgentInfo]) -> some View {
+        let new = admin.makesAgents ? AgentDrafts.shared.names.filter { name in !known.contains { $0.name == name } } : []
+        return Section {
+            ForEach(known) { a in
+                let standing = AgentStanding(a)
+                Button { shown = a.name } label: { AgentRow(title: a.title, detail: standing.text, isConnected: standing.isConnected) }.buttonStyle(.plain)
             }
+            ForEach(new, id: \.self) { name in
+                Button { shown = name } label: { AgentRow(title: AgentStyle.name(name), detail: AgentStanding.notSetUp.text) }.buttonStyle(.plain)
+            }
+            .onDelete { i in AgentDrafts.shared.drop(i.map { new[$0] }) }
+            if admin.makesAgents {
+                Button { (typed, isNaming) = ("", true) } label: { AgentRow(title: "Add Agent…", detail: "Any that runs in the cloud", isOther: true) }.buttonStyle(.plain)
+            }
+        } footer: {
+            if admin.makesAgents { Text("One that runs on your Mac, such as Claude Code, is added in Bureau there.") }
         }
     }
 
-    private func unmade(_ agents: [AgentInfo]) -> some View {
-        let made = agents.map(\.setupKind), kinds: [AgentKind] = AgentKind.allCases.filter { $0 == .other || !made.contains($0) }
-        return Section("Add an Agent") {
-            ForEach(kinds) { kind in
-                Button { shown = AgentChoice(kind: kind, name: nil) } label: { AgentRow(title: kind.title, detail: kind.whereItRuns, isOther: kind == .other) }.buttonStyle(.plain)
-            }
-        }
+    /// Or shows the one that has that name already.
+    private func add() {
+        let name = AgentName.make(typed)
+        if admin.agentList?.agents.contains(where: { $0.name == name }) != true { AgentDrafts.shared.add(name, .cloud) }
+        shown = name
     }
 
     private var isLimited: Bool { app.library?.isWhole == false }
@@ -106,14 +118,6 @@ struct AgentsView: View {
         if let error = admin.error { return error }
         guard admin.agentList != nil, !admin.makesAgents else { return nil }
         return "Your server needs an update before agents can be set up here. Until then you can pause those you have, set their limits or revoke them."
-    }
-
-    private func sorted(_ agents: [AgentInfo]) -> [AgentInfo] {
-        let order = AgentKind.allCases
-        return agents.sorted { a, b in
-            let (x, y) = (order.firstIndex(of: a.setupKind)!, order.firstIndex(of: b.setupKind)!)
-            return x != y ? x < y : a.name < b.name
-        }
     }
 }
 
@@ -136,7 +140,7 @@ private struct AgentRow: View {
     let title: String
     let detail: String
     var isConnected = false
-    /// Not one agent but any.
+    /// Not one yet: adds one.
     var isOther = false
     @ScaledMetric private var size: CGFloat = 34
     @Environment(\.dynamicTypeSize) private var textSize
@@ -156,7 +160,7 @@ private struct AgentRow: View {
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+            if !isOther { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())

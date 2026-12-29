@@ -394,9 +394,13 @@ Each agent has these permissions, checked on every operation:
 - edit my notes;
 - publish.
 
+**In Settings** each has a switch of its own (`AgentMay`), but for three. Reading the journal and writing in it are one, "Use the journal", which with only some lists also puts the journal in the agent's scope. Suggesting is only offered to an agent that may not add. Publishing isn't offered. Turning on what needs reading turns that on too, and turning reading off turns off what needs it. A new agent (`AgentAccess.standard`) may do everything but edit my notes and organize my to-dos.
+
+**One kind of agent.** An agent is a name I give it, what it may do, and where it runs: on my Mac, through the sealed CLI, or in someone's cloud, through the plain `/mcp`. Only that last part changes how it's set up. Until its key is made it's only on the device I named it on (`AgentDrafts`). The name is what it signs with, so it can't be changed later.
+
 Rules on top of the list:
 
-- **Its own notes.** Editing a note the agent wrote itself doesn't need "edit my notes", until I change its title or text. Then it's mine too: the agent may edit the text only with "edit my notes", and can't rename, move or delete it. Filing it, or reviewing or undoing what the agent did, doesn't make it mine. Its journal entries stay its own.
+- **Its own notes.** Editing a note the agent wrote itself doesn't need "edit my notes", until I change its title or text. Then it's mine too: the agent may edit the text only with "edit my notes", and can't rename, move or delete it. Filing it, or reviewing or undoing what the agent did, doesn't make it mine. Its journal entries stay its own, except that it can't delete one I've written in.
 - **"Made" means `created_by`**, not `updated_by`. Adding a suggestion doesn't change who made it.
 - **A to-do it suggested is its own until I accept or change it.** From then on it may only complete it or flag it, as its permissions say, and never delete it, unless I assign it to the agent: then it may work on it, but still not delete it. What's in the Trash it can't change at all.
 - **What it read is the server's word.** An agent's edit is merged against the server's own copy of the revision it names, whatever text it sends along, and only if it may read that revision. One from before the note came into its scope counts as unknown: both versions are kept. The same goes for a device with only part of the library, when it names a revision without its text.
@@ -407,7 +411,7 @@ Rules on top of the list:
 
 - Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for new to-dos (suggested or not), for Needs you flags, for new notes and journal entries together, and for tidying.
 - **What counts.** A new to-do, project or heading, suggested or not, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. So does each change to the dates, tags or list of a to-do that's neither the agent's nor given to it (`tidy_lists`, only on open ones, and never the day of one with a reminder). Other edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
-- **Defaults.** 20 to-dos, 5 Needs you flags, 20 notes and 200 changes a day; an agent set up in Settings starts with 100, 10, 40 and 200. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
+- **Defaults.** 20 to-dos, 5 Needs you flags, 20 notes and 200 changes a day; an agent set up in Settings starts with 100, 10, 200 and 200. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
 - An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
 - **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.
 - **Until Settings has a time zone,** the server uses `BUREAU_TIME_ZONE`, or else UTC, and so do agents. `BureauServer admin time-zone` sets it, and so does leaving the first note for Nightly, to that device's. The apps set it in Settings › Devices, under Agents' Days (`Library.setHomeTimeZone`).
@@ -486,7 +490,8 @@ A local stdio MCP server in the CLI.
 | `tidy` | Dates, tags and files any open to-dos, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
 | `write_note` | Writes a new note |
 | `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
-| `write_journal` | Writes a journal entry (Nightly, and any agent let into the journal in Settings › Agents) |
+| `delete_note` | Moves a note or journal entry the agent wrote to the Trash. Not one of mine, nor one of its own I've changed. |
+| `write_journal` | Writes a journal entry (any agent with the journal switched on in Settings › Agents, as it is for a new one) |
 | `read_my_note_for_tonight` | Reads the note I left Nightly |
 
 There are no MCP resources, because few clients support them; everything goes through tools.

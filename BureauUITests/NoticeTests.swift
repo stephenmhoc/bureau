@@ -20,7 +20,7 @@ final class NoticeTests: XCTestCase {
         pushes = URL(filePath: folder)
         let mac = Connection(serverURL: url, keyConfig: key, token: token, deviceName: "testenv"), owner = try mac.client()
         self.owner = owner
-        let made = try await owner.createAgentKey(.init(name: "claude-code", permissions: Array(AgentAccess.work.permissions(journal: false)), scope: .all))
+        let made = try await owner.createAgentKey(.init(name: "claude-code", permissions: Array(AgentAccess.standard.permissions), scope: .all))
         let agent = SealedClient(baseURL: url, keyConfig: owner.keyConfig, token: made.key, agentSession: "s")
         func push(_ kind: Op.Kind, _ id: UUID, asAgent: Bool = true) async throws {
             let op = Op(actor: asAgent ? .agent(agent: "claude-code", session: "s") : mac.actor, record: RecordRef(.todo, id), kind: kind,

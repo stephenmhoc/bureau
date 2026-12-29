@@ -5,9 +5,7 @@ import UniformTypeIdentifiers
 
 /// One agent's page in Settings › Agents: whether it's connected, what it may do, how to set it up, and what it has done.
 struct AgentPage: View {
-    let kind: AgentKind
-    /// The one shown. nil until one of this kind is made.
-    @State var name: String?
+    let name: String
     let admin: DeviceAdmin
     @Binding var unsaved: String?
     @Environment(AppModel.self) private var app
@@ -25,69 +23,77 @@ struct AgentPage: View {
     /// What the address for agents on the web said when asked. Asked for as the page opens, so what's wrong is known
     /// before anything is copied.
     @State private var answer: AgentAddressCheck.Answer?
+    /// Left, so what goes wrong is told on the list of agents.
+    @State private var isLeft = false
     /// It has had the time that pasting two things takes.
     @State private var isLate = false
-    /// A step to change to that would do away with its own mix.
-    @State private var replacingMix: AgentAccess?
 
-    init(kind: AgentKind, name: String?, admin: DeviceAdmin, unsaved: Binding<String?>) {
-        (self.kind, self.admin, _unsaved) = (kind, admin, unsaved)
-        _name = State(initialValue: name)
+    init(name: String, admin: DeviceAdmin, unsaved: Binding<String?>) {
+        (self.name, self.admin, _unsaved) = (name, admin, unsaved)
         let standing = AgentStanding(admin.agentList?.agents.first { $0.name == name })
         _stepsFirst = State(initialValue: standing == .waiting || standing == .noKey)
     }
 
-    /// Also one that another device has made meanwhile, whose key mustn't be replaced without asking.
-    private var agent: AgentInfo? { admin.agentList?.agents.first { a in name.map { a.name == $0 } ?? (kind != .other && a.setupKind == kind) } }
-    private var title: String { (name ?? agent?.name).map(AgentStyle.name) ?? kind.title }
+    /// nil until its key is made, here or on another device.
+    private var agent: AgentInfo? { admin.agentList?.agents.first { $0.name == name } }
+    private var title: String { AgentStyle.name(name) }
+    private var place: AgentPlace { agent?.place ?? AgentDrafts.shared[name]?.place ?? .cloud }
 
     var body: some View {
         let agent = agent, standing = AgentStanding(agent), address = admin.agentList?.agentAddress
         // It could only be set up for nothing.
-        let isOff = kind.isRemote && address == nil
-        Form {
-            Section {
-                AgentHeader(title: title, about: kind == .other && agent != nil ? "Uses a key made for it." : kind.whereItRuns, standing: standing)
-                if let error = admin.error ?? access.error { Text(error).foregroundStyle(Palette.due) }
+        let place = place, isOff = place == .cloud && address == nil
+        ScrollViewReader { page in
+            Form {
+                Section {
+                    AgentHeader(title: title, about: place.whereItRuns, standing: standing)
+                    if let error = admin.error ?? access.error { Text(error).foregroundStyle(Palette.due) }
+                }
+                if isOff, admin.makesAgents, let list = admin.agentList {
+                    CloudAgentsSection(list: list, admin: admin, about: AgentPlace.cloudIsOff)
+                } else if !admin.makesAgents, admin.agentList != nil {
+                    Section { Text("Your server needs an update before this can be changed here.").foregroundStyle(Palette.muted) }
+                }
+                if place == .cloud, admin.makesAgents, let address { trouble(standing, address) }
+                if stepsFirst, admin.makesAgents, !isOff { setup(agent, standing, address) }
+                accessSections
+                if !stepsFirst, admin.makesAgents, !isOff { setup(agent, standing, address) }
+                if !isOff { AgentSkillsSection(name: name, place: place) }
+                if let agent { manage(agent) } else {
+                    Section { Button("Remove", role: .destructive) { AgentDrafts.shared.drop([name]); dismiss() }.disabled(access.isMakingKey) }
+                }
             }
-            if isOff, admin.makesAgents, let list = admin.agentList {
-                CloudAgentsSection(list: list, admin: admin, about: kind.addressIsOff)
-            } else if !admin.makesAgents, admin.agentList != nil {
-                Section { Text("Your server needs an update before this can be changed here.").foregroundStyle(Palette.muted) }
+            .animation(Motion.rows(reduce: reduceMotion), value: standing.isConnected)
+            // What's said about the key stays in sight as what's above it grows: the copy, coming back from the agent's app, its first call.
+            .task(id: KeyMoment(copied: copied, standing: standing, isActive: phase == .active, saysWrong: answer != nil)) {
+                guard copied != nil, phase == .active, (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+                withAnimation(Motion.rows(reduce: reduceMotion)) { page.scrollTo(AgentKeyButton.row, anchor: .center) }
             }
-            if kind.isRemote, admin.makesAgents, let address { trouble(standing, address) }
-            if stepsFirst, admin.makesAgents, !isOff { setup(agent, standing, address) }
-            // On the Mac the choice is made there, with the key.
-            if agent != nil || kind.isRemote && !isOff { accessSections(agent) }
-            if !stepsFirst, admin.makesAgents, !isOff { setup(agent, standing, address) }
-            if !isOff { AgentSkillsSection(kind: kind) }
-            if let agent { manage(agent) }
         }
-        .animation(Motion.rows(reduce: reduceMotion), value: standing.isConnected)
         .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .task(id: phase == .active ? app.connection?.token : nil) { if phase == .active { await admin.keepFresh(app) } }
         // Again each time I come back from the agent's own app.
         .task(id: AddressMoment(address: address, isActive: phase == .active, standing: standing)) {
             if address == nil { answer = nil }
-            if kind.isRemote, let address, phase == .active, !standing.isConnected { await check(address, isWaiting: standing == .waiting) }
+            if place == .cloud, let address, phase == .active, !standing.isConnected { await check(address, isWaiting: standing == .waiting) }
         }
         .refreshable { await admin.reload(app) }
-        .onChange(of: agent, initial: true) { _, new in
+        .onChange(of: agent, initial: true) { old, new in
             guard let new else {
+                // Revoked, here or on another device.
+                if old != nil { if admin.agentList != nil { dismiss() }; return }
                 access.send = nil
-                access.kept = { AgentDrafts.shared.keep(draftName, $0) }
-                if let c = app.connection { AgentDrafts.shared.use(server: c.serverURL.absoluteString) }
-                if let draft = AgentDrafts.shared[draftName] { access.resume(draft) }
+                access.kept = { [name] in AgentDrafts.shared.keep(name, .init(place: .cloud, access: $0)) }
+                if let draft = AgentDrafts.shared[name] { access.resume(draft.access) }
                 return
             }
-            AgentDrafts.shared.drop([draftName])
-            access.send = admin.makesAgents ? { [admin, app] in try await admin.setAccess($0, scope: $1, of: new, app) } : nil
+            access.send = admin.makesAgents ? { [admin, app] in try await admin.setAccess($0, of: new, app) } : nil
             access.follow(new)
         }
         // Its first call is seconds away, so look more often.
         .onChange(of: standing, initial: true) { admin.isAdding = standing == .waiting }
-        .onDisappear { admin.isAdding = false; access.flush() }
-        .onAppear { unsaved = nil; access.failed = { unsaved = "What you last changed for \(title) wasn’t saved, so nothing about it has changed. \($0)" } }
+        .onDisappear { (admin.isAdding, isLeft) = (false, true); access.flush() }
+        .onAppear { (unsaved, isLeft) = (nil, false); access.failed = { if isLeft { unsaved = "What you last changed for \(title) wasn’t saved, so nothing about it has changed. \($0)" } } }
         .onChange(of: admin.list) { _, list in if let list { AgentRoster.shared.learn(list) } }
         .onChange(of: phase) { if phase != .active { access.flush() } }
         // From now on it could need me.
@@ -96,11 +102,8 @@ struct AgentPage: View {
         .sheet(item: $limiting) { AgentLimitsSheet(agent: $0, admin: admin) }
     }
 
-    /// Another agent has no name until its key is made, and there can be one of those at a time.
-    private var draftName: String { kind == .other ? "" : kind.agentName }
-
     @ViewBuilder private func setup(_ agent: AgentInfo?, _ standing: AgentStanding, _ address: String?) -> some View {
-        if kind.isRemote { AgentSteps(kind: kind, name: $name, agent: agent, address: address ?? "", admin: admin, access: access, standing: standing, copied: $copied) } else { macSection(agent) }
+        if place == .cloud { AgentSteps(name: name, agent: agent, address: address ?? "", admin: admin, access: access, standing: standing, copied: $copied) } else { macSection }
     }
 
     /// What keeps it from getting through, as far as that can be told from here.
@@ -109,9 +112,9 @@ struct AgentPage: View {
             Section { Label { Text(problem) } icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Palette.star) } }
         } else if standing == .waiting, isLate {
             Section("Not Connecting?") {
-                hint("Its first call comes when it’s first used, so ask \(kind.title) what’s on your list.")
+                hint("Its first call comes when it’s first used, so ask \(title) what’s on your list.")
                 hint("The address has to be the whole one below, ending in \(URL(string: address)?.path() ?? "/mcp").")
-                hint(kind == .muse ? "The key goes only into Muse’s secure prompt. There’s nowhere to sign in." : "The key goes in as an API key, sent as “Authorization: Bearer”. There’s nowhere to sign in.")
+                hint("The key goes in as an API key, sent as “Authorization: Bearer”, or into its prompt for secrets. There’s nowhere to sign in.")
                 hint("If you’re not sure the key was pasted, copy a new one below and use that instead.")
             }
         }
@@ -134,47 +137,35 @@ struct AgentPage: View {
 
     // MARK: What it may do
 
-    @ViewBuilder private func accessSections(_ agent: AgentInfo?) -> some View {
-        let canChange = admin.makesAgents
-        Section {
-            ForEach(AgentAccess.allCases) { step in
-                ChoiceRow(title: step.title, detail: step.explanation, isOn: access.step == step) {
-                    if access.step == nil { replacingMix = step } else { withAnimation(.snappy) { access.choose(step) } }
+    @ViewBuilder private var accessSections: some View {
+        Group {
+            Section("To-Dos") { switches(AgentMay.todos) }
+            Section("Notes") { switches(AgentMay.notes) }
+            Section {
+                NavigationLink { AgentListsPage(title: title, access: access) } label: {
+                    LabeledContent("Lists") { Text(access.scope.everything ? "All" : DeviceAdmin.scopeText(access.scope.withoutJournal, in: app.library)).lineLimit(2) }
                 }
-            }
-            if access.step == nil {
-                ChoiceRow(title: "Its own mix", detail: AgentMix.text(access.permissions), isOn: true) {}
-                    .confirmationDialog("Change to \(replacingMix?.title ?? "")?", isPresented: Binding(get: { replacingMix != nil }, set: { if !$0 { replacingMix = nil } }),
-                                        titleVisibility: .visible, presenting: replacingMix) { step in
-                        Button("Change to \(step.title)") { withAnimation(.snappy) { access.choose(step) } }
-                    } message: { _ in Text("What \(title) may do was set on the server, piece by piece. That can’t be put back from here.") }
-            }
-        } header: { Text("What It May Do") }
-        .disabled(!canChange)
-        Section {
-            NavigationLink { AgentListsPage(title: title, access: access) } label: {
-                LabeledContent("Lists") { Text(access.scope.everything ? "All" : DeviceAdmin.scopeText(access.scope.withoutJournal, in: app.library)).lineLimit(2) }
-            }
-            Toggle("Reads the Journal", isOn: Binding(get: { access.readsJournal }, set: { access.setJournal(.readJournal, $0) }))
-        } header: { Text("What It Sees") } footer: {
-            if let who = kind.whoCanRead { Text(who + " It only gets what you let it see here.") }
+            } footer: { Text("It only gets what’s in the lists you let it see.") }
         }
-        .disabled(!canChange)
-        Section {
-            Toggle("Writes in the Journal", isOn: Binding(get: { access.writesJournal }, set: { access.setJournal(.writeJournal, $0) }))
-        } footer: { Text("It adds entries of its own to the Agent Journal, and can change only those.") }
-        .disabled(!canChange)
+        .disabled(!admin.makesAgents || access.isMakingKey)
     }
 
-    private func macSection(_ agent: AgentInfo?) -> some View {
-        Section {
+    private func switches(_ all: [AgentMay]) -> some View {
+        ForEach(access.access.offered(all)) { what in
+            Toggle(isOn: Binding(get: { access.access.may(what) }, set: { on in withAnimation(.snappy) { access.set(what, on) } })) {
+                Text(what.title)
+                Text(what.explanation)
+            }
+        }
+    }
+
+    /// Its key goes into a command there.
+    private var macSection: some View {
+        Section("Setup") {
             Label {
-                Text(agent == nil ? "In Bureau on your Mac, open Settings › Agents and choose \(kind.title). Its steps are pasted in Terminal there."
-                     : "To connect it again or give it a new key, use Settings › Agents in Bureau on your Mac. You can change the rest here.")
-                    .foregroundStyle(Palette.ink)
+                Text("To connect it again or give it a new key, use Settings › Agents in Bureau on your Mac. You can change the rest here.").foregroundStyle(Palette.ink)
             } icon: { Image(systemName: "laptopcomputer").foregroundStyle(Palette.metaIcon) }
-        } header: { Text(agent == nil ? "Set It Up on Your Mac" : "Setup") }
-        footer: { if agent == nil { Text("Once it’s connected it shows here too, and you can change what it may do from either.") } }
+        }
     }
 
     // MARK: Looking after it
@@ -200,21 +191,6 @@ struct AgentPage: View {
 
 private extension Scope {
     var withoutJournal: Scope { var s = self; if !everything { s.journal = false }; return s }
-}
-
-/// What a mix of permissions that's none of the steps comes to, in words.
-enum AgentMix {
-    static func text(_ p: Set<Permission>) -> String {
-        let words: [(Permission, String)] = [
-            (.readTodos, "reads your to-dos"), (.readNotes, "reads your notes"), (.suggestTodos, "suggests to-dos"), (.addTodos, "adds to-dos and projects"),
-            (.completeTodos, "does the to-dos you give it"), (.flagNeedsYou, "can ask you things"), (.tidyLists, "dates, tags and files your to-dos"),
-            (.writeNotes, "writes notes"), (.editMyNotes, "edits your notes"), (.publish, "publishes"),
-        ]
-        let has = words.filter { p.contains($0.0) }.map(\.1)
-        guard !has.isEmpty else { return "Nothing." }
-        let all = has.formatted(.list(type: .and))
-        return all.prefix(1).uppercased() + all.dropFirst() + "."
-    }
 }
 
 private struct AgentHeader: View {
@@ -254,33 +230,6 @@ private struct AgentHeader: View {
         case .noKey: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.due)
         case .notSetUp: Image(systemName: "circle")
         }
-    }
-}
-
-private struct ChoiceRow: View {
-    let title: String
-    let detail: String
-    let isOn: Bool
-    let choose: () -> Void
-
-    var body: some View {
-        Button(action: choose) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).foregroundStyle(Palette.ink)
-                    Text(detail).font(.subheadline).foregroundStyle(Palette.muted)
-                }
-                .multilineTextAlignment(.leading)
-                Spacer(minLength: 4)
-                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Palette.textButton)
-                    .scaleEffect(isOn ? 1 : 0.4).opacity(isOn ? 1 : 0)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .sensoryFeedback(.selection, trigger: isOn) { _, now in now }
     }
 }
 
@@ -337,7 +286,7 @@ private struct AgentListsPage: View {
         .onChange(of: choice.scope) { _, new in access.choose(new) }
         // Refused: as the server has it, not as I chose.
         .onChange(of: access.scope) { _, now in if access.error != nil, now != choice.scope { withAnimation { choice = Self.choice(now) } } }
-        .onDisappear { access.leaveLists() }
+        .onDisappear { access.leaveLists(); access.flush() }
     }
 
     private func has(_ id: UUID, _ set: WritableKeyPath<ScopeChoice, Set<UUID>>) -> Binding<Bool> {
@@ -349,12 +298,12 @@ private struct AgentListsPage: View {
 
 // MARK: Setting it up
 
+private struct KeyMoment: Equatable { var copied: Date?, standing: AgentStanding, isActive: Bool, saysWrong: Bool }
 private struct AddressMoment: Equatable { var address: String?, isActive: Bool, standing: AgentStanding }
 
 /// The steps for an agent in the cloud, all of which can be done from here.
 private struct AgentSteps: View {
-    let kind: AgentKind
-    @Binding var name: String?
+    let name: String
     let agent: AgentInfo?
     let address: String
     let admin: DeviceAdmin
@@ -364,14 +313,14 @@ private struct AgentSteps: View {
     /// On once it connects while I'm here: there may be steps left, and none may go from under my finger.
     @State private var showsAgain: Bool
 
-    init(kind: AgentKind, name: Binding<String?>, agent: AgentInfo?, address: String, admin: DeviceAdmin, access: AgentAccessEditor, standing: AgentStanding, copied: Binding<Date?>) {
-        (self.kind, _name, self.agent, self.address, self.admin, self.access, self.standing, _copied) = (kind, name, agent, address, admin, access, standing, copied)
+    init(name: String, agent: AgentInfo?, address: String, admin: DeviceAdmin, access: AgentAccessEditor, standing: AgentStanding, copied: Binding<Date?>) {
+        (self.name, self.agent, self.address, self.admin, self.access, self.standing, _copied) = (name, agent, address, admin, access, standing, copied)
         _showsAgain = State(initialValue: !standing.isConnected)
     }
 
     var body: some View {
         // Once it has got through, the steps are only for doing it again.
-        let steps = kind.steps(address: address), isConnected = standing.isConnected
+        let steps = AgentPlace.cloud.steps(address: address), isConnected = standing.isConnected
         if isConnected {
             Section { Toggle("Show the Setup Steps", isOn: $showsAgain.animation()) }
         }
@@ -387,7 +336,7 @@ private struct AgentSteps: View {
 
     @ViewBuilder private func content(_ content: AgentSetupStep.Content) -> some View {
         switch content {
-        case .copy(let text):
+        case .copy(let text, _):
             Text(text).font(.callout).foregroundStyle(Palette.muted).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 24) {
                 CopyButton(title: "Copy", text: text)
@@ -407,7 +356,7 @@ private struct AgentSteps: View {
                     if f.copies { CopyButton(title: "Copy \(f.name)", text: f.value, isIcon: true).buttonStyle(.borderless) }
                 }
             }
-        case .key: AgentKeyButton(kind: kind, name: $name, agent: agent, admin: admin, access: access, goes: $copied)
+        case .key: AgentKeyButton(name: name, agent: agent, admin: admin, access: access, goes: $copied).id(AgentKeyButton.row)
         }
     }
 }
@@ -444,11 +393,12 @@ struct CopyButton: View {
 
 /// Makes the agent's key and puts it on this device's clipboard, for a few minutes. It's never shown or kept.
 private struct AgentKeyButton: View {
-    let kind: AgentKind
-    @Binding var name: String?
+    let name: String
     let agent: AgentInfo?
     let admin: DeviceAdmin
     let access: AgentAccessEditor
+    static let row = "key"
+
     @Environment(AppModel.self) private var app
     @State private var isMaking = false
     @State private var isAsking = false
@@ -467,7 +417,7 @@ private struct AgentKeyButton: View {
             }
             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
             .disabled(isMaking)
-            .confirmationDialog("Replace \(kind.title)’s key?", isPresented: $isAsking, titleVisibility: .visible) {
+            .confirmationDialog("Replace \(AgentStyle.name(name))’s key?", isPresented: $isAsking, titleVisibility: .visible) {
                 Button("Replace and Copy", role: .destructive, action: make)
             } message: { Text("The key it has now stops working at once.") }
             if let goes, let used = agent?.lastUsed, used > goes.addingTimeInterval(-AgentKeyClipboard.life) {
@@ -493,15 +443,14 @@ private struct AgentKeyButton: View {
     }
 
     private func make() {
-        (isMaking, error) = (true, nil)
+        (isMaking, access.isMakingKey, error) = (true, true, nil)
         Task {
-            defer { isMaking = false }
+            defer { (isMaking, access.isMakingKey) = (false, false) }
             do {
                 // A new key has to ask for what the agent may do as the server has it.
-                await access.settle()
-                let its = agent?.name ?? name ?? kind.agentName
-                AgentKeyClipboard.copy(try await admin.makeKey(kind, name: its, permissions: access.permissions, scope: access.scope, app))
-                withAnimation(EditMotion.rows) { goes = .now.addingTimeInterval(AgentKeyClipboard.life); name = its }
+                guard await access.settle() else { return }
+                AgentKeyClipboard.copy(try await admin.makeKey(name, .cloud, access.access, app))
+                withAnimation(EditMotion.rows) { goes = .now.addingTimeInterval(AgentKeyClipboard.life) }
             } catch { self.error = DeviceAdmin.describe(error) }
         }
     }

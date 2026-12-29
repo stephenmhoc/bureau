@@ -26,7 +26,7 @@ public struct AgentNews: Sendable, Equatable {
             says = (agent, .done, "done \(t.completedAt.map { Int($0.timeIntervalSince1970) } ?? 0)")
         } else { return nil }
         (todo, title) = (t.id, t.title.isEmpty ? "New To-Do" : t.title)
-        (agent, kind, key) = (AgentKind.title(of: says.agent), says.kind, "\(t.id.uuidString) \(says.key)")
+        (agent, kind, key) = (AgentName.title(of: says.agent), says.kind, "\(t.id.uuidString) \(says.key)")
     }
 
     /// Everything in the library an agent waits for me on, and what one finished in the last day.

@@ -41,16 +41,14 @@ struct AgentJourney {
         defer { watching.cancel() }
         try await until("the list of agents") { admin.list != nil }
         #expect(admin.canMakeAgents)
-        for kind in [AgentKind.claudeCode, .muse] { try await journey(kind, me, app, admin, library) }
+        for (name, place) in [("claude-code", AgentPlace.mac), ("muse", .cloud)] { try await journey(name, place, me, app, admin, library) }
     }
 
-    private func journey(_ kind: AgentKind, _ me: Connection, _ app: AppModel, _ admin: DeviceAdmin, _ library: Library) async throws {
-        let name = kind.agentName
+    private func journey(_ name: String, _ place: AgentPlace, _ me: Connection, _ app: AppModel, _ admin: DeviceAdmin, _ library: Library) async throws {
         func info() -> AgentInfo? { admin.list?.agents.first { $0.name == name } }
 
         // One click makes its key, and the page then waits by itself.
-        let access = AgentAccessDraft(nil, kind: kind)
-        let key = try await admin.makeKey(kind, name: name, permissions: access.permissions, scope: access.choice.scope, app)
+        let key = try await admin.makeKey(name, place, .standard, app)
         #expect(AgentStanding(info()) == .waiting)
         admin.isAdding = true
         let session = "journey-\(UUID().uuidString.prefix(8).lowercased())", actor = Actor.agent(agent: name, session: session)
@@ -61,12 +59,12 @@ struct AgentJourney {
         admin.isAdding = false
 
         // Only some lists, and back.
-        var some = AgentAccessDraft(info(), kind: kind)
+        var some = AgentAccessDraft(try #require(info()))
         some.seesEverything(false, in: library.snapshot)
-        try await admin.setAccess(some.permissions, scope: some.choice.scope, of: try #require(info()), app)
+        try await admin.setAccess(some.access, of: try #require(info()), app)
         #expect(info().map(some.matches) == true)
         some.seesEverything(true, in: library.snapshot)
-        try await admin.setAccess(some.permissions, scope: some.choice.scope, of: try #require(info()), app)
+        try await admin.setAccess(some.access, of: try #require(info()), app)
         #expect(info()?.scope == .all)
 
         // Given, asked, answered, finished with a note.

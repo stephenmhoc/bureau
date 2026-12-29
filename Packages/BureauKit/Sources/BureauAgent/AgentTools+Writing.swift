@@ -348,6 +348,15 @@ extension AgentTools {
         return try await write(text, to: n, base: base)
     }
 
+    func deleteNote(_ a: Arguments) async throws -> Value {
+        let n = try note(a)
+        guard n.agentName != nil, n.agentName == link.me?.name else { throw ToolFailure("The owner's to delete, not yours: you can only delete notes and journal entries you wrote yourself.") }
+        if case .rejected(let code, let reason) = try await link.send(.delete, on: n.ref) { throw await refused(code, reason) }
+        let done: Value = .object(["id": short(n.id), "title": .string(n.displayTitle), "done": true, "message": "Deleted. The owner can put it back from the Trash."])
+        try? await link.refresh()
+        return done
+    }
+
     /// Sends a note's new text, which the server merges into the note as it is now.
     private func write(_ text: String, to n: Note, base: Int64) async throws -> Value {
         switch try await link.send(.noteEdit(baseRevision: base, body: text), on: n.ref) {

@@ -403,11 +403,13 @@ import Testing
         try sync(mac)
         #expect(try server.record(undone)?.fields["title"] == .string("Report \(undone.id)"))
         #expect(try act(.set(["title": "y"]), on: undone, permissions: own).seq != nil)
-        // Its journal entries stay its own.
+        // Its journal entries stay its own, but for deleting.
         let entry = try written("journal")
         try mac.store.editNote(entry, body: "one\ntwo\nthree\nmine\n")
         try sync(mac)
-        #expect(try edit(entry, own).seq != nil && act(.set(["title": "x"]), on: entry, permissions: own).seq != nil && act(.delete, on: entry, permissions: own).seq != nil)
+        #expect(try edit(entry, own).seq != nil && act(.set(["title": "x"]), on: entry, permissions: own).seq != nil)
+        #expect(try act(.delete, on: entry, permissions: own).seq == nil, "with what I wrote in it")
+        #expect(try act(.delete, on: written("journal"), permissions: own).seq != nil)
     }
 
     @Test func whatIsInTheTrashIsNotForAgents() throws {

@@ -45,7 +45,7 @@ final class AgentTests: XCTestCase {
         // With the sidebar, which has the button.
         if isPad { XCUIDevice.shared.orientation = .landscapeLeft }
         defer { XCUIDevice.shared.orientation = .portrait }
-        launch(isPad ? "today" : "lists")
+        launch(isPad ? "today" : "lists", mode: "waiting")
         XCTAssert(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 10))
         pause(2)
         app.buttons["Settings"].firstMatch.tap()
@@ -55,10 +55,10 @@ final class AgentTests: XCTestCase {
         XCTAssert(row.waitForExistence(timeout: 5))
         row.tap()
         XCTAssert(app.navigationBars["Claude Duet"].waitForExistence(timeout: 5))
-        for _ in 0..<8 where !app.buttons["Copy Its Key"].isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssert(app.buttons["Copy Its Key"].isHittable)
+        for _ in 0..<8 where !app.buttons["Copy a New Key…"].isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssert(app.buttons["Copy a New Key…"].isHittable)
         let skill = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Plan my day")).firstMatch
-        for _ in 0..<8 where !skill.isHittable { app.swipeUp(velocity: .slow) }
+        for _ in 0..<14 where !skill.isHittable { app.swipeUp(velocity: .slow) }
         skill.tap()
         XCTAssert(app.navigationBars["Plan my day"].waitForExistence(timeout: 5))
     }
@@ -139,9 +139,7 @@ final class AgentTests: XCTestCase {
         scroll(to: "You undid")
         shot("sessions-undone")
         settings("work")
-        page("Claude Duet", "duet", scrolls: 2)
-        settings("work")
-        page("Muse", "muse")
+        page("Muse", "muse", scrolls: 3)
         settings("work")
         page("Nightly", "nightly")
         settings("work")
@@ -153,7 +151,7 @@ final class AgentTests: XCTestCase {
         shot("skill")
         settings("off")
         shot("agents-off")
-        page("Muse", "muse-off")
+        page("Nightly", "nightly-off")
         settings("old")
         shot("agents-old")
         settings("limited")

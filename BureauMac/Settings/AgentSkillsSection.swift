@@ -5,30 +5,21 @@ import UniformTypeIdentifiers
 
 /// The skills Bureau brings, on an agent's page: to read, and to hand over in the way that agent takes them.
 struct AgentSkillsSection: View {
-    let kind: AgentKind
+    let name: String
+    let place: AgentPlace
     @State private var reading: AgentSkill?
+    private var skills: [AgentSkill] { AgentSkill.all.map { $0.written(for: name) } }
     @State private var copied: String?
     @State private var problem: String?
 
-    static let command = "\(AgentKind.tool) skills install"
-
     var body: some View {
         Section {
-            ForEach(AgentSkill.all) { skill in
-                if kind == .claudeDuet { row(skill).draggable(SkillArchive(skill: skill)) } else { row(skill) }
+            ForEach(skills) { skill in
+                row(skill).draggable(SkillArchive(skill: skill))
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text(kind.aboutSkills).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if kind == .claudeCode {
-                    HStack(alignment: .top, spacing: 10) {
-                        Text(verbatim: Self.command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2)
-                        copyButton(Self.command, id: "command", "Copy")
-                    }
-                    .padding(.leading, 11).padding([.vertical, .trailing], 8)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.pill))
-                }
-                if kind == .claudeDuet { Button("Save All…", action: saveAll).controlSize(.small) }
+                Text(place.aboutSkills).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if place == .cloud { Button("Save All…", action: saveAll).controlSize(.small) }
                 if let problem { Text(problem).foregroundStyle(.red) }
             }
         } header: { Text("Skills") }
@@ -46,13 +37,8 @@ struct AgentSkillsSection: View {
             }
             Spacer(minLength: 8)
             Button("Read") { reading = skill }.accessibilityLabel("Read \(skill.title)")
-            switch kind {
-            case .claudeCode: EmptyView()
-            case .claudeDuet: Button("Save…") { save(skill) }.accessibilityLabel("Save \(skill.title)")
-            case .muse, .other:
-                copyButton(skill.text, id: skill.id, "Copy as Text")
-                Button("Save…") { save(skill) }.accessibilityLabel("Save \(skill.title)")
-            }
+            copyButton(skill.text, id: skill.id, "Copy as Text")
+            if place == .cloud { Button("Save…") { save(skill) }.accessibilityLabel("Save \(skill.title)") }
         }
         .controlSize(.small)
         .contentShape(Rectangle())
@@ -72,21 +58,17 @@ struct AgentSkillsSection: View {
         }
     }
 
-    /// The zip Claude's settings take, and plain text for the rest.
-    static func file(_ skill: AgentSkill, for kind: AgentKind) -> (name: String, type: UTType, data: Data) {
-        kind == .claudeDuet ? ("\(skill.id).zip", .zip, skill.archive) : ("\(skill.id).md", UTType(filenameExtension: "md") ?? .plainText, Data(skill.text.utf8))
-    }
-
     private func save(_ skill: AgentSkill) {
         guard let window = NSApp.keyWindow else { return }
-        let file = Self.file(skill, for: kind), panel = NSSavePanel()
-        panel.nameFieldStringValue = file.name
-        panel.allowedContentTypes = [file.type]
+        let panel = NSSavePanel()
+        // The zip Claude's settings take.
+        panel.nameFieldStringValue = "\(skill.id).zip"
+        panel.allowedContentTypes = [.zip]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
-            write { try file.data.write(to: url, options: .atomic) }
+            write { try skill.archive.write(to: url, options: .atomic) }
         }
     }
 
@@ -98,13 +80,13 @@ struct AgentSkillsSection: View {
         panel.message = "Each skill is saved as a file of its own."
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let folder = panel.url else { return }
-            write { try Self.saveAll(in: folder) }
+            write { try Self.saveAll(skills, in: folder) }
         }
     }
 
     /// Never over a file that's there: beside it, with a number, as Finder does.
-    static func saveAll(in folder: URL) throws {
-        for skill in AgentSkill.all {
+    static func saveAll(_ skills: [AgentSkill], in folder: URL) throws {
+        for skill in skills {
             var url = folder.appending(path: "\(skill.id).zip"), n = 2
             while FileManager.default.fileExists(atPath: url.path) { (url, n) = (folder.appending(path: "\(skill.id) \(n).zip"), n + 1) }
             try skill.archive.write(to: url, options: .withoutOverwriting)

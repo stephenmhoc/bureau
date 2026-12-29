@@ -3,12 +3,13 @@ import SwiftUI
 
 /// The skills Bureau brings, on an agent's page.
 struct AgentSkillsSection: View {
-    let kind: AgentKind
+    let name: String
+    let place: AgentPlace
 
     var body: some View {
         Section {
-            ForEach(AgentSkill.all) { skill in
-                NavigationLink { AgentSkillPage(skill: skill, kind: kind) } label: {
+            ForEach(AgentSkill.all.map { $0.written(for: name) }) { skill in
+                NavigationLink { AgentSkillPage(skill: skill, place: place) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(skill.title).foregroundStyle(Palette.ink)
                         Text(skill.summary).font(.subheadline).foregroundStyle(Palette.muted)
@@ -16,17 +17,7 @@ struct AgentSkillsSection: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            Text(kind.aboutSkills).font(.subheadline).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
-            if kind == .claudeCode {
-                let command = "\(AgentKind.tool) skills install"
-                Text(verbatim: command).font(.footnote.monospaced()).foregroundStyle(Palette.muted).textSelection(.enabled)
-                HStack(spacing: 24) {
-                    CopyButton(title: "Copy", text: command)
-                    Spacer(minLength: 0)
-                    ShareLink(item: command) { Label("Share", systemImage: "square.and.arrow.up").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 28, alignment: .trailing) }
-                }
-                .buttonStyle(.borderless)
-            }
+            Text(place.aboutSkills).font(.subheadline).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
         } header: { Text("Skills") }
     }
 }
@@ -34,7 +25,7 @@ struct AgentSkillsSection: View {
 /// What a skill tells the agent, and handing it over where that's done by hand.
 private struct AgentSkillPage: View {
     let skill: AgentSkill
-    let kind: AgentKind
+    let place: AgentPlace
     @Environment(\.dynamicTypeSize) private var textSize
     /// The zip, for sharing.
     @State private var file: URL?
@@ -43,7 +34,7 @@ private struct AgentSkillPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text(skill.summary).font(.callout).foregroundStyle(Palette.muted)
-                if kind != .claudeCode { buttons }
+                buttons
                 SkillText(text: skill.text).textSelection(.enabled)
             }
             .frame(maxWidth: 640, alignment: .leading)
@@ -52,17 +43,14 @@ private struct AgentSkillPage: View {
         }
         .background(Palette.pane.ignoresSafeArea())
         .navigationTitle(skill.title).navigationBarTitleDisplayMode(.inline)
-        .task { if kind == .claudeDuet { file = Self.write(skill) } }
+        .task { if place == .cloud { file = Self.write(skill) } }
     }
 
     @ViewBuilder private var buttons: some View {
         FlowLayout(spacing: 10, lineSpacing: 10) {
-            if kind == .claudeDuet {
-                if let file { ShareLink(item: file) { Label("Share \(file.lastPathComponent)", systemImage: "square.and.arrow.up") } }
-            } else {
-                CopyButton(title: "Copy as Text", text: skill.text)
-                ShareLink(item: skill.text) { Label("Share", systemImage: "square.and.arrow.up") }
-            }
+            CopyButton(title: "Copy as Text", text: skill.text)
+            if let file { ShareLink(item: file) { Label("Share \(file.lastPathComponent)", systemImage: "square.and.arrow.up") } }
+            else if place == .mac { ShareLink(item: skill.text) { Label("Share", systemImage: "square.and.arrow.up") } }
         }
         .buttonStyle(.bordered).buttonBorderShape(textSize.isAccessibilitySize ? .roundedRectangle : .capsule)
     }

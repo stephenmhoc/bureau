@@ -147,7 +147,7 @@ struct CloudAgentsSection: View {
         } footer: {
             Text(list.agentWeb == nil
                  ? "Your server needs a web address for them first, which is set up once. On your Mac, in Bureau’s folder, run scripts/deploy.sh agents-web setup. Then you turn it on and off here."
-                 : "Claude Duet and Muse reach your server at a web address. Anyone can find it, but only an agent with a key you made gets in. While this is off, nobody gets in that way.")
+                 : "Agents that run in the cloud, such as Claude Duet and Muse, reach your server at a web address. Anyone can find it, but only an agent with a key you made gets in. While this is off, nobody gets in that way.")
         }
     }
 

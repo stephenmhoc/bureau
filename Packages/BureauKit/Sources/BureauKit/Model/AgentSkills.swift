@@ -29,6 +29,13 @@ public struct AgentSkill: Sendable, Identifiable, Hashable {
     /// another agent, or from elsewhere, puts its own in their place.
     public static let tool = "/Applications/Bureau.app/Contents/Helpers/bureau.app/Contents/MacOS/bureau", agent = "claude-code"
 
+    /// Written for another agent, whose name its commands then give.
+    public func written(for name: String) -> AgentSkill {
+        var skill = self
+        skill.text = text.replacing("--agent " + Self.agent, with: "--agent " + name)
+        return skill
+    }
+
     /// `<id>.zip` with `<id>/SKILL.md` in it, which is how Claude's own settings take a skill.
     public var archive: Data { ZipArchive.stored([("\(id)/SKILL.md", Data(text.utf8))]) }
 }

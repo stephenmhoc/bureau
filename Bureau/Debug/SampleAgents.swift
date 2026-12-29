@@ -19,11 +19,11 @@ enum SampleAgents {
         switch mode {
         case .work: if let i = list.agents.firstIndex(where: { $0.name == "muse" }) { list.agents[i].lastUsed = .now.addingTimeInterval(-7200) }
         case .waiting:
-            list.agents.append(AgentInfo(name: "claude-duet", scope: .all, permissions: Array(AgentAccess.help.permissions(journal: false)), paused: false, createdAt: .now,
-                                         lastUsed: nil, keys: 1, expiresAt: nil, limits: AgentAccess.limits, today: nil, kind: "claude-duet", remote: true))
+            list.agents.append(AgentInfo(name: "claude-duet", scope: .all, permissions: Array(AgentAccess.standard.permissions), paused: false, createdAt: .now,
+                                         lastUsed: nil, keys: 1, expiresAt: nil, limits: AgentAccess.limits, today: nil, remote: true))
         case .off:
             (list.agentAddress, list.agentWeb) = (nil, false)
-            list.agents.removeAll { $0.kind == "muse" }
+            list.agents.removeAll { $0.name == "muse" }
         case .old: list.agentFeatures = nil
         case .none: list.agents = []
         case .limited: break

@@ -461,4 +461,21 @@ import FoundationNetworking
             #expect(first == 200 && again == 429 && other == 200)
         }
     }
+
+    @Test func anUpdateMakesTheJournalOnePermissionAndRaisesTheOldNoteLimit() throws {
+        let db = try DatabaseQueue(), old = try AuthStore(db: db)
+        func add(_ name: String, _ permissions: [Permission], notes: Int?) throws {
+            _ = try old.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: .all, limits: notes.map { AgentLimits(suggestions: 100, needsYou: 10, notes: $0) }))
+        }
+        try add("reads", [.readTodos, .readJournal], notes: 40)
+        try add("writes", [.writeJournal], notes: 25)
+        try add("neither", [.readTodos], notes: nil)
+        // As a server from before it left them.
+        try db.write { try $0.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'auth-v6 one journal permission'") }
+        let agents = try AuthStore(db: db).list(caller: UUID()).agents
+        #expect(agents.map(\.name) == ["neither", "reads", "writes"])
+        #expect(agents.map { Set($0.permissions) } == [[.readTodos], [.readTodos, .readJournal, .writeJournal], [.readJournal, .writeJournal]])
+        #expect(agents.map(\.limits?.notes) == [20, 200, 25], "one I set stays")
+        #expect(agents[1].limits?.suggestions == 100)
+    }
 }

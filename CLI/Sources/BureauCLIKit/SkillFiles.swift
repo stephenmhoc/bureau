@@ -19,7 +19,7 @@ public struct SkillFiles: Sendable {
     /// The text as it's written here: with this CLI's own path and the agent's own name.
     func text(_ skill: AgentSkill) -> String {
         let path = ClaudeCode.quoted([tool])
-        let body = skill.text.replacing(AgentSkill.tool, with: path).replacing("--agent " + AgentSkill.agent, with: "--agent " + agent)
+        let body = skill.written(for: agent).text.replacing(AgentSkill.tool, with: path)
         let whole = body.hasSuffix("\n") ? body : body + "\n"
         return whole + Self.start + "\(agent) \(Self.sum(whole)) \(tool) -->\n"
     }

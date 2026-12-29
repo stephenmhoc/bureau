@@ -8,7 +8,7 @@ import BureauKit
 /// first row's History).
 @MainActor
 enum SampleLaunchOptions {
-    /// `-BureauSampleSettings claude-code|claude-duet|muse|nightly|everyone`: Settings › Agents, on that page. With
+    /// `-BureauSampleSettings claude-code|muse|nightly|everyone`: Settings › Agents, on that page. With
     /// `-BureauSampleDid YES`, What It Did over it; `-BureauSampleServer off|old`, as with cloud agents off or an older server.
     static var agentPage: AgentsSettings.Page? {
         UserDefaults.standard.string(forKey: "BureauSampleSettings").map { $0 == "everyone" ? .everyone : .agent($0) }

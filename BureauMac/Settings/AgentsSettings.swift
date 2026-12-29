@@ -6,10 +6,11 @@ import SwiftUI
 /// Settings › Agents: each agent's setup page, and what goes for all of them. Only a device with the whole library may
 /// set them up; the server enforces that, and this says so when it refuses.
 struct AgentsSettings: View {
-    enum Page: Hashable { case agent(String), everyone }
+    /// nil: whichever is first.
+    enum Page: Hashable { case agent(String?), everyone }
 
     struct Entry: Identifiable, Equatable {
-        var name: String, kind: AgentKind, info: AgentInfo?
+        var name: String, place: AgentPlace, info: AgentInfo?
         var id: String { name }
         var title: String { AgentStyle.name(name) }
     }
@@ -18,7 +19,7 @@ struct AgentsSettings: View {
 
     @Environment(AppModel.self) private var model
     @State private var admin = DeviceAdmin()
-    @State private var page = Page.agent(AgentKind.claudeCode.agentName)
+    @State private var page = Page.agent(nil)
     @State private var isNaming = false
 
     var body: some View {
@@ -26,7 +27,7 @@ struct AgentsSettings: View {
             if !model.hasDevices {
                 ContentUnavailableView("Not Connected", systemImage: "sparkles", description: Text("Connect this Mac to your server in the Sync tab first."))
             } else if let list = admin.list, let library = model.library {
-                let entries = Self.entries(list.agents, added: AgentDrafts.shared.names)
+                let entries = Self.entries(list.agents, drafts: AgentDrafts.shared)
                 HStack(spacing: 0) {
                     sidebar(entries)
                     Divider()
@@ -57,25 +58,25 @@ struct AgentsSettings: View {
     }
 
     private var isWaiting: Bool {
-        guard case .agent(let name) = page else { return false }
-        return AgentStanding(admin.list?.agents.first { $0.name == name }) == .waiting
+        guard let agents = admin.list?.agents, case .agent(let name?) = shown(Self.entries(agents, drafts: .shared)) else { return false }
+        return AgentStanding(agents.first { $0.name == name }) == .waiting
     }
 
-    /// Those with a page of their own first, set up or not, then the rest by name.
-    static func entries(_ agents: [AgentInfo], added: [String]) -> [Entry] {
-        var out: [Entry] = []
-        for kind in AgentKind.allCases where kind != .other {
-            let mine = agents.filter { AgentKind(kind: $0.kind, name: $0.name) == kind }.sorted { $0.name < $1.name }
-            out += mine.isEmpty ? [Entry(name: kind.agentName, kind: kind, info: nil)] : mine.map { Entry(name: $0.name, kind: kind, info: $0) }
+    /// Those the server knows, then those I've named and not connected yet.
+    static func entries(_ agents: [AgentInfo], drafts: AgentDrafts) -> [Entry] {
+        let known = agents.map { Entry(name: $0.name, place: $0.place, info: $0) }.sorted { $0.name < $1.name }
+        return known + drafts.names.compactMap { name in
+            agents.contains { $0.name == name } ? nil : drafts[name].map { Entry(name: name, place: $0.place, info: nil) }
         }
-        let others = agents.filter { AgentKind(kind: $0.kind, name: $0.name) == .other }.map { Entry(name: $0.name, kind: .other, info: $0) }
-        let shown = Set(out.map(\.name))
-        let new = added.filter { name in !shown.contains(name) && !agents.contains { $0.name == name } }.map { Entry(name: $0, kind: .other, info: nil) }
-        return out + (others + new).sorted { $0.name < $1.name }
+    }
+
+    /// The first instead of one that's gone from the list, as when it was revoked.
+    private func shown(_ entries: [Entry]) -> Page {
+        if case .agent(let name) = page, !entries.contains(where: { $0.name == name }) { .agent(entries.first?.name) } else { page }
     }
 
     private func sidebar(_ entries: [Entry]) -> some View {
-        List(selection: Binding(get: { page }, set: { if let new = $0 { page = new } })) {
+        List(selection: Binding(get: { shown(entries) }, set: { if let new = $0 { page = new } })) {
             Section {
                 ForEach(entries) { e in
                     row(e.title, Self.detail(e)) { AgentTile(name: e.name, size: 28) }.tag(Page.agent(e.name))
@@ -93,13 +94,13 @@ struct AgentsSettings: View {
         .scrollContentBackground(.hidden)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
-                Button { isNaming = true } label: { Label("Add Another Agent…", systemImage: "plus").padding(.vertical, 2) }
+                Button { isNaming = true } label: { Label("Add Agent…", systemImage: "plus").padding(.vertical, 2) }
                     .buttonStyle(.borderless)
                     .disabled(!admin.canMakeAgents)
                     .popover(isPresented: $isNaming, arrowEdge: .top) {
                         NameAgent(taken: Set(entries.map(\.name))) { name in
                             isNaming = false
-                            AgentDrafts.shared.add(name)
+                            AgentDrafts.shared.add(name, .mac)
                             page = .agent(name)
                         }
                     }
@@ -135,14 +136,19 @@ struct AgentsSettings: View {
     }
 
     @ViewBuilder private func detail(_ entries: [Entry], _ library: Library) -> some View {
-        switch page {
+        switch shown(entries) {
         case .everyone: EveryAgentPage(library: library, admin: admin)
         case .agent(let name):
             if let entry = entries.first(where: { $0.name == name }) {
-                AgentPage(entry: entry, admin: admin, library: library).id(name)
+                AgentPage(entry: entry, admin: admin, library: library).id(entry.name)
             } else {
-                // Revoked: one without a page of its own goes from the list.
-                Color.clear.onAppear { page = .agent(entries[0].name) }
+                ContentUnavailableView {
+                    Label("No Agents", systemImage: "sparkles")
+                } description: {
+                    Text(admin.canMakeAgents ? "Add one, such as Claude Code, and give it a name. Then choose what it may do." : AgentPage.oldServer)
+                } actions: {
+                    Button("Add Agent…") { isNaming = true }.disabled(!admin.canMakeAgents)
+                }
             }
         }
     }
@@ -158,11 +164,10 @@ struct AgentTile: View {
             .accessibilityHidden(true)
     }
 
-    /// Two agents of Claude's would both be C.
-    private var initials: String { name == AgentKind.claudeDuet.agentName ? "D" : AgentStyle.initial(AgentStyle.name(name)) }
+    private var initials: String { AgentStyle.initial(AgentStyle.name(name)) }
 }
 
-/// A name for an agent without a page of its own.
+/// A new agent's name.
 private struct NameAgent: View {
     let taken: Set<String>
     let add: (String) -> Void
@@ -172,9 +177,9 @@ private struct NameAgent: View {
         let name = AgentName.make(typed)
         VStack(alignment: .leading, spacing: 10) {
             Text("What’s it called?").font(.headline)
-            TextField("Name", text: $typed, prompt: Text("Codex")).textFieldStyle(.roundedBorder).labelsHidden()
+            TextField("Name", text: $typed, prompt: Text("Claude Code")).textFieldStyle(.roundedBorder).labelsHidden()
                 .onSubmit { if isFree(name) { add(name) } }
-            Text(taken.contains(name) ? "There’s already one with that name." : "It signs what it adds with this name.")
+            Text(taken.contains(name) ? "There’s already one with that name." : "It signs what it adds with this name, which can’t be changed later.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Spacer()

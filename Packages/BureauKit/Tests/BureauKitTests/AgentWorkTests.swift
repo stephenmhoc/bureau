@@ -24,7 +24,7 @@ import Testing
     }
 
     @discardableResult
-    func act(_ kind: Op.Kind, on ref: RecordRef, _ permissions: Set<Permission> = AgentAccess.work.permissions(journal: false), at later: UInt64 = 1) throws -> OpResult {
+    func act(_ kind: Op.Kind, on ref: RecordRef, _ permissions: Set<Permission> = Set(Permission.allCases), at later: UInt64 = 1) throws -> OpResult {
         let policy = AgentPolicy(name: "claude-code", permissions: permissions, scope: .all, limits: AgentAccess.limits)
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         let op = Op(actor: agent, record: ref, kind: kind, clock: HLC(millis: now + later, counter: 0, node: "agent"))
@@ -109,13 +109,44 @@ import Testing
         #expect(library.agentRules == "Use British spelling.")
     }
 
-    @Test func eachStepOfAccessIsKnownAgain() {
-        for step in AgentAccess.allCases {
-            #expect(AgentAccess(step.permissions(journal: true)) == step)
-            #expect(AgentAccess(step.permissions(journal: false)) == step)
+    @Test func eachThingAnAgentMayDoHasASwitchOfItsOwn() {
+        #expect(Set(AgentMay.allCases.flatMap(\.permissions)) == Set(Permission.allCases).subtracting([.publish]))
+        #expect(AgentMay.todos + AgentMay.notes == AgentMay.allCases)
+        var a = AgentAccess.standard
+        #expect(a.may(.journal) && a.permissions.isSuperset(of: [.readJournal, .writeJournal]))
+        #expect(!a.may(.editMyNotes) && !a.may(.tidyLists), "what's mine is only read, until I say")
+        // What needs another brings it, and goes with it.
+        a.set(.readTodos, false)
+        #expect(!a.may(.finishTodos) && a.may(.addTodos))
+        a.set(.tidyLists, true)
+        #expect(a.may(.readTodos) && !a.may(.finishTodos))
+        #expect(!a.offered(AgentMay.todos).contains(.suggestTodos))
+        a.set(.readNotes, false)
+        #expect(!a.may(.writeNotes) && a.may(.journal))
+        a.set(.addTodos, false)
+        #expect(a.offered(AgentMay.todos) == AgentMay.todos)
+    }
+
+    @Test func theJournalNeverComesOnByItself() {
+        let work = UUID()
+        var a = AgentAccess.standard
+        a.choose(Scope(areas: [work]))
+        #expect(a.may(.journal) && a.scope == Scope(areas: [work], journal: true))
+        a.set(.journal, false)
+        #expect(!a.scope.journal && a.permissions.isDisjoint(with: AgentMay.journal.permissions))
+        a.choose(.all)
+        #expect(!a.may(.journal))
+        // Allowed on the server, and out of its reach.
+        for change in [{ $0.choose(.all) }, { $0.set(.tidyLists, true) }] as [(inout AgentAccess) -> Void] {
+            var b = AgentAccess(AgentAccess.standard.permissions, Scope(areas: [work]))
+            #expect(!b.may(.journal))
+            change(&b)
+            #expect(!b.may(.journal))
         }
-        #expect(AgentAccess([.readTodos, .suggestTodos]) == nil)
-        #expect(AgentKind(kind: nil, name: "claude-code") == .claudeCode)
-        #expect(AgentKind(kind: nil, name: "nightly") == .other)
+    }
+
+    @Test func agentsAreNamedAsIType() {
+        #expect(AgentName.make("  My Códex 2! ") == "my-codex-2" && AgentName.make("—").isEmpty)
+        #expect(["claude-code", "my-codex", "Nightly"].map(AgentName.title) == ["Claude Code", "My Codex", "Nightly"])
     }
 }

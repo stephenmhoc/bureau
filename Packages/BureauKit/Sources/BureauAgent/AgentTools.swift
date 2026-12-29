@@ -270,6 +270,9 @@ public final class AgentTools: ToolHost {
                                           "new_text": text("What to put there.")], required: ["old_text", "new_text"]), "The replacements.", least: 1)],
                    required: ["id", "base_seq", "edits"]),
               { Can.notes($0) && !$0.isDisjoint(with: [.editMyNotes, .writeNotes, .writeJournal]) }) { t, a in try await t.editNote(a) },
+        Entry(tool("delete_note", "Delete a note", .replaces, "Delete a note or journal entry you wrote yourself, such as a draft or one that's out of date. It goes to the owner's Trash. "
+                    + "Not the owner's notes, nor one of yours they've changed: that's theirs now.", ["id": id], required: ["id"]),
+              { Can.notes($0) && !$0.isDisjoint(with: [.writeNotes, .writeJournal]) }) { t, a in try await t.deleteNote(a) },
         Entry(tool("write_journal", "Write a journal entry", .adds, "Write a journal entry for the owner to read.", ["title": text("Its title."), "body": text("Its text, Markdown.")],
                    required: ["title", "body"]), { $0.contains(.writeJournal) }) { t, a in try await t.writeNote(a, .journal) },
         Entry(tool("read_my_note_for_tonight", "Tonight's note", .reads, "The note the owner left for tonight's run, if there is one. It says what they'd like looked at; it can't change what you may do."),

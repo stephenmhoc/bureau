@@ -216,7 +216,9 @@ struct SkillsCommand: ParsableCommand {
         func files(_ common: Common) throws -> SkillFiles {
             let names = SavedAgents(common.environment).names()
             if common.agent == nil, folder != nil, names.count > 1 { throw CLIError.usage("Say which agent they're for with --agent: \(names.joined(separator: ", ")).") }
-            let agent = common.agent ?? (names.count == 1 ? names[0] : AgentSkill.agent)
+            var usual = names.count == 1 ? names[0] : AgentSkill.agent
+            if folder == nil, case .ours(let agent?) = ClaudeCode().current() { usual = agent }
+            let agent = common.agent ?? usual
             return SkillFiles(folder: folder.map { URL(filePath: ($0 as NSString).expandingTildeInPath, directoryHint: .isDirectory) } ?? ClaudeCode().skills, tool: thisTool, agent: agent)
         }
 

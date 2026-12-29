@@ -1,55 +1,57 @@
 import BureauCore
+import BureauKit
 import Foundation
 import Observation
 
-/// Agents being set up that have no key yet: what each is to be allowed. The server knows nothing of one until its key
-/// is made, so this device keeps it, or going to another page to look something up would lose what I'd chosen.
+/// Agents I've named that have no key yet: where each is to run and what it's to be allowed. The server knows nothing of
+/// one until its key is made, so this device keeps it, or going to another page would lose what I'd chosen.
 @MainActor
 @Observable
 final class AgentDrafts {
     static let shared = AgentDrafts(defaults: UserDefaults.standard.bool(forKey: "BureauSampleData") ? nil : .standard)
 
     struct Draft: Codable, Equatable {
-        var permissions: Set<Permission>, scope: Scope
+        var place: AgentPlace, access = AgentAccess.standard
     }
 
     private struct Saved: Codable {
         /// Lists are known by their ids, which mean nothing in another server's library.
         var server: String
-        /// nil: named, with nothing chosen for it yet.
-        var drafts: [String: Draft?]
+        var drafts: [String: Draft]
     }
 
-    private static let key = "agentDrafts"
+    private static let key = "newAgents"
     @ObservationIgnored private let defaults: UserDefaults?
     private var saved: Saved?
 
     init(defaults: UserDefaults?) {
         self.defaults = defaults
+        // From when there was a page for each kind of agent (0.5.2).
+        defaults?.removeObject(forKey: "agentDrafts")
         saved = defaults?.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
     }
 
-    /// Those I've named or chosen something for.
     var names: [String] { saved?.drafts.keys.sorted() ?? [] }
 
-    subscript(_ name: String) -> Draft? { (saved?.drafts[name]).flatMap(\.self) }
+    subscript(_ name: String) -> Draft? { saved?.drafts[name] }
 
     /// What was kept for another server isn't about this one.
     func use(server: String) {
         if saved?.server != server { saved = Saved(server: server, drafts: [:]); write() }
     }
 
-    func add(_ name: String) { if saved?.drafts[name] == nil { keep(name, nil) } }
+    /// Naming one again keeps what it has.
+    func add(_ name: String, _ place: AgentPlace) { if self[name] == nil { keep(name, Draft(place: place)) } }
 
-    func keep(_ name: String, _ draft: Draft?) {
+    func keep(_ name: String, _ draft: Draft) {
         if saved == nil { saved = Saved(server: "", drafts: [:]) }
-        saved?.drafts.updateValue(draft, forKey: name)
+        saved?.drafts[name] = draft
         write()
     }
 
-    /// The server has these now.
+    /// The server has these now, or I don't want them after all.
     func drop(_ names: some Sequence<String>) {
-        let gone = names.filter { saved?.drafts.keys.contains($0) == true }
+        let gone = names.filter { self[$0] != nil }
         guard !gone.isEmpty else { return }
         for name in gone { saved?.drafts.removeValue(forKey: name) }
         write()

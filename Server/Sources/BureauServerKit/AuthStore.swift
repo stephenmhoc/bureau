@@ -116,6 +116,22 @@ public final class AuthStore: Sendable {
             // One row, or none until it's first turned on.
             try db.execute(sql: "CREATE TABLE agent_web (id INTEGER PRIMARY KEY CHECK (id = 1), is_on BOOLEAN NOT NULL)")
         }
+        m.registerMigration("auth-v6 one journal permission") { db in
+            for row in try Row.fetchAll(db, sql: "SELECT name, permissions, limits FROM agent") {
+                // Reading it and writing in it are one switch in Settings now. An agent with neither still has neither.
+                let journal = [Permission.readJournal, .writeJournal].map(\.rawValue)
+                var p = Set(try decode([String].self, row["permissions"]))
+                if !p.isDisjoint(with: journal), !p.isSuperset(of: journal) {
+                    p.formUnion(journal)
+                    try db.execute(sql: "UPDATE agent SET permissions = ? WHERE name = ?", arguments: [try encode(p.sorted()), row["name"] as String])
+                }
+                // What Settings gave a new one until now, which was too few.
+                if var l = try (row["limits"] as String?).map({ try decode(AgentLimits.self, $0) }), l.notes == 40 {
+                    l.notes = 200
+                    try db.execute(sql: "UPDATE agent SET limits = ? WHERE name = ?", arguments: [try encode(l), row["name"] as String])
+                }
+            }
+        }
         return m
     }
 

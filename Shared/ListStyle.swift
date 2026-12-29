@@ -102,12 +102,7 @@ enum AgentStyle {
     private static let others: [(UInt32, UInt32)] = [(0x7A4BC9, 0xF0EAFB), (0x2E7D32, 0xE6F2E6), (0x1565C0, 0xE3EEFA), (0x8D6E00, 0xF7F0D9)]
 
     /// What it's called on screen. The server knows it by lowercase letters, digits and dashes: "claude-code" is Claude Code.
-    static func name(_ name: String) -> String {
-        if let kind = AgentKind(rawValue: name), kind != .other { return kind.title }
-        guard !name.contains(where: \.isUppercase) else { return name }
-        let words = name.replacingOccurrences(of: "-", with: " ")
-        return words.prefix(1).uppercased() + words.dropFirst()
-    }
+    static func name(_ name: String) -> String { AgentName.title(of: name) }
 
     private static func pair(_ name: String) -> (UInt32, UInt32) {
         let name = self.name(name)

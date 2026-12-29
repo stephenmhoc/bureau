@@ -125,7 +125,7 @@ struct MCPTests {
         #expect(i?["protocolVersion"] == "2025-06-18" && i?["serverInfo"]?["name"] == "bureau" && i?["resultType"] == nil)
         #expect(try await rpc("ping", meta: nil)["result"] == .object([:]))
         guard case .array(let tools)? = try await rpc("tools/list", meta: nil)["result"]?["tools"] else { Issue.record("no tools"); return }
-        #expect(tools.count == 23 && tools.allSatisfy { $0["inputSchema"]?["type"] == "object" && $0["title"]?.string?.isEmpty == false })
+        #expect(tools.count == 24 && tools.allSatisfy { $0["inputSchema"]?["type"] == "object" && $0["title"]?.string?.isEmpty == false })
         #expect(try await rpc("initialize", ["protocolVersion": "2030-01-01"], meta: nil)["result"]?["protocolVersion"] == "2025-11-25")
     }
 
@@ -181,7 +181,7 @@ struct MCPTests {
 
     @Test func offersOnlyWhatTheKeyAllows() async throws {
         let all = try await tools()
-        #expect(all.count == 23 && all.first == "catch_up" && !all.contains("suggest_todo"), "it can add them outright")
+        #expect(all.count == 24 && all.first == "catch_up" && !all.contains("suggest_todo"), "it can add them outright")
         server.policy.permissions = [.readTodos, .suggestTodos]
         #expect(try await tools() == ["catch_up", "skill", "today", "list", "projects", "find", "read_todo", "view_images", "activity", "suggest_todo", "update_todo"])
         #expect(try await rpc("tools/call", ["name": "write_journal", "arguments": .object(["title": "a", "body": "b"])])["error"]?["code"] == -32602)
@@ -329,6 +329,24 @@ struct MCPTests {
         #expect(try await call("read_note", ["id": .ref(note.id)])["body"] == "ONE\nTWO\nthree, by me\n")
         try syncMac()
         #expect(try mac.record(note)?.fields[Schema.unreviewed] == 2 && mac.record(note)?.fields[Schema.conflicts] == 1)
+    }
+
+    @Test func deletesOnlyWhatItWrote() async throws {
+        let draft = try await call("write_note", ["title": "Draft", "body": "x"]), entry = try await call("write_journal", ["title": "Tonight", "body": "x"])
+        for id in [draft["id"], entry["id"]] { #expect(try await call("delete_note", ["id": try #require(id)])["done"] == true) }
+        #expect(try store.allRecords().filter { $0.ref.type == .note }.allSatisfy { $0.deleted && !$0.purged }, "in the Trash, where I can put them back")
+        #expect(try await call("delete_note", ["id": try #require(draft["id"])])["error"]?.string?.contains("No note") == true)
+        // Mine, and one of its own that I've changed.
+        let mine = RecordRef(.note, .v7())
+        try mac.perform(.create(["kind": "note", "title": "Mine", "body": "x"]), on: mine)
+        let kept = try await call("write_note", ["title": "Kept", "body": "one\n"])
+        try syncMac()
+        let its = try #require(mac.records(.note).first { $0.fields["title"] == "Kept" }).ref
+        try mac.editNote(its, body: "one, and mine\n")
+        try syncMac()
+        #expect(try await call("delete_note", ["id": .ref(mine.id)])["error"]?.string?.contains("The owner's") == true)
+        #expect(try await call("delete_note", ["id": try #require(kept["id"])])["error"]?.string?.contains("theirs now") == true)
+        #expect(try store.record(mine)?.deleted == false && store.record(its)?.deleted == false)
     }
 
     @Test func writesNotesAndTheJournal() async throws {

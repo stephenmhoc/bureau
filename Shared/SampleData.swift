@@ -206,10 +206,10 @@ enum SampleData {
         return DeviceListResponse(
             devices: [DeviceInfo(id: me, name: "macbook", platform: .mac, scope: .all, createdAt: now, lastSeen: now),
                       DeviceInfo(id: UUID(), name: "iphone", platform: .iphone, scope: .all, createdAt: now, lastSeen: now.addingTimeInterval(-3600))],
-            agents: [AgentInfo(name: "claude-code", scope: .all, permissions: Array(AgentAccess.work.permissions(journal: false)), paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-900), keys: 1, expiresAt: nil,
-                               limits: .standard, today: AgentUsage(day: day, suggestions: 7, blockedNeedsYou: 2, notes: 20, blockedNotes: 3), kind: "claude-code"),
-                     AgentInfo(name: "muse", scope: .all, permissions: Array(AgentAccess.help.permissions(journal: false)), paused: false, createdAt: now, lastUsed: nil, keys: 1, expiresAt: nil,
-                               limits: .standard, today: AgentUsage(day: day), kind: "muse"),
+            agents: [AgentInfo(name: "claude-code", scope: .all, permissions: Permission.allCases.filter { $0 != .publish && $0 != .suggestTodos }, paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-900), keys: 1, expiresAt: nil,
+                               limits: .standard, today: AgentUsage(day: day, suggestions: 7, blockedNeedsYou: 2, notes: 20, blockedNotes: 3)),
+                     AgentInfo(name: "muse", scope: .all, permissions: Array(AgentAccess.standard.permissions), paused: false, createdAt: now, lastUsed: nil, keys: 1, expiresAt: nil,
+                               limits: .standard, today: AgentUsage(day: day), remote: true),
                      AgentInfo(name: "nightly", scope: .all, permissions: [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
                                limits: AgentLimits(suggestions: 0, needsYou: 3), today: AgentUsage(day: day))],
             pending: [], you: me, agentAddress: server == nil ? "https://your-server.your-tailnet.ts.net/mcp" : nil, agentWeb: server == nil ? true : server == "off" ? false : nil, agentFeatures: server == "old" ? nil : 1)

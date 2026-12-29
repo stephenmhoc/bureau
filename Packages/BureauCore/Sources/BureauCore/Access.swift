@@ -395,7 +395,8 @@ public enum AccessCheck {
 
         case (.note, .delete):
             guard madeIt, p.contains(isJournal ? .writeJournal : .writeNotes) else { throw .forbidden("only notes it wrote") }
-            if !isJournal, existing?.changedByOthers == true { throw .forbidden(ownersNote) }
+            // Its journal entries too: what I wrote in one would go with it.
+            if existing?.changedByOthers == true { throw .forbidden(ownersNote) }
 
         default:
             throw .forbidden("agents can't do that")

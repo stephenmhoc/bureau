@@ -27,13 +27,9 @@ final class AgentRoster {
     }
 
     func learn(_ list: DeviceListResponse) {
-        let kinds = AgentKind.allCases
         // One that's paused, has no key, or may only look couldn't do anything with it.
-        let names = list.agents.filter { !$0.paused && $0.keys > 0 && !Permission.workOnTodos.isDisjoint(with: $0.permissions) }
-            .sorted { a, b in
-                let (x, y) = (kinds.firstIndex(of: a.setupKind)!, kinds.firstIndex(of: b.setupKind)!)
-                return x != y ? x < y : a.name < b.name
-            }.map(\.name)
+        let names = list.agents.filter { !$0.paused && $0.keys > 0 && $0.permissions.contains(.completeTodos) && $0.permissions.contains(.readTodos) }
+            .map(\.name).sorted()
         guard names != known else { return }
         known = names
         store?.set(names, forKey: Self.key)
@@ -54,7 +50,6 @@ final class AgentRoster {
 }
 
 extension AgentInfo {
-    var setupKind: AgentKind { AgentKind(kind: kind, name: name) }
     var title: String { AgentStyle.name(name) }
 }
 

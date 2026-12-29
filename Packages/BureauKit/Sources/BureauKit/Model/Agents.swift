@@ -1,77 +1,140 @@
 import BureauCore
 import Foundation
 
-/// The agents Settings has a setup page for.
-public enum AgentKind: String, Sendable, CaseIterable, Identifiable {
-    case claudeCode = "claude-code", claudeDuet = "claude-duet", muse, other
-
+/// Where an agent runs, which is what connecting it depends on.
+public enum AgentPlace: String, Codable, Sendable, CaseIterable, Identifiable {
+    case mac
+    /// Its maker's, so it needs the server's address for agents on the web.
+    case cloud
     public var id: String { rawValue }
-    /// What an agent is called where I see it. The server knows it by lowercase letters, digits and dashes: "claude-code" is Claude Code.
-    public static func title(of name: String) -> String {
-        if let kind = Self(rawValue: name), kind != .other { return kind.title }
-        // Already a title, as in sample data, or in letters that have no capitals.
-        return name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
-    }
-    /// The kind of an agent the server lists. One made on the server is known by its name.
-    public init(kind: String?, name: String) { self = kind.flatMap(Self.init) ?? Self(rawValue: name) ?? .other }
-
-    public var title: String {
-        switch self {
-        case .claudeCode: "Claude Code"
-        case .claudeDuet: "Claude Duet"
-        case .muse: "Muse"
-        case .other: "Another agent"
-        }
-    }
-    /// Runs in its maker's cloud, so it needs the server's address for agents on the web.
-    public var isRemote: Bool { self == .claudeDuet || self == .muse }
 }
 
-/// How much an agent may do, in the three steps Settings offers.
-public enum AgentAccess: String, Sendable, CaseIterable, Identifiable {
-    case look, help, work
+public enum AgentName {
+    /// What the server takes for a name, from what was typed: "My Codex" → "my-codex".
+    public static func make(_ typed: String) -> String {
+        let plain = typed.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        let words = plain.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        return String(words.joined(separator: "-").prefix(40)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+
+    /// What it's called where I see it: "claude-code" is Claude Code.
+    public static func title(of name: String) -> String {
+        // Already a title, as in sample data.
+        guard !name.contains(where: \.isUppercase) else { return name }
+        return name.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+    }
+}
+
+/// One thing an agent may be let do, as Settings offers it: a switch each.
+public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
+    case readTodos, addTodos, suggestTodos, finishTodos, tidyLists, ask, readNotes, writeNotes, editMyNotes, journal
+
+    public static let todos: [AgentMay] = [.readTodos, .addTodos, .suggestTodos, .finishTodos, .tidyLists, .ask]
+    public static let notes: [AgentMay] = [.readNotes, .writeNotes, .editMyNotes, .journal]
 
     public var id: String { rawValue }
+
+    public var permissions: Set<Permission> {
+        switch self {
+        case .readTodos: [.readTodos]
+        case .addTodos: [.addTodos]
+        case .suggestTodos: [.suggestTodos]
+        case .finishTodos: [.completeTodos]
+        case .tidyLists: [.tidyLists]
+        case .ask: [.flagNeedsYou]
+        case .readNotes: [.readNotes]
+        case .writeNotes: [.writeNotes]
+        case .editMyNotes: [.editMyNotes]
+        case .journal: [.readJournal, .writeJournal]
+        }
+    }
+
+    /// What it can't do this without.
+    public var needs: AgentMay? {
+        switch self {
+        case .finishTodos, .tidyLists: .readTodos
+        // Its own, to edit or delete them, are among those it reads.
+        case .writeNotes, .editMyNotes: .readNotes
+        default: nil
+        }
+    }
+
     public var title: String {
         switch self {
-        case .look: "Look"
-        case .help: "Help"
-        case .work: "Work"
+        case .readTodos: "Read to-dos"
+        case .addTodos: "Add to-dos and projects"
+        case .suggestTodos: "Suggest to-dos"
+        case .finishTodos: "Work on to-dos"
+        case .tidyLists: "Organize your to-dos"
+        case .ask: "Ask you things"
+        case .readNotes: "Read notes"
+        case .writeNotes: "Write notes"
+        case .editMyNotes: "Edit your notes"
+        case .journal: "Use the journal"
         }
     }
+
     public var explanation: String {
         switch self {
-        case .look: "Reads your to-dos and notes, and changes none of them."
-        case .help: "Also adds to-dos, projects and notes, does the to-dos you give it, and can ask you things."
-        case .work: "Also edits your notes, and dates, tags and files your to-dos. It can never delete them."
+        case .readTodos: "Your lists, projects and areas."
+        case .addTodos: "Straight into your lists, marked as its own."
+        case .suggestTodos: "They wait for you to add or dismiss them."
+        case .finishTodos: "Does those you give it, and marks them and its own done."
+        case .tidyLists: "Dates, tags and files any of them. It can’t delete them."
+        case .ask: "Asks a question or flags a to-do, and you’re notified."
+        case .readNotes: "Handwritten pages too."
+        case .writeNotes: "Adds notes, and edits or deletes its own."
+        case .editMyNotes: "You can undo each change. It can’t delete them."
+        case .journal: "Reads it, adds entries, and edits or deletes its own."
         }
     }
+}
 
-    /// What it may do with the journal, which has switches of its own whatever the step.
-    public static let journal: Set<Permission> = [.readJournal, .writeJournal]
+/// What an agent may do, and with which lists.
+public struct AgentAccess: Sendable, Hashable, Codable {
+    public var permissions: Set<Permission>
+    public private(set) var scope: Scope
 
-    /// - Parameter journal: whether it may read the journal too.
-    public func permissions(journal: Bool) -> Set<Permission> {
-        var p: Set<Permission> = [.readTodos, .readNotes]
-        if self != .look { p.formUnion([.addTodos, .flagNeedsYou, .completeTodos, .writeNotes]) }
-        if self == .work { p.formUnion([.editMyNotes, .tidyLists]) }
-        return journal ? p.union([.readJournal]) : p
-    }
+    public init(_ permissions: some Sequence<Permission>, _ scope: Scope = .all) { (self.permissions, self.scope) = (Set(permissions), scope) }
 
-    /// The step's own, with what it may do in the journal left as it is.
-    public func permissions(keepingJournalOf old: Set<Permission>) -> Set<Permission> {
-        permissions(journal: false).union(old.intersection(Self.journal))
-    }
-
-    /// The step these permissions are, or nil for an agent with its own mix, such as Nightly.
-    public init?(_ permissions: some Sequence<Permission>) {
-        let p = Set(permissions).subtracting(Self.journal)
-        guard let match = Self.allCases.first(where: { $0.permissions(journal: false) == p }) else { return nil }
-        self = match
-    }
-
+    /// What a new one starts with: everything but changing what's mine.
+    public static let standard = AgentAccess([AgentMay.readTodos, .addTodos, .finishTodos, .ask, .readNotes, .writeNotes, .journal].flatMap(\.permissions))
     /// Enough for a project at once, and still an end to a run gone wrong.
-    public static let limits = AgentLimits(suggestions: 100, needsYou: 10, notes: 40)
+    public static let limits = AgentLimits(suggestions: 100, needsYou: 10, notes: 200)
+
+    /// The journal is a list of its own to a scope with only some, so it takes both.
+    public func may(_ what: AgentMay) -> Bool {
+        !permissions.isDisjoint(with: what.permissions) && (what != .journal || scope.everything || scope.journal)
+    }
+
+    /// Those there's a switch for: suggesting says nothing more of one that may add.
+    public func offered(_ all: [AgentMay]) -> [AgentMay] { all.filter { $0 != .suggestTodos || !may(.addTodos) } }
+
+    /// Turns on what it needs too, and off what needs it.
+    public mutating func set(_ what: AgentMay, _ on: Bool) {
+        let journal = what == .journal ? on : may(.journal)
+        if on {
+            permissions.formUnion(what.permissions)
+            if let needs = what.needs { permissions.formUnion(needs.permissions) }
+        } else {
+            permissions.subtract(what.permissions)
+            for other in AgentMay.allCases where other.needs == what { permissions.subtract(other.permissions) }
+        }
+        fit(journal)
+    }
+
+    /// Other lists, with the journal as it was.
+    public mutating func choose(_ new: Scope) {
+        let journal = may(.journal)
+        scope = new
+        fit(journal)
+    }
+
+    /// Permission for a journal that's out of its reach goes, so that it doesn't come on by itself later.
+    private mutating func fit(_ journal: Bool) {
+        if !journal { permissions.subtract(AgentMay.journal.permissions) }
+        if !scope.everything { scope.journal = journal }
+    }
 }
 
 /// Where a to-do given to an agent has got to.

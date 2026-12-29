@@ -28,9 +28,9 @@ struct AgentTests {
         library.reload()
     }
 
-    private func agent(_ name: String, _ permissions: Set<Permission> = AgentAccess.work.permissions(journal: false), scope: Scope = .all, paused: Bool = false,
-                       keys: Int = 1, kind: String? = nil) -> AgentInfo {
-        AgentInfo(name: name, scope: scope, permissions: Array(permissions), paused: paused, createdAt: Date(), lastUsed: nil, keys: keys, expiresAt: nil, kind: kind)
+    private func agent(_ name: String, _ permissions: Set<Permission> = AgentAccess.standard.permissions, scope: Scope = .all, paused: Bool = false,
+                       keys: Int = 1, remote: Bool = false) -> AgentInfo {
+        AgentInfo(name: name, scope: scope, permissions: Array(permissions), paused: paused, createdAt: Date(), lastUsed: nil, keys: keys, expiresAt: nil, remote: remote)
     }
 
     @Test func givingSeveralIsOneUndoStep() throws {
@@ -121,7 +121,7 @@ struct AgentTests {
         let roster = AgentRoster(defaults: defaults)
         roster.use(server: "https://a", device: "mac")
         roster.take([agent("muse", scope: Scope(areas: [work])), agent("claude-code"), agent("paused", paused: true), agent("expired", keys: 0),
-                     agent("reader", AgentAccess.look.permissions(journal: false))])
+                     agent("reader", [.readTodos, .readNotes])])
         #expect(roster.agents.map(\.name) == ["claude-code", "muse"])
         #expect(roster.agents.map { $0.sees([mine], in: library.snapshot) } == [true, false])
 
@@ -136,73 +136,52 @@ struct AgentTests {
         #expect(roster.agents.isEmpty)
     }
 
-    @Test func aMixOfItsOwnIsKept() throws {
+    @Test func onlySomeListsStartsFromAllOfThem() throws {
         let work = try #require(library.addArea("Work"))
-        let mix: Set<Permission> = [.readTodos, .readJournal, .writeJournal, .flagNeedsYou]
-        var draft = AgentAccessDraft(agent("nightly", mix), kind: .other)
-        #expect(draft.step == nil && draft.readsJournal)
+        var draft = AgentAccessDraft(.standard)
         draft.seesEverything(false, in: library.snapshot)
-        #expect(draft.permissions == mix && draft.choice.scope == Scope(areas: [work], journal: true, unfiled: true), "all of them, to leave some out")
-        draft.readsJournal = false
-        #expect(draft.permissions == mix.subtracting([.readJournal]) && draft.choice.scope.journal, "it still writes there")
-        draft.readsJournal = true
-        draft.choose(.help)
-        #expect(draft.step == .help && draft.readsJournal)
+        #expect(draft.access == AgentAccess(AgentAccess.standard.permissions, Scope(areas: [work], journal: true, unfiled: true)))
+        var fewer = draft.choice
+        fewer.unfiled = false
+        draft.choose(fewer)
+        draft.set(.journal, false)
+        #expect(draft.access.scope == Scope(areas: [work]))
+        // All, and back: the lists chosen before.
+        draft.seesEverything(true, in: library.snapshot)
+        #expect(draft.access.scope == .all && !draft.access.may(.journal))
+        draft.seesEverything(false, in: library.snapshot)
+        #expect(draft.access.scope == Scope(areas: [work]))
     }
 
-    @Test func anyAgentMayBeLetIntoTheJournal() throws {
-        let work = try #require(library.addArea("Work"))
-        var draft = AgentAccessDraft(agent("muse", AgentAccess.help.permissions(journal: false)), kind: .muse)
-        draft.writesJournal = true
-        #expect(draft.step == .help && draft.writesJournal && !draft.readsJournal)
-        draft.choose(.work)
-        draft.seesEverything(false, in: library.snapshot)
-        #expect(draft.step == .work && draft.writesJournal && draft.choice.scope == Scope(areas: [work], journal: true, unfiled: true))
-        draft.writesJournal = false
-        #expect(!draft.choice.scope.journal)
-        // Out of its reach, neither comes on with the other.
-        draft = AgentAccessDraft(agent("muse", AgentAccess.help.permissions(journal: true).union([.writeJournal]), scope: Scope(areas: [work])), kind: .muse)
-        draft.readsJournal = true
-        #expect(draft.readsJournal && !draft.writesJournal)
-    }
-
-    @Test func whatANewOneMayDoIsKeptUntilItsKey() throws {
+    @Test func aNewOneIsKeptUntilItsKey() throws {
         let suite = "drafts-\(UUID().uuidString)", store = try #require(UserDefaults(suiteName: suite))
         defer { store.removePersistentDomain(forName: suite) }
         let drafts = AgentDrafts(defaults: store)
         drafts.use(server: "https://a")
-        var access = AgentAccessDraft(nil, kind: .muse)
-        access.choose(.work)
-        access.writesJournal = true
-        drafts.keep("muse", access.kept)
-        drafts.add("codex")
+        drafts.add("codex", .mac)
+        drafts.add("muse", .mac)
+        var access = AgentAccess.standard
+        access.set(.tidyLists, true)
+        drafts.keep("muse", .init(place: .cloud, access: access))
         let later = AgentDrafts(defaults: store)
         later.use(server: "https://a")
-        #expect(later.names == ["codex", "muse"] && later["codex"] == nil)
-        let again = AgentAccessDraft(try #require(later["muse"]))
-        #expect(again.step == .work && again.writesJournal)
-        later.add("muse")
-        #expect(later["muse"] != nil, "naming it again keeps what it has")
+        #expect(later.names == ["codex", "muse"] && later["codex"] == .init(place: .mac, access: .standard))
+        later.add("muse", .mac)
+        #expect(later["muse"] == .init(place: .cloud, access: access), "naming it again keeps what it has")
+        let e = AgentsSettings.entries([agent("nightly"), agent("codex")], drafts: later)
+        #expect(e.map(\.name) == ["codex", "nightly", "muse"] && e.map { $0.info != nil } == [true, true, false])
         later.drop(["muse"])
         #expect(AgentDrafts(defaults: store).names == ["codex"])
         later.use(server: "https://b")
         #expect(later.names.isEmpty, "another server's")
     }
 
-    @Test func settingsListsEveryAgentOnce() {
-        let e = AgentsSettings.entries([agent("nightly"), agent("claude-code", kind: "claude-code"), agent("laptop", kind: "claude-code")], added: ["codex", "muse", "nightly"])
-        #expect(e.map(\.name) == ["claude-code", "laptop", "claude-duet", "muse", "codex", "nightly"])
-        #expect(e.map { $0.info != nil } == [true, true, false, false, false, true])
-        #expect(AgentName.make("  My Códex 2! ") == "my-codex-2" && DeviceName.isValid(AgentName.make("Cursor")) && AgentName.make("—").isEmpty)
-        #expect(["claude-code", "claude-duet", "my-codex", "Nightly"].map(AgentStyle.name) == ["Claude Code", "Claude Duet", "My codex", "Nightly"])
-    }
-
     @Test func thePageSaysWhatIsInTheWay() {
-        #expect(AgentPage.hints(nil, .muse, isOff: false).isEmpty)
-        #expect(AgentPage.hints(agent("muse"), .muse, isOff: true).first?.contains("is off") == true)
-        #expect(AgentPage.hints(agent("muse"), .muse, isOff: false).first?.contains("whole key") == true)
-        #expect(AgentPage.hints(agent("claude-code"), .claudeCode, isOff: false).first?.contains("run the command above again") == true)
-        #expect(AgentPage.hints(agent("claude-code", keys: 0), .claudeCode, isOff: false).first?.contains("new one") == true)
+        #expect(AgentPage.hints(nil, isOff: false).isEmpty)
+        #expect(AgentPage.hints(agent("muse", remote: true), isOff: true).first?.contains("is off") == true)
+        #expect(AgentPage.hints(agent("muse", remote: true), isOff: false).first?.contains("whole key") == true)
+        #expect(AgentPage.hints(agent("claude-code"), isOff: false).first?.contains("run its command above again") == true)
+        #expect(AgentPage.hints(agent("claude-code", keys: 0), isOff: false).first?.contains("new one") == true)
     }
 
     @Test func skillsAreSavedWithoutReplacingAnything() throws {
@@ -211,11 +190,10 @@ struct AgentTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let skill = try #require(AgentSkill.all.first), mine = folder.appending(path: "\(skill.id).zip")
         try Data("mine".utf8).write(to: mine)
-        try AgentSkillsSection.saveAll(in: folder)
+        try AgentSkillsSection.saveAll(AgentSkill.all, in: folder)
         #expect(try Data(contentsOf: mine) == Data("mine".utf8))
         #expect(try Data(contentsOf: folder.appending(path: "\(skill.id) 2.zip")) == skill.archive)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == AgentSkill.all.count + 1)
-        #expect(AgentSkillsSection.file(skill, for: .muse).data == Data(skill.text.utf8))
 
         let text = SkillText("---\nname: x\ndescription: Use it: often.\n---\n\n# Hi\n\n---\nBye\n")
         #expect(text.description == "Use it: often." && text.body == "# Hi\n\n---\nBye")

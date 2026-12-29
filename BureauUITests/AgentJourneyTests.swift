@@ -30,7 +30,11 @@ final class AgentJourneyTests: XCTestCase {
 
         // Its page, and its key.
         openAgents()
-        button("Claude Duet").tap()
+        button("Add Agent").tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 5))
+        field.typeText("Claude Duet")
+        app.alerts.buttons["Add"].tap()
         XCTAssert(app.navigationBars["Claude Duet"].waitForExistence(timeout: 5))
         // Off until it's turned on, right here, and then its steps show.
         let cloud = app.switches["Allow Cloud Agents"].firstMatch
@@ -47,7 +51,7 @@ final class AgentJourneyTests: XCTestCase {
         for _ in 0..<8 where !app.buttons["Copy Its Key"].isHittable { app.swipeUp(velocity: .slow) }
         app.buttons["Copy Its Key"].tap()
         let made = try await until { try await owner.devices().agents.first { $0.name == "claude-duet" } }
-        XCTAssertNil(made.lastUsed)
+        XCTAssert(made.lastUsed == nil && made.remote && Set(made.permissions) == AgentAccess.standard.permissions)
         XCTAssert(text("Copied. Paste it within five minutes").waitForExistence(timeout: 5), "the page went when the key was made")
         shoot("1 key copied")
         // Away to the agent's own app and back.
@@ -55,7 +59,7 @@ final class AgentJourneyTests: XCTestCase {
         try await Task.sleep(for: .seconds(2))
         app.activate()
         XCTAssert(app.navigationBars["Claude Duet"].waitForExistence(timeout: 5), "the page didn't wait")
-        XCTAssert(text("Copied. Paste it within five minutes").exists)
+        XCTAssert(text("Copied. Paste it within five minutes").waitForExistence(timeout: 5), "it isn't in sight any more")
         // The key on the clipboard isn't this test's to read, so the stand-in gets another.
         let key = try await owner.createAgentKey(CreateAgentKeyRequest(name: made.name, permissions: made.permissions, scope: made.scope, kind: made.kind, remote: made.remote, replaces: true)).key
         let agent = StandIn(url: mcp, key: key)
@@ -129,7 +133,7 @@ final class AgentJourneyTests: XCTestCase {
         settings.tap()
         XCTAssert(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         app.buttons["Agents"].firstMatch.tap()
-        XCTAssert(button("Claude Duet").waitForExistence(timeout: 10))
+        XCTAssert(button("Add Agent").waitForExistence(timeout: 10))
     }
 
     private func button(_ start: String) -> XCUIElement { app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch }

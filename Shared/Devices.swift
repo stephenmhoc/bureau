@@ -17,6 +17,15 @@ final class DeviceAdmin {
     @ObservationIgnored var isAdding = false
     /// Times something was changed from here, so an answer from before a change isn't taken for what there is now.
     @ObservationIgnored private var changes = 0
+    /// What was last chosen for an agent, by its name, until the server has answered.
+    @ObservationIgnored private var choosing: [String: AgentAccess] = [:]
+    /// What the server is known to give those.
+    @ObservationIgnored private var given: [String: AgentAccess] = [:]
+    @ObservationIgnored private var sending: [String: Task<Void, Error>] = [:]
+    /// Why an agent's last change didn't get through, by its name, for a page opened after the one it was made on.
+    private(set) var refused: [String: String] = [:]
+
+    init(list: DeviceListResponse? = nil) { self.list = list }
 
     var pending: [PendingDeviceInfo] { list?.pending ?? [] }
 
@@ -36,10 +45,12 @@ final class DeviceAdmin {
         if app.connection == nil, app.hasDevices { list = list ?? SampleData.devices; return nil }
         #endif
         do {
-            let before = changes, fresh = try await app.adminClient().devices()
+            let before = changes
+            var fresh = try await app.adminClient().devices()
             error = nil
             // Something changed meanwhile, and this may be from before it.
             guard before == changes else { return .zero }
+            for (name, access) in choosing { fresh.give(access, to: name) }
             if fresh != list { list = fresh }
             return .zero
         } catch is CancellationError {
@@ -88,25 +99,55 @@ final class DeviceAdmin {
     var canMakeAgents: Bool { list?.agentFeatures != nil }
 
     /// Makes an agent, or a new key for one, in place of those it had. The key is returned once: show it, and keep it nowhere.
-    func makeKey(_ kind: AgentKind, name: String, permissions: Set<Permission>, scope: Scope, _ app: AppModel) async throws -> String {
+    func makeKey(_ name: String, _ place: AgentPlace, _ access: AgentAccess, _ app: AppModel) async throws -> String {
+        let permissions = access.permissions.sorted { $0.rawValue < $1.rawValue }
+        // A new key has to ask for what the agent has.
+        try await sending[name]?.value
         let old = list?.agents.first { $0.name == name }
         let made = try await app.adminClient().createAgentKey(CreateAgentKeyRequest(
-            name: name, permissions: old?.permissions ?? permissions.sorted { $0.rawValue < $1.rawValue }, scope: old?.scope ?? scope,
-            limits: old == nil ? AgentAccess.limits : nil, kind: kind.rawValue, remote: old?.remote ?? kind.isRemote, replaces: true))
+            name: name, permissions: old?.permissions ?? permissions, scope: old?.scope ?? access.scope,
+            limits: old == nil ? AgentAccess.limits : nil, remote: old?.remote ?? (place == .cloud), replaces: true))
         // There from now on, so a choice made next is sent to it and not kept for later.
         if let old { changed(old) { ($0.keys, $0.expiresAt, $0.lastUsed) = (1, nil, nil) } } else {
             changes += 1
-            list?.agents.append(AgentInfo(name: name, scope: scope, permissions: permissions.sorted { $0.rawValue < $1.rawValue }, paused: false, createdAt: .now,
-                                          lastUsed: nil, keys: 1, expiresAt: nil, limits: AgentAccess.limits, kind: kind.rawValue, remote: kind.isRemote))
+            list?.agents.append(AgentInfo(name: name, scope: access.scope, permissions: permissions, paused: false, createdAt: .now,
+                                          lastUsed: nil, keys: 1, expiresAt: nil, limits: AgentAccess.limits, remote: place == .cloud))
         }
-        await reload(app)
+        // Not waited for: the key is shown once, and I may be on my way to paste it.
+        Task { await reload(app) }
         return made.key
     }
 
-    func setAccess(_ permissions: Set<Permission>, scope: Scope, of a: AgentInfo, _ app: AppModel) async throws {
-        try await app.adminClient().setAccess(agent: a.name, permissions: permissions.sorted { $0.rawValue < $1.rawValue }, scope: scope)
-        changed(a) { ($0.permissions, $0.scope) = (permissions.sorted { $0.rawValue < $1.rawValue }, scope) }
+    /// In the list at once, so a page left and opened again shows it, and sent after what was chosen before, whichever page that was on.
+    func setAccess(_ access: AgentAccess, of a: AgentInfo, _ app: AppModel) async throws {
+        try await setAccess(access, of: a) { try await app.adminClient().setAccess(agent: a.name, permissions: $0, scope: $1) }
         await reload(app)
+    }
+
+    func setAccess(_ access: AgentAccess, of a: AgentInfo, send: @escaping ([Permission], Scope) async throws -> Void) async throws {
+        let name = a.name, before = sending[name]
+        if before == nil { given[name] = list?.agents.first { $0.name == name }.map { AgentAccess($0.permissions, $0.scope) } }
+        (choosing[name], refused[name]) = (access, nil)
+        show(access, name)
+        let mine = Task {
+            _ = await before?.result
+            try await send(access.permissions.sorted { $0.rawValue < $1.rawValue }, access.scope)
+            given[name] = access
+        }
+        sending[name] = mine
+        let result = await mine.result
+        // The last one chosen settles what shows.
+        if sending[name] == mine {
+            (sending[name], choosing[name]) = (nil, nil)
+            if let had = given.removeValue(forKey: name) { show(had, name) }
+            if case .failure(let error) = result { refused[name] = Self.describe(error) }
+        }
+        try result.get()
+    }
+
+    private func show(_ access: AgentAccess, _ name: String) {
+        changes += 1
+        list?.give(access, to: name)
     }
 
     /// The server has it, so it shows, even if asking again fails just now or an answer from before is still on its way.
@@ -181,6 +222,13 @@ final class DeviceAdmin {
         guard let date else { return "Never connected" }
         if Date().timeIntervalSince(date) < 120 { return "\(prefix) just now" }
         return "\(prefix) " + date.formatted(.relative(presentation: .named))
+    }
+}
+
+private extension DeviceListResponse {
+    mutating func give(_ access: AgentAccess, to name: String) {
+        guard let i = agents.firstIndex(where: { $0.name == name }), AgentAccess(agents[i].permissions, agents[i].scope) != access else { return }
+        (agents[i].permissions, agents[i].scope) = (access.permissions.sorted { $0.rawValue < $1.rawValue }, access.scope)
     }
 }
 

@@ -116,8 +116,8 @@ struct AgentTests {
         func agent(_ name: String, _ p: Set<Permission>, paused: Bool = false, keys: Int = 1) -> AgentInfo {
             AgentInfo(name: name, scope: .all, permissions: Array(p), paused: paused, createdAt: .now, lastUsed: nil, keys: keys, expiresAt: nil)
         }
-        let work = AgentAccess.work.permissions(journal: false), store = defaults()
-        let list = DeviceListResponse(devices: [], agents: [agent("muse", work), agent("claude-code", work), agent("looks", AgentAccess.look.permissions(journal: true)),
+        let work = Set(Permission.allCases), store = defaults()
+        let list = DeviceListResponse(devices: [], agents: [agent("muse", work), agent("claude-code", work), agent("looks", [.readTodos, .readNotes]),
                                                             agent("paused", work, paused: true), agent("expired", work, keys: 0)], pending: [], you: UUID())
         AgentRoster(store: store).learn(list)
         #expect(AgentRoster(store: store).names(in: library.snapshot) == ["claude-code", "muse"])
@@ -167,89 +167,94 @@ struct AgentTests {
         AgentInfo(name: "claude-code", scope: scope, permissions: Array(p), paused: false, createdAt: .now, lastUsed: nil, keys: 1, expiresAt: nil)
     }
 
-    @Test func aMixOfItsOwnIsKept() async throws {
-        let mix: Set<Permission> = [.readTodos, .writeJournal], area = try #require(library.addArea("Work"))
-        var sent: [(Set<Permission>, Scope)] = []
-        let editor = AgentAccessEditor()
-        editor.send = { sent.append(($0, $1)) }
-        editor.follow(info(mix))
-        #expect(editor.step == nil)
-        editor.setJournal(.readJournal, true)
-        editor.choose(Scope(areas: [area]))
-        await editor.settle()
-        #expect(sent.count == 1, "quick changes go together")
-        #expect(sent.last?.0 == mix.union([.readJournal]))
-        #expect(sent.last?.1 == Scope(areas: [area], journal: true))
-    }
-
-    @Test func anyAgentMayBeLetIntoTheJournal() async throws {
+    @Test func quickChangesGoTogether() async throws {
         let area = try #require(library.addArea("Work"))
-        var sent: [(Set<Permission>, Scope)] = []
+        var sent: [AgentAccess] = []
         let editor = AgentAccessEditor()
-        editor.send = { sent.append(($0, $1)) }
-        editor.follow(info(AgentAccess.help.permissions(journal: false)))
-        editor.setJournal(.writeJournal, true)
-        #expect(editor.step == .help && editor.writesJournal && !editor.readsJournal)
-        editor.choose(.work)
+        editor.send = { sent.append($0) }
+        // Publishing has no switch, and stays as the server has it.
+        editor.follow(info([.readTodos, .publish]))
+        editor.set(.journal, true)
+        editor.set(.editMyNotes, true)
         editor.choose(Scope(areas: [area]))
         await editor.settle()
-        #expect(sent.last?.0 == AgentAccess.work.permissions(journal: false).union([.writeJournal]))
-        #expect(sent.last?.1 == Scope(areas: [area], journal: true))
-        // Out of its reach, neither comes on with the other.
-        editor.follow(info(AgentAccess.work.permissions(journal: true).union([.writeJournal]), Scope(areas: [area])))
-        #expect(!editor.writesJournal && !editor.readsJournal)
-        editor.setJournal(.readJournal, true)
-        #expect(editor.readsJournal && !editor.writesJournal)
+        #expect(sent == [AgentAccess([.readTodos, .publish, .readJournal, .writeJournal, .readNotes, .editMyNotes], Scope(areas: [area], journal: true))])
     }
 
     @Test func whatANewOneMayDoIsKeptUntilItsKey() throws {
         let store = defaults(), drafts = AgentDrafts(defaults: store)
         drafts.use(server: "https://a")
         let editor = AgentAccessEditor()
-        editor.kept = { drafts.keep("muse", $0) }
-        editor.choose(.work)
-        editor.setJournal(.writeJournal, true)
+        editor.kept = { drafts.keep("muse", .init(place: .cloud, access: $0)) }
+        #expect(editor.access == .standard && editor.access.may(.journal))
+        editor.set(.tidyLists, true)
         let later = AgentAccessEditor(), kept = AgentDrafts(defaults: store)
-        later.resume(try #require(kept["muse"]))
-        #expect(later.step == .work && later.writesJournal)
+        later.resume(try #require(kept["muse"]).access)
+        #expect(later.access.may(.tidyLists))
         // Emptying the lists and leaving isn't choosing all of them.
         later.choose(Scope(unfiled: true))
         later.choose(Scope())
         later.leaveLists()
         #expect(later.scope == Scope(journal: true, unfiled: true))
-        kept.drop(["muse"])
-        #expect(AgentDrafts(defaults: store)["muse"] == nil)
     }
 
     @Test func choosingListsDoesntShutItOut() async throws {
         var sent: [Scope] = []
         let editor = AgentAccessEditor()
-        editor.send = { sent.append($1) }
-        editor.follow(info(AgentAccess.work.permissions(journal: true)))
+        editor.send = { sent.append($0.scope) }
+        editor.follow(info(AgentAccess.standard.permissions))
         editor.choose(Scope())
         await editor.settle()
         #expect(sent.isEmpty && editor.isMissingLists)
         // The list is read again every few seconds.
-        editor.follow(info(AgentAccess.work.permissions(journal: true)))
+        editor.follow(info(AgentAccess.standard.permissions))
         #expect(editor.isMissingLists)
         editor.leaveLists()
-        #expect(editor.scope == .all && editor.readsJournal)
+        #expect(editor.scope == .all && editor.access.may(.journal))
         // What else was chosen just before isn't dropped with them.
-        editor.setJournal(.readJournal, false)
+        editor.set(.journal, false)
         editor.choose(Scope())
         editor.leaveLists()
         await editor.settle()
-        #expect(sent == [.all] && !editor.readsJournal)
+        #expect(sent == [.all] && !editor.access.may(.journal))
     }
 
     @Test func aRefusedChangeGoesBack() async {
         struct Refused: Error {}
         let editor = AgentAccessEditor()
-        editor.send = { _, _ in throw Refused() }
-        editor.follow(info(AgentAccess.work.permissions(journal: false)))
-        editor.choose(.look)
+        editor.send = { _ in throw Refused() }
+        editor.follow(info(AgentAccess.standard.permissions))
+        editor.set(.addTodos, false)
         await editor.settle()
-        #expect(editor.step == .work, "it can still do all it could")
+        #expect(editor.access == .standard, "it can still do all it could")
         #expect(editor.error != nil)
+    }
+
+    /// As when a page is left and opened again on a slow server.
+    @Test func whatIChoseShowsAtOnceAndArrivesInOrder() async throws {
+        struct Refused: Error {}
+        let muse = info([.readTodos]), name = muse.name, admin = DeviceAdmin(list: DeviceListResponse(devices: [], agents: [muse], pending: [], you: UUID()))
+        func has() -> AgentAccess? { admin.list?.agents.first { $0.name == name }.map { AgentAccess($0.permissions, $0.scope) } }
+        let one = AgentAccess([.readTodos, .readNotes], .all), two = AgentAccess([.readTodos, .readNotes, .editMyNotes], .all)
+        var arrived: [AgentAccess] = []
+        let first = Task { try await admin.setAccess(one, of: muse) { p, s in try await Task.sleep(for: .milliseconds(80)); arrived.append(AgentAccess(p, s)) } }
+        while has() != one { await Task.yield() }
+        let second = Task { try await admin.setAccess(two, of: muse) { p, s in arrived.append(AgentAccess(p, s)) } }
+        while has() != two { await Task.yield() }
+        try await first.value
+        try await second.value
+        #expect(arrived == [one, two] && has() == two)
+        // Refused: as the server has it, and why.
+        await #expect(throws: Refused.self) { try await admin.setAccess(one, of: muse) { _, _ in throw Refused() } }
+        #expect(has() == two && admin.refused[name] != nil)
+    }
+
+    @Test func aChangeFromElsewhereWhileSendingIsntMissed() async {
+        let editor = AgentAccessEditor(), theirs = info([.readTodos, .completeTodos, .readNotes, .editMyNotes])
+        editor.send = { _ in editor.follow(theirs) }
+        editor.follow(info([.readTodos]))
+        editor.set(.finishTodos, true)
+        #expect(await editor.settle())
+        #expect(editor.access == AgentAccess(theirs.permissions, theirs.scope))
     }
 }
