@@ -202,7 +202,7 @@ import Testing
             return try server.push([op], as: agent)[op.id]!
         }
         for (key, value): (String, Value) in [("completedBy", "user/mac"), ("completedAt", "2026-12-21T00:00:00Z"), ("reminder", "2026-12-21T00:00:00Z"),
-                                              ("evening", true), ("discarded", true), ("source", "x"), ("repeat", .object([:]))] {
+                                              ("evening", true), ("discarded", true), ("source", "x")] {
             #expect(try push(.create(["title": "T", "state": "suggested", key: value]), RecordRef(.todo, .v7()))
                 == .rejected(code: "forbidden", reason: "forbidden: agents can't set \(key)"))
         }

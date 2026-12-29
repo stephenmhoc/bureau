@@ -826,7 +826,7 @@ public final class Library {
     /// Makes a repeating to-do's next copy, unless it exists already (made by another device, or kept after being
     /// edited). One discarded when the original was reopened comes back, with every field written afresh.
     private func makeNextCopy(of t: Todo, undo: UndoManager?) {
-        guard let ref = nextCopyRef(of: t), var fields = nextRepeat(of: t, copy: ref.id) else { return }
+        guard let ref = nextCopyRef(of: t), var fields = Self.nextRepeat(of: t, copy: ref.id, completedOn: today, calendar: calendar) else { return }
         guard let existing = try? store.record(ref) else {
             if createTodo(ref, t.title, at: placement(of: t), after: t.id, fields: fields) != nil {
                 registerCreation(ref, undo: undo, action: "Complete To-Do")
@@ -853,7 +853,7 @@ public final class Library {
     }
 
     /// The fields of a repeating to-do's next copy, or nil when the rule has ended.
-    private func nextRepeat(of t: Todo, copy: UUID) -> Fields? {
+    nonisolated static func nextRepeat(of t: Todo, copy: UUID, completedOn today: Day, calendar: Calendar) -> Fields? {
         guard let raw = t.repeatRule, var rule = RepeatRule(raw) else { return nil }
         // Rules made before deadlines were tracked keep the gap the to-do had.
         if rule.deadlineOffset == nil, let d = t.deadline, let w = t.when { rule.deadlineOffset = w.days(until: d, calendar: calendar) }

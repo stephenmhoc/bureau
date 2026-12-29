@@ -24,6 +24,8 @@ public struct TodoJSON: Codable, Equatable, Sendable {
     public var deadline: String?
     /// ISO 8601.
     public var reminder: String?
+    /// In words, such as "Weekly on Mon"; null when it doesn't.
+    public var repeats: String?
     public var project: RefJSON?
     public var area: RefJSON?
     public var heading: RefJSON?
@@ -43,6 +45,7 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         evening = t.evening
         deadline = t.deadline?.description
         reminder = t.reminder.map { ISO8601DateFormatter().string(from: $0) }
+        repeats = t.isRepeating ? t.rule?.summary ?? "Repeats" : nil
         let pid = s.projectID(of: t)
         project = s.project(pid).map { RefJSON(id: ShortID.full($0.id), title: $0.title) }
         area = s.area(s.areaID(of: t)).map { RefJSON(id: ShortID.full($0.id), title: $0.title) }
@@ -54,7 +57,7 @@ public struct TodoJSON: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, shortId, title, notes, state, when, evening, deadline, reminder, project, area, heading, tags, needsYou, createdBy, completedAt
+        case id, shortId, title, notes, state, when, evening, deadline, reminder, repeats, project, area, heading, tags, needsYou, createdBy, completedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -68,6 +71,7 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         try c.encode(evening, forKey: .evening)
         try c.encode(deadline, forKey: .deadline)
         try c.encode(reminder, forKey: .reminder)
+        try c.encode(repeats, forKey: .repeats)
         try c.encode(project, forKey: .project)
         try c.encode(area, forKey: .area)
         try c.encode(heading, forKey: .heading)
@@ -207,6 +211,7 @@ public struct Printer {
             }
         }
         if let d = t.deadline { details.append("due " + deadlineText(d)) }
+        if t.isRepeating, !t.isDone { details.append(t.rule?.summary ?? "Repeats") }
         let pid = snapshot.projectID(of: t)
         if let p = snapshot.project(pid), p.id != context.hidesProject {
             details.append(p.title + (snapshot.heading(t.heading).map { " › " + $0.title } ?? ""))

@@ -225,6 +225,14 @@ struct CLITests {
         #expect(try plan(AddRequest(text: "Learn Welsh", when: "someday")).fields["when"] == "anytime", "there was a Someday once")
     }
 
+    @Test func addsOneThatRepeats() throws {
+        let p = try plan(AddRequest(text: "Bins", repeats: "every monday at 9am"))
+        #expect(p.fields["repeat"].flatMap { RepeatRule($0) } == RepeatRule.parse("every monday at 9am") && p.fields["when"] == .string(today.description))
+        #expect(p.fields["reminder"] != nil, "a time reminds me the first time too")
+        #expect(try plan(AddRequest(text: "Bins", when: "2027-01-05", repeats: "weekly")).fields["when"] == "2027-01-05")
+        for r in [AddRequest(text: "x", repeats: "now and then"), AddRequest(text: "x", when: "anytime", repeats: "weekly")] { #expect(throws: CLIError.self) { try plan(r) } }
+    }
+
     @Test func badAddArguments() throws {
         library.addProject("Garden", area: nil)
         library.addProject("Garage", area: nil)
@@ -316,7 +324,7 @@ struct CLITests {
         let json = JSONOutput.string(printer.json(try #require(library.snapshot.todo(id))))
         let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         // Every key is present, with null for missing values.
-        #expect(Set(object.keys) == ["id", "shortId", "title", "notes", "state", "when", "evening", "deadline", "reminder", "project",
+        #expect(Set(object.keys) == ["id", "shortId", "title", "notes", "state", "when", "evening", "deadline", "reminder", "repeats", "project",
                                      "area", "heading", "tags", "needsYou", "createdBy", "completedAt"])
         #expect(object["id"] as? String == ShortID.full(id))
         #expect(object["when"] is NSNull)

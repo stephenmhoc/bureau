@@ -179,8 +179,9 @@ public final class AgentTools: ToolHost {
     private static let dates: Fields = ["when": text("Day to do it: today, tomorrow, fri, 2027-01-05 or anytime."), "deadline": text("Day it's due, if there really is one.")]
     private static let todoFields: Fields = dates.merging([
         "title": text("What to do, short."), "notes": text("Details, Markdown."), "tags": strings("Tags, without @."),
-        "checklist": strings("Small steps within it."),
+        "checklist": strings("Small steps within it."), "repeat": text(repeats),
     ]) { $1 }
+    private static let repeats = "How it comes round, if it does: every weekday, every 2 weeks on mon, monthly on the last day, 3 days after completion, weekly 5 times. when is its first day, or today."
     private static let headed = todoFields.merging(["heading": text("Heading to put it under, by name. Made if it isn't there.")]) { $1 }
     private static let written = object(["title": text("Its title."), "body": text("Its text, Markdown.")], required: ["title", "body"])
 
@@ -193,7 +194,7 @@ public final class AgentTools: ToolHost {
         Entry(tool("today", "Today", .reads, "The owner's Today list in full, with this evening and agents' suggestions. catch_up has Today already: use this only if it said more_today."),
               Can.todos) { t, _ in t.list(.builtin(.today), limit: 500) },
         Entry(tool("list", "Show a list", .reads, "The to-dos in a list, and the notes filed in it.",
-                   ["list": text("inbox, today, upcoming, anytime, logbook, deadlines, notes, handwritten, journal, or a project, area or folder of notes by name or id."),
+                   ["list": text("inbox, today, upcoming, anytime, logbook, deadlines, repeating, notes, handwritten, journal, or a project, area or folder of notes by name or id."),
                     "limit": number("At most this many of each. Default 100.")], required: ["list"]), Can.read) { t, a in try t.list(a) },
         Entry(tool("projects", "Areas and projects", .reads, "Every area and open project with its headings, the folders of notes, and the tags in use."), Can.read) { t, _ in t.projects() },
         Entry(tool("find", "Search", .reads, "Search to-dos (done and dismissed ones too), notes, handwritten pages and the journal, with the line that matched. "
@@ -244,17 +245,18 @@ public final class AgentTools: ToolHost {
                     + "with the choices you see. Their answer comes in catch_up, maybe much later: don't wait for it or guess it.",
                    ["id": text("The to-do's id."), "question": text("The question.")], required: ["id", "question"]),
               { Can.work($0) && $0.contains(.flagNeedsYou) }) { t, a in try await t.ask(a) },
-        Entry(tool("finish_todo", "Finish a to-do", .sets, "Mark done a to-do you made or were given. If the work made something to read (findings, a draft, a comparison), hand it over in the same call as a note.",
+        Entry(tool("finish_todo", "Finish a to-do", .sets, "Mark done a to-do you made or were given. One that repeats leaves its next one, with its day in next. If the work made something to read (findings, a draft, a comparison), hand it over in the same call as a note.",
                    ["id": id, "note": object(["title": text("Its title."), "body": text("What you made, Markdown.")], required: ["title", "body"], "The result, kept as a note with the to-do."),
                     "note_id": text("Or a note you've written already.")], required: ["id"]),
               Can.work) { t, a in try await t.finishTodo(a) },
-        Entry(tool("update_todo", "Change a to-do", .replaces, "Change the words, dates, tags or checklist of a to-do you made or were given. Only what you give changes; \"\" clears notes, when or deadline.",
+        Entry(tool("update_todo", "Change a to-do", .replaces, "Change the words, dates, repeat, tags or checklist of a to-do you made or were given. Only what you give changes; \"\" clears notes, when, deadline or repeat.",
                    todoFields.merging(["id": id, "tags": strings("All its tags, in place of those it has."),
                                        "checklist": many(object(["title": text("The step."), "done": .object(["type": "boolean"])], required: ["title"]), "The whole checklist, in place of the one it has.")]) { $1 },
                    required: ["id"]),
               { Can.todos($0) && !$0.isDisjoint(with: Permission.workOnTodos) }) { t, a in try await t.updateTodo(a) },
         Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, tag and file any open to-dos, the owner's own too, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
                    ["changes": many(object(["id": id, "when": text("Day to do it, or anytime. \"\" clears it."), "deadline": text("Day it's due. \"\" clears it."),
+                                            "repeat": text("How it comes round, such as every 2 weeks on mon. \"\" stops it."),
                                             "tags": strings("All its tags, in place of those it has."), "list": text("Project or area to move it to, by name or id, or inbox."),
                                             "heading": text("A heading there is in its project. \"\" takes it out of one.")], required: ["id"]), "One for each to-do.", least: 1)], required: ["changes"]),
               { Can.todos($0) && $0.contains(.tidyLists) }) { t, a in try await t.tidy(a) },

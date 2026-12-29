@@ -54,6 +54,43 @@ struct RepeatConvergenceTests {
         #expect(try phone.store.rejected().isEmpty)
     }
 
+    /// The server makes the copy when an agent completes one, and it's the record my device makes.
+    @Test func completingWithAnAgentMakesOneCopyThatsStillMine() throws {
+        let server = try ServerStore(timeZone: .current, nextCopy: NextCopy.onServer)
+        let mac = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac"))
+        let rule = try #require(RepeatRule.parse("every 3 days"))
+        let id = try #require(mac.addTodo("water plants", at: .today(evening: false), fields: ["repeat": rule.value, "assignee": "scout", "notes": "Not the cactus"]))
+        try sync(mac, server, as: "mac")
+        let scout = Principal.agent(AgentPolicy(name: "scout", permissions: Set(Permission.allCases), scope: .all), session: "s")
+        var tick: UInt32 = 0
+        func agent(_ kind: Op.Kind, _ id: UUID) throws -> OpResult? {
+            tick += 1
+            let op = Op(actor: .agent(agent: "scout", session: "s"), record: RecordRef(.todo, id), kind: kind,
+                        clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000) + 10, counter: tick, node: "scout"))
+            return try server.push([op], as: scout)[op.id]
+        }
+        func todos() throws -> [RecordState] { try server.allRecords().filter { $0.ref.type == .todo && !$0.deleted } }
+
+        #expect(try agent(.set(["state": "completed"]), id)?.seq != nil)
+        let copy = try #require(todos().first { $0.ref.id != id })
+        #expect(try agent(.set(["state": "completed"]), copy.ref.id)?.seq == nil, "not before its day")
+        // Completed here too, before hearing of it.
+        mac.complete(id)
+        let mine = try #require(openCopies(mac).first)
+        #expect(copy.ref.id == mine.id && copy.fields["when"]?.string == mine.when?.description && copy.fields["sortKey"]?.string == mine.sortKey)
+        try sync(mac, server, as: "mac")
+        #expect(try todos().count == 2 && mac.store.rejected().isEmpty)
+        let shown = try #require(openCopies(mac).first)
+        #expect(shown.assignee == "scout" && shown.agentName == nil && shown.notes == "Not the cactus")
+
+        // Taken back when I reopen it, and there again when the agent finishes it again.
+        mac.reopen(id)
+        try sync(mac, server, as: "mac")
+        #expect(try todos().count == 1)
+        #expect(try agent(.set(["state": "completed"]), id)?.seq != nil)
+        #expect(try todos().filter { $0.fields["state"] == "open" }.map(\.ref) == [copy.ref])
+    }
+
     @Test func aDeviceThatAlreadyHasTheCopyDoesntMakeItAgain() throws {
         let server = try ServerStore()
         let mac = Library(store: try ReplicaStore(actor: .user(device: "mac"), node: "mac"))

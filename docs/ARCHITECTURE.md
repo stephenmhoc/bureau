@@ -146,6 +146,16 @@ Notes on the fields:
 
   Completing or canceling a repeating to-do creates the next one (Things continues the series either way), unless
   it's completed along with its project. Reopening it takes the next copy back if nobody has touched it since.
+
+  My devices make the copy themselves. When an agent completes one, the server does (`makeNextCopy`, with BureauKit's
+  rules handed to it as `NextCopy.onServer`), in the same transaction and under the id my devices would give it, so there's
+  never a second. It stays given to that agent, and from whoever the one before was from; undoing the session takes it back.
+  The server refuses where it could come to another day than my devices would: with no time zone in Settings, or an
+  "every 2 weeks" that turns on which day my weeks begin on. It also refuses one whose day hasn't come, or an agent could
+  go on finishing copies without end.
+
+  An agent may set `repeat` wherever it may set `when`. The rule must be well formed (`Schema.checkRepeat`), and the time in
+  it that reminds me is only mine to set.
 - **`Note.kind`** is `note`, `handwritten`, `journal` or `nightly_note`. A `nightly_note` is the one-per-day note I leave Nightly.
 - **`Revision.review`** is `none` for my revisions, and `unreviewed`, `kept`, `undone` or `conflict` for agent revisions.
 - **`source`** holds where a record came from, for example `scan:<note>#<line>` for a to-do suggested by a line on a handwritten page. The server enforces it as unique, so nothing is brought in twice.
@@ -473,7 +483,7 @@ A local stdio MCP server in the CLI.
 | `catch_up` | The first call: what's waiting for the agent, who it is and may be, the owner's rules, to-dos given to it with the owner's replies, its open questions, Today, what's due within a week, and what others changed. With `since`, only what's new; its `next_since` counts by the server's sequence, so it finds what an offline device sent late. |
 | `skill` | One of Bureau's skills (`AgentSkill.all`), for agents with no files to install them in. Left out where they're installed. |
 | `today` | Today, This Evening and the tray, in full |
-| `list` | Any list: Inbox, Upcoming, Anytime, Someday, Logbook, Deadlines, notes, a project or an area |
+| `list` | Any list: Inbox, Upcoming, Anytime, Someday, Logbook, Deadlines, Repeating, notes, a project or an area |
 | `projects` | Areas, projects and headings, with their ids, and the tags in use |
 | `find` | Full-text search of to-dos and notes, with the line that matched, by type and list |
 | `read_todo`, `read_note` | One record in full; a note with its `seq` |
@@ -485,9 +495,9 @@ A local stdio MCP server in the CLI.
 | `flag_for_me` | Adds a Needs you to-do, which notifies |
 | `start_todo` | Says it's at work on a to-do it was given, and how it's going. Gives the to-do in full with the owner's reply, which stays until the agent's next question. |
 | `ask` | Asks the owner about a to-do, which notifies. One question at a time: another isn't sent while it waits. |
-| `finish_todo` | Completes a to-do the agent made or was given, with a note as its result, written in the same call. Not a repeating one: my device makes the next one when I complete it. |
+| `finish_todo` | Completes a to-do the agent made or was given, with a note as its result, written in the same call. Of a repeating one the server makes the next copy: see [Data model](#data-model), `Todo.repeat`. |
 | `update_todo` | Changes a to-do the agent made or was given. It can't move the to-do in my list. |
-| `tidy` | Dates, tags and files any open to-dos, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
+| `tidy` | Dates, repeats, tags and files any open to-dos, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
 | `write_note` | Writes a new note |
 | `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
 | `delete_note` | Moves a note or journal entry the agent wrote to the Trash. Not one of mine, nor one of its own I've changed. |

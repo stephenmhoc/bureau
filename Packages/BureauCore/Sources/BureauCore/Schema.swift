@@ -270,6 +270,36 @@ public enum Schema {
         return nil
     }
 
+    /// What's wrong with a to-do's `repeat`, or nil. It has to be one that BureauKit's `RepeatRule` reads, with numbers that
+    /// lead to a real day. Asked of what agents write, and before the server works out a next copy; what my devices write
+    /// is taken as it is.
+    public static func checkRepeat(_ value: Value) -> String? {
+        guard case .object(let o) = value else { return "repeat must be a rule" }
+        func isNumber(_ key: String, _ range: ClosedRange<Int64>, or other: Int64? = nil) -> Bool {
+            guard let v = o[key], !v.isNull else { return true }
+            return v.int.map { range.contains($0) || $0 == other } ?? false
+        }
+        let known: Set = ["mode", "interval", "unit", "weekdays", "monthDay", "ordinalWeekday", "reminder", "deadlineOffset", "ends", "occurrence"]
+        guard o.keys.allSatisfy(known.contains), ["day", "week", "month", "year"].contains(o["unit"]?.string),
+              o["mode"] == nil || ["schedule", "afterCompletion"].contains(o["mode"]?.string),
+              isNumber("interval", 1...1000), isNumber("monthDay", 1...31, or: -1), isNumber("deadlineOffset", -3650...3650),
+              isNumber("occurrence", 1...1_000_000) else { return "repeat isn't a rule Bureau knows" }
+        if let days = o["weekdays"], !days.isNull {
+            guard case .array(let days) = days, days.count <= 7, days.allSatisfy({ $0.int.map((1...7).contains) ?? false }) else { return "repeat has weekdays that aren't 1 to 7" }
+        }
+        if let day = o["ordinalWeekday"], !day.isNull {
+            guard case .object(let d) = day, d.count == 2, let n = d["ordinal"]?.int, (1...5).contains(n) || n == -1,
+                  let w = d["weekday"]?.int, (1...7).contains(w) else { return "repeat has a weekday that isn't one" }
+        }
+        if let time = o["reminder"], !time.isNull {
+            guard time.string?.wholeMatch(of: /([01]\d|2[0-3]):[0-5]\d/) != nil else { return "repeat has a time that isn't one" }
+        }
+        if let ends = o["ends"], !ends.isNull {
+            guard case .object(let e) = ends, e.count == 1, e["after"]?.int.map((1...1_000_000).contains) ?? e["on"]?.string.map(isDay) ?? false else { return "repeat has an end that isn't one" }
+        }
+        return nil
+    }
+
     public static func parseRef(_ s: String) -> RecordRef? {
         let parts = s.split(separator: "/", maxSplits: 1).map(String.init)
         guard parts.count == 2, let type = RecordType(rawValue: parts[0]), let id = UUID(uuidString: parts[1]) else { return nil }

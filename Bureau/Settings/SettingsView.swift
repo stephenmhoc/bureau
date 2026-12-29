@@ -39,6 +39,7 @@ struct SettingsView: View {
                 Section {
                     Picker("Badge count", selection: $badge) { ForEach(BadgeCount.allCases, id: \.self) { Text($0.title) } }
                     Picker("Appearance", selection: $appearance) { ForEach(AppAppearance.allCases, id: \.self) { Text($0.title) } }
+                    if SidebarOrder.shared.arrangement != .init() { Button("Reset List Order") { SidebarOrder.shared.reset() } }
                 }
                 Section {
                     Toggle("Agents can notify you", isOn: Binding { agentNotices && app.reminders.permission != .denied } set: { on in

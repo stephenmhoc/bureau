@@ -281,8 +281,11 @@ struct Add: ParsableCommand, Runnable {
     @Option(name: .customLong("tag"), help: "A tag; repeat for more.")
     var tags: [String] = []
 
+    @Option(name: .customLong("repeat"), help: "How it comes round: every weekday, every 2 weeks on mon, monthly on the last day, 3 days after completion, weekly 5 times.")
+    var repeats: String?
+
     @MainActor func execute() async throws {
-        let request = AddRequest(text: text.joined(separator: " "), notes: notes, list: list, when: when, deadline: deadline, tags: tags)
+        let request = AddRequest(text: text.joined(separator: " "), notes: notes, list: list, when: when, deadline: deadline, tags: tags, repeats: repeats)
         func plan(_ library: Library) throws -> AddPlan {
             do {
                 return try AddPlanner.plan(request, snapshot: library.snapshot, tags: library.allTags, today: library.today, calendar: library.calendar)

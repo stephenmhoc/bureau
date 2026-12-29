@@ -90,6 +90,7 @@ private let format = """
     - A to-do
       when: fri
       due: 2027-01-05
+      repeat: every 2 weeks
       tags: errand, home
       A line of notes.
       - A step
@@ -143,6 +144,9 @@ struct Tidy: ParsableCommand, Runnable {
     @Option(name: .customLong("tag"), help: "All its tags; repeat for more.")
     var tags: [String] = []
 
+    @Option(name: .customLong("repeat"), help: "How it comes round, such as every 2 weeks on mon; \"\" stops it.")
+    var repeats: String?
+
     @Option(help: "Project or area to move it to, or inbox.")
     var list: String?
 
@@ -151,7 +155,7 @@ struct Tidy: ParsableCommand, Runnable {
 
     @MainActor func execute() async throws {
         var change: Fields = ["id": .string(id)]
-        for (key, value) in [("when", when), ("deadline", deadline), ("list", list), ("heading", heading)] { change[key] = value.map(Value.string) }
+        for (key, value) in [("when", when), ("deadline", deadline), ("list", list), ("heading", heading), ("repeat", repeats)] { change[key] = value.map(Value.string) }
         if !tags.isEmpty { change["tags"] = .array(tags.map(Value.string)) }
         printAnswer(try await openOnlyAgent(common).call("tidy", ["changes": .array([.object(change)])]), json: common.json)
     }

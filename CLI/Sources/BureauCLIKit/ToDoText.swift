@@ -12,6 +12,7 @@ import Foundation
 ///     - To-do
 ///       when: fri
 ///       due: 2027-01-05
+///       repeat: every 2 weeks
 ///       tags: errand, home
 ///       A line of notes.
 ///       - A step
@@ -56,7 +57,7 @@ public enum ToDoText {
             if isDone(bare) { throw CLIError.usage("Line \(i + 1) is done already. Leave it out.") }
             if let step = after(bare, bullets) { add("checklist", [step]) } else if let when = after(bare, ["when: "]) { t["when"] = .string(when) } else if let due = after(bare, ["due: ", "deadline: "]) {
                 t["deadline"] = .string(due)
-            } else if let tags = after(bare, ["tags: "]) { add("tags", tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) } else {
+            } else if let rule = after(bare, ["repeat: "]) { t["repeat"] = .string(rule) } else if let tags = after(bare, ["tags: "]) { add("tags", tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) } else {
                 t["notes"] = .string((t["notes"]?.string.map { $0 + space } ?? "") + bare)
             }
             todos.append(t)
