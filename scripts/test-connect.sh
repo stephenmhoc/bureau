@@ -5,7 +5,10 @@
 # KEEP=1 leaves the server up.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PHONE="${PHONE:-iPhone 18 Pro}" PAD="${PAD:-iPad Pro 11-inch (M5)}"
+. scripts/sims.sh
+# Wiped: after key presses from other tests, a simulator can go on hiding its keyboard, which this one waits for.
+[[ -n "${PHONE:-}" ]] || PHONE=$(ERASE=1 sims "iPhone 18 Pro")
+[[ -n "${PAD:-}" ]] || PAD=$(ERASE=1 sims "iPad Pro 11-inch (M5)")
 SIGN=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=)
 mkdir -p build
 xcodegen generate >/dev/null

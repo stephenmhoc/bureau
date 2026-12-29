@@ -3,7 +3,9 @@
 # -only-testing:BureauUITests/GestureTests/testDraggingARowReordersIt. RECORD=<folder> keeps a video of each.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PHONE="${PHONE:-iPhone 18 Pro}" PAD="${PAD:-iPad Pro 11-inch (M5)}"
+. scripts/sims.sh
+[[ -n "${PHONE:-}" ]] || PHONE=$(sims "iPhone 18 Pro")
+[[ -n "${PAD:-}" ]] || PAD=$(sims "iPad Pro 11-inch (M5)")
 sign=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=)
 mkdir -p build
 [ -n "${SKIP_GENERATE:-}" ] || xcodegen generate >/dev/null

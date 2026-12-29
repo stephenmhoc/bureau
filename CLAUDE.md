@@ -34,7 +34,7 @@ xcodegen generate                         # after changing project.yml or adding
 scripts/test-all.sh                       # everything below that must pass before a commit or release, side by side; --ui adds the agents journey and gestures
 scripts/test-linux.sh                     # every package's swift test on Linux (swift:6.2, on docker-server)
 scripts/test-linux.sh Packages/BureauCore -- --filter Merge   # one package, some tests
-scripts/test-app.sh                       # iPhone app tests in the simulator (SIM="iPhone 18 Pro")
+scripts/test-app.sh                       # iPhone app tests, in simulators of its own (scripts/sims.sh), or SIM=<name>
 scripts/test-ui.sh                        # iPhone and iPad gesture journeys, both at once; RECORD=<folder> keeps videos
 scripts/test-lag.sh                       # late frames while LagTests makes the ordinary moves on an iPhone, optimized; for finding lag, not a pass or fail
 scripts/test-mac.sh                       # Mac app tests, ad-hoc signed on the .dev identity

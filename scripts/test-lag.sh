@@ -3,7 +3,8 @@
 # RECORD=<file.mp4> films it. Optimized, as it ships. A simulator on a quiet Mac shows where the app is slow, not how fast a phone is.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-sim="${SIM:-iPhone 18 Pro}" out="$PWD/build/lag.txt"
+. scripts/sims.sh
+sim="${SIM:-$(sims "iPhone 18 Pro")}" out="$PWD/build/lag.txt"
 flags=(-project Bureau.xcodeproj -scheme BureauUITests -destination "platform=iOS Simulator,name=$sim" -derivedDataPath build/lag
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s)
 mkdir -p build; rm -f "$out"
