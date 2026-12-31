@@ -271,7 +271,6 @@ The first slice that goes from the server all the way to the Mac.
 ## After M9
 
 - Line-level highlights on handwriting, using Vision on the Mac.
-- OAuth, for claude.ai connectors.
 - Agent publishing.
 - Moving to a VPS, if home uptime becomes a problem.
 

@@ -57,6 +57,9 @@ public enum Wire {
         public static let agentAccess = "/v1/agents/access"
         /// Turns the address for agents on the web on or off.
         public static let agentWeb = "/v1/agents/web"
+        /// Makes an agent, if it's new, and a single-use code for signing it in on the server's own page (OAuth).
+        public static let agentSignInCode = "/v1/agents/sign-in-code"
+        public static let revokeSignIn = "/v1/agents/revoke-sign-in"
 
         /// Routes that take no token.
         public static let unauthenticated: Set<String> = [register, claim]

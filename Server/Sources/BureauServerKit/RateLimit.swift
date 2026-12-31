@@ -203,7 +203,7 @@ public final class TrustedProxies: Sendable {
         return Self.bucket(ip)
     }
 
-    private static func bucket(_ ip: [UInt8]) -> String {
+    static func bucket(_ ip: [UInt8]) -> String {
         if ip.count == 4 { return ip.map(String.init).joined(separator: ".") }
         return stride(from: 0, to: 8, by: 2).map { String(UInt16(ip[$0]) << 8 | UInt16(ip[$0 + 1]), radix: 16) }.joined(separator: ":") + "::/64"
     }

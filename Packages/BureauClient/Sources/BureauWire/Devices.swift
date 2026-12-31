@@ -128,13 +128,26 @@ public struct DeviceInfo: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// An app that signed in for an agent of mine (OAuth), instead of being given its key.
+public struct AgentSignIn: Codable, Sendable, Equatable, Identifiable {
+    public var id: UUID
+    /// What it calls itself, which anyone can choose, and where it was sent back to, which is where its access went.
+    public var app: String
+    public var host: String
+    public var createdAt: Date
+    public var lastUsed: Date?
+    public init(id: UUID, app: String, host: String, createdAt: Date, lastUsed: Date? = nil) {
+        (self.id, self.app, self.host, self.createdAt, self.lastUsed) = (id, app, host, createdAt, lastUsed)
+    }
+}
+
 public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
     public var name: String
     public var scope: Scope
     public var permissions: [Permission]
     public var paused: Bool
     public var createdAt: Date
-    /// The most recent use of any of its keys.
+    /// The most recent use of any of its keys or sign-ins.
     public var lastUsed: Date?
     /// Live keys: not revoked and not expired.
     public var keys: Int
@@ -147,11 +160,16 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
     public var kind: String?
     /// Whether it connects from the web, through the server's agent address, rather than with sealed requests.
     public var remote: Bool
+    /// The apps signed in as it, and until when a code to sign in with is waiting to be used.
+    public var signIns: [AgentSignIn] = []
+    public var codeUntil: Date?
+    /// Whether it has a way in: a key, or an app signed in.
+    public var hasWayIn: Bool { keys > 0 || !signIns.isEmpty }
     /// Whether the server limits notes too. One from before it did sends no number for them, which `limits` reads as the usual one.
     public private(set) var limitsNotes = true
     public var id: String { name }
 
-    private enum CodingKeys: String, CodingKey { case name, scope, permissions, morePermissions, paused, createdAt, lastUsed, keys, expiresAt, limits, today, kind, remote }
+    private enum CodingKeys: String, CodingKey { case name, scope, permissions, morePermissions, paused, createdAt, lastUsed, keys, expiresAt, limits, today, kind, remote, signIns, codeUntil }
     private enum LimitKeys: String, CodingKey { case notes }
 
     public init(from decoder: any Decoder) throws {
@@ -162,6 +180,8 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
                   keys: try c.decode(Int.self, forKey: .keys), expiresAt: try c.decodeIfPresent(Date.self, forKey: .expiresAt),
                   limits: try c.decodeIfPresent(AgentLimits.self, forKey: .limits), today: try c.decodeIfPresent(AgentUsage.self, forKey: .today),
                   kind: try c.decodeIfPresent(String.self, forKey: .kind), remote: try c.decodeIfPresent(Bool.self, forKey: .remote) ?? false)
+        signIns = try c.decodeIfPresent([AgentSignIn].self, forKey: .signIns) ?? []
+        codeUntil = try c.decodeIfPresent(Date.self, forKey: .codeUntil)
         limitsNotes = try limits != nil && c.nestedContainer(keyedBy: LimitKeys.self, forKey: .limits).contains(.notes)
     }
 
@@ -179,6 +199,8 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
         try c.encodeIfPresent(today, forKey: .today)
         try c.encodeIfPresent(kind, forKey: .kind)
         if remote { try c.encode(remote, forKey: .remote) }
+        if !signIns.isEmpty { try c.encode(signIns, forKey: .signIns) }
+        try c.encodeIfPresent(codeUntil, forKey: .codeUntil)
     }
 
     public init(name: String, scope: Scope, permissions: [Permission], paused: Bool, createdAt: Date, lastUsed: Date?, keys: Int,
@@ -231,7 +253,8 @@ public struct DeviceListResponse: Codable, Sendable, Equatable {
     public var agentAddress: String?
     /// Whether that address is on, which `AgentWebRequest` changes. nil: the server has none to turn on, or is from before it could be.
     public var agentWeb: Bool?
-    /// What the server can do for agents. nil from one before 0.5, which can't make the agents this version's Settings does.
+    /// What the server can do for agents. nil from one before 0.5, which can't make the agents this version's Settings does;
+    /// from 2 on, apps can sign in for them.
     public var agentFeatures: Int?
     public init(devices: [DeviceInfo], agents: [AgentInfo], pending: [PendingDeviceInfo], you: UUID, agentAddress: String? = nil, agentWeb: Bool? = nil, agentFeatures: Int? = nil) {
         (self.agentAddress, self.agentWeb, self.agentFeatures) = (agentAddress, agentWeb, agentFeatures)
@@ -288,6 +311,23 @@ public struct AgentKeyResponse: Codable, Sendable, Equatable {
     /// `bur_…`, shown once. The server keeps only its hash.
     public var key: String
     public init(name: String, key: String) { self.name = name; self.key = key }
+}
+
+/// The access a new agent gets. One that exists must have the same, as for another key.
+public struct AgentSignInCodeRequest: Codable, Sendable, Equatable {
+    public var name: String
+    public var permissions: [Permission]
+    public var scope: Scope
+    public var limits: AgentLimits?
+    public init(name: String, permissions: [Permission], scope: Scope, limits: AgentLimits? = nil) {
+        (self.name, self.permissions, self.scope, self.limits) = (name, permissions, scope, limits)
+    }
+}
+
+public struct RevokeSignInRequest: Codable, Sendable, Equatable {
+    public var name: String
+    public var signIn: UUID
+    public init(name: String, signIn: UUID) { (self.name, self.signIn) = (name, signIn) }
 }
 
 public struct AgentNameRequest: Codable, Sendable, Equatable {

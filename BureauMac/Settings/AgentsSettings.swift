@@ -131,7 +131,7 @@ struct AgentsSettings: View {
         case .waiting: "Waiting for its first call"
         case .connected(let last): DeviceAdmin.lastSeen(last, prefix: "Used")
         case .paused: "Paused"
-        case .noKey: "Needs a new key"
+        case .noKey: "Can’t connect"
         }
     }
 

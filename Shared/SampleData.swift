@@ -211,7 +211,7 @@ enum SampleData {
     /// For Settings › Devices and Settings › Agents. `-BureauSampleServer off`: with cloud agents off; `none`: with no address for them; `old`: from before agents could be set up.
     static let devices: DeviceListResponse = {
         let now = Date(), server = UserDefaults.standard.string(forKey: "BureauSampleServer"), day = LocalDay.of(now, in: .current), me = UUID()
-        return DeviceListResponse(
+        var list = DeviceListResponse(
             devices: [DeviceInfo(id: me, name: "macbook", platform: .mac, scope: .all, createdAt: now, lastSeen: now),
                       DeviceInfo(id: UUID(), name: "iphone", platform: .iphone, scope: .all, createdAt: now, lastSeen: now.addingTimeInterval(-3600))],
             agents: [AgentInfo(name: "claude-code", scope: .all, permissions: Permission.allCases.filter { $0 != .publish && $0 != .suggestTodos }, paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-900), keys: 1, expiresAt: nil,
@@ -220,7 +220,9 @@ enum SampleData {
                                limits: .standard, today: AgentUsage(day: day), remote: true),
                      AgentInfo(name: "nightly", scope: .all, permissions: [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
                                limits: AgentLimits(suggestions: 0, needsYou: 3), today: AgentUsage(day: day))],
-            pending: [], you: me, agentAddress: server == nil ? "https://your-server.your-tailnet.ts.net/mcp" : nil, agentWeb: server == nil ? true : server == "off" ? false : nil, agentFeatures: server == "old" ? nil : 1)
+            pending: [], you: me, agentAddress: server == nil ? "https://your-server.your-tailnet.ts.net/mcp" : nil, agentWeb: server == nil ? true : server == "off" ? false : nil, agentFeatures: server == "old" ? nil : 2)
+        list.agents[1].signIns = [AgentSignIn(id: UUID(), app: "Claude", host: "claude.ai", createdAt: now.addingTimeInterval(-86_400), lastUsed: nil)]
+        return list
     }()
 }
 #endif

@@ -9,6 +9,8 @@ struct AgentSetupStep: Identifiable, Equatable {
         case copy(String, for: String? = nil)
         /// Values to fill in by hand, each with a name.
         case fields([Field])
+        /// Makes a code to type on the server's sign-in page.
+        case signInCode
         /// Makes the key and copies it, once.
         case key(KeyForm)
     }
@@ -48,8 +50,10 @@ extension AgentPlace {
     static let tool = "/Applications/Bureau.app/Contents/Helpers/bureau.app/Contents/MacOS/bureau"
     static let cloudIsOff = "It runs in the cloud, so it can’t connect until you allow that here."
 
-    /// - Parameter address: where agents on the web reach the server. nil: that's off.
-    func steps(address: String?) -> [AgentSetupStep] {
+    /// - Parameters:
+    ///   - address: where agents on the web reach the server. nil: that's off.
+    ///   - signsIn: whether apps can sign in there. An older server only takes a key.
+    func steps(address: String?, signsIn: Bool) -> [AgentSetupStep] {
         switch self {
         case .mac:
             [AgentSetupStep(title: "Run one command", text: "Paste the one that fits in Terminal on your Mac. It saves the key in your Keychain and adds Bureau’s tools. Run it again any time to repair it.",
@@ -57,12 +61,20 @@ extension AgentPlace {
              // After the command, whose own Copy would take the key off the clipboard.
              AgentSetupStep(title: "Paste its key", text: "When it asks for the key, copy it here and paste it there. Bureau doesn’t keep it.", contents: [.key(.link)])]
         case .cloud:
-            [AgentSetupStep(title: "Add Bureau to it", text: "In its settings, add a custom connector (also called a remote MCP server) and fill in these. If it has no such settings, start with the next step.",
+            (signsIn ? [
+             AgentSetupStep(title: "Add Bureau to it", text: "In its settings, add a custom connector (also called a remote MCP server) with this name and address, and leave the rest as it is.",
+                            contents: [.fields([.init(name: "Name", value: "Bureau"), .init(name: "Server URL", value: address ?? "", copies: true)])]),
+             AgentSetupStep(title: "Sign it in", text: "It opens a page of your server that asks for a code. Make one here and type it there.", contents: [.signInCode]),
+             AgentSetupStep(title: "Or give it a key", text: "Only if it can’t sign in, as with a script. Send the key like this.",
+                            contents: [.fields([.init(name: "Sign-in method", value: "API key"), .init(name: "Send as", value: "Authorization: Bearer")]), .key(.bare)])
+            ] : [
+             AgentSetupStep(title: "Add Bureau to it", text: "In its settings, add a custom connector (also called a remote MCP server) and fill in these. If it has no such settings, start with the next step.",
                             contents: [.fields([.init(name: "Name", value: "Bureau"), .init(name: "Server URL", value: address ?? "", copies: true),
                                                 .init(name: "Sign-in method", value: "API key"), .init(name: "Send as", value: "Authorization: Bearer")]),
-                                       .key(.bare)]),
-             AgentSetupStep(title: "Tell it about Bureau", text: "Paste this into a chat with it. The key isn’t in it: give that only where it asks for a key or a secret, never in the chat.",
-                            contents: [.copy("Use Bureau for my to-dos and notes. If you don’t have its tools yet, add it as a custom connector: a remote MCP server (streamable HTTP) at \(address ?? "") with an API key sent as “Authorization: Bearer”. Ask me for the key in a secure prompt, not in chat. Start each check-in with its catch_up tool, work on what I’ve given you there, and put anything I need to do in it.")])]
+                                       .key(.bare)])
+            ]) + [
+             AgentSetupStep(title: "Tell it about Bureau", text: "Paste this into a chat with it. \(signsIn ? "No code or key is in it: give those" : "The key isn’t in it: give that") only where it asks for \(signsIn ? "them" : "a key or a secret"), never in the chat.",
+                            contents: [.copy("Use Bureau for my to-dos and notes. If you don’t have its tools yet, add it as a custom connector: a remote MCP server (streamable HTTP) at \(address ?? "")\(signsIn ? ". Sign in there with OAuth; I’ll type the code it asks for. If you can’t, use" : " with") an API key sent as “Authorization: Bearer”\(signsIn ? ", and ask" : ". Ask") me for the key in a secure prompt, not in chat. Start each check-in with its catch_up tool, work on what I’ve given you there, and put anything I need to do in it.")])]
         }
     }
 }
@@ -72,7 +84,7 @@ enum AgentStanding: Equatable {
     case notSetUp, waiting, connected(Date), paused, noKey
 
     init(_ a: AgentInfo?) {
-        self = if let a { a.paused ? .paused : a.keys == 0 ? .noKey : a.lastUsed.map(Self.connected) ?? .waiting } else { .notSetUp }
+        self = if let a { a.paused ? .paused : a.hasWayIn ? a.lastUsed.map(Self.connected) ?? .waiting : a.codeUntil.map { $0 > .now } ?? false ? .waiting : .noKey } else { .notSetUp }
     }
 
     var text: String {
@@ -81,7 +93,7 @@ enum AgentStanding: Equatable {
         case .waiting: "Waiting for its first call…"
         case .connected(let last): DeviceAdmin.lastSeen(last, prefix: "Connected. Last used")
         case .paused: "Paused. It can’t read or change anything."
-        case .noKey: "Its key has expired."
+        case .noKey: "It has no key or sign-in that works."
         }
     }
 }

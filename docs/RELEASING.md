@@ -196,7 +196,8 @@ signing in and checks they're the ones built. It makes the tag, too.
 ### The server goes first
 
 An older server refuses what it doesn't know, and doesn't take it later either. Folders for notes and agents' repeating to-dos
-(0.6.0) need the new server, and so do an area's blog, notes marked as posts and the areas chosen in Settings (0.7.0), and folders (0.8.0). Run `scripts/deploy.sh up` before any device gets the new app.
+(0.6.0) need the new server, and so do an area's blog, notes marked as posts and the areas chosen in Settings (0.7.0), folders (0.8.0), and
+agents signing in with a code (0.9.0). Run `scripts/deploy.sh up` before any device gets the new app.
 
 Once there's a folder, apps and `bureau` CLIs from before 0.8.0 get nothing new and say to update. What's changed on them still
 goes out.

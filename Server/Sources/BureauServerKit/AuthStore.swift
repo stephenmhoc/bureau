@@ -132,6 +132,7 @@ public final class AuthStore: Sendable {
                 }
             }
         }
+        m.registerMigration("auth-v7 sign-ins") { db in try createSignIns(db) }
         return m
     }
 
@@ -190,20 +191,23 @@ public final class AuthStore: Sendable {
             return Caller(principal: .agent(policy, session: session ?? ServerStore.noSession), deviceID: nil, rateKey: "agent/\(policy.name)",
                           isOwner: false, isRemote: row["remote"])
         }
-        return nil
+        // An app's token is only for the address it signed in at.
+        return web ? try signedIn(hash, session: session, t) : nil
     }
 
     /// What the agents on the web may do that were here since then, the last one first.
     func remotePolicies(usedSince: Date) throws -> [AgentPolicy] {
         try db.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT a.name, a.scope, a.permissions, a.limits, a.paused FROM agent a JOIN agent_key k ON k.agent = a.name
-                WHERE a.remote AND NOT a.paused AND a.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?) GROUP BY a.name HAVING MAX(k.last_used) > ? ORDER BY MAX(k.last_used) DESC
-                """, arguments: [Date().timeIntervalSince1970, usedSince.timeIntervalSince1970]).map(Self.policy)
+                SELECT a.name, a.scope, a.permissions, a.limits, a.paused,
+                       MAX(IFNULL((SELECT MAX(last_used) FROM agent_key WHERE agent = a.name AND (expires_at IS NULL OR expires_at > :now)), 0),
+                           IFNULL((SELECT MAX(last_used) FROM agent_grant g WHERE agent = a.name AND \(Self.isLive)), 0)) AS used
+                FROM agent a WHERE a.remote AND NOT a.paused AND a.revoked_at IS NULL AND used > :since ORDER BY used DESC
+                """, arguments: ["now": Date().timeIntervalSince1970, "since": usedSince.timeIntervalSince1970]).map(Self.policy)
         }
     }
 
-    private static func policy(_ row: Row) throws -> AgentPolicy {
+    static func policy(_ row: Row) throws -> AgentPolicy {
         let permissions = Set(try decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)))
         return AgentPolicy(name: row["name"], permissions: permissions, scope: try decode(Scope.self, row["scope"]), limits: try limits(row), paused: row["paused"])
     }
@@ -219,11 +223,13 @@ public final class AuthStore: Sendable {
         }
     }
 
-    /// The hashes of every key of the agents that may connect from the web.
+    /// The hashes of every key of the agents that may connect from the web, and of the tokens of apps signed in as them.
     func remoteKeyHashes() throws -> Set<String> {
         try db.read {
-            try String.fetchSet($0, sql: "SELECT k.key_hash FROM agent_key k JOIN agent a ON a.name = k.agent WHERE a.remote AND a.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?)",
-                                arguments: [Date().timeIntervalSince1970])
+            try String.fetchSet($0, sql: """
+                SELECT k.key_hash FROM agent_key k JOIN agent a ON a.name = k.agent WHERE a.remote AND a.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > :now)
+                UNION SELECT hash FROM agent_token WHERE kind = 'access' AND expires_at > :now
+                """, arguments: ["now": Date().timeIntervalSince1970])
         }
     }
 
@@ -351,17 +357,20 @@ public final class AuthStore: Sendable {
                            scope: try Self.decode(Scope.self, row["scope"]), createdAt: Self.date(row["created_at"])!,
                            lastSeen: Self.date(row["last_seen"]))
             }
+            let signIns = try Self.signIns(db, t), codes = try Self.waitingCodes(db, t)
             let agents = try Row.fetchAll(db, sql: """
-                SELECT a.*, (SELECT MAX(last_used) FROM agent_key WHERE agent = a.name) AS last_used,
+                SELECT a.*, (SELECT MAX(last_used) FROM (SELECT last_used FROM agent_key WHERE agent = a.name UNION ALL SELECT last_used FROM agent_grant WHERE agent = a.name)) AS last_used,
                        (SELECT COUNT(*) FROM agent_key WHERE agent = a.name AND (expires_at IS NULL OR expires_at > ?)) AS keys,
                        (SELECT MIN(expires_at) FROM agent_key WHERE agent = a.name AND expires_at > ?) AS expires_at
                 FROM agent a WHERE a.revoked_at IS NULL ORDER BY a.name
                 """, arguments: [t, t]).map { row in
-                AgentInfo(name: row["name"], scope: try Self.decode(Scope.self, row["scope"]),
+                var agent = AgentInfo(name: row["name"], scope: try Self.decode(Scope.self, row["scope"]),
                           permissions: try Self.decode([String].self, row["permissions"]).compactMap(Permission.init(rawValue:)),
                           paused: row["paused"], createdAt: Self.date(row["created_at"])!, lastUsed: Self.date(row["last_used"]),
                           keys: row["keys"], expiresAt: Self.date(row["expires_at"]),
                           limits: try Self.limits(row), kind: row["kind"], remote: row["remote"])
+                (agent.signIns, agent.codeUntil) = (signIns[agent.name] ?? [], codes[agent.name])
+                return agent
             }
             let pending = try Row.fetchAll(db, sql: """
                 SELECT * FROM registration WHERE status = 'pending' AND expires_at > ? ORDER BY created_at
@@ -444,19 +453,7 @@ public final class AuthStore: Sendable {
         let key = Self.randomToken(prefix: "bur_")
         let t = now.timeIntervalSince1970
         try db.write { db in
-            if let agent = try Row.fetchOne(db, sql: "SELECT scope, permissions, limits, remote FROM agent WHERE name = ? AND revoked_at IS NULL",
-                                            arguments: [request.name]) {
-                guard try Self.decode(Scope.self, agent["scope"]) == request.scope,
-                      Set(try Self.decode([String].self, agent["permissions"])) == Set(request.permissions.map(\.rawValue)),
-                      try request.limits == nil || request.limits == Self.limits(agent),
-                      request.remote == nil || request.remote == agent["remote"]
-                else { throw AuthError.agentDiffers }
-            } else {
-                try db.execute(sql: "DELETE FROM agent WHERE name = ?", arguments: [request.name])
-                try db.execute(sql: "INSERT INTO agent (name, scope, permissions, limits, paused, created_at, kind, remote) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
-                               arguments: [request.name, try Self.encode(request.scope),
-                                           try Self.encode(request.permissions.map(\.rawValue).sorted()), try request.limits.map(Self.encode), t, request.kind, request.remote ?? false])
-            }
+            try Self.ensureAgent(request, t, db)
             if request.replaces == true { try db.execute(sql: "DELETE FROM agent_key WHERE agent = ?", arguments: [request.name]) }
             try db.execute(sql: "INSERT INTO agent_key (id, agent, key_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
                            arguments: [UUID().uuidString, request.name, Self.hash(key), t, request.expiresAt?.timeIntervalSince1970])
@@ -464,18 +461,35 @@ public final class AuthStore: Sendable {
         return AgentKeyResponse(name: request.name, key: key)
     }
 
-    /// Revokes an agent: deletes all its keys. Its history stays.
+    /// The agent as asked for, made now if it's new.
+    static func ensureAgent(_ request: CreateAgentKeyRequest, _ t: Double, _ db: Database) throws {
+        if let agent = try Row.fetchOne(db, sql: "SELECT scope, permissions, limits, remote FROM agent WHERE name = ? AND revoked_at IS NULL",
+                                        arguments: [request.name]) {
+            guard try decode(Scope.self, agent["scope"]) == request.scope,
+                  Set(try decode([String].self, agent["permissions"])) == Set(request.permissions.map(\.rawValue)),
+                  try request.limits == nil || request.limits == limits(agent),
+                  request.remote == nil || request.remote == agent["remote"]
+            else { throw AuthError.agentDiffers }
+        } else {
+            try db.execute(sql: "DELETE FROM agent WHERE name = ?", arguments: [request.name])
+            try db.execute(sql: "INSERT INTO agent (name, scope, permissions, limits, paused, created_at, kind, remote) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+                           arguments: [request.name, try encode(request.scope), try encode(request.permissions.map(\.rawValue).sorted()),
+                                       try request.limits.map(encode), t, request.kind, request.remote ?? false])
+        }
+    }
+
+    /// Revokes an agent: deletes all its keys, and signs out every app. Its history stays.
     public func revoke(agent name: String, now: Date = Date()) throws {
         try db.write { db in
             try db.execute(sql: "UPDATE agent SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL", arguments: [now.timeIntervalSince1970, name])
             guard db.changesCount > 0 else { throw AuthError.notFound }
-            try db.execute(sql: "DELETE FROM agent_key WHERE agent = ?", arguments: [name])
+            for table in ["agent_key", "agent_grant", "agent_sign_in_code"] { try db.execute(sql: "DELETE FROM \(table) WHERE agent = ?", arguments: [name]) }
         }
     }
 
     static let badLimits = "limits are 0 to 1000 a day"
 
-    private static func limits(_ agent: Row) throws -> AgentLimits {
+    static func limits(_ agent: Row) throws -> AgentLimits {
         try (agent["limits"] as String?).map { try decode(AgentLimits.self, $0) } ?? .standard
     }
 
@@ -501,14 +515,15 @@ public final class AuthStore: Sendable {
         }
     }
 
-    /// Agents with a key that hasn't expired, that aren't paused, and when each was first made.
+    /// Agents with a key that hasn't expired or an app signed in, that aren't paused, and when each was first made.
     public func workingAgents(now: Date = Date()) throws -> [String: Date] {
         let t = now.timeIntervalSince1970
         return try db.read { db in
             let rows = try Row.fetchAll(db, sql: """
                 SELECT name, created_at FROM agent a WHERE revoked_at IS NULL AND paused = 0
-                    AND EXISTS (SELECT 1 FROM agent_key WHERE agent = a.name AND (expires_at IS NULL OR expires_at > ?))
-                """, arguments: [t])
+                    AND (EXISTS (SELECT 1 FROM agent_key WHERE agent = a.name AND (expires_at IS NULL OR expires_at > :now))
+                         OR EXISTS (SELECT 1 FROM agent_grant g WHERE agent = a.name AND \(Self.isLive)))
+                """, arguments: ["now": t])
             return Dictionary(uniqueKeysWithValues: rows.map { ($0["name"], Date(timeIntervalSince1970: $0["created_at"])) })
         }
     }
@@ -539,6 +554,7 @@ public final class AuthStore: Sendable {
             """, arguments: [t])
         try db.execute(sql: "DELETE FROM registration WHERE expires_at < ?", arguments: [t - 86400])
         try db.execute(sql: "DELETE FROM setup_code WHERE expires_at < ?", arguments: [t - 86400])
+        try pruneSignIns(db, t)
     }
 
     static func activeNameExists(_ name: String, _ db: Database) throws -> Bool {

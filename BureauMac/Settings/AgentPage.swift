@@ -37,6 +37,8 @@ struct AgentPage: View {
     private var isOff: Bool { entry.place == .cloud && admin.list?.agentAddress == nil }
     private var canChange: Bool { admin.canMakeAgents }
 
+    private var steps: [AgentSetupStep] { entry.place.steps(address: admin.list?.agentAddress, signsIn: admin.canSignIn) }
+
     private var isConnected: Bool { if case .connected = standing { true } else { false } }
 
     /// From now on it could need me.
@@ -62,10 +64,11 @@ struct AgentPage: View {
                 if isOff {
                     if let list = admin.list { CloudAgentsSection(list: list, admin: admin, about: AgentPlace.cloudIsOff) }
                 } else {
-                    ForEach(Array(entry.place.steps(address: admin.list?.agentAddress).enumerated()), id: \.element.id) { i, step in stepSection(i + 1, step) }
+                    ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in stepSection(i + 1, step) }
                 }
             }
             statusSection
+            if let info { SignInsSection(agent: info, admin: admin) }
             AgentSkillsSection(name: entry.name, place: entry.place)
         }
         .formStyle(.grouped)
@@ -86,7 +89,7 @@ struct AgentPage: View {
         .confirmationDialog("Revoke \(entry.title)?", isPresented: $asksToRevoke) {
             Button("Revoke", role: .destructive) { if let info { admin.revoke(info, app) } }
         } message: {
-            Text("Its key is deleted and it can’t read or change anything. What it did stays.")
+            Text("Its key is deleted, every app signed in as it is signed out, and it can’t read or change anything. What it did stays.")
         }
     }
 
@@ -209,6 +212,12 @@ struct AgentPage: View {
                     }
                 }
             }
+        case .signInCode:
+            SignInCodeButton(isEnabled: !isMakingKey) {
+                // The access it's to have goes first, as for a key.
+                while sender.isSending { try? await Task.sleep(for: .milliseconds(50)) }
+                return try await admin.makeSignInCode(entry.name, access.access, app)
+            }
         case .key(let form):
             HStack(spacing: 10) {
                 Button(copied == id ? "Copied" : info.map { $0.keys > 0 } ?? false ? "Make a New Key and Copy It…" : "Make a Key and Copy It") {
@@ -266,7 +275,7 @@ struct AgentPage: View {
 
     /// The id of the step part with the key's button.
     private var keyPart: String? {
-        for step in entry.place.steps(address: admin.list?.agentAddress) {
+        for step in steps {
             if let i = step.contents.firstIndex(where: { if case .key = $0 { true } else { false } }) { return "\(step.id) \(i)" }
         }
         return nil
@@ -294,7 +303,7 @@ struct AgentPage: View {
                     // A server from before limits has none to set.
                     if info.limits != nil { Button("Limits…") { isLimiting = true } }
                     Button(info.paused ? "Resume" : "Pause") { admin.setPaused(!info.paused, info, app) }
-                        .help(info.paused ? "Let it read and change things again" : "Stop it for now, and keep its key")
+                        .help(info.paused ? "Let it read and change things again" : "Stop it for now, and keep its key and sign-ins")
                     Spacer()
                     Button("Revoke…", role: .destructive) { asksToRevoke = true }
                 }
@@ -310,9 +319,9 @@ struct AgentPage: View {
         if isOff { return ["It can’t get through while the address for cloud agents is off."] }
         var out: [String] = []
         switch AgentStanding(info) {
-        case .noKey: out.append("Make a new one above, and give it that.")
+        case .noKey: out.append("Make a new \(info.place == .cloud ? "code or key" : "one") above, and give it that.")
         case .waiting:
-            out.append(info.place == .cloud ? "This changes by itself. If it doesn’t, check that the address and the whole key were pasted, then ask it to list its Bureau tools. If you’ve lost the key, make a new one."
+            out.append(info.place == .cloud ? "This changes by itself. If it doesn’t, check that the address and the code or the whole key were put in, then ask it to list its Bureau tools. If you’ve lost the code or key, make a new one."
                        : "This changes by itself. If it doesn’t, run its command above again: that repairs it. If you’ve lost the key, make a new one.")
         default: break
         }

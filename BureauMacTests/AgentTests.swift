@@ -163,6 +163,26 @@ struct AgentTests {
         #expect(later.names.isEmpty, "another server's")
     }
 
+    /// An app signed in is as good as a key, and a code that's waiting isn't an agent that's locked out.
+    @Test func signedInWithoutAKey() throws {
+        func agent(signIns: Int = 0, codeUntil: Date? = nil, lastUsed: Date? = nil) -> AgentInfo {
+            var a = AgentInfo(name: "claude", scope: .all, permissions: Array(AgentAccess.standard.permissions), paused: false, createdAt: .now, lastUsed: lastUsed, keys: 0, expiresAt: nil, remote: true)
+            a.signIns = (0..<signIns).map { _ in AgentSignIn(id: UUID(), app: "Claude", host: "claude.ai", createdAt: .now) }
+            a.codeUntil = codeUntil
+            return a
+        }
+        let now = Date.now
+        #expect(AgentStanding(agent()) == .noKey && AgentStanding(agent(codeUntil: now - 1, lastUsed: now)) == .noKey)
+        #expect(AgentStanding(agent(codeUntil: now + 60)) == .waiting && AgentStanding(agent(signIns: 1)) == .waiting)
+        #expect(AgentStanding(agent(signIns: 1, lastUsed: now)) == .connected(now))
+        let sent = agent(signIns: 1, codeUntil: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(try JSONDecoder().decode(AgentInfo.self, from: JSONEncoder().encode(sent)).signIns.map(\.id) == sent.signIns.map(\.id))
+
+        func offers(_ signsIn: Bool) -> [AgentSetupStep.Content] { AgentPlace.cloud.steps(address: "https://a/mcp", signsIn: signsIn).flatMap(\.contents) }
+        #expect(offers(true).contains(.signInCode) && offers(true).contains(.key(.bare)))
+        #expect(!offers(false).contains(.signInCode) && offers(false).contains(.key(.bare)), "a server from before it")
+    }
+
     @Test func skillsAreSavedWithoutReplacingAnything() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

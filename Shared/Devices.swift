@@ -98,6 +98,32 @@ final class DeviceAdmin {
     /// Whether the server knows what Settings › Agents asks of it.
     var canMakeAgents: Bool { list?.agentFeatures != nil }
 
+    /// Whether apps can sign in for agents in the cloud.
+    var canSignIn: Bool { list?.agentFeatures ?? 0 >= 2 && list?.agentAddress != nil }
+
+    /// Makes an agent that's in the cloud, if it's new, and a code for signing an app in as it.
+    func makeSignInCode(_ name: String, _ access: AgentAccess, _ app: AppModel) async throws -> InviteResponse {
+        let permissions = access.permissions.sorted { $0.rawValue < $1.rawValue }
+        // As for a key.
+        try await sending[name]?.value
+        let old = list?.agents.first { $0.name == name }
+        let made = try await app.adminClient().signInCode(AgentSignInCodeRequest(name: name, permissions: old?.permissions ?? permissions, scope: old?.scope ?? access.scope,
+                                                                                 limits: old == nil ? AgentAccess.limits : nil))
+        if let old { changed(old) { $0.codeUntil = made.expiresAt } } else {
+            changes += 1
+            var new = AgentInfo(name: name, scope: access.scope, permissions: permissions, paused: false, createdAt: .now, lastUsed: nil, keys: 0, expiresAt: nil,
+                                limits: AgentAccess.limits, remote: true)
+            new.codeUntil = made.expiresAt
+            list?.agents.append(new)
+        }
+        Task { await reload(app) }
+        return made
+    }
+
+    func signOut(_ s: AgentSignIn, of a: AgentInfo, _ app: AppModel) {
+        run(app) { try await $0.revoke(signIn: s.id, of: a.name); self.changed(a) { $0.signIns.removeAll { $0.id == s.id } } }
+    }
+
     /// Makes an agent, or a new key for one, in place of those it had. The key is returned once: show it, and keep it nowhere.
     func makeKey(_ name: String, _ place: AgentPlace, _ access: AgentAccess, _ app: AppModel) async throws -> String {
         let permissions = access.permissions.sorted { $0.rawValue < $1.rawValue }
@@ -108,7 +134,7 @@ final class DeviceAdmin {
             name: name, permissions: old?.permissions ?? permissions, scope: old?.scope ?? access.scope,
             limits: old == nil ? AgentAccess.limits : nil, remote: old?.remote ?? (place == .cloud), replaces: true))
         // There from now on, so a choice made next is sent to it and not kept for later.
-        if let old { changed(old) { ($0.keys, $0.expiresAt, $0.lastUsed) = (1, nil, nil) } } else {
+        if let old { changed(old) { ($0.keys, $0.expiresAt, $0.lastUsed) = (1, nil, $0.signIns.compactMap(\.lastUsed).max()) } } else {
             changes += 1
             list?.agents.append(AgentInfo(name: name, scope: access.scope, permissions: permissions, paused: false, createdAt: .now,
                                           lastUsed: nil, keys: 1, expiresAt: nil, limits: AgentAccess.limits, remote: place == .cloud))

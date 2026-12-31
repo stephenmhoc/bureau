@@ -38,7 +38,7 @@ public struct InnerRouter: Sendable {
     }
 
     /// `clientIP` is the address rate limits count against; see `TrustedProxies`.
-    /// - Parameter policy: what the caller has already been found to be allowed. If that isn't so any more, nothing is
+    /// - Parameter policy: for an agent on the web, what the caller has already been found to be allowed. If that isn't so any more, nothing is
     ///   done and the answer is `accessChanged`.
     public func handle(_ request: BinaryHTTP.Request, clientIP: String = "local", expecting policy: AgentPolicy? = nil) async -> BinaryHTTP.Response {
         let started = ContinuousClock.now
@@ -79,7 +79,7 @@ public struct InnerRouter: Sendable {
             }
             let answer: AuthStore.Caller?
             do {
-                answer = try await blocking { try auth.caller(forToken: String(header.dropFirst("Bearer ".count)), session: session) }
+                answer = try await blocking { try auth.caller(forToken: String(header.dropFirst("Bearer ".count)), session: session, web: policy != nil) }
             } catch {
                 // The database failed, which says nothing about the token. A 401 would sign the device out.
                 return unavailable(request, error)
@@ -235,7 +235,8 @@ public struct InnerRouter: Sendable {
     private func routeAdmin(_ request: BinaryHTTP.Request, caller: AuthStore.Caller) async throws -> BinaryHTTP.Response {
         let adminRoutes: Set<String> = [Wire.Route.invite, Wire.Route.devices, Wire.Route.approve, Wire.Route.deny,
                                         Wire.Route.revokeDevice, Wire.Route.createAgentKey, Wire.Route.revokeAgent, Wire.Route.pauseAgent,
-                                        Wire.Route.agentLimits, Wire.Route.agentAccess, Wire.Route.agentWeb]
+                                        Wire.Route.agentLimits, Wire.Route.agentAccess, Wire.Route.agentWeb,
+                                        Wire.Route.agentSignInCode, Wire.Route.revokeSignIn]
         guard adminRoutes.contains(request.path) else { return Self.error(404, "not found") }
         guard caller.isOwner, let me = caller.deviceID else {
             return Self.error(403, "only a device with the whole library can manage devices")
@@ -250,7 +251,7 @@ public struct InnerRouter: Sendable {
                 var all = try auth.list(caller: me)
                 for i in all.agents.indices { all.agents[i].today = try store.usage(of: all.agents[i].name) }
                 let isOn = auth.webIsOn
-                (all.agentFeatures, all.agentWeb, all.agentAddress) = (1, agentAddress.map { _ in isOn }, isOn ? agentAddress : nil)
+                (all.agentFeatures, all.agentWeb, all.agentAddress) = (2, agentAddress.map { _ in isOn }, isOn ? agentAddress : nil)
                 return all
             })
         case Wire.Route.approve:
@@ -269,6 +270,16 @@ public struct InnerRouter: Sendable {
             let key = try await blocking { try auth.createAgentKey(r) }
             logger.info("agent key made", metadata: ["agent": "\(r.name)"])
             return try Self.json(key)
+        case Wire.Route.agentSignInCode:
+            let r = try decoder.decode(AgentSignInCodeRequest.self, from: body)
+            guard agentAddress != nil else { return Self.error(409, "this server has no address for agents on the web") }
+            let code = try await blocking { try auth.signInCode(r) }
+            logger.info("agent sign-in code made", metadata: ["agent": "\(r.name)"])
+            return try Self.json(code)
+        case Wire.Route.revokeSignIn:
+            let r = try decoder.decode(RevokeSignInRequest.self, from: body)
+            try await blocking { try auth.revoke(signIn: r.signIn, of: r.name) }
+            logger.info("agent signed out", metadata: ["agent": "\(r.name)"])
         case Wire.Route.revokeAgent:
             let r = try decoder.decode(AgentNameRequest.self, from: body)
             try await blocking { try auth.revoke(agent: r.name) }

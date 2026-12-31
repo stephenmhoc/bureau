@@ -12,7 +12,7 @@ import NIOCore
 import ServiceLifecycle
 import Synchronization
 
-/// The address for agents on the web, which can call an MCP server over HTTPS and nothing else: `POST /mcp`. It isn't
+/// The address for agents on the web, which can call an MCP server over HTTPS and nothing else: `POST /mcp`, and signing in for it (`AgentOAuth`). It isn't
 /// sealed, so it has a port of its own that the Cloudflare tunnel never leads to, and only agents I've said may use it
 /// (`remote`) are let in. Off unless there's a port, and until I turn it on in Settings (`AuthStore.webIsOn`). See "Plain `/mcp`" in docs/ARCHITECTURE.md.
 public struct WebAgentsConfig: Sendable {
@@ -23,6 +23,8 @@ public struct WebAgentsConfig: Sendable {
     public var bodyTimeout = Duration.seconds(20)
     /// Keys nobody has, looked up in the database: for everyone together, since they may all come through one proxy.
     public var unknownKeys = RateLimiter.Rule(capacity: 20, perSecond: 2)
+    /// For signing in, by address: requests, and codes tried. A code has 60 bits and lives ten minutes.
+    public var signInRequests = RateLimiter.Rule(capacity: 60, perSecond: 1), signInTries = RateLimiter.Rule(capacity: 10, perSecond: 1.0 / 30)
     /// Once those run out, how many seconds apart the real keys are read again, for one just made.
     var keysReadAgain = 5.0
     /// Requests read or answered at once, for all agents together, and the bytes of theirs held meanwhile: read into values,
@@ -42,12 +44,15 @@ public struct WebAgentsConfig: Sendable {
             throw ConfigError("BUREAU_AGENTS_URL must be an address like https://example.com/mcp")
         }
         if url.path.isEmpty || url.path == "/" { url = url.appending(path: "mcp") }
-        return WebAgentsConfig(port: port, url: url)
+        guard url.path == "/mcp" else { throw ConfigError("BUREAU_AGENTS_URL must end in /mcp, which is all that answers there") }
+        // As browsers and apps write it, who compare it letter for letter.
+        guard let plain = URL(string: AgentOAuth.origin(url) + "/mcp") else { throw ConfigError("BUREAU_AGENTS_URL must be an address like https://example.com/mcp") }
+        return WebAgentsConfig(port: port, url: plain)
     }
 }
 
 /// Answers on that port. Anyone can reach it, so everything a stranger can cause is small: without a key that works
-/// nothing of the request's body is read, and all wrong keys get the same answer. It says what to look at, since it may be
+/// nothing of a request's body is read (but for signing in: a little), and all wrong keys get the same answer. It says what to look at, since it may be
 /// me setting an agent up. Only a key that is an agent's hears what's wrong with it.
 final class WebAgents: HTTPResponder {
     struct Context: RequestContext {
@@ -61,8 +66,16 @@ final class WebAgents: HTTPResponder {
 
     private let auth: AuthStore, perCaller: RateLimiter, unknown: RateLimiter
     let agents: MCPHTTPAgents
+    /// nil without an address to name.
+    private let oauth: AgentOAuth?
     private let origins: Set<String>, bodyTimeout: Duration, config: WebAgentsConfig, logger: Logger
-    private let state = Mutex(State())
+    private let state = Known()
+
+    /// Apart, so signing in can add to it.
+    private final class Known: Sendable {
+        private let state = Mutex(State())
+        func withLock<T: Sendable>(_ body: (inout sending State) -> sending T) -> T { state.withLock(body) }
+    }
 
     private struct State {
         /// Hashes of the keys that have worked. They're never held up by strangers trying others.
@@ -80,7 +93,10 @@ final class WebAgents: HTTPResponder {
         agents = MCPHTTPAgents(limits: config.limits) { InProcessTransport(parts, policy: $0) }
         // Claude's own pages, should its servers name one. No answer lets a browser read it (CORS), and nothing works without the key.
         var origins: Set = ["https://claude.ai", "https://claude.com"]
-        if let url = config.url, let host = url.host { origins.insert("https://\(host)\(url.port.map { ":\($0)" } ?? "")".lowercased()) }
+        if let url = config.url { origins.insert(AgentOAuth.origin(url)) }
+        oauth = config.url.map { [timeout = min(config.bodyTimeout, AgentOAuth.bodyTimeout), state] in
+            AgentOAuth(auth: parts.auth, url: $0, config: config, logger: logger, gave: { hash in state.withLock { _ = $0.known.insert(hash) } }) { try await Self.collect($0, upTo: $1, within: timeout) }
+        }
         self.origins = origins
         let known = try auth.remoteKeyHashes()
         state.withLock { $0.known = known }
@@ -100,7 +116,7 @@ final class WebAgents: HTTPResponder {
         // A connection to a request: the proxy is next door, and nobody gets to hold one.
         var headers: HTTPFields = [.cacheControl: "no-store", .connection: "close"]
         headers.append(contentsOf: more)
-        if reply.body != nil { headers[.contentType] = "application/json" }
+        if reply.body != nil, more[.contentType] == nil { headers[.contentType] = "application/json" }
         // The rest of a body nobody read is waited for otherwise, however slowly it comes.
         if reply.status >= 400 { context.channel.eventLoop.scheduleTask(in: .milliseconds(200)) { context.channel.close(promise: nil) } }
         return Response(status: .init(code: reply.status), headers: headers, body: reply.body.map { .init(byteBuffer: ByteBuffer(string: $0)) } ?? .init())
@@ -110,12 +126,14 @@ final class WebAgents: HTTPResponder {
 
     private func reply(to request: Request) async -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
         // The tunnel has no way here, but if its settings ever gave it one, Cloudflare still wouldn't get to see anything.
-        guard request.uri.path == "/mcp", request.headers[cfConnectingIP] == nil, request.headers[cfRay] == nil else { return (.init(status: 404), nil, [:]) }
+        guard request.headers[cfConnectingIP] == nil, request.headers[cfRay] == nil else { return (.init(status: 404), nil, [:]) }
+        guard request.uri.path == "/mcp" else { return await oauth?.answer(request) ?? (.init(status: 404), nil, [:]) }
         guard request.method == .post else { return (.init(status: 405), nil, [.allow: "POST"]) }
         let h = MCPHTTP.Headers(origin: request.headers[.origin], contentType: request.headers[.contentType], accept: request.headers[.accept],
                                 version: request.headers[mcpVersion], method: request.headers[mcpMethod], name: request.headers[mcpName])
         if let origin = h.origin, !origins.contains(origin.lowercased()) { return (.init(status: 403), nil, [:]) }
-        guard let key = Self.key(request.headers[.authorization]) else { return unauthorized() }
+        let sentKey = request.headers[.authorization] != nil
+        guard let key = Self.key(request.headers[.authorization]) else { return unauthorized(sentKey: sentKey) }
 
         let hash = AuthStore.hash(key)
         let auth = self.auth
@@ -158,7 +176,7 @@ final class WebAgents: HTTPResponder {
         }) else { return slowDown(5, name) }
         defer { state.withLock { s in s.open[name] = s.open[name].flatMap { $0 > 1 ? $0 - 1 : nil } } }
         let body: Data
-        do { body = try await collect(request.body) } catch is TimedOut { return (.init(status: 408), name, [:]) } catch is NIOTooManyBytesError {
+        do { body = try await Self.collect(request.body, upTo: MCPHTTP.maxBodyBytes, within: bodyTimeout) } catch is TimedOut { return (.init(status: 408), name, [:]) } catch is NIOTooManyBytesError {
             return (.init(status: 413), name, [:])
         } catch { return (.init(status: 400), name, [:]) }
 
@@ -184,16 +202,16 @@ final class WebAgents: HTTPResponder {
         }
     }
 
-    /// An agent's key, if it looks like one. A device's never does, so it isn't even looked up.
+    /// An agent's key, or the token of an app signed in as one, if it looks like either. A device's never does, so it isn't even looked up.
     static func key(_ authorization: String?) -> String? {
-        guard let authorization, authorization.utf8.count == 54, authorization.prefix(7).lowercased() == "bearer ", authorization.dropFirst(7).hasPrefix("bur_"),
+        guard let authorization, authorization.utf8.count == 54, authorization.prefix(7).lowercased() == "bearer ", ["bur_", "bua_"].contains(authorization.dropFirst(7).prefix(4)),
               authorization.dropFirst(11).utf8.allSatisfy({ UInt8(ascii: "a")...UInt8(ascii: "z") ~= $0 || UInt8(ascii: "A")...UInt8(ascii: "Z") ~= $0
                       || UInt8(ascii: "0")...UInt8(ascii: "9") ~= $0 || $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: "_") }) else { return nil }
         return String(authorization.dropFirst(7))
     }
 
-    /// It names no `resource_metadata`, which is what would say there's somewhere to sign in: there isn't, only a key.
-    private func unauthorized(_ found: (agent: String, trouble: AuthStore.KeyTrouble)? = nil) -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
+    /// It says where an app can sign in, for those that do that instead of having a key.
+    private func unauthorized(_ found: (agent: String, trouble: AuthStore.KeyTrouble)? = nil, sentKey: Bool = true) -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
         let count = state.withLock { s -> Int? in
             s.refused += 1
             let now = RateLimiter.now()
@@ -207,9 +225,9 @@ final class WebAgents: HTTPResponder {
         let help = switch found?.trouble {
         case .notForTheWeb: "This key is for an agent on a computer. This address needs the key of an agent set up for the web: in Bureau's Settings, add one, and use its key."
         case .expired: "This key has expired. In Bureau's Settings, make a new key for this agent."
-        case nil: "This address needs an agent's key, sent as Authorization: Bearer and the whole key. In Bureau's Settings, make a new key for the agent and copy it again. There's nowhere to sign in."
+        case nil: "This address needs an agent's key, sent as Authorization: Bearer and the whole key. In Bureau's Settings, make a new key for the agent and copy it again." + (oauth == nil ? " There's nowhere to sign in." : " An app that can sign in needs no key.")
         }
-        return (Self.reply(401, "unauthorized", help), found?.agent, [.wwwAuthenticate: "Bearer"])
+        return (Self.reply(401, "unauthorized", help), found?.agent, [.wwwAuthenticate: oauth?.challenge(tokenRefused: sentKey) ?? "Bearer"])
     }
 
     private func slowDown(_ after: Int, _ agent: String?) -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
@@ -226,13 +244,13 @@ final class WebAgents: HTTPResponder {
         return (.init(status: 503), agent, [.retryAfter: "30"])
     }
 
-    private struct TimedOut: Error {}
+    struct TimedOut: Error {}
 
-    private func collect(_ body: RequestBody) async throws -> Data {
+    private static func collect(_ body: RequestBody, upTo limit: Int, within timeout: Duration) async throws -> Data {
         try await withThrowingTaskGroup(of: Data.self) { group in
-            group.addTask { Data(try await body.collect(upTo: MCPHTTP.maxBodyBytes).readableBytesView) }
-            group.addTask { [bodyTimeout] in
-                try await Task.sleep(for: bodyTimeout)
+            group.addTask { Data(try await body.collect(upTo: limit).readableBytesView) }
+            group.addTask {
+                try await Task.sleep(for: timeout)
                 throw TimedOut()
             }
             defer { group.cancelAll() }

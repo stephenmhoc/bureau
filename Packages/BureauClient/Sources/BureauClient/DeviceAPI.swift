@@ -43,6 +43,16 @@ extension SealedClient {
         let _: Acknowledged = try await call(Wire.Route.revokeAgent, AgentNameRequest(name: name))
     }
 
+    /// Makes a single-use code for signing an app in as this agent, on the server's own page.
+    public func signInCode(_ request: AgentSignInCodeRequest) async throws -> InviteResponse {
+        try await call(Wire.Route.agentSignInCode, request)
+    }
+
+    /// Signs one app out. The agent's key and its other sign-ins stay.
+    public func revoke(signIn: UUID, of name: String) async throws {
+        let _: Acknowledged = try await call(Wire.Route.revokeSignIn, RevokeSignInRequest(name: name, signIn: signIn))
+    }
+
     /// Counts from the next op on: what the agent has used today still counts.
     public func setLimits(agent name: String, _ limits: AgentLimits) async throws {
         let _: Acknowledged = try await call(Wire.Route.agentLimits, AgentLimitsRequest(name: name, limits: limits))

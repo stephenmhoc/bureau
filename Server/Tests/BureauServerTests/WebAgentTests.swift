@@ -168,7 +168,8 @@ import FoundationNetworking
                 refusals.append(try await c.call("today", key: wrong))
             }
             for r in refusals {
-                #expect(r.status == 401 && r.json == refusals[0].json && r.headers["www-authenticate"] == "Bearer")
+                #expect(r.status == 401 && r.json == refusals[0].json)
+                #expect(r.headers["www-authenticate"]?.hasSuffix(#"resource_metadata="https://agents.example.com/.well-known/oauth-protected-resource/mcp""#) == true)
                 #expect(Set(r.headers.keys) == Set(refusals[0].headers.keys))
             }
             // Whoever has a real key hears what's wrong with it, and its agent doesn't look connected for having tried.
@@ -192,7 +193,7 @@ import FoundationNetworking
                 let r = try await c.send("", key: key, method: method)
                 #expect(r.status == 405 && r.headers["allow"] == "POST" && r.body.isEmpty)
             }
-            for path in ["/", "/x", "/healthz", "/key-config", "/v1/sync/pull", "/mcp/", "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/register"] {
+            for path in ["/", "/x", "/healthz", "/key-config", "/v1/sync/pull", "/mcp/", "/.well-known/openid-configuration", "/.well-known/oauth-protected-resource/x", "/authorize/", "/token/x"] {
                 #expect(try await c.send("{}", key: key, path: path).status == 404)
                 #expect(try await c.send("", key: nil, method: "GET", path: path).status == 404)
             }
@@ -222,6 +223,11 @@ import FoundationNetworking
                 let answer = try await raw(port: c.port, "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAuthorization: Bearer \(key)\r\nContent-Length: 1000\r\n\r\n{")
                 #expect(answer.hasPrefix("HTTP/1.1 \(status)"))
                 #expect(ContinuousClock.now - start < .seconds(10))
+            }
+            // Signing in reads a little from anyone, but not for long.
+            for (length, status) in [("100", "408"), ("20000", "413")] {
+                let answer = try await raw(port: c.port, "POST /token HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: \(length)\r\n\r\ng")
+                #expect(answer.hasPrefix("HTTP/1.1 \(status)"))
             }
             let chunk = String(repeating: "a", count: 1 << 20), chunks = String(repeating: "100000\r\n\(chunk)\r\n", count: 3)
             let answer = try await raw(port: c.port, "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAuthorization: Bearer \(key)\r\nTransfer-Encoding: chunked\r\n\r\n\(chunks)0\r\n\r\n")

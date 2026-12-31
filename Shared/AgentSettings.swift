@@ -147,7 +147,7 @@ struct CloudAgentsSection: View {
         } footer: {
             Text(list.agentWeb == nil
                  ? "Your server needs a web address for them first, which is set up once. On your Mac, in Bureau’s folder, run scripts/deploy.sh agents-web setup. Then you turn it on and off here."
-                 : "Agents that run in the cloud, such as Claude Duet and Muse, reach your server at a web address. Anyone can find it, but only an agent with a key you made gets in. While this is off, nobody gets in that way.")
+                 : "Agents that run in the cloud, such as Claude Duet and Muse, reach your server at a web address. Anyone can find it, but only an agent with a key or a sign-in code you made gets in. While this is off, nobody gets in that way.")
         }
     }
 
@@ -157,6 +157,80 @@ struct CloudAgentsSection: View {
             do { try await admin.setWeb(on, app) } catch { self.error = "That wasn’t changed. " + DeviceAdmin.describe(error) }
             wanted = nil
         }
+    }
+}
+
+/// Makes a code for signing an app in, and shows it while it works: it's typed into a page, maybe on another device.
+struct SignInCodeButton: View {
+    /// Whether making one is possible just now.
+    var isEnabled = true
+    let make: () async throws -> InviteResponse
+    @State private var code: InviteResponse?
+    @State private var isMaking = false
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Gone when it no longer works.
+            TimelineView(.explicit([.distantPast, code?.expiresAt ?? .distantPast])) { context in
+                if let code, context.date < code.expiresAt {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: SetupCode.display(code.code)).font(.title2.monospaced().weight(.semibold)).foregroundStyle(Palette.ink)
+                            .textSelection(.enabled).minimumScaleFactor(0.6).lineLimit(1)
+                            .accessibilityLabel(code.code.map(String.init).joined(separator: " "))
+                        Text("Works once, until \(code.expiresAt.formatted(date: .omitted, time: .shortened)). Type it only on the page your app opened.")
+                            .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            HStack(spacing: 10) {
+                Button(code == nil ? "Make a Sign-In Code" : "Make Another Code", action: start).disabled(isMaking || !isEnabled)
+                if isMaking { ProgressView().controlSize(.small) }
+            }
+            if let error { Text(error).foregroundStyle(Palette.due) }
+        }
+    }
+
+    private func start() {
+        (isMaking, error) = (true, nil)
+        Task {
+            do { code = try await make() } catch { self.error = DeviceAdmin.describe(error) }
+            isMaking = false
+        }
+    }
+}
+
+/// The apps signed in as an agent, each of which can be signed out by itself.
+struct SignInsSection: View {
+    let agent: AgentInfo
+    let admin: DeviceAdmin
+    @Environment(AppModel.self) private var app
+    @State private var leaving: AgentSignIn?
+
+    var body: some View {
+        if !agent.signIns.isEmpty {
+            Section {
+                ForEach(agent.signIns) { s in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.app).foregroundStyle(Palette.ink)
+                            Text(Self.detail(s)).font(PublishForm.detail).foregroundStyle(Palette.muted)
+                        }
+                        .accessibilityElement(children: .combine)
+                        Spacer(minLength: 8)
+                        Button("Sign Out…", role: .destructive) { leaving = s }.buttonStyle(.borderless).accessibilityLabel("Sign out \(s.app)")
+                    }
+                }
+                // On the rows: on the section, its header and footer would each present it too.
+                .confirmationDialog("Sign \(leaving?.app ?? "it") out?", isPresented: Binding { leaving != nil } set: { if !$0 { leaving = nil } }, titleVisibility: .visible, presenting: leaving) { s in
+                    Button("Sign Out", role: .destructive) { admin.signOut(s, of: agent, app) }
+                } message: { _ in Text("It can’t read or change anything until you sign it in again. What it did stays.") }
+            } header: { Text("Signed In") } footer: { Text("These apps act as \(AgentStyle.name(agent.name)), and may do what it may.") }
+        }
+    }
+
+    static func detail(_ s: AgentSignIn) -> String {
+        "\(s.host), signed in \(s.createdAt.formatted(date: .abbreviated, time: .omitted)). " + (s.lastUsed == nil ? "Not used yet." : DeviceAdmin.lastSeen(s.lastUsed, prefix: "Used") + ".")
     }
 }
 

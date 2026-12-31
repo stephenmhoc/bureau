@@ -59,7 +59,7 @@ struct AgentPage: View {
                 accessSections
                 if !stepsFirst, admin.makesAgents, !isOff { setup(agent, standing, address) }
                 if !isOff { AgentSkillsSection(name: name, place: place) }
-                if let agent { manage(agent) } else {
+                if let agent { SignInsSection(agent: agent, admin: admin); manage(agent) } else {
                     Section { Button("Remove", role: .destructive) { AgentDrafts.shared.drop([name]); dismiss() }.disabled(access.isMakingKey) }
                 }
             }
@@ -114,8 +114,8 @@ struct AgentPage: View {
             Section("Not Connecting?") {
                 hint("Its first call comes when it’s first used, so ask \(title) what’s on your list.")
                 hint("The address has to be the whole one below, ending in \(URL(string: address)?.path() ?? "/mcp").")
-                hint("The key goes in as an API key, sent as “Authorization: Bearer”, or into its prompt for secrets. There’s nowhere to sign in.")
-                hint("If you’re not sure the key was pasted, copy a new one below and use that instead.")
+                if admin.canSignIn { hint("Your server’s page has to have said it’s connected to the app. If it didn’t, make a new code below and add it again.") }
+                hint("A key goes in as an API key, sent as “Authorization: Bearer”, or into its prompt for secrets. If you’re not sure it was pasted, copy a new one below.")
             }
         }
     }
@@ -184,8 +184,8 @@ struct AgentPage: View {
                 .alert("Revoke \(title)?", isPresented: $isRevoking) {
                     Button("Revoke", role: .destructive) { admin.revoke(agent, app); dismiss() }
                     Button("Cancel", role: .cancel) {}
-                } message: { Text("Its keys are deleted and it can’t read or change anything. What it did stays.") }
-        } footer: { Text(agent.paused ? "It keeps its key, and goes on from where it was." : "Paused, it can’t read or change anything until you resume it.") }
+                } message: { Text("Its keys are deleted, every app signed in as it is signed out, and it can’t read or change anything. What it did stays.") }
+        } footer: { Text(agent.paused ? "It keeps its key and sign-ins, and goes on from where it was." : "Paused, it can’t read or change anything until you resume it.") }
     }
 }
 
@@ -310,6 +310,7 @@ private struct AgentSteps: View {
     let access: AgentAccessEditor
     let standing: AgentStanding
     @Binding var copied: Date?
+    @Environment(AppModel.self) private var app
     /// On once it connects while I'm here: there may be steps left, and none may go from under my finger.
     @State private var showsAgain: Bool
 
@@ -320,7 +321,7 @@ private struct AgentSteps: View {
 
     var body: some View {
         // Once it has got through, the steps are only for doing it again.
-        let steps = AgentPlace.cloud.steps(address: address), isConnected = standing.isConnected
+        let steps = AgentPlace.cloud.steps(address: address, signsIn: admin.canSignIn), isConnected = standing.isConnected
         if isConnected {
             Section { Toggle("Show the Setup Steps", isOn: $showsAgain.animation()) }
         }
@@ -356,6 +357,12 @@ private struct AgentSteps: View {
                     if f.copies { CopyButton(title: "Copy \(f.name)", text: f.value, isIcon: true).buttonStyle(.borderless) }
                 }
             }
+        case .signInCode:
+            SignInCodeButton(isEnabled: !access.isMakingKey) {
+                guard await access.settle() else { throw CancellationError() }
+                return try await admin.makeSignInCode(name, access.access, app)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.vertical, 4)
         case .key: AgentKeyButton(name: name, agent: agent, admin: admin, access: access, goes: $copied).id(AgentKeyButton.row)
         }
     }

@@ -4,7 +4,7 @@
 #
 #   setup [--public-port 443|8443|10000] [--local-port N]   once: checks that both ports are free, puts three lines in the
 #             host's .env, restarts the server, opens the Funnel for that port, and checks from outside that only /mcp
-#             answers. Again: puts right whatever isn't. It lets nobody in: that's the switch in Settings › Agents, off at first
+#             and signing in for it answer. Again: puts right whatever isn't. It lets nobody in: that's the switch in Settings › Agents, off at first
 #   remove    closes the Funnel for that port, takes the lines out again and restarts the server
 #   status    what's set up, whether the switch is on, and the check from outside
 #
@@ -126,10 +126,12 @@ check_outside() {
 404 POST /x
 404 POST /v1/sync/pull
 404 GET /mac/appcast.xml
-404 GET /.well-known/oauth-protected-resource
+200 GET /.well-known/oauth-protected-resource
+200 GET /.well-known/oauth-authorization-server
+400 GET /authorize
 PATHS
   (( bad == 0 )) || return 1
-  if [[ $ready == 405 ]]; then echo "outside: only /mcp answers, and not without a key"; else echo "outside: it reaches the server, which lets nobody in"; fi
+  if [[ $ready == 405 ]]; then echo "outside: only /mcp and signing in for it answer, and not without a key or a code"; else echo "outside: it reaches the server, which lets nobody in"; fi
 }
 ask() {
   { curl -s -m 15 -w '\n%{http_code}' -X "$1" --resolve "$name:$port:$ip" -H 'Content-Type: application/json' "https://$name:$port$2" </dev/null || true; } | word
