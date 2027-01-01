@@ -120,9 +120,9 @@ import Testing
 
 @Suite struct AccessTests {
     let work = UUID.v7(), personal = UUID.v7()
-    var scout: AgentPolicy { AgentPolicy(name: "scout", permissions: [.suggestTodos, .readTodos], scope: Scope(areas: [work])) }
+    var scout: AgentPolicy { AgentPolicy(name: "scout", permissions: may("create.todos", "read.todos"), scope: Scope(areas: [work])) }
     var claude: AgentPolicy {
-        AgentPolicy(name: "claude-code", permissions: [.suggestTodos, .flagNeedsYou, .completeTodos, .writeNotes], scope: Scope(areas: [work]))
+        AgentPolicy(name: "claude-code", permissions: may("create.todos", "ask", "update.todos.own", "complete.todos.own", "create.notes", "update.notes.own", "delete.notes.own"), scope: Scope(areas: [work]))
     }
     let clock = HLC(millis: 1, counter: 0, node: "x")
 
@@ -130,13 +130,14 @@ import Testing
         Op(actor: .agent(agent: agent, session: "s1"), record: RecordRef(type, .v7()), kind: kind, clock: clock)
     }
 
-    @Test func agentsSuggestButDontAddToMyList() throws {
-        try AccessCheck.check(agentOp("scout", .todo, .create(["title": "Read", "state": "suggested"])), agent: scout, existing: nil, placement: .init(area: work))
-        #expect(throws: OpError.forbidden("agent to-dos start as suggestions, or as Needs you")) {
-            try AccessCheck.check(agentOp("scout", .todo, .create(["title": "Read", "state": "open"])), agent: scout, existing: nil, placement: .init(area: work))
+    @Test func whatAnAgentAddsStartsOpenOrSuggested() throws {
+        for state: Value in ["open", "suggested"] {
+            try AccessCheck.check(agentOp("scout", .todo, .create(["title": "Read", "state": state, "priority": "high"])), agent: scout, existing: nil, placement: .init(area: work))
         }
-        #expect(throws: OpError.forbidden("agents can't place items in my lists")) {
-            try AccessCheck.check(agentOp("scout", .todo, .create(["title": "Read", "state": "suggested", "sortKey": "V"])), agent: scout, existing: nil, placement: .init(area: work))
+        for f: Fields in [["state": "completed"], ["state": "open", "sortKey": "V"], ["state": "open", "focus": true]] {
+            #expect(throws: OpError.self) {
+                try AccessCheck.check(agentOp("scout", .todo, .create(f.merging(["title": "Read"]) { $1 })), agent: scout, existing: nil, placement: .init(area: work))
+            }
         }
     }
 
@@ -167,13 +168,13 @@ import Testing
         let complete = Op.Kind.set(["state": "completed"])
         try AccessCheck.check(agentOp("claude-code", .todo, complete), agent: claude, existing: mine, placement: .init(area: work))
         try AccessCheck.check(agentOp("claude-code", .todo, complete), agent: claude, existing: assigned, placement: .init(area: work))
-        #expect(throws: OpError.forbidden("only to-dos it made or was assigned")) {
+        #expect(throws: OpError.forbidden("can't complete the owner's to-dos")) {
             try AccessCheck.check(agentOp("claude-code", .todo, complete), agent: claude, existing: yours, placement: .init(area: work))
         }
     }
 
     @Test func someAddStraightToMyLists() throws {
-        let p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .addTodos], scope: Scope(areas: [work]))
+        let p = AgentPolicy(name: "claude-code", permissions: may("read.todos", "create.todos", "update.todos.own", "delete.todos.own"), scope: Scope(areas: [work]))
         func check(_ type: RecordType, _ kind: Op.Kind, _ existing: ExistingRecord? = nil) throws(OpError) {
             try AccessCheck.check(agentOp("claude-code", type, kind), agent: p, existing: existing, placement: .init(area: work))
         }
@@ -192,21 +193,22 @@ import Testing
             #expect(throws: OpError.self) { try check(.project, kind, on) }
         }
         #expect(throws: OpError.self) {
-            try AccessCheck.check(agentOp("scout", .project, .create(["title": "x"])), agent: scout, existing: nil, placement: .init(area: work))
+            try AccessCheck.check(agentOp("scout", .project, .create(["title": "x"])), agent: AgentPolicy(name: "scout", permissions: may("read.todos"), scope: .all), existing: nil, placement: .init(area: work))
         }
     }
 
-    @Test func tidyingDatesAndFilesButNoMore() throws {
-        var p = AgentPolicy(name: "claude-code", permissions: [.readTodos], scope: .all)
-        let mine = ExistingRecord(fields: ["title": "Roadmap", "state": "open"], createdBy: .user(device: "mac"), deleted: false, changedByOthers: true)
+    @Test func changingMineIsntCompletingOrGivingAwayOrDeleting() throws {
+        var p = AgentPolicy(name: "claude-code", permissions: may("read.todos"), scope: .all)
+        let mine = ExistingRecord(fields: ["title": "Roadmap", "state": "open"], createdBy: .user(device: "mac"), deleted: false, changedByOwner: true)
         func check(_ kind: Op.Kind, _ existing: ExistingRecord) throws(OpError) {
             try AccessCheck.check(agentOp("claude-code", .todo, kind), agent: p, existing: existing, placement: .init())
         }
         let tidy = Op.Kind.set(["when": "2027-01-04", "tags": .array(["home"]), "project": .ref(.v7())])
         #expect(throws: OpError.self) { try check(tidy, mine) }
-        p.permissions.insert(.tidyLists)
+        p.permissions.insert(.update(.todos, .yours))
         try check(tidy, mine)
-        for f: Fields in [["title": "x"], ["when": "2027-01-04", "title": "x"], ["state": "completed"], ["notes": "x"], ["sortKey": "V"], ["assignee": "claude-code"]] {
+        try check(.set(["when": "2027-01-04", "title": "x", "notes": "x", "priority": "low"]), mine)
+        for f: Fields in [["state": "completed"], ["sortKey": "V"], ["assignee": "claude-code"]] {
             #expect(throws: OpError.self) { try check(.set(f), mine) }
         }
         #expect(throws: OpError.self) { try check(.delete, mine) }
@@ -217,29 +219,24 @@ import Testing
 
     /// Not even of a to-do of its own, unless it may arrange mine.
     @Test func whatsInFocusIsMineToSay() throws {
-        var p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .addTodos, .completeTodos], scope: .all)
+        var p = AgentPolicy(name: "claude-code", permissions: may("read.todos", "create.todos", "update.todos.own", "delete.todos.own", "complete.todos.own"), scope: .all)
         let its = ExistingRecord(fields: ["title": "x", "state": "open"], createdBy: .agent(agent: "claude-code", session: "s"), deleted: false)
         func check(_ kind: Op.Kind, _ existing: ExistingRecord?) throws(OpError) {
             try AccessCheck.check(agentOp("claude-code", .todo, kind), agent: p, existing: existing, placement: .init())
         }
         #expect(throws: OpError.self) { try check(.create(["title": "x", "state": "open", "focus": true]), nil) }
         #expect(throws: OpError.self) { try check(.set(["focus": true]), its) }
-        for one in [Permission.tidyLists, .editMyTodos] {
-            p.permissions = [.readTodos, .addTodos, one]
-            try check(.set(["focus": true, "when": "2027-01-04"]), its)
-        }
-        // Put off along with something that isn't tidying, it still leaves Focus.
-        p.permissions = [.readTodos, .addTodos, .tidyLists]
-        try check(.set(["title": "y", "when": "2027-01-04", "focus": false]), its)
-        #expect(throws: OpError.self) { try check(.set(["title": "y", "focus": true]), its) }
+        p.permissions.insert(.update(.todos, .others))
+        #expect(throws: OpError.self) { try check(.set(["focus": true]), its) }
+        p.permissions.insert(.update(.todos, .yours))
+        try check(.set(["focus": true, "when": "2027-01-04"]), its)
         var done = its
         done.fields["state"] = "completed"
-        p.permissions = [.readTodos, .editMyTodos]
         #expect(throws: OpError.self) { try check(.set(["focus": true]), done) }
     }
 
-    @Test func deletingMineGoesForItsOwnToo() throws {
-        let p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .readNotes, .completeDeleteMine], scope: .all)
+    @Test func completingAndDeletingAnyones() throws {
+        let p = AgentPolicy(name: "claude-code", permissions: may("read.todos", "read.notes", "complete.todos.yours", "complete.todos.others", "delete.todos", "delete.notes"), scope: .all)
         for creator in [Actor.agent(agent: "claude-code", session: "s"), .agent(agent: "muse", session: "s"), .user(device: "mac")] {
             for type in [RecordType.todo, .note] {
                 let r = ExistingRecord(fields: ["title": "x", "state": "open"], createdBy: creator, deleted: false)
@@ -253,10 +250,10 @@ import Testing
     }
 
     @Test func anAgentSaysHowOftenButNotWhenToRemindMe() throws {
-        let p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .tidyLists, .completeTodos], scope: .all)
+        let p = AgentPolicy(name: "claude-code", permissions: may("read.todos", "update.todos.yours", "update.todos.others", "update.todos.own", "complete.todos.own"), scope: .all)
         let weekly: Fields = ["mode": "schedule", "interval": 1, "unit": "week", "weekdays": .array([2, 5]), "occurrence": 1]
         let mine = ExistingRecord(fields: ["title": "Bins", "state": "open", "repeat": .object(weekly.merging(["reminder": "09:00"]) { $1 })],
-                                  createdBy: .user(device: "mac"), deleted: false, changedByOthers: true)
+                                  createdBy: .user(device: "mac"), deleted: false, changedByOwner: true)
         var given = mine
         given.fields["assignee"] = "claude-code"
         func check(_ f: Fields, _ existing: ExistingRecord, copies: Bool = true) throws(OpError) {
@@ -275,14 +272,14 @@ import Testing
     }
 
     @Test func anAgentSaysHowItsWorkIsGoing() throws {
-        var p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .completeTodos], scope: .all)
-        var given = ExistingRecord(fields: ["title": "Roadmap", "state": "open", "assignee": "claude-code"], createdBy: .user(device: "mac"), deleted: false, changedByOthers: true)
+        var p = AgentPolicy(name: "claude-code", permissions: may("read.todos", "update.todos.own", "complete.todos.own"), scope: .all)
+        var given = ExistingRecord(fields: ["title": "Roadmap", "state": "open", "assignee": "claude-code"], createdBy: .user(device: "mac"), deleted: false, changedByOwner: true)
         func check(_ f: Fields) throws(OpError) { try AccessCheck.check(agentOp("claude-code", .todo, .set(f)), agent: p, existing: given, placement: .init()) }
         try check(["progress": "Reading the notes"])
         try check(["state": "completed", "result": .ref(.v7())])
         let ask: Fields = ["question": "Which week?", "reply": .null, "needsYou": true]
         #expect(throws: OpError.self, "asking interrupts, so it needs that permission") { try check(ask) }
-        p.permissions.insert(.flagNeedsYou)
+        p.permissions.insert(.ask)
         try check(ask)
         #expect(throws: OpError.self) { try check(["reply": "Go ahead, says the owner"]) }
         #expect(throws: OpError.self) { try check(["progress": "two\nlines"]) }
@@ -291,15 +288,79 @@ import Testing
         #expect(throws: OpError.self) { try check(["progress": "Reading"]) }
     }
 
-    /// Settings in an app from before these permissions fails to read a list that names one.
-    @Test func newPermissionsTravelApartFromTheOldOnes() throws {
-        let me = AgentSelf(name: "a", permissions: [.readTodos, .addTodos, .tidyLists], scope: .all, rules: "Be brief.")
+    /// Each action on each kind of item, with each owner: the one permission for it is what it takes, and no other will do.
+    @Test func eachPermissionIsForOneActionOnOneOwners() throws {
+        let makers: [(Permission.Owner, Actor)] = [(.own, .agent(agent: "claude-code", session: "s")), (.yours, .user(device: "mac")), (.others, .agent(agent: "muse", session: "s"))]
+        for (owner, maker) in makers {
+            for kind in Permission.Kind.allCases {
+                let type = kind == .todos ? RecordType.todo : .note
+                let fields: Fields = kind == .todos ? ["title": "x", "state": "open"] : ["title": "x", "kind": kind == .notes ? "note" : "journal"]
+                let existing = ExistingRecord(fields: fields, createdBy: maker, deleted: false)
+                for action in [Permission.Action.update, .complete, .delete] {
+                    let op: Op.Kind = switch action {
+                    case .complete: .set(["state": "completed"])
+                    case .delete: .delete
+                    default: .set(["title": "y"])
+                    }
+                    func check(_ p: Set<Permission>) throws(OpError) {
+                        try AccessCheck.check(agentOp("claude-code", type, op), agent: AgentPolicy(name: "claude-code", permissions: p, scope: .all), existing: existing, placement: .init())
+                    }
+                    guard let permission = Permission(action, kind, owner) else {
+                        #expect(throws: OpError.self, "\(action) \(kind) \(owner)") { try check(Set(Permission.allCases)) }
+                        continue
+                    }
+                    try check([permission])
+                    #expect(throws: OpError.self, "\(permission.rawValue)") { try check(Set(Permission.allCases).subtracting([permission])) }
+                }
+                #expect(AgentPolicy(name: "claude-code", permissions: [.read(kind, owner)], scope: .all).mayRead(type, fields, createdBy: maker))
+                #expect(!AgentPolicy(name: "claude-code", permissions: Set(Permission.allCases).subtracting([.read(kind, owner)]), scope: .all).mayRead(type, fields, createdBy: maker))
+            }
+        }
+    }
+
+    @Test func whoseAToDoIsFollowsWhoChangedItAndWhoHasIt() throws {
+        func check(_ f: Fields, _ p: Set<Permission>, by maker: Actor, changed: Bool = false, given: String? = nil) throws(OpError) {
+            var fields: Fields = ["title": "x", "state": "open"]
+            fields["assignee"] = given.map(Value.string)
+            try AccessCheck.check(agentOp("claude-code", .todo, .set(f)), agent: AgentPolicy(name: "claude-code", permissions: p, scope: .all),
+                                  existing: ExistingRecord(fields: fields, createdBy: maker, deleted: false, changedByOwner: changed), placement: .init())
+        }
+        let me = Actor.agent(agent: "claude-code", session: "s"), muse = Actor.agent(agent: "muse", session: "s")
+        // Another agent's that I've changed is mine, to an agent that may change only other agents'.
+        #expect(throws: OpError.self) { try check(["title": "y"], may("read.todos", "update.todos.others"), by: muse, changed: true) }
+        try check(["title": "y"], may("read.todos", "update.todos.yours"), by: muse, changed: true)
+        #expect(throws: OpError.self) { try check(["state": "completed"], may("read.todos", "complete.todos.others"), by: muse, changed: true) }
+        // It may still finish what it made.
+        try check(["state": "completed"], may("read.todos", "complete.todos.own"), by: me, changed: true)
+        #expect(throws: OpError.self) { try check(["state": "completed"], may("read.todos", "complete.todos.own"), by: me, given: "muse") }
+        // Asking is all that `ask` allows.
+        let asks: Set<Permission> = may("read.todos", "ask")
+        try check(["question": "Which?", "needsYou": true, "reply": .null], asks, by: me)
+        #expect(throws: OpError.self) { try check(["progress": "Reading"], asks, by: me) }
+        #expect(throws: OpError.self) { try check(["result": .ref(.v7())], asks, by: me) }
+    }
+
+    @Test func permissionsHaveNamesAndWhatTheyNeed() throws {
+        for one in Permission.allCases { #expect(Permission(rawValue: one.rawValue) == one) }
+        #expect(Set(Permission.allCases.map(\.rawValue)).count == Permission.allCases.count)
+        #expect(Permission.named("read.todos") == Permission.all(.read, .todos) && Permission.named("read") == nil && Permission.named("update.journal.yours") == nil)
+        #expect(Permission.update(.notes, .others).needs == .read(.notes, .others) && Permission.create(.notes).needs == nil)
+        // One this version doesn't know is left out.
+        let me = AgentSelf(name: "a", permissions: may("read.todos", "ask"), scope: .all, rules: "Be brief.")
         let json = try JSONEncoder().encode(me)
-        struct Old: Decodable { var permissions: [String] }
-        #expect(try JSONDecoder().decode(Old.self, from: json).permissions == ["read_todos"])
         #expect(try JSONDecoder().decode(AgentSelf.self, from: json) == me)
-        let later = Data(String(decoding: json, as: UTF8.self).replacingOccurrences(of: "tidy_lists", with: "fly").utf8)
-        #expect(try JSONDecoder().decode(AgentSelf.self, from: later).permissions == [.readTodos, .addTodos])
+        let later = Data(String(decoding: json, as: UTF8.self).replacingOccurrences(of: "\"ask\"", with: "\"fly\"").utf8)
+        #expect(try JSONDecoder().decode(AgentSelf.self, from: later).permissions == may("read.todos"))
+    }
+
+    /// Agents from before keep what they had, and get no more.
+    @Test func oldPermissionsBecomeTheNarrowestThatCoverThem() {
+        #expect(Permission.upgraded(["read_todos", "suggest_todos", "publish"]) == may("read.todos"))
+        #expect(Permission.upgraded(["read_todos", "add_todos", "complete_todos", "flag_needs_you"]) == may("read.todos", "create.todos", "update.todos.own", "complete.todos.own", "delete.todos.own", "ask"))
+        #expect(Permission.upgraded(["read_todos", "tidy_lists"]) == may("read.todos"), "it couldn't change the words")
+        #expect(Permission.upgraded(["read_todos", "tidy_lists", "edit_my_todos"]) == may("read.todos", "update.todos.yours", "update.todos.others"))
+        let all: Set<String> = ["read_todos", "read_notes", "read_journal", "add_todos", "complete_todos", "flag_needs_you", "write_notes", "write_journal", "tidy_lists", "edit_my_todos", "edit_my_notes", "complete_delete_mine"]
+        #expect(Permission.upgraded(all) == Set(Permission.allCases))
     }
 
     @Test func journalNeedsJournalScope() {
@@ -334,7 +395,7 @@ import Testing
     @Test func createOnAnExistingIdIsRefused() throws {
         let ref = RecordRef(.todo, .v7())
         let mine = try Reducer.reduce(Op(actor: .user(device: "mac"), record: ref, kind: .create(["title": "Mine", "state": "open"]), clock: clock), nil) { _ in nil }.state
-        let agent = AgentPolicy(name: "scout", permissions: [.suggestTodos], scope: .all)
+        let agent = AgentPolicy(name: "scout", permissions: may("create.todos"), scope: .all)
         let op = Op(actor: .agent(agent: "scout", session: "s"), record: ref, kind: .create(["title": "pwned", "state": "suggested"]), clock: clock)
         #expect(throws: OpError.forbidden("that record already exists")) {
             try AccessCheck.check(op, agent: agent, existing: ExistingRecord(fields: mine.fields, createdBy: mine.createdBy, deleted: false), placement: .init())
@@ -343,7 +404,7 @@ import Testing
     }
 
     @Test func agentsCantTurnNotesIntoJournalEntries() {
-        let agent = AgentPolicy(name: "scout", permissions: [.writeNotes], scope: .all)
+        let agent = AgentPolicy(name: "scout", permissions: may("create.notes", "update.notes.own", "delete.notes.own"), scope: .all)
         let existing = ExistingRecord(fields: ["kind": "note"], createdBy: .agent(agent: "scout", session: "s"), deleted: false)
         let op = Op(actor: .agent(agent: "scout", session: "s"), record: RecordRef(.note, .v7()), kind: .set(["kind": "nightly_note"]), clock: clock)
         #expect(throws: OpError.forbidden("agents can't change kind")) {
@@ -352,10 +413,10 @@ import Testing
     }
 
     @Test func agentNoteEditsRespectJournalAndDeletion() {
-        let agent = AgentPolicy(name: "scout", permissions: [.writeNotes, .editMyNotes], scope: .all)
+        let agent = AgentPolicy(name: "scout", permissions: may("create.notes", "update.notes.own", "delete.notes.own", "update.notes.yours", "update.notes.others"), scope: .all)
         let edit = Op(actor: .agent(agent: "scout", session: "s"), record: RecordRef(.note, .v7()), kind: .noteEdit(baseRevision: 0, body: "x"), clock: clock)
         let journal = ExistingRecord(fields: ["kind": "journal"], createdBy: .user(device: "mac"), deleted: false)
-        #expect(throws: OpError.forbidden("agents can only edit their own journal entries")) {
+        #expect(throws: OpError.forbidden("agents can only change their own journal entries, and can't delete one the owner has written in")) {
             try AccessCheck.check(edit, agent: agent, existing: journal, placement: .init(isJournal: true))
         }
         let deleted = ExistingRecord(fields: ["kind": "note"], createdBy: .user(device: "mac"), deleted: true)

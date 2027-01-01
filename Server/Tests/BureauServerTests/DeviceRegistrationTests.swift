@@ -179,25 +179,25 @@ import FoundationNetworking
 
     @Test func agentKeys() throws {
         let area = UUID()
-        let key = try auth.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: [.readTodos, .suggestTodos],
+        let key = try auth.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: may("read.todos", "create.todos"),
                                                                 scope: Scope(areas: [area])))
         #expect(key.key.hasPrefix("bur_"))
         let caller = try #require(try auth.caller(forToken: key.key, session: "s1"))
         guard case .agent(let policy, let session) = caller.principal else { Issue.record("not an agent"); return }
-        #expect(policy.name == "claude-code" && policy.permissions == [.readTodos, .suggestTodos] && policy.scope.areas == [area])
+        #expect(policy.name == "claude-code" && policy.permissions == may("read.todos", "create.todos") && policy.scope.areas == [area])
         #expect(session == "s1" && !caller.isOwner && caller.rateKey == "agent/claude-code")
 
         // A second key needs the agent's own policy: neither wider nor narrower access is granted by surprise.
-        for (permissions, scope) in [([.publish], Scope.all), ([.readTodos], Scope(areas: [area])),
-                                     ([.readTodos, .suggestTodos], Scope())] as [([Permission], Scope)] {
+        for (permissions, scope) in [(may(), Scope.all), (may("read.todos"), Scope(areas: [area])),
+                                     (may("read.todos", "create.todos"), Scope())] as [([Permission], Scope)] {
             #expect(throws: AuthError.agentDiffers) {
                 try auth.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: permissions, scope: scope))
             }
         }
-        let second = try auth.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: [.suggestTodos, .readTodos],
+        let second = try auth.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: may("create.todos", "read.todos"),
                                                                    scope: Scope(areas: [area])))
         guard case .agent(let p2, _) = try auth.caller(forToken: second.key)?.principal else { Issue.record("no agent"); return }
-        #expect(p2.permissions == [.readTodos, .suggestTodos])
+        #expect(p2.permissions == may("read.todos", "create.todos"))
         #expect(try auth.list(caller: owner).agents.first?.keys == 2)
 
         try auth.setPaused(agent: "claude-code", true)
@@ -210,7 +210,7 @@ import FoundationNetworking
     }
 
     @Test func anAgentsKindAndNewKeys() throws {
-        func make(_ name: String = "muse", remote: Bool? = true, replaces: Bool? = nil, _ permissions: [Permission] = [.readTodos]) throws -> String {
+        func make(_ name: String = "muse", remote: Bool? = true, replaces: Bool? = nil, _ permissions: [Permission] = may("read.todos")) throws -> String {
             try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: .all, kind: "muse", remote: remote, replaces: replaces)).key
         }
         let first = try make()
@@ -222,7 +222,7 @@ import FoundationNetworking
         // Whether it may connect from the web can't change under a key it has.
         #expect(throws: AuthError.agentDiffers) { try make(remote: false) }
         // A refused request leaves the old key working.
-        #expect(throws: AuthError.agentDiffers) { try make(replaces: true, [.publish]) }
+        #expect(throws: AuthError.agentDiffers) { try make(replaces: true, may()) }
         #expect(try auth.caller(forToken: first) != nil)
 
         let second = try make(remote: nil)
@@ -236,7 +236,7 @@ import FoundationNetworking
     }
 
     @Test func agentKeysExpire() throws {
-        let key = try auth.createAgentKey(CreateAgentKeyRequest(name: "nightly", permissions: [.readNotes], scope: .all,
+        let key = try auth.createAgentKey(CreateAgentKeyRequest(name: "nightly", permissions: may("read.notes"), scope: .all,
                                                                 expiresAt: Date().addingTimeInterval(60)))
         #expect(try auth.caller(forToken: key.key) != nil)
         #expect(try auth.caller(forToken: key.key, now: Date().addingTimeInterval(61)) == nil)
@@ -352,7 +352,7 @@ import FoundationNetworking
         let h = try Harness()
         try await h.run { url in
             let mac = h.client(url, device: "mac")
-            let key = try await mac.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: [.readTodos, .suggestTodos],
+            let key = try await mac.createAgentKey(CreateAgentKeyRequest(name: "claude-code", permissions: may("read.todos", "create.todos"),
                                                                          scope: Scope(unfiled: true)))
             var agent = SealedClient(baseURL: url, keyConfig: h.parts.config.keys.config, token: key.key)
             agent.agentSession = "s-1"
@@ -381,13 +381,20 @@ import FoundationNetworking
         let h = try Harness(), work = UUID()
         try await h.run { url in
             let mac = h.client(url, device: "mac")
-            let key = try await mac.createAgentKey(CreateAgentKeyRequest(name: "scout", permissions: [.readTodos], scope: .all)).key
+            let key = try await mac.createAgentKey(CreateAgentKeyRequest(name: "scout", permissions: may("read.todos"), scope: .all)).key
             let agent = SealedClient(baseURL: url, keyConfig: h.parts.config.keys.config, token: key)
-            try await mac.setAccess(agent: "scout", permissions: [.readNotes, .suggestTodos], scope: Scope(areas: [work]))
+            try await mac.setAccess(agent: "scout", permissions: may("read.notes", "create.todos"), scope: Scope(areas: [work]))
             let me = try await agent.agentSelf()
-            #expect(me.permissions == [.readNotes, .suggestTodos] && me.scope == Scope(areas: [work]))
+            #expect(me.permissions == may("read.notes", "create.todos") && me.scope == Scope(areas: [work]))
             let listed = try await mac.devices().agents.first
-            #expect(listed?.permissions.count == 2 && listed?.scope == Scope(areas: [work]))
+            #expect(listed?.permissions.count == 4 && listed?.scope == Scope(areas: [work]))
+            await #expect(throws: SealedClient.Failure.server(status: 400, error: "delete.notes.yours needs read.notes.yours too")) {
+                try await mac.setAccess(agent: "scout", permissions: [.delete(.notes, .yours)], scope: .all)
+            }
+            // An app from before 0.11 is told what to do about it.
+            let old = try await mac.send(BinaryHTTP.Request(method: "POST", authority: Wire.innerAuthority, path: Wire.Route.agentAccess, headers: [("content-type", "application/json")],
+                                                            body: Data(#"{"name":"scout","permissions":["read_todos"],"scope":{"everything":true,"areas":[],"projects":[],"journal":false,"unfiled":false}}"#.utf8)))
+            #expect(old.status == 400 && String(decoding: old.body, as: UTF8.self).contains("Update Bureau"))
             // It can't give itself more, and only an agent there is can be changed.
             await #expect(throws: SealedClient.Failure.server(status: 403, error: "only a device with the whole library can manage devices")) {
                 try await agent.setAccess(agent: "scout", permissions: Permission.allCases, scope: .all)
@@ -464,20 +471,24 @@ import FoundationNetworking
         }
     }
 
-    @Test func anUpdateMakesTheJournalOnePermissionAndRaisesTheOldNoteLimit() throws {
+    /// Agents a server from before made have what they had, said the new way.
+    @Test func anUpdateKeepsWhatEachAgentMay() throws {
         let db = try DatabaseQueue(), old = try AuthStore(db: db)
-        func add(_ name: String, _ permissions: [Permission], notes: Int?) throws {
-            _ = try old.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: .all, limits: notes.map { AgentLimits(suggestions: 100, needsYou: 10, notes: $0) }))
+        func add(_ name: String, _ permissions: [String], notes: Int?) throws {
+            _ = try old.createAgentKey(CreateAgentKeyRequest(name: name, permissions: [], scope: .all, limits: notes.map { AgentLimits(suggestions: 100, needsYou: 10, notes: $0) }))
+            try db.write { try $0.execute(sql: "UPDATE agent SET permissions = ? WHERE name = ?", arguments: [String(decoding: JSONEncoder().encode(permissions), as: UTF8.self), name]) }
         }
-        try add("reads", [.readTodos, .readJournal], notes: 40)
-        try add("writes", [.writeJournal], notes: 25)
-        try add("neither", [.readTodos], notes: nil)
-        // As a server from before it left them.
-        try db.write { try $0.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'auth-v6 one journal permission'") }
+        try add("reads", ["read_todos", "read_journal"], notes: 40)
+        try add("writes", ["write_journal"], notes: 25)
+        try add("neither", ["read_todos"], notes: nil)
+        try db.write { try $0.execute(sql: "DELETE FROM grdb_migrations WHERE identifier LIKE 'auth-v6%' OR identifier LIKE 'auth-v8%'") }
         let agents = try AuthStore(db: db).list(caller: UUID()).agents
         #expect(agents.map(\.name) == ["neither", "reads", "writes"])
-        #expect(agents.map { Set($0.permissions) } == [[.readTodos], [.readTodos, .readJournal, .writeJournal], [.readJournal, .writeJournal]])
+        let journal: Set<Permission> = may("read.journal", "create.journal", "update.journal.own", "delete.journal.own")
+        let todos: Set<Permission> = may("read.todos")
+        #expect(agents.map { Set($0.permissions) } == [todos, journal.union(todos), journal])
         #expect(agents.map(\.limits?.notes) == [20, 200, 25], "one I set stays")
         #expect(agents[1].limits?.suggestions == 100)
+        #expect(try AuthStore(db: db).list(caller: UUID()).agents == agents, "once")
     }
 }

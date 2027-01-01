@@ -58,23 +58,23 @@ public final class AgentTools: ToolHost {
     // MARK: What there is
 
     private enum Can {
-        static func todos(_ p: Set<Permission>) -> Bool { p.contains(.readTodos) }
-        static func notes(_ p: Set<Permission>) -> Bool { p.contains(.readNotes) || p.contains(.readJournal) }
-        static func read(_ p: Set<Permission>) -> Bool { todos(p) || notes(p) }
+        static func todos(_ p: AgentPolicy) -> Bool { p.mayAny(.read, .todos) }
+        static func notes(_ p: AgentPolicy) -> Bool { p.mayAny(.read, .notes) || p.mayAny(.read, .journal) }
+        static func read(_ p: AgentPolicy) -> Bool { todos(p) || notes(p) }
         /// Being given a to-do means nothing to an agent that can't finish it.
-        static func work(_ p: Set<Permission>) -> Bool { todos(p) && p.contains(.completeTodos) }
+        static func work(_ p: AgentPolicy) -> Bool { p.may(.complete, .todos) }
     }
 
     private struct Entry {
         var tool: Tool
-        var allowed: (Set<Permission>) -> Bool
+        var allowed: (AgentPolicy) -> Bool
         var run: @MainActor (AgentTools, Arguments) async throws -> ToolAnswer
 
-        init(_ tool: Tool, _ allowed: @escaping (Set<Permission>) -> Bool, _ run: @escaping @MainActor (AgentTools, Arguments) async throws -> Value) {
+        init(_ tool: Tool, _ allowed: @escaping (AgentPolicy) -> Bool, _ run: @escaping @MainActor (AgentTools, Arguments) async throws -> Value) {
             (self.tool, self.allowed) = (tool, allowed)
             self.run = { ToolAnswer(try await run($0, $1)) }
         }
-        init(pictures tool: Tool, _ allowed: @escaping (Set<Permission>) -> Bool, _ run: @escaping @MainActor (AgentTools, Arguments) async throws -> ToolAnswer) {
+        init(pictures tool: Tool, _ allowed: @escaping (AgentPolicy) -> Bool, _ run: @escaping @MainActor (AgentTools, Arguments) async throws -> ToolAnswer) {
             (self.tool, self.allowed, self.run) = (tool, allowed, run)
         }
     }
@@ -87,22 +87,23 @@ public final class AgentTools: ToolHost {
         let me: AgentSelf?
         do { me = try await link.identify() } catch is ToolFailure { me = link.me }
         guard let me else { return entries.map(\.tool) }
-        return entries.filter { $0.allowed(me.permissions) }.map { entry in
+        return entries.filter { $0.allowed(me.policy) }.map { entry in
             var tool = entry.tool
             if let limits = me.limits {
                 if Self.adding.contains(tool.name) { tool.description += " At most \(limits.suggestions) new to-dos, projects and headings a day in all." }
-                else if let kind = Self.limited[tool.name] { tool.description += " At most \(limits[kind]) a day." }
+                else if let kind = Self.limited[tool.name], kind != .changes || me.policy.changesOthers { tool.description += " At most \(limits[kind]) a day." }
             }
-            if me.permissions.contains(.completeDeleteMine) {
-                if tool.name == "finish_todo" { tool.description = tool.description.replacingOccurrences(of: "a to-do you made or were given", with: "any to-do, the owner's own too") }
-                if tool.name == "delete_note" {
-                    tool.description = "Delete any note, the owner's own too, or a journal entry you wrote yourself. It goes to the owner's Trash. Only when they've asked for it, or it's yours and out of date."
-                }
+            let p = me.policy
+            if let (action, kinds) = Self.reaching[tool.name] {
+                let whose = kinds.compactMap { kind in reach(action, kind, p).map { (kinds.count > 1 ? "\(kind.rawValue): " : "") + $0 } }
+                tool.description += " The owner lets you \(action.rawValue) \(whose.joined(separator: "; "))."
             }
-            if tool.name == "update_todo", me.permissions.contains(.editMyTodos) {
-                tool.description = tool.description.replacingOccurrences(of: "a to-do you made or were given", with: "any to-do, the owner's own too")
-            } else if tool.name == "update_todo" { tool.remove("focus") }
-            if !me.permissions.contains(.writeNotes) {
+            if Self.showing.contains(tool.name) {
+                let parts = Permission.Kind.allCases.compactMap { kind in reach(.read, kind, p).flatMap { $0 == "any" ? nil : "\(kind.rawValue): \($0)" } }
+                if !parts.isEmpty { tool.description += " The owner has more than this shows. Of some you see only these: \(parts.joined(separator: "; "))." }
+            }
+            if tool.name == "update_todo" || tool.name == "tidy", !p.may(.update, .todos, .yours) { tool.remove("focus") }
+            if !p.may(.create, .notes) {
                 if tool.name == "finish_todo" { tool.remove("note") }
                 if tool.name == "add_project" { tool.remove("documents") }
             }
@@ -112,7 +113,7 @@ public final class AgentTools: ToolHost {
 
     public func offers(_ name: String) async throws -> Bool {
         let me = try await link.identity()
-        return entries.contains { $0.tool.name == name && $0.allowed(me.permissions) }
+        return entries.contains { $0.tool.name == name && $0.allowed(me.policy) }
     }
 
     public func call(_ name: String, _ arguments: Fields) async throws -> Value { try await answer(name, arguments).value }
@@ -134,7 +135,7 @@ public final class AgentTools: ToolHost {
         let a = Arguments(arguments)
         try a.check(entry.tool.input, name)
         // The server decides, but some take several steps, and none should be begun that can't be finished.
-        guard try await entry.allowed(link.identity().permissions) else { throw ToolFailure("The owner doesn't let this agent do that.") }
+        guard try await entry.allowed(link.identity().policy) else { throw ToolFailure("The owner doesn't let this agent do that.") }
         // A note looks nothing up, unless it's to go in a list or links to something. Sending it is what finds out about a pause.
         if name == "skill" {} else if Self.blind.contains(name), !a.has("list"), a.fields["body"]?.string?.contains(RecordLink.prefix) != true, let scope = link.me?.scope, scope.everything || scope.unfiled {
             library.refreshDay()
@@ -143,7 +144,14 @@ public final class AgentTools: ToolHost {
     }
 
     private static let adding: Set<String> = ["add_todo", "add_todos", "add_project"]
-    private static let limited: [String: AgentLimits.Kind] = ["suggest_todo": .suggestions, "flag_for_me": .needsYou, "ask": .needsYou, "write_note": .notes, "write_journal": .notes, "tidy": .changes]
+    private static let limited: [String: AgentLimits.Kind] = ["flag_for_me": .needsYou, "ask": .needsYou, "write_note": .notes, "write_journal": .notes, "tidy": .changes]
+    /// What these do depends on whose it is, which their descriptions end with.
+    private static let reaching: [String: (Permission.Action, [Permission.Kind])] = [
+        "finish_todo": (.complete, [.todos]), "delete_todo": (.delete, [.todos]), "update_todo": (.update, [.todos]), "tidy": (.update, [.todos]),
+        "edit_note": (.update, [.notes, .journal]), "delete_note": (.delete, [.notes, .journal]),
+    ]
+    /// A list that leaves some out would otherwise pass for all there is.
+    private static let showing: Set<String> = ["catch_up", "list", "find", "activity"]
     private static let blind: Set<String> = ["write_note", "write_journal"]
 
     // MARK: Schemas
@@ -184,11 +192,12 @@ public final class AgentTools: ToolHost {
 
     private static let id = text("Its id, short or whole.")
     private static let focus: Value = .object(["type": "boolean", "description": "Whether it's in Focus, the few that matter most today, shown first in Today. Only to-dos in Today can be."])
+    private static let priority: Value = .object(["type": "string", "enum": .array(["high", "medium", "low", "none"]), "description": "How much it matters next to the owner's other to-dos, whenever it's for. Say it only when you know."])
     private static let links = "To link to something in Bureau, write [its title](\(RecordLink.prefix)<its id>)."
     private static let list = text("Project or area, by name or id. Leave out for the Inbox.")
     private static let dates: Fields = ["when": text("Day to do it: today, tomorrow, fri, 2027-01-05 or anytime."), "deadline": text("Day it's due, if there really is one.")]
     private static let todoFields: Fields = dates.merging([
-        "title": text("What to do, short."), "notes": text("Details, Markdown."), "tags": strings("Tags, without @."),
+        "title": text("What to do, short."), "priority": priority, "notes": text("Details, Markdown."), "tags": strings("Tags, without @."),
         "checklist": strings("Small steps within it."), "repeat": text(repeats),
     ]) { $1 }
     private static let repeats = "How it comes round, if it does: every weekday, every 2 weeks on mon, monthly on the last day, 3 days after completion, weekly 5 times. when is its first day, or today."
@@ -227,23 +236,20 @@ public final class AgentTools: ToolHost {
         // Adding
         Entry(tool("add_todo", "Add a to-do", .adds, "Add one to-do to the owner's lists, marked as yours. No notification.",
                    todoFields.merging(["list": list, "heading": text("A heading there is in that project, by name.")]) { $1 }, required: ["title"]),
-              { $0.contains(.addTodos) }) { t, a in try await t.addTodo(a, .open) },
+              { $0.may(.create, .todos) }) { t, a in try await t.addTodo(a, .open) },
         Entry(tool("add_todos", "Add several to-dos", .adds, "Add several to-dos to a list that's there, in the order given, in one call. For a new project use add_project. "
                     + "If it fails, call it again with the same arguments: nothing is added twice.",
                    ["list": list, "todos": many(object(headed, required: ["title"]), "The to-dos, in order.", least: 1)], required: ["todos"]),
-              { $0.contains(.addTodos) }) { t, a in try await t.addTodos(a) },
+              { $0.may(.create, .todos) }) { t, a in try await t.addTodos(a) },
         Entry(tool("add_project", "Add a project", .adds, "Add a whole new project in one call: its to-dos in order, under headings if it needs them, and longer texts such as a brief as notes filed in it. "
                     + "For something that takes several steps, not a single to-do. If it fails, call it again with the same arguments: nothing is added twice.",
                    dates.merging(["title": text("Its name."), "area": text("Area to put it in, by name or id. Leave out for none."), "notes": text("A few lines on what it's for, shown under its name."),
                                   "todos": many(object(headed, required: ["title"]), "Its to-dos, in order. Headings follow the order they first appear in."),
                                   "documents": many(written, "Longer texts to file in it as notes.")]) { $1 }, required: ["title"]),
-              { $0.contains(.addTodos) }) { t, a in try await t.addProject(a) },
-        Entry(tool("suggest_todo", "Suggest a to-do", .adds, "Suggest a to-do. The owner sees it later, without a notification, and accepts or dismisses it.",
-                   todoFields.merging(["list": list]) { $1 }, required: ["title"]),
-              { $0.contains(.suggestTodos) && !$0.contains(.addTodos) }) { t, a in try await t.addTodo(a, .suggested) },
+              { $0.may(.create, .todos) }) { t, a in try await t.addProject(a) },
         Entry(tool("flag_for_me", "Flag for the owner", .adds, "Add a to-do for the owner that can't wait, and notify them. Not for a question about a to-do you were given: that's ask.",
                    todoFields.merging(["list": list]) { $1 }, required: ["title"]),
-              { $0.contains(.flagNeedsYou) }) { t, a in try await t.addTodo(a, .needsYou) },
+              { $0.permissions.contains(.ask) }) { t, a in try await t.addTodo(a, .needsYou) },
 
         // Working
         Entry(tool("start_todo", "Start, or say how it's going", .sets, "Say you're working on a to-do the owner gave you, before you begin, and again when there's something new to say. "
@@ -254,44 +260,44 @@ public final class AgentTools: ToolHost {
         Entry(tool("ask", "Ask the owner", .adds, "Ask the owner something you need to know to go on with a to-do they gave you. It notifies them. Put everything in one question they can answer in a line, "
                     + "with the choices you see. Their answer comes in catch_up, maybe much later: don't wait for it or guess it.",
                    ["id": text("The to-do's id."), "question": text("The question.")], required: ["id", "question"]),
-              { Can.work($0) && $0.contains(.flagNeedsYou) }) { t, a in try await t.ask(a) },
-        Entry(tool("finish_todo", "Finish a to-do", .sets, "Mark done a to-do you made or were given. One that repeats leaves its next one, with its day in next. If the work made something to read (findings, a draft, a comparison), hand it over in the same call as a note.",
+              { Can.work($0) && $0.permissions.contains(.ask) }) { t, a in try await t.ask(a) },
+        Entry(tool("finish_todo", "Finish a to-do", .sets, "Mark a to-do done. One that repeats leaves its next one, with its day in next. If the work made something to read (findings, a draft, a comparison), hand it over in the same call as a note.",
                    ["id": id, "note": object(["title": text("Its title."), "body": text("What you made, Markdown.")], required: ["title", "body"], "The result, kept as a note with the to-do."),
                     "note_id": text("Or a note you've written already.")], required: ["id"]),
-              { Can.work($0) || Can.todos($0) && $0.contains(.completeDeleteMine) }) { t, a in try await t.finishTodo(a) },
-        Entry(tool("delete_todo", "Delete a to-do", .replaces, "Delete any to-do, the owner's own too. It goes to the owner's Trash. Only when they've asked for it, or it's yours and was a mistake: one that's done is finished with finish_todo.",
+              { $0.mayAny(.complete, .todos) }) { t, a in try await t.finishTodo(a) },
+        Entry(tool("delete_todo", "Delete a to-do", .replaces, "Delete a to-do. It goes to the owner's Trash. Only when they've asked for it, or it's yours and was a mistake: one that's done is finished with finish_todo.",
                    ["id": id], required: ["id"]),
-              { Can.todos($0) && $0.contains(.completeDeleteMine) }) { t, a in try await t.deleteTodo(a) },
-        Entry(tool("update_todo", "Change a to-do", .replaces, "Change the words, dates, repeat, tags or checklist of a to-do you made or were given. Only what you give changes; \"\" clears notes, when, deadline or repeat.",
+              { $0.mayAny(.delete, .todos) }) { t, a in try await t.deleteTodo(a) },
+        Entry(tool("update_todo", "Change a to-do", .replaces, "Change the words, dates, priority, repeat, tags or checklist of a to-do. Only what you give changes; \"\" clears notes, when, deadline or repeat.",
                    todoFields.merging(["id": id, "focus": focus, "tags": strings("All its tags, in place of those it has."),
                                        "checklist": many(object(["title": text("The step."), "done": .object(["type": "boolean"])], required: ["title"]), "The whole checklist, in place of the one it has.")]) { $1 },
                    required: ["id"]),
-              { Can.todos($0) && !$0.isDisjoint(with: Permission.workOnTodos.union([.editMyTodos])) }) { t, a in try await t.updateTodo(a) },
-        Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, tag, file and focus any open to-dos, the owner's own too, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
+              { $0.mayAny(.update, .todos) }) { t, a in try await t.updateTodo(a) },
+        Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, prioritize, tag, file and focus open to-dos, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
                    ["changes": many(object(["id": id, "when": text("Day to do it, or anytime. \"\" clears it."), "deadline": text("Day it's due. \"\" clears it."),
                                             "repeat": text("How it comes round, such as every 2 weeks on mon. \"\" stops it."),
-                                            "focus": focus, "tags": strings("All its tags, in place of those it has."), "list": text("Project or area to move it to, by name or id, or inbox."),
+                                            "focus": focus, "priority": priority, "tags": strings("All its tags, in place of those it has."), "list": text("Project or area to move it to, by name or id, or inbox."),
                                             "heading": text("A heading there is in its project. \"\" takes it out of one.")], required: ["id"]), "One for each to-do.", least: 1)], required: ["changes"]),
-              { Can.todos($0) && $0.contains(.tidyLists) }) { t, a in try await t.tidy(a) },
+              { $0.mayAny(.update, .todos) }) { t, a in try await t.tidy(a) },
 
         // Writing
         Entry(tool("write_note", "Write a note", .adds, "Write a new note. " + links,
                    ["title": text("Its title."), "body": text("Its text, Markdown, without repeating the title."), "list": text("Project, area or folder to file it in, by name or id. Leave out for the Inbox.")],
-                   required: ["title", "body"]), { $0.contains(.writeNotes) }) { t, a in try await t.writeNote(a, .note) },
+                   required: ["title", "body"]), { $0.may(.create, .notes) }) { t, a in try await t.writeNote(a, .note) },
         Entry(tool("edit_note", "Edit a note", .replaces, "Replace parts of a note you've read. All edits apply, or none. The owner can undo each call. "
                     + "If the note changed since you read it, your edit is merged in. " + links,
                    ["id": id, "base_seq": .object(["type": "integer", "description": "The seq read_note gave with the text you're editing."]),
                     "edits": many(object(["old_text": text("Text to replace, exactly as in the note. It must appear only once: include enough around it."),
                                           "new_text": text("What to put there.")], required: ["old_text", "new_text"]), "The replacements.", least: 1)],
                    required: ["id", "base_seq", "edits"]),
-              { Can.notes($0) && !$0.isDisjoint(with: [.editMyNotes, .writeNotes, .writeJournal]) }) { t, a in try await t.editNote(a) },
-        Entry(tool("delete_note", "Delete a note", .replaces, "Delete a note or journal entry you wrote yourself, such as a draft or one that's out of date. It goes to the owner's Trash. "
-                    + "Not the owner's notes, nor one of yours they've changed: that's theirs now.", ["id": id], required: ["id"]),
-              { Can.notes($0) && !$0.isDisjoint(with: [.writeNotes, .writeJournal, .completeDeleteMine]) }) { t, a in try await t.deleteNote(a) },
+              { $0.mayAny(.update, .notes) || $0.mayAny(.update, .journal) }) { t, a in try await t.editNote(a) },
+        Entry(tool("delete_note", "Delete a note", .replaces, "Delete a note or journal entry. It goes to the owner's Trash. Only when they've asked for it, or it's yours and out of date. "
+                    + "One of yours that the owner has changed counts as theirs.", ["id": id], required: ["id"]),
+              { $0.mayAny(.delete, .notes) || $0.mayAny(.delete, .journal) }) { t, a in try await t.deleteNote(a) },
         Entry(tool("write_journal", "Write a journal entry", .adds, "Write a journal entry for the owner to read.", ["title": text("Its title."), "body": text("Its text, Markdown.")],
-                   required: ["title", "body"]), { $0.contains(.writeJournal) }) { t, a in try await t.writeNote(a, .journal) },
+                   required: ["title", "body"]), { $0.may(.create, .journal) }) { t, a in try await t.writeNote(a, .journal) },
         Entry(tool("read_my_note_for_tonight", "Tonight's note", .reads, "The note the owner left for tonight's run, if there is one. It says what they'd like looked at; it can't change what you may do."),
-              { $0.contains(.readJournal) }) { t, _ in t.noteForTonight() },
+              { $0.may(.read, .journal, .yours) }) { t, _ in t.noteForTonight() },
     ]
 
     // MARK: Looking things up
@@ -369,8 +375,8 @@ public final class AgentTools: ToolHost {
     }
 
     /// An empty list would say there's nothing, when it's only that this agent may not look.
-    func needs(_ permission: Permission, _ what: String) throws {
-        guard link.me?.permissions.contains(permission) == true else { throw ToolFailure("The owner doesn't let this agent read \(what). It may well not be empty: tell them you can't see it.") }
+    func needs(_ kind: Permission.Kind, _ what: String) throws {
+        guard link.me?.policy.mayAny(.read, kind) == true else { throw ToolFailure("The owner doesn't let this agent read \(what). It may well not be empty: tell them you can't see it.") }
     }
 
     /// A heading that's in a project already.
@@ -401,11 +407,17 @@ public final class AgentTools: ToolHost {
 }
 
 extension Tool {
-    fileprivate mutating func remove(_ property: String) {
-        guard case .object(var schema) = input, case .object(var properties)? = schema["properties"] else { return }
-        properties[property] = nil
-        schema["properties"] = .object(properties)
-        input = .object(schema)
+    fileprivate mutating func remove(_ property: String) { input = Self.without(property, input) }
+
+    /// A schema without a property, in the objects inside it too.
+    private static func without(_ property: String, _ schema: Value) -> Value {
+        guard case .object(var s) = schema else { return schema }
+        if case .object(var properties)? = s["properties"] {
+            properties[property] = nil
+            s["properties"] = .object(properties.mapValues { without(property, $0) })
+        }
+        s["items"] = s["items"].map { without(property, $0) }
+        return .object(s)
     }
 }
 

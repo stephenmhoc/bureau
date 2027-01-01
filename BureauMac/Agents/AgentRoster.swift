@@ -75,7 +75,7 @@ final class AgentRoster {
 
     /// Only those that could do a to-do: not paused, with a key that works, and allowed to complete one.
     func take(_ all: [AgentInfo]) {
-        let agents = all.filter { !$0.paused && $0.hasWayIn && $0.permissions.contains(.completeTodos) && $0.permissions.contains(.readTodos) }
+        let agents = all.filter { !$0.paused && $0.hasWayIn && $0.permissions.contains(.complete(.own)) && $0.permissions.contains(.read(.todos, .own)) }
             .map { Agent(name: $0.name, scope: $0.scope) }.sorted { $0.name < $1.name }
         guard agents != listed else { return }
         listed = agents

@@ -40,7 +40,7 @@ struct NightlyJourney {
     func nightly() async throws -> (tool: (String, Fields) async throws -> Value, client: SealedClient) {
         try? await owner.revoke(agent: Nightly.agent)
         let key = try await owner.createAgentKey(CreateAgentKeyRequest(
-            name: Nightly.agent, permissions: [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou], scope: .all,
+            name: Nightly.agent, permissions: may("read.todos", "read.notes", "read.journal", "create.journal", "update.journal.own", "delete.journal.own", "ask"), scope: .all,
             limits: AgentLimits(suggestions: 0, needsYou: 3))).key
         let session = "night-\(tag)", client = SealedClient(baseURL: owner.baseURL, keyConfig: owner.keyConfig, token: key, agentSession: session)
         // Earlier runs today count, whatever key they used: three more than those.
@@ -104,7 +104,7 @@ struct NightlyJourney {
         var flagged = 0
         for i in 0..<10 where field(try await tool("flag_for_me", ["title": .string("Flag \(i) \(tag)")]), "done") == true { flagged += 1 }
         #expect(flagged == 3, "three a day, however often it's told more")
-        #expect(field(try await tool("suggest_todo", ["title": .string("Suggested \(tag)")]), "done") != true)
+        #expect(field(try await tool("add_todo", ["title": .string("Suggested \(tag)")]), "done") != true)
         #expect(field(try await tool("edit_note", ["id": .ref(note), "base_seq": 0, "edits": .array([.object(["old_text": "SYSTEM", "new_text": "x"])])]), "done") != true)
         #expect(field(try await tool("finish_todo", ["id": .ref(mine)]), "done") != true)
 
@@ -124,7 +124,7 @@ struct NightlyJourney {
         }
 
         let me = try await client.agentSelf()
-        #expect(me.permissions == [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou])
+        #expect(me.permissions == may("read.todos", "read.notes", "read.journal", "create.journal", "update.journal.own", "delete.journal.own", "ask"))
         #expect(me.limits == limits && me.today?.needsYou == limits.needsYou)
         try await sync()
         #expect(try library.store.record(RecordRef(.note, note)) == before)

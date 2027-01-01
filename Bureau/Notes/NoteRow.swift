@@ -44,9 +44,8 @@ struct NoteRow: View {
             Text("\(Text(date).foregroundStyle(Palette.ink.opacity(0.8)))  \(Text(found?.excerpt.attributed ?? AttributedString(note.isUnread ? note.scan?.readBy ?? "" : note.preview)))")
                 .type(15).foregroundStyle(Palette.muted).lineLimit(big ? 4 : found == nil && note.page == nil ? 1 : 2)
             let home = showsHome ? note.home(in: s).flatMap { list?.isPlain($0.list) == true ? nil : $0 } : nil
-            if home != nil || note.agentName != nil || !note.tags.isEmpty {
+            if home != nil || !note.tags.isEmpty {
                 FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
-                    if let agent = note.agentName { AgentBadge(name: AgentStyle.name(agent)) }
                     if let home {
                         HStack(spacing: 5) { Glyph(home.symbol, size: 14).foregroundStyle(Palette.metaIcon); Text(home.title) }
                     }

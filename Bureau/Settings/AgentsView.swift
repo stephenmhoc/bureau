@@ -25,7 +25,7 @@ extension DeviceAdmin {
         return list
     }
     /// Whether the server can be asked to make agents, and change what they may do.
-    var makesAgents: Bool { agentList?.agentFeatures != nil }
+    var makesAgents: Bool { agentList?.agentFeatures ?? 0 >= 3 }
 
     /// Keeps the list fresh while a page of Settings › Agents shows it, without starting from nothing on each.
     func keepFresh(_ app: AppModel) async {
@@ -53,21 +53,11 @@ struct AgentsView: View {
             if let unsaved { Section { Text(unsaved).foregroundStyle(Palette.due) } }
             if let list = admin.agentList, !isLimited {
                 agents(list.agents.sorted { $0.name < $1.name })
-                if admin.makesAgents {
-                    if list.hasSwitch { CloudAgentsSection(list: list, admin: admin) }
-                }
             } else if admin.error == nil, !isLimited {
                 HStack(spacing: 10) { ProgressView(); Text("Loading…").foregroundStyle(.secondary) }
             }
             if let library = app.library, library.isWhole {
-                Section {
-                    NavigationLink { HouseRulesView(library: library) } label: {
-                        LabeledContent("House Rules", value: library.agentRules.allSatisfy(\.isWhitespace) ? "None" : "")
-                    }
-                } footer: {
-                    Text("What you want every agent to know, such as “no meetings on Fridays”. Each reads it when it starts.")
-                }
-                AgentTimeZoneSection(library: library)
+                Section { NavigationLink("All Agents") { AllAgentsPage(library: library, admin: admin) } }
             }
         }
         .navigationTitle("Agents").navigationBarTitleDisplayMode(.inline)
@@ -90,14 +80,14 @@ struct AgentsView: View {
         return Section {
             ForEach(known) { a in
                 let standing = AgentStanding(a)
-                Button { shown = a.name } label: { AgentRow(title: a.title, detail: standing.text, isConnected: standing.isConnected, reach: AgentAccess(a.permissions, a.scope).reach) }.buttonStyle(.plain)
+                Button { shown = a.name } label: { AgentRow(title: a.title, detail: standing.brief) }.buttonStyle(.plain)
             }
             ForEach(new, id: \.self) { name in
-                Button { shown = name } label: { AgentRow(title: AgentStyle.name(name), detail: AgentStanding.notSetUp.text) }.buttonStyle(.plain)
+                Button { shown = name } label: { AgentRow(title: AgentStyle.name(name), detail: AgentStanding.notSetUp.brief) }.buttonStyle(.plain)
             }
             .onDelete { i in AgentDrafts.shared.drop(i.map { new[$0] }) }
             if admin.makesAgents {
-                Button { (typed, isNaming) = ("", true) } label: { AgentRow(title: "Add Agent…", detail: "Any that runs in the cloud", isOther: true) }.buttonStyle(.plain)
+                Button { (typed, isNaming) = ("", true) } label: { AgentRow(title: "Add Agent…", isOther: true) }.buttonStyle(.plain)
             }
         } footer: {
             if admin.makesAgents { Text("One that runs on your Mac, such as Claude Code, is added in Bureau there.") }
@@ -121,6 +111,27 @@ struct AgentsView: View {
     }
 }
 
+/// What goes for all of them, as on the Mac.
+private struct AllAgentsPage: View {
+    let library: Library
+    let admin: DeviceAdmin
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink { HouseRulesView(library: library) } label: {
+                    LabeledContent("House Rules", value: library.agentRules.allSatisfy(\.isWhitespace) ? "None" : "")
+                }
+            } footer: {
+                Text("What you want every agent to know, such as “no meetings on Fridays”. Each reads it when it starts.")
+            }
+            if admin.makesAgents, let list = admin.agentList, list.hasSwitch { CloudAgentsSection(list: list, admin: admin) }
+            AgentTimeZoneSection(library: library)
+        }
+        .navigationTitle("All Agents").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 extension Library {
     /// Whether this device has everything, which managing agents takes.
     var isWhole: Bool {
@@ -138,10 +149,7 @@ extension AgentStanding {
 
 private struct AgentRow: View {
     let title: String
-    let detail: String
-    var isConnected = false
-    /// What of mine it may change.
-    var reach: String?
+    var detail: String?
     /// Not one yet: adds one.
     var isOther = false
     @ScaledMetric private var size: CGFloat = 34
@@ -155,11 +163,7 @@ private struct AgentRow: View {
             } else { AgentAvatar(name: title, size: size).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(Palette.ink)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if isConnected { Circle().fill(Palette.syncGreen).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 2 } }
-                    Text(detail).font(.subheadline).foregroundStyle(Palette.muted)
-                }
-                if let reach { Text(reach).font(.subheadline).foregroundStyle(Palette.muted) }
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(Palette.muted) }
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)

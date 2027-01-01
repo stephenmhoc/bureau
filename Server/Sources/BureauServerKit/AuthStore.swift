@@ -119,7 +119,7 @@ public final class AuthStore: Sendable {
         m.registerMigration("auth-v6 one journal permission") { db in
             for row in try Row.fetchAll(db, sql: "SELECT name, permissions, limits FROM agent") {
                 // Reading it and writing in it are one switch in Settings now. An agent with neither still has neither.
-                let journal = [Permission.readJournal, .writeJournal].map(\.rawValue)
+                let journal = ["read_journal", "write_journal"]
                 var p = Set(try decode([String].self, row["permissions"]))
                 if !p.isDisjoint(with: journal), !p.isSuperset(of: journal) {
                     p.formUnion(journal)
@@ -133,6 +133,12 @@ public final class AuthStore: Sendable {
             }
         }
         m.registerMigration("auth-v7 sign-ins") { db in try createSignIns(db) }
+        m.registerMigration("auth-v8 permissions by action and owner") { db in
+            for row in try Row.fetchAll(db, sql: "SELECT name, permissions FROM agent") {
+                let now = Permission.upgraded(Set(try decode([String].self, row["permissions"])))
+                try db.execute(sql: "UPDATE agent SET permissions = ? WHERE name = ?", arguments: [try encode(now.map(\.rawValue).sorted()), row["name"] as String])
+            }
+        }
         return m
     }
 
@@ -448,6 +454,7 @@ public final class AuthStore: Sendable {
     /// for with less access must not get more. A revoked agent of the same name starts again with what's given.
     public func createAgentKey(_ request: CreateAgentKeyRequest, now: Date = Date()) throws -> AgentKeyResponse {
         guard DeviceName.isValid(request.name) else { throw AuthError.invalid("agent names are lowercase letters, digits and dashes") }
+        try Self.check(request.permissions)
         if let expires = request.expiresAt, expires <= now { throw AuthError.invalid("that expiry has passed") }
         if let limits = request.limits, !limits.isValid { throw AuthError.invalid(Self.badLimits) }
         let key = Self.randomToken(prefix: "bur_")
@@ -459,6 +466,12 @@ public final class AuthStore: Sendable {
                            arguments: [UUID().uuidString, request.name, Self.hash(key), t, request.expiresAt?.timeIntervalSince1970])
         }
         return AgentKeyResponse(name: request.name, key: key)
+    }
+
+    /// An agent that may change what it can't read would be refused at every turn.
+    private static func check(_ permissions: [Permission]) throws {
+        let all = Set(permissions)
+        for one in permissions { if let needs = one.needs, !all.contains(needs) { throw AuthError.invalid("\(one.rawValue) needs \(needs.rawValue) too") } }
     }
 
     /// The agent as asked for, made now if it's new.
@@ -508,6 +521,7 @@ public final class AuthStore: Sendable {
     }
 
     public func setAccess(agent name: String, permissions: [Permission], scope: Scope) throws {
+        try Self.check(permissions)
         try db.write { db in
             try db.execute(sql: "UPDATE agent SET permissions = ?, scope = ? WHERE name = ? AND revoked_at IS NULL",
                            arguments: [try Self.encode(Set(permissions).map(\.rawValue).sorted()), try Self.encode(scope), name])

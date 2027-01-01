@@ -108,7 +108,7 @@ struct AgentTests {
         let roster = AgentRoster(defaults: defaults)
         roster.use(server: "https://a", device: "mac")
         roster.take([agent("muse", scope: Scope(areas: [work])), agent("claude-code"), agent("paused", paused: true), agent("expired", keys: 0),
-                     agent("reader", [.readTodos, .readNotes])])
+                     agent("reader", may("read.todos", "read.notes"))])
         #expect(roster.agents.map(\.name) == ["claude-code", "muse"])
         #expect(roster.agents.map { $0.sees([mine], in: library.snapshot) } == [true, false])
 
@@ -131,11 +131,11 @@ struct AgentTests {
         var fewer = draft.choice
         fewer.unfiled = false
         draft.choose(fewer)
-        draft.set(.journal, false)
+        draft.edit { $0.setJournal(false) }
         #expect(draft.access.scope == Scope(areas: [work]))
         // All, and back: the lists chosen before.
         draft.seesEverything(true, in: library.snapshot)
-        #expect(draft.access.scope == .all && !draft.access.may(.journal))
+        #expect(draft.access.scope == .all && !draft.access.usesJournal)
         draft.seesEverything(false, in: library.snapshot)
         #expect(draft.access.scope == Scope(areas: [work]))
     }
@@ -148,7 +148,7 @@ struct AgentTests {
         drafts.add("codex", .mac)
         drafts.add("muse", .mac)
         var access = AgentAccess.standard
-        access.set(.tidyLists, true)
+        access.set(.update(.todos, .yours), true)
         drafts.keep("muse", .init(place: .cloud, access: access))
         let later = AgentDrafts(defaults: store)
         later.use(server: "https://a")
@@ -206,4 +206,10 @@ struct AgentTests {
         #expect(board.string(forType: .string) == "not a real key")
         #expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true && board.types?.contains(.init("org.nspasteboard.TransientType")) == true)
     }
+}
+
+/// Everything it may do with the journal.
+private let journal: Set = may("create.journal", "read.journal", "update.journal", "delete.journal")
+private extension AgentAccess {
+    mutating func setJournal(_ on: Bool) { for permission in journal { set(permission, on) } }
 }

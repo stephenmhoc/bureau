@@ -250,7 +250,7 @@ import Testing
         #expect(throws: OpError.outOfScope) { try server.revisions(RevisionsRequest(note: note.id), as: nosy) }
         #expect(throws: OpError.outOfScope) { try server.revision(RevisionRequest(note: note.id, id: 0), as: nosy) }
         #expect(throws: OpError.outOfScope) {
-            try server.revisions(RevisionsRequest(note: note.id), as: .agent(AgentPolicy(name: "a", permissions: [.readTodos], scope: .all), session: "s"))
+            try server.revisions(RevisionsRequest(note: note.id), as: .agent(AgentPolicy(name: "a", permissions: may("read.todos"), scope: .all), session: "s"))
         }
         try mac.store.perform(.set(["area": .ref(work)]), on: note); try sync(mac)
         try mac.store.editNote(note, body: "public\nmore\n"); try sync(mac)

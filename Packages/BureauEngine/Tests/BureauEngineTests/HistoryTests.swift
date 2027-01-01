@@ -139,7 +139,7 @@ import Testing
         func agent(_ permissions: Set<Permission>, paused: Bool = false, revoked: Bool = false) -> Principal {
             .agent(AgentPolicy(name: "scout", permissions: permissions, scope: scope, paused: paused, revoked: revoked), session: "s")
         }
-        for p in [agent([.readTodos]), .device(name: "work", scope: scope)] {
+        for p in [agent(may("read.todos")), .device(name: "work", scope: scope)] {
             #expect(try history(as: p).entries.count == 1)
             #expect(try history(workRef, as: p).entries.count == 1)
             // Out of scope and missing look the same.
@@ -147,9 +147,9 @@ import Testing
                 #expect(throws: OpError.outOfScope) { try history(ref, as: p) }
             }
         }
-        #expect(throws: OpError.outOfScope) { try history(as: agent([.suggestTodos])) }
-        #expect(throws: PullError.agentPaused) { try history(as: agent([.readTodos], paused: true)) }
-        #expect(throws: PullError.revoked) { try history(as: agent([.readTodos], revoked: true)) }
+        #expect(throws: OpError.outOfScope) { try history(as: agent(may("create.todos"))) }
+        #expect(throws: PullError.agentPaused) { try history(as: agent(may("read.todos"), paused: true)) }
+        #expect(throws: PullError.revoked) { try history(as: agent(may("read.todos"), revoked: true)) }
         #expect(throws: OpError.self) { try history(RecordRef(.note, .v7())) }
         #expect(throws: OpError.self) { try history(RecordRef(.settings, .v7())) }
     }

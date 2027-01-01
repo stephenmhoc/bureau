@@ -13,7 +13,7 @@ import FoundationNetworking
     typealias Web = WebAgentTests.Web
     typealias Answer = WebAgentTests.Answer
     static let callback = "https://claude.ai/api/mcp/auth_callback", verifier = String(repeating: "v", count: 50)
-    static let access: (permissions: [Permission], scope: Scope) = ([.readTodos, .suggestTodos], .all)
+    static let access: (permissions: [Permission], scope: Scope) = (may("read.todos", "create.todos"), .all)
 
     /// Sees redirects instead of following them: they lead to someone else's site.
     final class Still: NSObject, URLSessionTaskDelegate {
@@ -272,7 +272,7 @@ import FoundationNetworking
         let web = try Web { $0.alsoAt = URL(string: "https://old.example.net/mcp") }
         try await web.run { c in
             for (host, address) in [("agents.example.com", "agents.example.com"), ("OLD.example.net", "old.example.net"), ("old.example.net:443", "old.example.net"), ("evil.example", "agents.example.com")] {
-                func ask(_ line: String) async throws -> String { try await WebAgentTests().raw(port: c.port, "\(line) HTTP/1.1\r\nHost: \(host)\r\nContent-Length: 0\r\n\r\n") }
+                func ask(_ line: String) async throws -> String { try await WebAgentTests().raw(port: c.port, "\(line) HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\nContent-Length: 0\r\n\r\n") }
                 let resource = try await ask("GET /.well-known/oauth-protected-resource/mcp").replacingOccurrences(of: "\\/", with: "/")
                 #expect(resource.contains("\"https://\(address)/mcp\"") && resource.contains("[\"https://\(address)\"]"))
                 #expect(try await ask("GET /.well-known/oauth-authorization-server").replacingOccurrences(of: "\\/", with: "/").contains("\"https://\(address)/token\""))
@@ -343,6 +343,6 @@ import FoundationNetworking
         #expect(made.status == 200 && SetupCode.normalize(code) == code)
         #expect(try await ask("token-for-mac", Wire.Route.revokeSignIn, RevokeSignInRequest(name: "claude", signIn: UUID())).status == 404)
         let list = try JSONDecoder().decode(DeviceListResponse.self, from: try await ask("token-for-mac", Wire.Route.devices, DeviceListRequest()).body)
-        #expect(list.agentFeatures == 2 && list.agents.first { $0.name == "claude" }?.codeUntil != nil)
+        #expect(list.agentFeatures == 3 && list.agents.first { $0.name == "claude" }?.codeUntil != nil)
     }
 }

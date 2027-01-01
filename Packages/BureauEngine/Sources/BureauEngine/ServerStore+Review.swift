@@ -145,12 +145,18 @@ extension ServerStore {
         return .agent(policy, session: "\(Self.noSession)-\(at)")
     }
 
-    /// Whether anyone but this agent and the server's own jobs has changed a record.
-    func changed(_ ref: RecordRef, byOthersThan agent: String, _ db: Database) throws -> Bool {
+    /// Whether anyone but this agent and the server's own jobs has changed a record, which undoing its work would take along.
+    private func changed(_ ref: RecordRef, byOthersThan agent: String, _ db: Database) throws -> Bool {
         let its = Actor.agent(agent: agent, session: "").description
         return try Bool.fetchOne(db, sql: """
             SELECT EXISTS (SELECT 1 FROM oplog WHERE record_type = ? AND record_id = ? AND before != '{}' AND actor NOT LIKE 'system/%' AND substr(actor, 1, length(?)) != ?)
             """, arguments: [ref.type.rawValue, ref.id.uuidString, its, its]) ?? false
+    }
+
+    /// Whether I've changed a record since it was made.
+    func isChangedByMe(_ ref: RecordRef, _ db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM oplog WHERE record_type = ? AND record_id = ? AND before != '{}' AND actor LIKE 'user/%')",
+                          arguments: [ref.type.rawValue, ref.id.uuidString]) ?? false
     }
 
     /// Whether I've changed a note's title or text myself, or tried to and had mine kept as a conflict copy. Undoing what

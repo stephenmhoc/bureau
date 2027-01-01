@@ -763,7 +763,6 @@ private struct ProjectLinkRow: View {
                 if detailed, !project.notes.isEmpty {
                     Image(systemName: "note.text").font(.system(size: 11)).foregroundStyle(Palette.metaIcon).help("Has notes")
                 }
-                ProjectMaker(project: project)
                 Spacer()
                 if detailed {
                     if project.isOpen, open > 0 {
@@ -856,17 +855,11 @@ private struct DatedProjectRow: View {
                         .foregroundStyle(project.isOpen ? Palette.ink : Palette.muted)
                         .lineLimit(1)
                         .frame(minHeight: 20)
-                    let area = library.snapshot.area(project.area)
-                    if area != nil || project.createdBy.isAgent {
-                        HStack(spacing: 10) {
-                            ProjectMaker(project: project)
-                            if let area {
-                                Label(area.title, systemImage: areaSymbol(area.title))
-                                    .labelStyle(.tightIcon)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Palette.muted)
-                            }
-                        }
+                    if let area = library.snapshot.area(project.area) {
+                        Label(area.title, systemImage: areaSymbol(area.title))
+                            .labelStyle(.tightIcon)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.muted)
                     }
                 }
                 Spacer(minLength: 0)

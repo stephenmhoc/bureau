@@ -49,10 +49,6 @@ final class AgentAccessEditor {
         (access, draft) = (kept, kept.scope)
     }
 
-    func set(_ what: AgentMay, _ on: Bool) {
-        edit { $0.set(what, on) }
-    }
-
     func edit(_ body: (inout AgentAccess) -> Void) {
         var new = access
         body(&new)

@@ -186,7 +186,7 @@ struct AgentWorkTests {
     }
 
     @Test func whatItMayNotReadIsntSaidToBeEmpty() async throws {
-        t.server.policy.permissions = [.readTodos, .readNotes]
+        t.server.policy.permissions = may("read.todos", "read.notes")
         #expect(try await t.call("list", ["list": "Journal"])["error"]?.string?.contains("doesn't let this agent read the journal") == true)
         #expect(try await t.call("find", ["query": "x", "type": "journal"])["error"] != nil)
         #expect(try await t.call("list", ["list": "inbox"])["error"] == nil)
@@ -270,14 +270,14 @@ struct AgentWorkTests {
         #expect(try await tidy(["id": .ref(a), "list": "home"], ["id": .ref(b), "list": "nowhere"])["error"]?.string?.hasPrefix("Change 2: ") == true)
         #expect(try await tidy(["id": .ref(reminded), "when": "2027-01-06"])["error"]?.string?.contains("reminder") == true)
         #expect(t.server.pushes == 0)
-        #expect(try await tidy(["id": .ref(a), "list": "home", "tags": .array(["errand"])], ["id": .ref(b), "list": "inbox", "deadline": "2027-02-01"])["changed"] == 2)
+        #expect(try await tidy(["id": .ref(a), "list": "home", "tags": .array(["errand"]), "priority": "high"], ["id": .ref(b), "list": "inbox", "deadline": "2027-02-01"])["changed"] == 2)
         try t.syncMac()
         let s = Library(store: t.mac).snapshot
-        #expect(s.todo(a)?.area == area && s.todo(a)?.inInbox == false && s.todo(a)?.tags == ["errand"])
+        #expect(s.todo(a)?.area == area && s.todo(a)?.inInbox == false && s.todo(a)?.tags == ["errand"] && s.todo(a)?.priority == .high)
         #expect(s.todo(b)?.inInbox == true && s.todo(b)?.deadline?.description == "2027-02-01")
-        t.server.policy.permissions.remove(.tidyLists)
+        t.server.policy.permissions.subtract(may("update.todos.yours", "update.todos.others"))
         try await t.link.identify()
-        #expect(try await t.tools().contains("tidy") == false)
+        #expect(try await tidy(["id": .ref(a), "tags": .array(["x"])])["error"]?.string?.contains("doesn't let this agent") == true)
     }
 
     @Test func setsAndClearsTheFocusOfTheDay() async throws {
@@ -296,19 +296,40 @@ struct AgentWorkTests {
         #expect(try await tidy(["id": .ref(a), "when": "tomorrow"])["changed"] == 1)
         try t.syncMac()
         #expect(Library(store: t.mac).snapshot.todos.filter(\.focus).map(\.id) == [b])
-        t.server.policy.permissions.subtract([.editMyTodos, .tidyLists])
+        // One that's as it should be already is no reason to refuse the rest.
+        #expect(try await tidy(["id": .ref(b), "focus": true], ["id": .ref(a), "priority": "low"])["done"] == true)
+        #expect(try await t.call("update_todo", ["id": .ref(b), "focus": true])["focus"] == true)
+        func offers(_ tool: String) async throws -> Bool {
+            let input = try #require(try await AgentTools(t.link).tools().first { $0.name == tool }).input
+            return String(decoding: try JSONEncoder().encode(input), as: UTF8.self).contains("\"focus\":")
+        }
+        for tool in ["tidy", "update_todo"] { #expect(try await offers(tool)) }
+        t.server.policy.permissions.subtract(may("update.todos.yours", "update.todos.others"))
         try await t.link.identify()
+        for tool in ["tidy", "update_todo"] { #expect(try await !offers(tool)) }
         #expect(try await t.call("update_todo", ["id": .ref(b), "focus": false])["error"] != nil)
+    }
+
+    @Test func aListThatLeavesSomeOutSaysSo() async throws {
+        func says(_ tool: String) async throws -> String { try #require(try await AgentTools(t.link).tools().first { $0.name == tool }).description }
+        #expect(try await !says("list").contains("more than this shows"))
+        t.server.policy.permissions = may("read.todos.own", "read.notes", "ask")
+        try await t.link.identify()
+        #expect(try await says("list").contains("todos: your own"))
+        // Notifying the owner is enough to flag one, and to nothing else.
+        #expect(try await AgentTools(t.link).offers("flag_for_me"))
+        #expect(try await !AgentTools(t.link).offers("add_todo"))
+        #expect(try await t.call("flag_for_me", ["title": "The boiler is leaking"])["done"] == true)
     }
 
     @Test func changesAnyToDoOnlyWhenItMay() async throws {
         let id = UUID.v7()
         try t.mac.perform(.create(["title": "Wash the car", "state": "open"]), on: RecordRef(.todo, id))
         try t.syncMac()
-        t.server.policy.permissions.subtract([.editMyTodos, .completeDeleteMine])
+        t.server.policy.permissions.subtract(may("update.todos.yours", "update.todos.others", "complete.todos.yours", "complete.todos.others", "delete.todos.yours", "delete.todos.others", "delete.notes.yours", "delete.notes.others"))
         try await t.link.identify()
-        #expect(try await t.call("update_todo", ["id": .ref(id), "title": "Wash and wax the car"])["error"]?.string?.contains("Only to-dos you made or were given") == true)
-        t.server.policy.permissions.insert(.editMyTodos)
+        #expect(try await t.call("update_todo", ["id": .ref(id), "title": "Wash and wax the car"])["error"]?.string?.contains("doesn't let this agent update the owner's to-dos") == true)
+        t.server.policy.permissions.insert(.update(.todos, .yours))
         try await t.link.identify()
         #expect(try await t.call("update_todo", ["id": .ref(id), "title": "Wash and wax the car", "checklist": .array([.object(["title": "Wax"])])])["error"] == nil)
         #expect(try await t.call("finish_todo", ["id": .ref(id)])["error"] != nil, "still mine to do")
@@ -329,7 +350,10 @@ struct AgentWorkTests {
         try t.syncMac()
         let s = Library(store: t.mac).snapshot
         #expect(s.todo(done)?.state == .completed && s.todo(gone) == nil && s.note(note) == nil && s.note(entry) != nil)
-        t.server.policy.permissions.remove(.completeDeleteMine)
+        t.server.policy.permissions.subtract(may("complete.todos.yours", "complete.todos.others", "delete.todos.yours", "delete.todos.others", "delete.notes.yours", "delete.notes.others"))
+        try await t.link.identify()
+        #expect(try await t.call("delete_todo", ["id": .ref(done)])["error"]?.string?.contains("doesn't let this agent delete the owner's") == true)
+        t.server.policy.permissions.remove(.delete(.todos, .own))
         try await t.link.identify()
         #expect(try await t.tools().contains("delete_todo") == false)
     }
@@ -368,13 +392,13 @@ struct AgentWorkTests {
         try t.mac.perform(.create(["title": "Secret", "state": "open"]), on: RecordRef(.todo, .v7()))
         try t.mac.perform(.create(["kind": "note", "title": "Paper", "body": "x"]), on: RecordRef(.note, .v7()))
         try t.syncMac()
-        t.server.policy.permissions = [.readNotes]
+        t.server.policy.permissions = may("read.notes")
         t.link.identityLife = .zero
         func seen() async throws -> [Int] { _ = try await t.call("catch_up"); return [t.link.library.snapshot.todos.count, t.link.library.snapshot.notes.count] }
         #expect(try await seen() == [0, 1])
-        t.server.policy.permissions = [.readTodos]
+        t.server.policy.permissions = may("read.todos")
         #expect(try await seen() == [1, 0])
-        t.server.policy.permissions = [.readNotes, .readTodos]
+        t.server.policy.permissions = may("read.notes", "read.todos")
         #expect(try await seen() == [1, 1])
     }
 

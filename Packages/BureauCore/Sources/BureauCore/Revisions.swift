@@ -85,11 +85,13 @@ public struct AgentSelf: Codable, Sendable, Equatable {
         (self.limits, self.today, self.timeZone, self.rules) = (limits, today, timeZone, rules)
     }
 
-    private enum CodingKeys: String, CodingKey { case name, permissions, morePermissions, scope, limits, today, timeZone, rules }
+    public var policy: AgentPolicy { AgentPolicy(name: name, permissions: permissions, scope: scope, limits: limits ?? .standard) }
+
+    private enum CodingKeys: String, CodingKey { case name, permissions, scope, limits, today, timeZone, rules }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(name: try c.decode(String.self, forKey: .name), permissions: Set(try c.decodePermissions(.permissions, more: .morePermissions)),
+        self.init(name: try c.decode(String.self, forKey: .name), permissions: Set(try c.decodePermissions(.permissions)),
                   scope: try c.decode(Scope.self, forKey: .scope), limits: try c.decodeIfPresent(AgentLimits.self, forKey: .limits),
                   today: try c.decodeIfPresent(AgentUsage.self, forKey: .today), timeZone: try c.decodeIfPresent(String.self, forKey: .timeZone),
                   rules: try c.decodeIfPresent(String.self, forKey: .rules))
@@ -98,7 +100,7 @@ public struct AgentSelf: Codable, Sendable, Equatable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name)
-        try c.encode(permissions: permissions.sorted { $0.rawValue < $1.rawValue }, .permissions, more: .morePermissions)
+        try c.encode(permissions.map(\.rawValue).sorted(), forKey: .permissions)
         try c.encode(scope, forKey: .scope)
         try c.encodeIfPresent(limits, forKey: .limits)
         try c.encodeIfPresent(today, forKey: .today)

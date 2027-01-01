@@ -353,6 +353,12 @@ public final class Library {
         }
     }
 
+    public func setPriority(_ ids: [UUID], _ priority: Priority?, undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName("Change Priority") }
+        for t in ids.compactMap(snapshot.todo) where t.priority != priority { set(t.ref, ["priority": priority.map { .string($0.rawValue) } ?? .null], undo: undo) }
+    }
+
     /// Adds to `f` a to-do's way out of the Inbox, to the end of the default area.
     private func fileInDefaultArea(_ t: Todo, _ f: inout Fields) {
         guard t.inInbox, let home = defaultArea else { return }
@@ -940,6 +946,7 @@ public final class Library {
             })
         }
         if t.evening { f["evening"] = true }
+        if let priority = t.priority { f["priority"] = .string(priority.rawValue) }
         return f
     }
 }

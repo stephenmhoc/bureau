@@ -69,7 +69,7 @@ import Testing
         try mac.sync(with: server)
         #expect(try mac.agrees(with: server))
         // An agent sees it as any note, by where it is.
-        let reader = AgentPolicy(name: "scout", permissions: [.readNotes], scope: Scope(unfiled: true)), other = AgentPolicy(name: "scout", permissions: [.readNotes], scope: Scope(areas: [.v7()]))
+        let reader = AgentPolicy(name: "scout", permissions: may("read.notes"), scope: Scope(unfiled: true)), other = AgentPolicy(name: "scout", permissions: may("read.notes"), scope: Scope(areas: [.v7()]))
         #expect(try server.pull(PullRequest(since: 0), as: .agent(reader, session: "s")).records.count == 2)
         #expect(try server.pull(PullRequest(since: 0), as: .agent(other, session: "s")).records.isEmpty)
     }

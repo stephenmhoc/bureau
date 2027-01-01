@@ -31,7 +31,8 @@ extension ServerStore {
             else { throw OpError.outOfScope }
             // Nothing is left to say where a purged record was filed, so only a caller who sees everything gets its log.
             guard scope.everything || !record.purged else { throw OpError.outOfScope }
-            let floor = scope.everything ? HistoryFloor() : try historyFloor(ref, scope: scope, db)
+            var floor = scope.everything ? HistoryFloor() : try historyFloor(ref, scope: scope, db)
+            if case .agent(let policy, _) = principal { floor.raise(to: try givenFloor(record, to: policy, db)) }
 
             var replay = HistoryReplay(redacted: record.purged)
             var page: [(entry: HistoryEntry, bytes: Int)] = [], bytes = 0, more = false
@@ -45,11 +46,11 @@ extension ServerStore {
                 var entry = try replay.entry(for: op, before: JSON.decode(Fields.self, before), seq: seq,
                                              received: Date(timeIntervalSince1970: Double(row["at"] as Int64) / 1000))
                 guard floor.shows(seq, op.clock) else { continue }
+                // Nor who made a change the caller can't see.
+                for i in entry.changes.indices where replay.keptBy[entry.changes[i].field].map({ !floor.shows($0.seq, $0.clock) }) ?? false {
+                    entry.changes[i].newer = nil
+                }
                 if !scope.everything {
-                    // Nor who made a change the caller can't see.
-                    for i in entry.changes.indices where replay.keptBy[entry.changes[i].field].map({ !floor.shows($0.seq, $0.clock) }) ?? false {
-                        entry.changes[i].newer = nil
-                    }
                     // A move out of sight that lost never took the record out of scope, but it names where it was going.
                     entry.changes.removeAll { change in
                         guard change.outcome == .superseded, let type = Self.places[change.field],
@@ -76,6 +77,19 @@ extension ServerStore {
     func historyFloor(_ ref: RecordRef, scope: Scope, _ db: Database) throws -> HistoryFloor {
         var known: [RecordRef: HistoryFloor] = [:]
         return try historyFloor(ref, scope: scope, db, depth: 0, &known)
+    }
+
+    /// An agent that reads a to-do only because I gave it that one doesn't see what it said before.
+    private func givenFloor(_ record: RecordState, to agent: AgentPolicy, _ db: Database) throws -> HistoryFloor {
+        guard record.ref.type == .todo, !agent.mayRead(.todo, [:], createdBy: record.createdBy) else { return HistoryFloor() }
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT seq, op FROM oplog WHERE record_type = ? AND record_id = ? AND json_type(before, '$.assignee') IS NOT NULL ORDER BY seq DESC
+            """, arguments: [record.ref.type.rawValue, record.ref.id.uuidString])
+        while let row = try rows.next() {
+            let op = try JSON.decode(Op.self, row["op"])
+            if case .set(let f) = op.kind, f["assignee"]?.string == agent.name { return HistoryFloor(seq: row["seq"], clock: op.clock) }
+        }
+        return HistoryFloor()
     }
 
     /// - Parameter known: those worked out already: folders that moved about have often been in the same ones.

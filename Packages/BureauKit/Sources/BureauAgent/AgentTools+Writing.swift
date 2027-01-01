@@ -21,6 +21,13 @@ extension AgentTools {
         return f
     }
 
+    private func priority(_ a: Arguments) throws -> Value? {
+        guard let text = try a.string("priority")?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+        if text.isEmpty || text == "none" { return .null }
+        guard let priority = Priority(rawValue: text) else { throw ToolFailure("priority must be high, medium, low or none.") }
+        return .string(priority.rawValue)
+    }
+
     /// How it repeats, as the apps' own field reads it. Like there, one with no day starts today.
     private func repeats(_ a: Arguments, of t: Todo?, _ f: inout Fields) throws {
         guard let text = try a.string("repeat")?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
@@ -58,6 +65,8 @@ extension AgentTools {
         if new || a.has("title") { f["title"] = .string(try a.line("title")) }
         if let notes = try a.string("notes"), !(new && notes.isEmpty) { f["notes"] = notes.isEmpty ? .null : .string(try linked(notes)) }
         f["tags"] = try tags(a)
+        f["priority"] = try priority(a)
+        if new, f["priority"]?.isNull == true { f["priority"] = nil }
         // No ids, so that the same to-do sent again is seen to be the same.
         if new, let steps = try a.strings("checklist"), !steps.isEmpty { f["checklist"] = .array(steps.map { .object(["title": .string($0), "done": false]) }) }
         return f
@@ -78,10 +87,10 @@ extension AgentTools {
 
     func name(of kind: AgentLimits.Kind) -> String {
         switch kind {
-        case .suggestions: link.me?.permissions.contains(.addTodos) == true ? "new to-dos, projects and headings" : "suggestions"
+        case .suggestions: "new to-dos, projects and headings"
         case .needsYou: "questions and flags"
         case .notes: "new notes and journal entries"
-        case .changes: "changes to to-dos that aren't its own"
+        case .changes: "changes to what isn't its own"
         }
     }
 
@@ -117,7 +126,7 @@ extension AgentTools {
 
     // MARK: To-dos
 
-    enum Start { case open, suggested, needsYou }
+    enum Start { case open, needsYou }
 
     func addTodo(_ a: Arguments, _ start: Start) async throws -> Value {
         var f = try todoFields(a, new: true)
@@ -126,7 +135,7 @@ extension AgentTools {
             f["heading"] = .ref(try heading(name, in: f["project"]?.string.flatMap(UUID.init(uuidString:))))
         }
         if let had = alreadyThere(f, start) { return had }
-        f["state"] = start == .suggested ? "suggested" : "open"
+        f["state"] = "open"
         if start == .needsYou { f["needsYou"] = true }
         return try await create(f, .todo, counted: start == .needsYou ? .needsYou : .suggestions)
     }
@@ -145,9 +154,6 @@ extension AgentTools {
                 return .object(["id": short(t.id), "title": .string(t.title), "done": false, "message": .string("There's an open to-do called that already, added by \(t.agentName == link.me?.name ? "you" : who(t.createdBy)), with other \(more.joined(separator: ", ")). Nothing was added. If it's the same thing, change that one or leave it. If it isn't, add yours under a title that tells them apart.")])
             }
             return .object(["id": short(t.id), "title": .string(t.title), "done": true, "duplicate": true, "message": .string("It was there already, added by \(t.agentName == link.me?.name ? "you" : who(t.createdBy)). Nothing was added.")])
-        }
-        if start == .suggested, let t = same.first(where: { $0.state == .dismissed }) {
-            return .object(["id": short(t.id), "done": false, "message": "The owner dismissed that suggestion before. Don't make it again."])
         }
         return nil
     }
@@ -179,33 +185,40 @@ extension AgentTools {
     private func own(_ a: Arguments, open: Bool = true) throws -> Todo {
         let t = try todo(a), me = link.me?.name
         if let other = t.assignee, other != me, t.agentName == me { throw ToolFailure("The owner gave that to-do to \(other). Leave it to them.") }
-        guard t.assignee == me || t.agentName == me else {
-            throw ToolFailure("Only to-dos you made or were given. The owner has to give you this one first"
-                              + (link.me?.permissions.contains(.tidyLists) == true ? "; to date, tag or file it, use tidy." : "."))
-        }
+        guard t.assignee == me || t.agentName == me else { throw ToolFailure("Only for to-dos you made or were given. The owner has to give you this one first.") }
         guard !open || t.isOpen || t.state == .suggested && t.agentName == me else { throw ToolFailure("That to-do is \(t.state.rawValue) already. If there's more to do, ask the owner to send it back.") }
         return t
     }
 
-    /// A to-do whose words this agent may change: one it may work on, or any that the owner hasn't dropped.
-    private func editable(_ a: Arguments) throws -> Todo {
-        guard link.me?.permissions.contains(.editMyTodos) == true else { return try own(a) }
+    /// A to-do, if this agent may do that to it. The server says so too, and knows better what I've changed since it was made.
+    private func todo(_ a: Arguments, for action: Permission.Action) throws -> Todo {
         let t = try todo(a)
+        guard let p = link.me?.policy else { return t }
+        var owner = p.owner(of: ["assignee": t.assignee.map(Value.string) ?? .null], createdBy: t.createdBy)
+        if owner == .own, t.assignee.map({ $0 != p.name }) ?? false { owner = .others }
+        guard p.may(action, .todos, owner) else { throw ToolFailure("The owner doesn't let this agent \(action.rawValue) \(Self.whose(owner)) to-dos. Leave it, and tell them if it matters.") }
+        return t
+    }
+
+    private func editable(_ a: Arguments) throws -> Todo {
+        let t = try todo(a, for: .update)
         guard ![.canceled, .dismissed].contains(t.state) else { throw ToolFailure("The owner has dropped that to-do.") }
         return t
     }
 
     private func finishable(_ a: Arguments) throws -> Todo {
-        guard link.me?.permissions.contains(.completeDeleteMine) == true else { return try own(a, open: false) }
-        let t = try todo(a)
+        let t = try todo(a, for: .complete)
         guard t.state != .suggested || isMine(t) else { throw ToolFailure("The owner hasn't accepted that suggestion yet, so there's nothing to finish.") }
         return t
     }
 
     func deleteTodo(_ a: Arguments) async throws -> Value {
-        let t = try todo(a)
+        let t = try todo(a), me = link.me?.name
+        // Being given one doesn't make it this agent's to delete.
+        if t.assignee != me { _ = try todo(a, for: .delete) }
+        let isIts = t.agentName == me && t.assignee.map { $0 == me } ?? true
         if case .rejected(let code, let reason) = try await link.send(.delete, on: t.ref) { throw await refused(code, reason) }
-        return try await deleted(t.ref, t.title, isMine: isMine(t))
+        return try await deleted(t.ref, t.title, isMine: isIts)
     }
 
     private func deleted(_ ref: RecordRef, _ title: String, isMine: Bool) async throws -> Value {
@@ -230,8 +243,8 @@ extension AgentTools {
             guard let on = given.bool else { throw ToolFailure("focus must be true or false.") }
             guard !on || t.isOpen else { throw ToolFailure("Only an open to-do can be in Focus.") }
             guard !on || isToday else { throw ToolFailure("Focus is the first part of Today, and that to-do isn't in Today. Give when: today with it.") }
-            f["focus"] = .bool(on)
-        } else if t.focus, !isToday, link.me?.permissions.isDisjoint(with: [.tidyLists, .editMyTodos]) == false { f["focus"] = false }
+            if on != t.focus { f["focus"] = .bool(on) }
+        } else if t.focus, !isToday, link.me?.policy.may(.update, .todos, .yours) == true { f["focus"] = false }
     }
 
     func updateTodo(_ a: Arguments) async throws -> Value {
@@ -246,7 +259,9 @@ extension AgentTools {
             })
         }
         try focus(a, t, &f)
-        guard !f.isEmpty else { throw ToolFailure("Give at least one field to change.") }
+        guard !f.isEmpty || a.has("focus") else { throw ToolFailure("Give at least one field to change.") }
+        // In Focus already, or not in it.
+        if f.isEmpty { return try await after(t.ref) }
         try checkReminder(t, f)
         try await set(f, on: t.ref)
         if !isMine(t) || f["focus"] != nil { link.count(.changes) }
@@ -306,7 +321,7 @@ extension AgentTools {
 
         var result = a.has("note_id") ? try note(a, "note_id").id : nil
         if let written {
-            guard link.me?.permissions.contains(.writeNotes) == true else { throw ToolFailure("This agent may not write notes. Finish it without one, and tell the owner what you found.") }
+            guard link.me?.policy.may(.create, .notes) == true else { throw ToolFailure("This agent may not write notes. Finish it without one, and tell the owner what you found.") }
             var f: Fields = ["title": .string(try written.line("title")), Schema.body: .string(try linked(written.required("body"))), "kind": "note"]
             if let p = library.snapshot.projectID(of: t) { f["project"] = .ref(p) } else if let area = t.area { f["area"] = .ref(area) }
             result = try await make(f, .note, counted: .notes).id
@@ -332,13 +347,15 @@ extension AgentTools {
         let items = try a.objects("changes")
         guard !items.isEmpty, items.count <= 200 else { throw ToolFailure(items.isEmpty ? "changes is empty." : "At most 200 to-dos go in one call. Nothing was changed.") }
         var seen: Set<UUID> = []
-        let changes: [(kind: Op.Kind, ref: RecordRef)] = try items.enumerated().map { i, item in
+        let asked: [(kind: Op.Kind, ref: RecordRef)] = try items.enumerated().map { i, item in
             do {
-                let t = try todo(item)
+                let t = try todo(item, for: .update)
                 guard seen.insert(t.id).inserted else { throw ToolFailure("It's there twice. Put all its changes in one.") }
                 return (.set(try tidied(t, item)), t.ref)
             } catch let e as ToolFailure { throw ToolFailure("Change \(i + 1): \(e.message) Nothing was changed.") }
         }
+        // One that's in Focus already, say, is as it should be.
+        let changes = asked.filter { $0.kind != .set([:]) }
         let me = try await link.identity()
         func counts(_ change: (kind: Op.Kind, ref: RecordRef)) -> Bool {
             if case .set(let f) = change.kind, f["focus"] != nil { return true }
@@ -364,6 +381,7 @@ extension AgentTools {
         guard t.isOpen else { throw ToolFailure("That to-do isn't open.") }
         var f = try dates(a, new: false), project = library.snapshot.projectID(of: t)
         f["tags"] = try tags(a)
+        f["priority"] = try priority(a)
         try repeats(a, of: t, &f)
         if let name = try a.string("list")?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
             if name.lowercased() == "inbox" {
@@ -385,7 +403,7 @@ extension AgentTools {
         }
         if let name = try a.string("heading") { f["heading"] = name.allSatisfy(\.isWhitespace) ? .null : .ref(try heading(name, in: project)) }
         try focus(a, t, &f)
-        guard !f.isEmpty else { throw ToolFailure("It says nothing to change.") }
+        guard !f.isEmpty || a.has("focus") else { throw ToolFailure("It says nothing to change.") }
         try checkReminder(t, f)
         return f
     }
@@ -423,8 +441,11 @@ extension AgentTools {
 
     func deleteNote(_ a: Arguments) async throws -> Value {
         let n = try note(a)
-        let isMine = n.agentName != nil && n.agentName == link.me?.name
-        guard isMine || ![.journal, .nightlyNote].contains(n.kind) && link.me?.permissions.contains(.completeDeleteMine) == true else { throw ToolFailure("The owner's to delete, not yours: you can only delete notes and journal entries you wrote yourself.") }
+        let isMine = n.agentName != nil && n.agentName == link.me?.name, isJournal = NoteKind.isJournal(n.kind.rawValue)
+        if let p = link.me?.policy {
+            let owner = p.owner(of: [:], createdBy: n.createdBy)
+            guard p.may(.delete, isJournal ? .journal : .notes, owner) else { throw ToolFailure(isJournal ? "Only a journal entry's own writer can delete it." : "The owner doesn't let this agent delete \(Self.whose(owner)) notes.") }
+        }
         if case .rejected(let code, let reason) = try await link.send(.delete, on: n.ref) { throw await refused(code, reason) }
         return try await deleted(n.ref, n.displayTitle, isMine: isMine)
     }
@@ -450,7 +471,7 @@ extension AgentTools {
         return text == n.body ? try await after(n.ref) : try await write(text, to: n, base: try link.store.record(n.ref)?.revision ?? 0)
     }
 
-    /// For `bureau add`: straight in the owner's lists if it may, and as a suggestion if not.
+    /// For `bureau add`, by an agent.
     public func add(_ plan: AddPlan) async throws -> Value {
         if plan.fields["evening"] != nil || plan.fields["reminder"] != nil { throw ToolFailure("Agents can give a to-do a day, but not an evening or a time.") }
         var a: Fields = ["title": .string(plan.title)]
@@ -460,6 +481,6 @@ extension AgentTools {
         case .project(let id, _), .area(let id): a["list"] = .ref(id)
         default: break
         }
-        return try await call(link.me?.permissions.contains(.addTodos) == true ? "add_todo" : "suggest_todo", a)
+        return try await call("add_todo", a)
     }
 }

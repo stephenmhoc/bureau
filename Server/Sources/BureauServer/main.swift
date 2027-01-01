@@ -31,11 +31,12 @@ func usage() -> Never {
                BureauServer admin revoke <device>
                BureauServer admin new-agent-key <agent> --permissions <p,p,…> [--everything] [--area <uuid>]…
                    [--project <uuid>]… [--journal] [--unfiled] [--expires-days N] [--remote]
-                   [--suggestions-a-day N] [--needs-you-a-day N] [--notes-a-day N]
+                   [--suggestions-a-day N] [--needs-you-a-day N] [--notes-a-day N] [--changes-a-day N]
                    another key for an existing agent needs the same permissions and lists, and keeps its limits
                    --remote: from the web too, at the address in $BUREAU_AGENTS_URL, which isn't sealed
-                   permissions: \(Permission.allCases.map(\.rawValue).joined(separator: ", "))
-               BureauServer admin agent-limits <agent> --suggestions-a-day N --needs-you-a-day N --notes-a-day N
+                   permissions: \(Permission.allCases.map(\.rawValue).joined(separator: ", ")),
+                   or read.todos for everyone's
+               BureauServer admin agent-limits <agent> [--suggestions-a-day N] [--needs-you-a-day N] [--notes-a-day N] [--changes-a-day N]
                BureauServer admin allow <agent> <p,p,…>
                    lets it do more, with the lists and keys it has. Taking away is in Settings › Agents.
                BureauServer admin agents
@@ -150,7 +151,7 @@ func admin(_ args: [String]) throws {
             return n
         }
         return AgentLimits(suggestions: number("--suggestions-a-day", base.suggestions), needsYou: number("--needs-you-a-day", base.needsYou),
-                           notes: number("--notes-a-day", base.notes))
+                           notes: number("--notes-a-day", base.notes), changes: number("--changes-a-day", base.changes))
     }
     func positional() -> String {
         guard let first = rest.first, !first.hasPrefix("-") else { usage() }
@@ -186,14 +187,11 @@ func admin(_ args: [String]) throws {
         try auth.revoke(deviceNamed: positional())
         print("revoked")
     case "new-agent-key":
-        only(flags: ["--everything", "--journal", "--unfiled", "--remote"], values: ["--permissions", "--area", "--project", "--expires-days", "--suggestions-a-day", "--needs-you-a-day", "--notes-a-day"])
+        only(flags: ["--everything", "--journal", "--unfiled", "--remote"], values: ["--permissions", "--area", "--project", "--expires-days", "--suggestions-a-day", "--needs-you-a-day", "--notes-a-day", "--changes-a-day"])
         let name = positional()
         guard let list = option("--permissions") else { usage() }
         var permissions: [Permission] = []
-        for p in list.split(separator: ",") {
-            guard let permission = Permission(rawValue: String(p)) else { fail("unknown permission \(p)") }
-            permissions.append(permission)
-        }
+        for p in list.split(separator: ",") { permissions += Permission.named(String(p)) ?? { fail("unknown permission \(p)") }() }
         func uuids(_ flag: String) -> Set<UUID> {
             Set(options(flag).map { text in UUID(uuidString: text) ?? { fail("\(flag) needs a UUID") }() })
         }
@@ -203,32 +201,33 @@ func admin(_ args: [String]) throws {
             guard let n = Double(days), n > 0 else { fail("--expires-days must be a positive number") }
             return Date().addingTimeInterval(n * 86400)
         }
-        let limited = option("--suggestions-a-day") != nil || option("--needs-you-a-day") != nil || option("--notes-a-day") != nil
+        let limited = ["--suggestions-a-day", "--needs-you-a-day", "--notes-a-day", "--changes-a-day"].contains { option($0) != nil }
         do {
             print(try auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope, expiresAt: expires,
                                                                 limits: limited ? limits(auth.agentLimits()[name] ?? .standard) : nil,
                                                                 remote: rest.contains("--remote") ? true : nil)).key)
+        } catch AuthError.invalid(let why) {
+            fail(why)
         } catch AuthError.agentDiffers {
             fail("\(name) already exists with other permissions, lists or limits; ask for the same ones, or run revoke-agent first")
         }
     case "agent-limits":
-        only(values: ["--suggestions-a-day", "--needs-you-a-day", "--notes-a-day"])
+        only(values: ["--suggestions-a-day", "--needs-you-a-day", "--notes-a-day", "--changes-a-day"])
         let name = positional()
         guard let now = try auth.agentLimits()[name] else { fail("there's no agent called that") }
         try auth.setLimits(agent: name, limits(now))
         print("set")
     case "allow":
         guard rest.count == 2 else { usage() }
-        let more = rest[1].split(separator: ",").map { p in Permission(rawValue: String(p)) ?? { fail("unknown permission \(p)") }() }
+        let more = rest[1].split(separator: ",").flatMap { p in Permission.named(String(p)) ?? { fail("unknown permission \(p)") }() }
         guard let has = try auth.permissions(ofAgent: rest[0]) else { fail("there's no agent called that") }
-        for (one, needs) in [(Permission.tidyLists, Permission.readTodos), (.editMyTodos, .readTodos), (.completeTodos, .readTodos), (.completeDeleteMine, .readTodos), (.editMyNotes, .readNotes), (.writeNotes, .readNotes)]
-        where more.contains(one) && !has.union(more).contains(needs) { fail("\(one.rawValue) needs \(needs.rawValue) too") }
+        for one in more { if let needs = one.needs, !has.union(more).contains(needs) { fail("\(one.rawValue) needs \(needs.rawValue) too") } }
         print("\(rest[0]) may now: \(try auth.allow(more, agent: rest[0]).map(\.rawValue).joined(separator: ", "))")
     case "agents":
         only()
         for (name, l) in try auth.agentLimits().sorted(by: { $0.key < $1.key }) {
             let u = try store.usage(of: name)
-            print("\(name)\tsuggestions \(u.suggestions)/\(l.suggestions) (\(u.blockedSuggestions) blocked)\tneeds you \(u.needsYou)/\(l.needsYou) (\(u.blockedNeedsYou) blocked)\tnotes \(u.notes)/\(l.notes) (\(u.blockedNotes) blocked)")
+            print("\(name)\tsuggestions \(u.suggestions)/\(l.suggestions) (\(u.blockedSuggestions) blocked)\tneeds you \(u.needsYou)/\(l.needsYou) (\(u.blockedNeedsYou) blocked)\tnotes \(u.notes)/\(l.notes) (\(u.blockedNotes) blocked)\tchanges \(u.changes)/\(l.changes) (\(u.blockedChanges) blocked)")
         }
     case "restored":
         only()

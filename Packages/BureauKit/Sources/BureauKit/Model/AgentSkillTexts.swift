@@ -73,8 +73,8 @@ public extension AgentSkill {
             The aim is a day that can really be done, not a list of everything.
 
             1. Call today and list "deadlines". If you can see the owner's calendar, count the free hours. If not, ask how much time they have.
-            2. Sort what's there:
-               - **Must**: due today or late, or someone is waiting.
+            2. Sort what's there, going by the priority the owner has given:
+               - **Must**: due today or late, high priority, or someone is waiting.
                - **Three that matter**: what they'd be glad to have done.
                - **Small**: under ten minutes, together in one go.
                - **Not today**: the rest, each with the day you'd give it, or no day if it has moved again and again.

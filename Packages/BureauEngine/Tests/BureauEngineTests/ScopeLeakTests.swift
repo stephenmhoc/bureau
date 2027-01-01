@@ -92,13 +92,13 @@ import Testing
         let link = try make(.link, ["from": .string(note.description), "to": .string(journal.description)])
         try sync()
         let areas: Set = [RecordRef(.area, work), RecordRef(.area, home)]   // by name: see below
-        #expect(try seen(by: agent([.readNotes])) == areas.union([note, onNote]))
-        #expect(try seen(by: agent([.readJournal])) == [journal, onJournal])
-        #expect(try seen(by: agent([.readTodos])).isSuperset(of: [todo, onTodo]))
-        #expect(try seen(by: agent([.readTodos])).isDisjoint(with: [onNote, onJournal, link]))
-        #expect(try seen(by: agent([.readNotes, .readJournal])) == areas.union([note, journal, onNote, onJournal, link]))
+        #expect(try seen(by: agent(may("read.notes"))) == areas.union([note, onNote]))
+        #expect(try seen(by: agent(may("read.journal"))) == [journal, onJournal])
+        #expect(try seen(by: agent(may("read.todos"))).isSuperset(of: [todo, onTodo]))
+        #expect(try seen(by: agent(may("read.todos"))).isDisjoint(with: [onNote, onJournal, link]))
+        #expect(try seen(by: agent(may("read.notes", "read.journal"))) == areas.union([note, journal, onNote, onJournal, link]))
         try purge(journal)
-        #expect(try !seen(by: agent([.readNotes])).contains(journal), "not even that there was one")
+        #expect(try !seen(by: agent(may("read.notes"))).contains(journal), "not even that there was one")
     }
 
     /// Every place a record names must be in scope, not just the first.
@@ -195,7 +195,7 @@ import Testing
 
     /// An agent can't make a record with what it couldn't set, nor tell a private record from a missing one.
     @Test func agentsCantSetMoreWhenCreating() throws {
-        let agent = agent([.suggestTodos, .writeNotes, .readTodos, .readNotes], Scope(areas: [work], unfiled: true))
+        let agent = agent(may("create.todos", "create.notes", "update.notes.own", "delete.notes.own", "read.todos", "read.notes"), Scope(areas: [work], unfiled: true))
         let actor = Actor.agent(agent: "scout", session: "s")
         func push(_ kind: Op.Kind, _ ref: RecordRef) throws -> OpResult {
             let op = Op(actor: actor, record: ref, kind: kind, clock: HLC(millis: 1, counter: 0, node: "s"))
@@ -230,17 +230,20 @@ import Testing
         _ = try make(.heading, ["title": "H", "project": .ref(project.id)])
         _ = try make(.todo, ["title": "T", "state": "open", "project": .ref(project.id)])
         try sync()
-        for permission in [Permission.readNotes, .writeNotes, .editMyNotes] {
+        for permission in [Permission.create(.notes), .read(.notes, .own), .read(.notes, .yours), .read(.notes, .others)] {
             let scout = agent([permission], Scope(areas: [work]))
             let records = try server.pull(PullRequest(since: 0), as: scout).records
             #expect(Set(records.map(\.ref)) == [RecordRef(.area, work), project])
             let named = try #require(records.first { $0.ref == project })
             #expect(named.fields == ["title": "P", "area": .ref(work), "status": "open"] && named.clocks["notes"] == nil)
         }
-        #expect(try seen(by: agent([.readJournal])).isEmpty)
-        #expect(try !seen(by: agent([.readNotes], Scope(areas: [work]))).contains(elsewhere))
+        #expect(try seen(by: agent(may("read.journal"))).isEmpty)
+        // One that reads only its own to-dos knows my lists by name too, and not what's to do there.
+        let own = try server.pull(PullRequest(since: 0), as: agent(may("read.todos.own"), Scope(areas: [work]))).records
+        #expect(Set(own.map(\.ref.type)) == [.area, .project, .heading] && own.first { $0.ref == project }?.fields["notes"] == nil)
+        #expect(try !seen(by: agent(may("read.notes"), Scope(areas: [work]))).contains(elsewhere))
         // Knowing a name is no permission to change it.
-        let scout = agent([.readNotes, .writeNotes], Scope(areas: [work]))
+        let scout = agent(may("read.notes", "create.notes", "update.notes.own", "delete.notes.own"), Scope(areas: [work]))
         let op = Op(actor: scout.actor, record: project, kind: .set(["title": "x"]), clock: HLC(millis: 1, counter: 0, node: "a"))
         guard case .rejected = try server.push([op], as: scout)[op.id] else { Issue.record("changed"); return }
     }
@@ -251,7 +254,7 @@ import Testing
         let theirs = try make(.note, ["title": "H", "kind": "note", "body": "", "area": .ref(home)])
         let old = try make(.note, ["kind": "journal", "body": "dear diary"])
         try sync()
-        let device = Principal.device(name: "work", scope: Scope(areas: [work])), scout = agent([.readNotes], Scope(areas: [work]))
+        let device = Principal.device(name: "work", scope: Scope(areas: [work])), scout = agent(may("read.notes"), Scope(areas: [work]))
         let since = try server.currentSeq()
         func hidden(_ p: Principal) throws -> [RecordRef] { try server.pull(PullRequest(since: since, limit: 1000), as: p).hidden }
         let journal = try make(.note, ["kind": "journal", "body": "dear diary"])

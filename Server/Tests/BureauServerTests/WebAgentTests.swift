@@ -34,7 +34,7 @@ import FoundationNetworking
             try await buildWebAgents(parts, config).test(.live) { try await body(Client(port: try #require($0.port))) }
         }
 
-        func key(_ name: String = "muse", _ permissions: [Permission] = [.readTodos, .suggestTodos], scope: Scope = .all, limits: AgentLimits? = nil, remote: Bool = true, replaces: Bool? = nil) throws -> String {
+        func key(_ name: String = "muse", _ permissions: [Permission] = may("read.todos", "create.todos"), scope: Scope = .all, limits: AgentLimits? = nil, remote: Bool = true, replaces: Bool? = nil) throws -> String {
             try parts.auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope, limits: limits, remote: remote, replaces: replaces)).key
         }
 
@@ -176,7 +176,7 @@ import FoundationNetworking
             let other = try await c.call("today", key: sealed)
             #expect(other.status == 401 && other.json["error_description"]?.string?.contains("on a computer") == true)
             #expect(try web.parts.auth.list(caller: UUID()).agents.first { $0.name == "claude-code" }?.lastUsed == nil)
-            let old = try web.parts.auth.createAgentKey(CreateAgentKeyRequest(name: "muse", permissions: [.readTodos, .suggestTodos], scope: .all, expiresAt: Date().addingTimeInterval(1))).key
+            let old = try web.parts.auth.createAgentKey(CreateAgentKeyRequest(name: "muse", permissions: may("read.todos", "create.todos"), scope: .all, expiresAt: Date().addingTimeInterval(1))).key
             try await Task.sleep(for: .seconds(1.1))
             #expect(try await c.call("today", key: old).json["error_description"]?.string?.contains("expired") == true)
             // In the address it's no key at all.
@@ -290,20 +290,20 @@ import FoundationNetworking
             try auth.setPaused(agent: "muse", true)
             let paused = try await c.call("list", ["list": "Home"], key: key)
             #expect(paused.status == 200 && paused.failed && paused.text.contains("paused") && !paused.text.contains("doctor"))
-            #expect(try await c.call("suggest_todo", ["title": "x"], key: key).failed)
+            #expect(try await c.call("add_todo", ["title": "x"], key: key).failed)
             try auth.setPaused(agent: "muse", false)
             #expect(try await c.call("list", ["list": "Home"], key: key).text.contains("doctor"))
 
-            try auth.setAccess(agent: "muse", permissions: [.readTodos, .suggestTodos], scope: Scope(areas: [work]))
+            try auth.setAccess(agent: "muse", permissions: may("read.todos", "create.todos"), scope: Scope(areas: [work]))
             #expect(try await c.call("list", ["list": "Home"], key: key).failed)
             #expect(!(try await c.call("find", ["query": "doctor"], key: key).text.contains("doctor")))
             #expect(try await c.call("list", ["list": "Work"], key: key).text.contains("Quarterly"))
 
-            try auth.setAccess(agent: "muse", permissions: [.suggestTodos], scope: Scope(areas: [work]))
+            try auth.setAccess(agent: "muse", permissions: may("create.todos"), scope: Scope(areas: [work]))
             #expect(!(try await c.modern("tools/list", key: key).tools.contains("list")))
             #expect(try await c.call("list", ["list": "Work"], key: key).error == -32602)
 
-            let new = try web.key("muse", [.suggestTodos], scope: Scope(areas: [work]), replaces: true)
+            let new = try web.key("muse", may("create.todos"), scope: Scope(areas: [work]), replaces: true)
             #expect(try await c.modern("tools/list", key: key).status == 401)
             #expect(try await c.modern("tools/list", key: new).status == 200)
         }
@@ -311,31 +311,31 @@ import FoundationNetworking
 
     /// Allowed on the server while it's connected, with the key it has.
     @Test func lettingOneEditMyToDosShowsAtOnce() async throws {
-        let web = try Web(), key = try web.key(), todo = try web.todo("Pick up the cake"), auth = web.parts.auth
+        let web = try Web(), key = try web.key("muse", may("read.todos", "create.todos", "update.todos.own")), todo = try web.todo("Pick up the cake"), auth = web.parts.auth
         try await web.run { c in
             let edit: Fields = ["id": .ref(todo.id), "title": "Pick up the cake at noon"]
             #expect(try await c.call("update_todo", edit, key: key).failed)
-            let may = try auth.allow([.editMyTodos], agent: "muse")
-            #expect(Set(may) == [.readTodos, .suggestTodos, .editMyTodos])
+            let all = try auth.allow(may("update.todos.yours", "update.todos.others"), agent: "muse")
+            #expect(Set(all) == may("read.todos", "create.todos", "update.todos"))
             let done = try await c.call("update_todo", edit, key: key)
             #expect(!done.failed, "\(done.text)")
             #expect(try web.parts.store.record(todo)?.fields["title"] == "Pick up the cake at noon")
             // And taken away in Settings.
-            try auth.setAccess(agent: "muse", permissions: [.readTodos, .suggestTodos], scope: .all)
+            try auth.setAccess(agent: "muse", permissions: may("read.todos", "create.todos", "update.todos.own"), scope: .all)
             #expect(try await c.call("update_todo", ["id": .ref(todo.id), "title": "No"], key: key).failed)
             #expect(try web.parts.store.record(todo)?.fields["title"] == "Pick up the cake at noon")
         }
         #expect(try auth.permissions(ofAgent: "nobody") == nil)
-        #expect(throws: AuthError.self) { try auth.allow([.readTodos], agent: "nobody") }
+        #expect(throws: AuthError.self) { try auth.allow(may("read.todos"), agent: "nobody") }
     }
 
     /// Changes go through the same checks as a sealed agent's, under a session that undoes together.
     @Test func changesAreTheAgentsAndCanBeUndone() async throws {
         let web = try Web(), key = try web.key(limits: AgentLimits(suggestions: 2, needsYou: 0, notes: 0))
         try await web.run { c in
-            #expect(!(try await c.call("suggest_todo", ["title": "One"], key: key).failed))
-            #expect(!(try await c.legacy("tools/call", ["name": "suggest_todo", "arguments": .object(["title": "Two"])], key: key).failed))
-            let third = try await c.call("suggest_todo", ["title": "Three"], key: key)
+            #expect(!(try await c.call("add_todo", ["title": "One"], key: key).failed))
+            #expect(!(try await c.legacy("tools/call", ["name": "add_todo", "arguments": .object(["title": "Two"])], key: key).failed))
+            let third = try await c.call("add_todo", ["title": "Three"], key: key)
             #expect(third.failed && web.parts.store.usageOrNil(of: "muse")?.suggestions == 2)
 
             let pull = try web.parts.store.pull(PullRequest(since: 0), as: .device(name: "mac", scope: .all))
@@ -412,7 +412,7 @@ import FoundationNetworking
         #expect(await responder.agents.kept == ["muse"])
 
         // What was read then doesn't outlive the access it was read under.
-        try web.parts.auth.setAccess(agent: "muse", permissions: [.readTodos], scope: Scope(areas: [open]))
+        try web.parts.auth.setAccess(agent: "muse", permissions: may("read.todos"), scope: Scope(areas: [open]))
         let call = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find","arguments":{"query":"see"}}}"#
         guard case .request(let request) = MCPHTTP.read(Data(call.utf8), .init(origin: nil, contentType: "application/json", accept: nil, version: nil, method: nil, name: nil)) else { Issue.record("not a request"); return }
         let reply = try await responder.agents.answer(request, for: "muse", key: key) { [auth = web.parts.auth] in
@@ -423,7 +423,7 @@ import FoundationNetworking
 
     /// The server names the sessions here, so an agent's own progress mustn't look like another conversation's.
     @Test func anAgentGoesOnWithItsOwnWork() async throws {
-        let web = try Web(), key = try web.key("muse", [.readTodos, .addTodos, .completeTodos]), todo = try web.todo("Find a dentist")
+        let web = try Web(), key = try web.key("muse", may("read.todos", "create.todos", "update.todos.own", "delete.todos.own", "complete.todos.own")), todo = try web.todo("Find a dentist")
         try web.change(.set(["assignee": "muse"]), todo)
         try await web.run { c in
             for step in ["Looking", "Two to choose from"] {
@@ -435,7 +435,7 @@ import FoundationNetworking
     }
 
     @Test func twoAgentsAddingTheSameAtOnce() async throws {
-        let web = try Web(), keys = try ["muse", "duet"].map { try web.key($0, [.readTodos, .addTodos]) }
+        let web = try Web(), keys = try ["muse", "duet"].map { try web.key($0, may("read.todos", "create.todos", "update.todos.own", "delete.todos.own")) }
         try await web.run { c in
             for round in 0..<5 {
                 let said = try await withThrowingTaskGroup(of: String.self) { group in
@@ -457,7 +457,7 @@ import FoundationNetworking
             let picture = Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }), blob = try Blob.seal(picture)
             let (_, id) = try await Blobs.attach(blob, size: picture.count, mac, macClient)
             func download(_ name: String, _ scope: Scope) async throws -> Data {
-                let key = try parts.auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: [.readNotes], scope: scope, remote: true)).key
+                let key = try parts.auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: may("read.notes"), scope: scope, remote: true)).key
                 guard case .agent(let policy, _)? = try parts.auth.caller(forToken: key, web: true)?.principal else { return Data() }
                 let transport = InProcessTransport(parts, policy: policy)
                 transport.use(key: key)
@@ -473,7 +473,7 @@ import FoundationNetworking
     /// Access that changes in the middle of a request: what's read from then on is under other rules, so none of it is kept.
     @Test func accessThatChangesMidRequest() async throws {
         let web = try Web(), key = try web.key(), todo = RecordRef(.todo, .v7())
-        let old = AgentPolicy(name: "muse", permissions: [.readTodos], scope: .all)
+        let old = AgentPolicy(name: "muse", permissions: may("read.todos"), scope: .all)
         let op = Op(actor: .agent(agent: "muse", session: "default"), record: todo, kind: .create(["title": "x", "state": "suggested"]),
                     clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: 0, node: "a"))
         func push(expecting policy: AgentPolicy?) async throws -> Int {
@@ -551,7 +551,7 @@ import FoundationNetworking
 
     /// An agent's request takes several steps, and none of them is taken once it's off.
     @Test func offInTheMiddleOfARequest() async throws {
-        let web = try Web(), key = try web.key("muse", [.readTodos, .addTodos])
+        let web = try Web(), key = try web.key("muse", may("read.todos", "create.todos", "update.todos.own", "delete.todos.own"))
         guard case .agent(let policy, _)? = try web.parts.auth.caller(forToken: key, web: true)?.principal else {
             Issue.record("no agent")
             return

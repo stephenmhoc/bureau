@@ -27,6 +27,7 @@ struct TodoRow: View {
             .frame(width: 23, height: 23)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .top, spacing: 6) {
+                    TodoMarks(todo: todo).imageScale(.small).lineHeight(.multiple(factor: 22 / 17))
                     if isForToday {
                         // As tall as a line, so it sits in the middle of the first one.
                         Text(" ").lineHeight(.multiple(factor: 22 / 17)).accessibilityHidden(true).frame(width: 16)
@@ -68,7 +69,7 @@ struct TodoRow: View {
     /// Lists other than Today mark what's in it with a star, as Things does.
     private var isForToday: Bool {
         let list = model.session.list
-        return !list.usesTodayOrder && list != .logbook && todo.isOpen && todo.when.map { $0 <= library.today } ?? false
+        return !list.usesTodayOrder && list != .logbook && todo.isOpen && !todo.focus && todo.when.map { $0 <= library.today } ?? false
     }
 
     private var isMuted: Bool {
@@ -119,7 +120,7 @@ private struct MetaItem: View {
     }
 }
 
-/// Needs you, the agent, reminder, date, list, tags, checklist, repeat and notes, wrapping as text grows.
+/// Needs you, how it's going with the agent that has it, reminder, date, list, tags, checklist, repeat and notes, wrapping as text grows.
 struct TodoMeta: View {
     let todo: Todo
     let list: ListID
@@ -131,13 +132,8 @@ struct TodoMeta: View {
     var body: some View {
         let s = library.snapshot
         FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
-            if todo.focus, todo.isOpen, list != .today { Glyph("target", size: 14).foregroundStyle(Palette.focus).accessibilityHidden(false).accessibilityLabel("Focus") }
-            if todo.needsYou, !todo.isAsking { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
-            if let agent = todo.worker, let work = todo.work {
-                AgentBadge(name: AgentStyle.name(agent), label: work.label(AgentStyle.name(agent)))
-                if let detail = work.detail { Text(detail).lineLimit(textSize.isAccessibilitySize ? 3 : 1) }
-            }
-            if todo.showsMaker, let agent = todo.agentName { AgentBadge(name: AgentStyle.name(agent)) }
+            if todo.needsYou { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
+            if !todo.isDone, todo.worker != nil, let line = todo.work?.line { Text(line).lineLimit(textSize.isAccessibilitySize ? 3 : 1) }
             if let r = todo.reminder { MetaItem(text: DayText.time(r), symbol: "clock") }
             if !list.usesTodayOrder, list != .logbook, let w = todo.when, w > library.today {
                 MetaItem(text: DayText.when(w, evening: todo.evening, today: library.today, calendar: library.calendar), symbol: "calendar")
@@ -182,47 +178,6 @@ struct DeadlineText: View {
     }
 }
 
-/// Lays views out in lines, starting a new one when they no longer fit.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 8
-    var lineSpacing: CGFloat = 4
-    var minLineHeight: CGFloat = 0
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        place(subviews, width: proposal.width ?? .infinity).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, p) in zip(subviews, place(subviews, width: bounds.width).points) {
-            view.place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), anchor: .leading, proposal: ProposedViewSize(width: bounds.width, height: nil))
-        }
-    }
-
-    private func place(_ subviews: Subviews, width: CGFloat) -> (size: CGSize, points: [CGPoint]) {
-        var points: [CGPoint] = [], line: [Int] = [], x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0, widest: CGFloat = 0
-        func endLine() {
-            for i in line { points[i].y = y + height / 2 }
-            line = []
-        }
-        for (i, v) in subviews.enumerated() {
-            let size = v.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            // The width it asked for comes back rounded.
-            if x > 0, x + size.width > width + 1 {
-                endLine()
-                y += height + lineSpacing
-                (x, height) = (0, 0)
-            }
-            points.append(CGPoint(x: x, y: 0))
-            line.append(i)
-            x += size.width + spacing
-            widest = max(widest, x - spacing)
-            height = max(height, size.height, minLineHeight)
-        }
-        endLine()
-        return (CGSize(width: widest, height: y + height), points)
-    }
-}
-
 /// The long-press menu on one or more to-dos.
 struct TodoMenu: View {
     let ids: [UUID]
@@ -244,6 +199,7 @@ struct TodoMenu: View {
             if todos.contains(where: \.isOpen) {
                 let open = todos.filter(\.isOpen), isFocus = !open.isEmpty && open.allSatisfy(\.focus)
                 Button(isFocus ? "Remove from Focus" : "Focus", systemImage: "target") { model.setFocus(ids, !isFocus) }
+                Menu("Priority", systemImage: "exclamationmark") { PriorityItems(todos: todos) { model.setPriority(ids, $0) } }
             }
             Button("When…", systemImage: "calendar") { model.edit(.when, ids) }
             Button("Deadline…", systemImage: "flag") { model.edit(.deadline, ids) }

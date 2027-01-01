@@ -179,43 +179,42 @@ struct MCPTests {
 
     @Test func offersOnlyWhatTheKeyAllows() async throws {
         let all = try await tools()
-        #expect(all.count == 25 && all.first == "catch_up" && !all.contains("suggest_todo"), "it can add them outright")
-        server.policy.permissions = [.readTodos, .suggestTodos]
-        #expect(try await tools() == ["catch_up", "skill", "today", "list", "projects", "find", "read_todo", "view_images", "activity", "suggest_todo", "update_todo"])
+        #expect(all.count == 25 && all.first == "catch_up" && all.contains("add_todo"))
+        server.policy.permissions = may("read.todos", "create.todos")
+        #expect(try await tools() == ["catch_up", "skill", "today", "list", "projects", "find", "read_todo", "view_images", "activity", "add_todo", "add_todos", "add_project"])
         #expect(try await rpc("tools/call", ["name": "write_journal", "arguments": .object(["title": "a", "body": "b"])])["error"]?["code"] == -32602)
-        server.policy.permissions = [.suggestTodos]
-        #expect(try await tools() == ["catch_up", "skill", "suggest_todo"])
-        let made = try await call("suggest_todo", ["title": "Blind"])
+        server.policy.permissions = may("create.todos")
+        #expect(try await tools() == ["catch_up", "skill", "add_todo", "add_todos", "add_project"])
+        let made = try await call("add_todo", ["title": "Blind"])
         #expect(made["done"] == true && made["id"] != nil, "says so without being able to read it")
     }
 
     // MARK: To-dos
 
-    @Test func suggestsOnceAndFinishesItsOwn() async throws {
-        server.policy.permissions.remove(.addTodos)
+    @Test func addsOnceAndFinishesItsOwn() async throws {
         let area = RecordRef(.area, .v7()), mine = RecordRef(.todo, .v7())
         try mac.perform(.create(["title": "Home"]), on: area)
         try mac.perform(.create(["title": "Mine", "state": "open", "when": "anytime"]), on: mine)
         try syncMac()
         let args: Fields = ["title": "Water plants", "list": "home", "deadline": "2027-01-05", "tags": .array(["@garden"])]
-        let a = try await call("suggest_todo", args)
-        #expect(a["state"] == "suggested" && a["area"]?["title"] == "Home" && a["deadline"] == "2027-01-05" && a["tags"] == .array(["garden"]))
-        let b = try await call("suggest_todo", args)
+        let a = try await call("add_todo", args)
+        #expect(a["state"] == "open" && a["area"]?["title"] == "Home" && a["deadline"] == "2027-01-05" && a["tags"] == .array(["garden"]))
+        let b = try await call("add_todo", args)
         #expect(b["duplicate"] == true && b["id"] == a["id"])
-        #expect(try await call("today")["suggested"]?[0]?["id"] == a["id"])
+        #expect(try await call("list", ["list": "Home"])["sections"]?[0]?["todos"]?[0]?["id"] == a["id"])
 
         let id = try #require(a["id"])
         #expect(try await call("update_todo", ["id": id, "deadline": "", "notes": "Weekly"])["deadline"] == nil)
         #expect(try await call("finish_todo", ["id": id])["state"] == "completed")
-        server.policy.permissions.subtract([.editMyTodos, .completeDeleteMine])
+        server.policy.permissions.subtract(may("update.todos.yours", "update.todos.others", "complete.todos.yours", "complete.todos.others", "delete.todos.yours", "delete.todos.others", "delete.notes.yours", "delete.notes.others"))
         try await link.identify()
         for name in ["finish_todo", "update_todo"] {
             let r = try await call(name, ["id": .ref(mine.id)].merging(name == "update_todo" ? ["title": "x"] : [:]) { $1 })
-            #expect(r["error"]?.string?.contains("Only to-dos you made or were given") == true)
+            #expect(r["error"]?.string?.contains("doesn't let this agent") == true)
         }
-        #expect(try await call("suggest_todo", ["title": "x", "when": "tomorrow 9am"])["error"] != nil, "agents can't set reminders")
-        #expect(try await call("suggest_todo", ["title": "x", "nope": 1])["error"]?.string?.contains("nope") == true)
-        #expect(try await call("suggest_todo", ["title": "x", "list": "nowhere"])["error"] != nil)
+        #expect(try await call("add_todo", ["title": "x", "when": "tomorrow 9am"])["error"] != nil, "agents can't set reminders")
+        #expect(try await call("add_todo", ["title": "x", "nope": 1])["error"]?.string?.contains("nope") == true)
+        #expect(try await call("add_todo", ["title": "x", "list": "nowhere"])["error"] != nil)
         #expect(try await call("flag_for_me", ["title": "Approve"])["needsYou"] == true)
         #expect(try await call("projects")["areas"]?[0]?["title"] == "Home")
         #expect(try await call("find", ["query": "wat"])["todos"]?[0]?["id"] == a["id"])
@@ -224,41 +223,39 @@ struct MCPTests {
     }
 
     @Test func saysWhatItsLimitsAreAndWhenOneIsReached() async throws {
-        server.policy.permissions.remove(.addTodos)
         server.policy.limits = AgentLimits(suggestions: 2, needsYou: 0)
         try store.setTimeZone(try #require(TimeZone(identifier: "Europe/London")))
         guard case .array(let tools)? = try await rpc("tools/list")["result"]?["tools"] else { Issue.record("no tools"); return }
-        #expect(tools.first { $0["name"] == "suggest_todo" }?["description"]?.string?.hasSuffix("At most 2 a day.") == true)
-        #expect(try await call("suggest_todo", ["title": "a"])["left_today"] == 1)
-        #expect(try await call("suggest_todo", ["title": "b"])["left_today"] == 0)
-        let refused = try await call("suggest_todo", ["title": "c"])["error"]?.string
-        #expect(refused == "This agent has made all 2 of the suggestions it may make today. The count starts again at midnight (Europe/London). Don't retry today, and don't add it another way.")
+        #expect(tools.first { $0["name"] == "add_todo" }?["description"]?.string?.contains("At most 2 new to-dos") == true)
+        #expect(try await call("add_todo", ["title": "a"])["left_today"] == 1)
+        #expect(try await call("add_todo", ["title": "b"])["left_today"] == 0)
+        let refused = try await call("add_todo", ["title": "c"])["error"]?.string
+        #expect(refused == "This agent has made all 2 of the new to-dos, projects and headings it may make today. The count starts again at midnight (Europe/London). Don't retry today, and don't add it another way.")
         #expect(try await call("flag_for_me", ["title": "d"])["error"] == "The owner lets this agent make no questions and flags. Don't retry.")
         #expect(try store.usage(of: "scout").blockedNeedsYou == 1)
     }
 
     @Test func asksTheServerNoMoreThanItNeeds() async throws {
-        server.policy.permissions.remove(.addTodos)
         try await link.identify()
         _ = try await call("today")
         server.requests = []
         _ = try await call("today")
         #expect(server.requests == ["pull"])
         server.requests = []
-        #expect(try await call("suggest_todo", ["title": "a"])["left_today"] == 19)
+        #expect(try await call("add_todo", ["title": "a"])["left_today"] == 19)
         #expect(server.requests == ["pull", "push", "pull"], "looks first whether it's there already")
         server.requests = []
         #expect(try await call("skill", ["name": "bureau"])["skill"]?.string?.hasPrefix("Bureau holds") == true && server.requests.isEmpty)
         #expect(try await call("write_journal", ["title": "t", "body": "b"])["left_today"] == 19)
         // Paused, and then revoked, it hears of it on the very next call, whichever that is.
         server.policy.paused = true
-        for (tool, arguments) in [("today", [:]), ("suggest_todo", ["title": "b"]), ("write_note", ["title": "t", "body": "b"])] as [(String, Fields)] {
+        for (tool, arguments) in [("today", [:]), ("add_todo", ["title": "b"]), ("write_note", ["title": "t", "body": "b"])] as [(String, Fields)] {
             #expect(try await call(tool, arguments)["error"]?.string?.contains("paused") == true, "\(tool)")
         }
         server.policy.paused = false
         _ = try await call("today")
         server.isRevoked = true
-        #expect(try await call("suggest_todo", ["title": "c"])["error"]?.string?.contains("key") == true)
+        #expect(try await call("add_todo", ["title": "c"])["error"]?.string?.contains("key") == true)
         #expect(try await call("today")["error"]?.string?.contains("key") == true)
     }
 
@@ -274,9 +271,8 @@ struct MCPTests {
         for name in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
             let zone = try #require(TimeZone(identifier: name))
             try store.setTimeZone(zone)
-            server.policy.permissions.remove(.addTodos)
             try await link.identify()   // or it hears of it within a minute
-            #expect(try await call("suggest_todo", ["title": .string(name), "deadline": "today"])["deadline"] == .string(LocalDay.of(Date(), in: zone)))
+            #expect(try await call("add_todo", ["title": .string(name), "deadline": "today"])["deadline"] == .string(LocalDay.of(Date(), in: zone)))
         }
     }
 
@@ -290,12 +286,12 @@ struct MCPTests {
 
     @Test func aScopedAgentFilesWhereItMay() async throws {
         let work = UUID.v7(), home = UUID.v7()
-        let t = try MCPTests([.readTodos, .suggestTodos], scope: Scope(areas: [work]))
+        let t = try MCPTests(may("read.todos", "create.todos"), scope: Scope(areas: [work]))
         try t.mac.perform(.create(["title": "Work"]), on: RecordRef(.area, work))
         try t.mac.perform(.create(["title": "Home"]), on: RecordRef(.area, home))
         try t.syncMac()
-        #expect(try await t.call("suggest_todo", ["title": "x"])["area"]?["title"] == "Work")
-        #expect(try await t.call("suggest_todo", ["title": "y", "list": "Home"])["error"] != nil)
+        #expect(try await t.call("add_todo", ["title": "x"])["area"]?["title"] == "Work")
+        #expect(try await t.call("add_todo", ["title": "y", "list": "Home"])["error"] != nil)
     }
 
     // MARK: Notes
@@ -332,7 +328,7 @@ struct MCPTests {
     }
 
     @Test func deletesOnlyWhatItWrote() async throws {
-        server.policy.permissions.remove(.completeDeleteMine)
+        server.policy.permissions.subtract(may("complete.todos.yours", "complete.todos.others", "delete.todos.yours", "delete.todos.others", "delete.notes.yours", "delete.notes.others"))
         let draft = try await call("write_note", ["title": "Draft", "body": "x"]), entry = try await call("write_journal", ["title": "Tonight", "body": "x"])
         for id in [draft["id"], entry["id"]] { #expect(try await call("delete_note", ["id": try #require(id)])["done"] == true) }
         #expect(try store.allRecords().filter { $0.ref.type == .note }.allSatisfy { $0.deleted && !$0.purged }, "in the Trash, where I can put them back")
@@ -345,8 +341,8 @@ struct MCPTests {
         let its = try #require(mac.records(.note).first { $0.fields["title"] == "Kept" }).ref
         try mac.editNote(its, body: "one, and mine\n")
         try syncMac()
-        #expect(try await call("delete_note", ["id": .ref(mine.id)])["error"]?.string?.contains("The owner's") == true)
-        #expect(try await call("delete_note", ["id": try #require(kept["id"])])["error"]?.string?.contains("theirs now") == true)
+        #expect(try await call("delete_note", ["id": .ref(mine.id)])["error"]?.string?.contains("the owner's notes") == true)
+        #expect(try await call("delete_note", ["id": try #require(kept["id"])])["error"]?.string?.contains("the owner's") == true)
         #expect(try store.record(mine)?.deleted == false && store.record(its)?.deleted == false)
     }
 
@@ -369,7 +365,7 @@ struct MCPTests {
 
     /// Filing a note needs the lists' names and nothing else of them.
     @Test func anAgentForNotesFilesThemByName() async throws {
-        let t = try MCPTests([.readNotes, .writeNotes])
+        let t = try MCPTests(may("read.notes", "create.notes", "update.notes.own", "delete.notes.own"))
         let area = RecordRef(.area, .v7()), project = RecordRef(.project, .v7())
         try t.mac.perform(.create(["title": "Home"]), on: area)
         try t.mac.perform(.create(["title": "Garden", "area": .ref(area.id), "notes": "hidden words"]), on: project)
@@ -408,7 +404,7 @@ struct MCPTests {
         #expect(inbox["notes"]?[0]?["title"] != nil && inbox["notes"]?[1]?["title"] != nil)
 
         // One that may read only notes sees those, and none of the to-dos.
-        let reader = try MCPTests([.readNotes])
+        let reader = try MCPTests(may("read.notes"))
         try reader.mac.perform(.create(["title": "Idea", "kind": "note", "body": "x"]), on: RecordRef(.note, .v7()))
         try reader.mac.perform(.create(["title": "Buy milk", "state": "open"]), on: RecordRef(.todo, .v7()))
         try reader.syncMac()

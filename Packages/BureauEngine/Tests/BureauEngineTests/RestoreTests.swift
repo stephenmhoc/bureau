@@ -515,7 +515,7 @@ extension Device {
 
     /// Undoing an agent's edit by its number mustn't undo the one that has that number now.
     @Test func aWaitingDecisionIsntAboutAnotherEdit() throws {
-        let first = try ServerStore(), agent = Principal.agent(AgentPolicy(name: "scout", permissions: [.readNotes, .editMyNotes, .writeNotes], scope: .all), session: "s")
+        let first = try ServerStore(), agent = Principal.agent(AgentPolicy(name: "scout", permissions: may("read.notes", "update.notes.yours", "update.notes.others", "create.notes", "update.notes.own", "delete.notes.own"), scope: .all), session: "s")
         func edit(_ server: ServerStore, _ text: String) throws {
             let was = try #require(try server.record(note)), clock = HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: 0, node: "scout")
             let op = Op(actor: .agent(agent: "scout", session: "s"), record: note, kind: .noteEdit(baseRevision: was.revision, body: text, baseBody: was.fields["body"]?.string), clock: clock)

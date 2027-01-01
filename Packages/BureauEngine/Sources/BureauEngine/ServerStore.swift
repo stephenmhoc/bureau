@@ -37,18 +37,16 @@ public enum Principal: Sendable {
             return !wholeLibrary || scope.everything
         case .agent(let policy, _):
             if wholeLibrary { return false }
-            let p = policy.permissions
             switch state.ref.type {
             case .area, .project, .heading, .todo:
-                return p.contains(.readTodos)
+                return policy.mayRead(state.ref.type, state.fields, createdBy: state.createdBy)
             case .folder:
                 // Only what it's called: see `mayName`.
                 return false
             case .note:
+                let isIts = policy.mayRead(.note, state.fields, createdBy: state.createdBy)
                 // Whether a purged note was in the journal is gone.
-                if state.purged { return p.contains(.readJournal) && p.contains(.readNotes) }
-                let journal = [NoteKind.journal.rawValue, NoteKind.nightlyNote.rawValue].contains(state.fields["kind"]?.string ?? "")
-                return p.contains(journal ? .readJournal : .readNotes)
+                return state.purged ? isIts && policy.mayRead(.note, ["kind": .string(NoteKind.journal.rawValue)], createdBy: state.createdBy) : isIts
             default:
                 let keys = state.ref.type == .link ? ["from", "to"] : ["owner"]
                 return depth < 4 && keys.allSatisfy { key in
@@ -60,12 +58,12 @@ public enum Principal: Sendable {
     }
 
     /// Whether the caller may know what an area, project or folder is called, though not what's to do in it or how it came to be
-    /// so: an agent that works on notes has to file them somewhere.
+    /// so: an agent has to file what it makes somewhere, whoever made the list.
     func mayName(_ state: RecordState) -> Bool {
         guard case .agent(let policy, _) = self, [.area, .project, .folder].contains(state.ref.type), !state.purged else { return false }
-        return !policy.permissions.isDisjoint(with: Self.notesPermissions)
+        return files(policy) || state.ref.type != .folder && policy.mayAny(.read, .todos)
     }
-    private static let notesPermissions: Set<Permission> = [.readNotes, .writeNotes, .editMyNotes]
+    private func files(_ policy: AgentPolicy) -> Bool { policy.mayAny(.read, .notes) || policy.may(.create, .notes) }
 
     /// Whether the caller may ever have been sent a record of this type, and so could need to be told to drop one.
     func mayHold(_ type: RecordType) -> Bool {
@@ -74,13 +72,13 @@ public enum Principal: Sendable {
         case .system: return true
         case .device(_, let scope): return !wholeLibrary || scope.everything
         case .agent(let policy, _):
-            let p = policy.permissions, notes = p.contains(.readNotes) || p.contains(.readJournal)
+            let todos = policy.mayAny(.read, .todos), notes = policy.mayAny(.read, .notes) || policy.mayAny(.read, .journal)
             switch type {
-            case .area, .project: return p.contains(.readTodos) || !p.isDisjoint(with: Self.notesPermissions)
-            case .folder: return !p.isDisjoint(with: Self.notesPermissions)
-            case .heading, .todo: return p.contains(.readTodos)
+            case .area, .project: return todos || files(policy)
+            case .folder: return files(policy)
+            case .heading, .todo: return todos
             case .note: return notes
-            default: return !wholeLibrary && (notes || p.contains(.readTodos))
+            default: return !wholeLibrary && (notes || todos)
             }
         }
     }
@@ -607,7 +605,7 @@ public final class ServerStore: Sendable {
         var changesMine = false
         if case .agent(let policy, _) = principal {
             let current = try existing.map { ExistingRecord(fields: $0.fields, createdBy: $0.createdBy, deleted: $0.deleted,
-                                                                  changedByOthers: try op.record.type == .note ? isWrittenInByMe(op.record, db) : changed(op.record, byOthersThan: policy.name, db)) }
+                                                                  changedByOwner: try op.record.type == .note ? isWrittenInByMe(op.record, db) : isChangedByMe(op.record, db)) }
             let placement = Placing.placements(of: op.record, fields: after, lookup: lookup).first ?? .init()
             try AccessCheck.check(op, agent: policy, existing: current, placement: placement, makesNextCopy: nextCopy != nil)
             changesMine = AccessCheck.changesMine(op, agent: policy, existing: current)
@@ -744,7 +742,8 @@ public final class ServerStore: Sendable {
         if outcome.before[Schema.purged] != nil { try forgetContent(of: op.record, db) }
 
         // Moving a project, heading or note can carry other records in or out of a device's scope: send them again.
-        if !Placing.placementKeys.isDisjoint(with: outcome.before.keys) || outcome.before[Schema.deleted] != nil
+        // So can giving a to-do to an agent, which may then read what's attached to it.
+        if !Placing.placementKeys.union(["assignee"]).isDisjoint(with: outcome.before.keys) || outcome.before[Schema.deleted] != nil
             || outcome.before[Schema.purged] != nil {
             try touchDependents(of: op.record, seq: seq, db)
         }

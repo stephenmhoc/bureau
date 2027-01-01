@@ -106,7 +106,7 @@ Every record has:
 | `Area` | title, sort key, `discarded` |
 | `Project` | area, title, notes, status, `when`, `deadline`, sort key, `discarded` |
 | `Heading` | project, title, sort key, `discarded` |
-| `Todo` | title, notes (Markdown), `state`, `when`, `deadline`, `evening`, `focus`, `reminder`, area, project or heading, sort key, Today's own sort key, `needs_you`, `assignee`, `repeat`, `checklist` (items with id, title and done), `tags`, `completed_at`, `completed_by`, `source`, `discarded` |
+| `Todo` | title, notes (Markdown), `state`, `when`, `deadline`, `evening`, `focus`, `priority`, `reminder`, area, project or heading, sort key, Today's own sort key, `needs_you`, `assignee`, `repeat`, `checklist` (items with id, title and done), `tags`, `completed_at`, `completed_by`, `source`, `discarded` |
 | `Note` | title, `body`, area or project, `pinned`, `kind`, `read_at` (journal), `source`, `published` (where it's been posted; see [Publishing](#publishing)) |
 | `Revision` | note, author, session, base revision, the full body (compressed), `review` |
 | `Attachment` | owner, blob id, encryption key, mime type, size, dimensions, `page_lines` (optional line boxes) |
@@ -160,6 +160,8 @@ Notes on the fields:
   before today, or a deadline, brings a to-do into Today.
   `focus` puts one in Today's first section, Focus, and nothing else: it doesn't bring one into Today, so setting it in an app
   gives the to-do today's date too, and putting the to-do off clears it.
+- **`Todo.priority`** is `low`, `medium`, `high` or null. It's shown in front of the title (`!`, `!!`, `!!!`) and moves nothing: the order
+  of a list stays as I put it.
 - **`discarded`** marks a record taken away without reaching the Trash: a creation that was undone, or a repeating
   to-do's next copy, untouched, when the one before it is reopened. Deletion keeps a tombstone on the server, so the
   record is marked and then deleted, and the Trash skips it. Restoring a record or writing in a note takes the mark
@@ -420,30 +422,33 @@ An `Attachment` record says what an image or file is and whose (`owner`, usually
 
 ### Permissions
 
-Each agent has these permissions, checked on every operation:
+A permission is an action on one kind of item, by whose it is, and the server checks it on every operation (`Permission` in BureauCore):
 
-- read to-dos;
-- read notes;
-- read the journal;
-- suggest to-dos;
-- flag Needs you;
-- complete to-dos it made or was assigned;
-- organize my to-dos: date, tag, file and focus any open one (`tidy_lists`);
-- edit my to-dos: the words, notes, dates, repeat, tags and checklist of any I haven't dropped, whoever made it or has it (`edit_my_todos`). Completing it stays with me or whoever it was given to;
-- write notes;
-- edit my notes;
-- complete any of my to-dos, and move any of my to-dos and notes to the Trash (`complete_delete_mine`), but never what's in the journal, and never delete anything for good;
-- publish.
+| | Its own | Mine | Other agents' |
+|---|---|---|---|
+| **To-dos** (and projects, headings) | create, read, update, complete, delete | read, update, complete, delete | read, update, complete, delete |
+| **Notes** | create, read, update, delete | read, update, delete | read, update, delete |
+| **Journal** | create, read, update, delete | read | read |
 
-**In Settings** each has a switch of its own (`AgentMay`), but for three. Reading the journal and writing in it are one, "Use the journal", which with only some lists also puts the journal in the agent's scope. Suggesting is only offered to an agent that may not add. Publishing isn't offered. `BureauServer admin allow <agent> <permissions>` adds to them from the server, for the keys and sign-ins it has; it shows on the agent's next request. What of mine an agent may change comes first on its page, as one switch, "Edit, complete and delete all your to-dos and notes" (`AgentMay.yours`): off, the agent only changes what it made or was given, unless one of the narrower switches that then show under it is on. The list of agents says it too. Turning on what needs reading turns that on too, and turning reading off turns off what needs it. A new agent (`AgentAccess.standard`) may do everything but edit my notes, and organize and edit my to-dos.
+Each box is a permission of its own, by a name such as `create.todos`, `read.notes.yours` or `complete.todos.others`. One more, `ask`, lets an agent notify me: a question about a to-do, or a new one that needs me. Projects and headings go with to-dos, but an agent may only change those it made, and not delete or finish any.
+
+- **Whose it is** goes by who made it. What I give an agent is its own to read, update and complete while it has it. What an agent made is mine to update and delete once I've changed it (a to-do by any change, a note by its title or text), and another agent's while I've given it to that one. What the server makes for me, such as handwritten pages, is mine.
+- **Changing takes reading.** Updating, completing or deleting needs reading the same owner's. Settings turns on what's needed, and turns off what needed it.
+- **Update** is everything about an open item but its state: words, dates, tags, checklist, priority and where it's filed. Completing and deleting are apart from it. Setting a to-do's focus takes updating *my* to-dos, whoever's the to-do is, since it says what comes first in my Today.
+- **Create** without reading is allowed: an agent can add to-dos or notes it then can't see.
+- **Never**, whatever it may do: publish, or say that something was published; delete for good; change what's in the Trash; or change an entry in the journal that isn't its own.
+
+**In Settings** it's a table for each kind, with a box for each permission, and "Notify you" under them. An agent limited to some lists may use the journal only if the scope has it; the two go together there. `BureauServer admin allow <agent> <permissions>` adds to them from the server, for the keys and sign-ins the agent has, and takes `read.todos` for all three owners; it shows on the agent's next request. A new agent (`AgentAccess.standard`) may read everything, create, notify me, and change only what's its own.
+
+**From before 0.11** an agent keeps what it could do, by the new names (`Permission.upgraded`; migration `auth-v8`). Two are wider than they were: one that could edit the text of my notes may also rename and file them, and one that could change its own to-dos may also file them. Suggesting to-dos is gone, and arranging or editing mine is kept only where it had both. An old app can't change an agent's permissions on a newer server: it's refused and has to be updated, so it can't put back names that no longer say what they did.
 
 **One kind of agent.** An agent is a name I give it, what it may do, and where it runs: on my Mac, through the sealed CLI, or in someone's cloud, through the plain `/mcp`. Only that last part changes how it's set up. Until its key is made it's only on the device I named it on (`AgentDrafts`). The name is what it signs with, so it can't be changed later.
 
 Rules on top of the list:
 
-- **Its own notes.** Editing a note the agent wrote itself doesn't need "edit my notes", until I change its title or text. Then it's mine too: the agent may edit the text only with "edit my notes", and can't rename, move or delete it. Filing it, or reviewing or undoing what the agent did, doesn't make it mine. Its journal entries stay its own, except that it can't delete one I've written in.
+- **Its own notes.** A note the agent wrote is its own until I change its title or text; then changing it takes what changing mine does. Filing it, or reviewing or undoing what the agent did, doesn't make it mine. Its journal entries stay its own, except that it can't delete one I've written in.
 - **"Made" means `created_by`**, not `updated_by`. Adding a suggestion doesn't change who made it.
-- **A to-do it suggested is its own until I accept or change it.** From then on it may only complete it or flag it, as its permissions say, and never delete it, unless I assign it to the agent: then it may work on it, but still not delete it. What's in the Trash it can't change at all.
+- **A to-do it made is its own until I accept or change it.** From then on it may still say it's done, or that it needs me, but changing or deleting it takes what changing or deleting mine does. Giving it to the agent lets it update and complete it, not delete it.
 - **What it read is the server's word.** An agent's edit is merged against the server's own copy of the revision it names, whatever text it sends along, and only if it may read that revision. One from before the note came into its scope counts as unknown: both versions are kept. The same goes for a device with only part of the library, when it names a revision without its text.
 - **Long texts.** An agent can write at most 256 KB in one field. A longer note of mine it can edit, but not make longer.
 - **Assigning a to-do.** I can assign one of my to-dos to an agent ("Assign to Claude Code"). That agent can then complete it, which is how step 3 of the journey works.
@@ -451,7 +456,7 @@ Rules on top of the list:
 ### Limits
 
 - Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for new to-dos (suggested or not), for Needs you flags, for new notes and journal entries together, and for changes to my to-dos.
-- **What counts.** A new to-do, project or heading, suggested or not, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. So does each change to a to-do that's neither the agent's nor given to it (`tidy_lists`, `edit_my_todos`, and never the day of one with a reminder), and each of mine it completes or deletes (`complete_delete_mine`). Other edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
+- **What counts.** A new to-do, project or heading, suggested or not, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. So does each change to a to-do that's neither the agent's nor given to it (never the day of one with a reminder), and each to-do or note not its own that it completes or deletes. Other edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
 - **Defaults.** 20 to-dos, 5 Needs you flags, 20 notes and 200 changes a day; an agent set up in Settings starts with 100, 10, 200 and 200. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
 - An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
 - **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.
@@ -485,7 +490,7 @@ The session's record then says when it was undone, how many changes that undid (
 
 ### Needs you
 
-- An agent with the Flag Needs you permission creates the to-do as `open` with `needs_you`.
+- An agent with `ask` that may create to-dos creates the to-do as `open` with `needs_you`.
 - That, a question about a to-do it has, and finishing one I gave it are the only agent changes that notify: see [Notifications](#notifications-widgets-and-system-integration).
 - View filters never hide a Needs you item: until it's answered it's in Today and its badge, with or without a date, even in a project set for later. Device scopes still apply: a Personal Needs you never reaches the work Mac.
 
@@ -522,17 +527,16 @@ A local stdio MCP server in the CLI.
 | `activity` | What changed since a time: each record once, with its latest change and who made it |
 | `add_todo`, `add_todos` | One to-do, or several in order, straight in the owner's lists |
 | `add_project` | A whole project: headings, to-dos and notes |
-| `suggest_todo` | Adds a suggestion to the tray, with no notification. Only for an agent that may not add to-dos. |
 | `flag_for_me` | Adds a Needs you to-do, which notifies |
 | `start_todo` | Says it's at work on a to-do it was given, and how it's going. Gives the to-do in full with the owner's reply, which stays until the agent's next question. |
 | `ask` | Asks the owner about a to-do, which notifies. One question at a time: another isn't sent while it waits. |
 | `finish_todo` | Completes a to-do the agent made or was given, with a note as its result, written in the same call. Of a repeating one the server makes the next copy: see [Data model](#data-model), `Todo.repeat`. |
-| `update_todo` | Changes a to-do the agent made or was given. With `edit_my_todos`, any to-do, and its focus. It can't move the to-do in my list. |
-| `tidy` | Dates, repeats, tags, files and focuses any open to-dos, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
+| `update_todo` | Changes a to-do the agent made or was given. With `update.todos` for mine or other agents', theirs too, and with mine its focus. It can't move the to-do in my list. |
+| `tidy` | Dates, repeats, tags, files, prioritizes and focuses the open to-dos it may update, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
 | `write_note` | Writes a new note |
 | `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
-| `delete_note` | Moves a note or journal entry the agent wrote to the Trash. One of mine, or of its own that I've changed, only with `complete_delete_mine`. |
-| `delete_todo` | Moves a to-do to the Trash. Only with `complete_delete_mine`. |
+| `delete_note` | Moves a note or journal entry the agent wrote to the Trash. One of mine, or of its own that I've changed, with `delete.notes.yours`. |
+| `delete_todo` | Moves a to-do to the Trash, as `delete.todos` for its owner allows. |
 | `write_journal` | Writes a journal entry (any agent with the journal switched on in Settings › Agents, as it is for a new one) |
 | `read_my_note_for_tonight` | Reads the note I left Nightly |
 
@@ -795,10 +799,10 @@ left 30 seconds to finish, even through a relaunch, Retry or the network coming 
 - **Network.** `bureau.merimerimeri.com` is added to the environment's network allowlist.
 - **Its permissions:**
   - read to-dos, notes and the journal in its scope;
-  - write the journal;
-  - flag Needs you, at most 3 a day.
+  - write in the journal, and change what it wrote;
+  - notify me with a to-do that needs me, at most 3 a day. It can't add any others.
 
-  It can't edit notes, suggest to-dos or publish.
+  It can't change or delete what it didn't make.
 - **What a run does:**
   1. Reads my note for tonight.
   2. Reads the day's activity, to-dos and notes.

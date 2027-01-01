@@ -197,6 +197,8 @@ public struct InnerRouter: Sendable {
         } catch let error as AuthError {
             if error == .badCode || (error == .notFound && request.path == Wire.Route.claim) { failed(ip) }
             return Self.error(error.status, error.message)
+        } catch DecodingError.keyNotFound(let key, _) where !open && key.stringValue == "may" {
+            return Self.error(400, "Update Bureau on this device to change what agents may do.")
         } catch is DecodingError {
             // No device of mine sends these without a token.
             if open { failed(ip) }
@@ -251,7 +253,7 @@ public struct InnerRouter: Sendable {
                 var all = try auth.list(caller: me)
                 for i in all.agents.indices { all.agents[i].today = try store.usage(of: all.agents[i].name) }
                 let isOn = auth.webIsOn
-                (all.agentFeatures, all.agentWeb, all.agentAddress) = (2, agentAddress.map { _ in isOn }, isOn ? agentAddress : nil)
+                (all.agentFeatures, all.agentWeb, all.agentAddress) = (3, agentAddress.map { _ in isOn }, isOn ? agentAddress : nil)
                 return all
             })
         case Wire.Route.approve:

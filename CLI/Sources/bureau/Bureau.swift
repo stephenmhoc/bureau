@@ -127,10 +127,10 @@ func openAgent(_ common: Common, refreshes: Bool = true) async throws -> AgentTo
 
 /// For commands that only read.
 @MainActor
-func openToRead(_ common: Common, needs: Permission) async throws -> any Opened {
+func openToRead(_ common: Common, needs: Permission.Kind) async throws -> any Opened {
     if let agent = try await openAgent(common) {
         // An empty list would look like nothing's there.
-        guard agent.link.me?.permissions.contains(needs) == true else { throw CLIError.failure("The owner doesn't let this agent read those.") }
+        guard agent.link.me?.policy.mayAny(.read, needs) == true else { throw CLIError.failure("The owner doesn't let this agent read those.") }
         return agent.link
     }
     return try await openAsOwner(common)
@@ -216,7 +216,7 @@ struct Today: ParsableCommand, Runnable {
     @OptionGroup var common: Common
 
     @MainActor func execute() async throws {
-        let session = try await openToRead(common, needs: .readTodos)
+        let session = try await openToRead(common, needs: .todos)
         let p = printer(session)
         let r = p.render(.builtin(.today), session.library.list(.today))
         out(common.json ? JSONOutput.string(r.json) : r.text)
@@ -240,7 +240,7 @@ struct ListCommand: ParsableCommand, Runnable {
     }
 
     @MainActor func execute() async throws {
-        let session = try await openToRead(common, needs: .readTodos)
+        let session = try await openToRead(common, needs: .todos)
         let s = session.library.snapshot
         let target: ListTarget
         switch Resolve.list(name.joined(separator: " "), in: s) {
@@ -284,8 +284,11 @@ struct Add: ParsableCommand, Runnable {
     @Option(name: .customLong("repeat"), help: "How it comes round: every weekday, every 2 weeks on mon, monthly on the last day, 3 days after completion, weekly 5 times.")
     var repeats: String?
 
+    @Option(help: "How much it matters: high, medium or low.")
+    var priority: String?
+
     @MainActor func execute() async throws {
-        let request = AddRequest(text: text.joined(separator: " "), notes: notes, list: list, when: when, deadline: deadline, tags: tags, repeats: repeats)
+        let request = AddRequest(text: text.joined(separator: " "), notes: notes, list: list, when: when, deadline: deadline, tags: tags, repeats: repeats, priority: priority)
         func plan(_ library: Library) throws -> AddPlan {
             do {
                 return try AddPlanner.plan(request, snapshot: library.snapshot, tags: library.allTags, today: library.today, calendar: library.calendar)
@@ -401,7 +404,7 @@ struct Find: ParsableCommand, Runnable {
             return printAnswer(try await agent.call("find", fields), json: common.json)
         }
         if type != nil || list != nil { throw CLIError.usage("--type and --list are for agents.") }
-        let session = try await openToRead(common, needs: .readTodos)
+        let session = try await openToRead(common, needs: .todos)
         let found = Array(session.library.search(words.joined(separator: " "), limit: .max)
             .filter { $0.state != .dismissed }.prefix(limit))
         let p = printer(session)
@@ -451,7 +454,7 @@ struct Status: ParsableCommand, Runnable {
             out("Server:    \(c.serverURL.host() ?? c.serverURL.absoluteString)")
             out("Agent:     \(me.name)")
             out("May:       \(me.permissions.map(\.rawValue).sorted().joined(separator: ", "))")
-            if let l = me.limits, let t = me.today { out("Today:     \(t.suggestions) of \(l.suggestions) suggestions, \(t.needsYou) of \(l.needsYou) Needs you flags, \(t.notes) of \(l.notes) new notes") }
+            if let l = me.limits, let t = me.today { out("Today:     \(t.suggestions) of \(l.suggestions) new to-dos, \(t.needsYou) of \(l.needsYou) Needs you flags, \(t.notes) of \(l.notes) new notes") }
             return
         }
         #if canImport(Security)

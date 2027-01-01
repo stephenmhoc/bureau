@@ -3,23 +3,11 @@ import SwiftUI
 
 extension Todo {
     var isAsking: Bool { if case .asking = work { true } else { false } }
-    /// The agent that made it is named apart from the one working on it, unless they're the same.
-    var showsMaker: Bool { agentName != nil && (work == nil || worker != agentName) }
 }
 
 extension AgentWork {
-    /// On the agent's badge.
-    func label(_ agent: String) -> String {
-        switch self {
-        case .given: "Given to \(agent)"
-        case .working, .answered: agent
-        case .asking: "\(agent) asks"
-        case .done: "\(agent) finished"
-        }
-    }
-
-    /// After the badge.
-    var detail: String? {
+    /// In a list, which doesn't say whose it is.
+    var line: String? {
         switch self {
         case .working(let line): line
         case .answered: "You answered"

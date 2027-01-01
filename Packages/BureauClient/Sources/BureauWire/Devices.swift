@@ -169,13 +169,13 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
     public private(set) var limitsNotes = true
     public var id: String { name }
 
-    private enum CodingKeys: String, CodingKey { case name, scope, permissions, morePermissions, paused, createdAt, lastUsed, keys, expiresAt, limits, today, kind, remote, signIns, codeUntil }
+    private enum CodingKeys: String, CodingKey { case name, scope, permissions, paused, createdAt, lastUsed, keys, expiresAt, limits, today, kind, remote, signIns, codeUntil }
     private enum LimitKeys: String, CodingKey { case notes }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(name: try c.decode(String.self, forKey: .name), scope: try c.decode(Scope.self, forKey: .scope),
-                  permissions: try c.decodePermissions(.permissions, more: .morePermissions), paused: try c.decode(Bool.self, forKey: .paused),
+                  permissions: try c.decodePermissions(.permissions), paused: try c.decode(Bool.self, forKey: .paused),
                   createdAt: try c.decode(Date.self, forKey: .createdAt), lastUsed: try c.decodeIfPresent(Date.self, forKey: .lastUsed),
                   keys: try c.decode(Int.self, forKey: .keys), expiresAt: try c.decodeIfPresent(Date.self, forKey: .expiresAt),
                   limits: try c.decodeIfPresent(AgentLimits.self, forKey: .limits), today: try c.decodeIfPresent(AgentUsage.self, forKey: .today),
@@ -189,7 +189,7 @@ public struct AgentInfo: Codable, Sendable, Equatable, Identifiable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name)
         try c.encode(scope, forKey: .scope)
-        try c.encode(permissions: permissions, .permissions, more: .morePermissions)
+        try c.encode(permissions, forKey: .permissions)
         try c.encode(paused, forKey: .paused)
         try c.encode(createdAt, forKey: .createdAt)
         try c.encodeIfPresent(lastUsed, forKey: .lastUsed)
@@ -254,7 +254,7 @@ public struct DeviceListResponse: Codable, Sendable, Equatable {
     /// Whether that address is on, which `AgentWebRequest` changes. nil: the server has none to turn on, or is from before it could be.
     public var agentWeb: Bool?
     /// What the server can do for agents. nil from one before 0.5, which can't make the agents this version's Settings does;
-    /// from 2 on, apps can sign in for them.
+    /// from 2 on, apps can sign in for them, and from 3 on what they may do is said as `Permission` is now.
     public var agentFeatures: Int?
     public init(devices: [DeviceInfo], agents: [AgentInfo], pending: [PendingDeviceInfo], you: UUID, agentAddress: String? = nil, agentWeb: Bool? = nil, agentFeatures: Int? = nil) {
         (self.agentAddress, self.agentWeb, self.agentFeatures) = (agentAddress, agentWeb, agentFeatures)
@@ -304,6 +304,8 @@ public struct CreateAgentKeyRequest: Codable, Sendable, Equatable {
         self.expiresAt = expiresAt
         self.limits = limits
     }
+
+    private enum CodingKeys: String, CodingKey { case name, permissions = "may", scope, expiresAt, limits, kind, remote, replaces }
 }
 
 public struct AgentKeyResponse: Codable, Sendable, Equatable {
@@ -322,6 +324,8 @@ public struct AgentSignInCodeRequest: Codable, Sendable, Equatable {
     public init(name: String, permissions: [Permission], scope: Scope, limits: AgentLimits? = nil) {
         (self.name, self.permissions, self.scope, self.limits) = (name, permissions, scope, limits)
     }
+
+    private enum CodingKeys: String, CodingKey { case name, permissions = "may", scope, limits }
 }
 
 public struct RevokeSignInRequest: Codable, Sendable, Equatable {
@@ -347,6 +351,9 @@ public struct AgentAccessRequest: Codable, Sendable, Equatable {
     public var permissions: [Permission]
     public var scope: Scope
     public init(name: String, permissions: [Permission], scope: Scope) { (self.name, self.permissions, self.scope) = (name, permissions, scope) }
+
+    /// Not `permissions`, as apps before 0.11 say it: they can't see what there is now, and would take all of it away.
+    private enum CodingKeys: String, CodingKey { case name, permissions = "may", scope }
 }
 
 public struct PauseAgentRequest: Codable, Sendable, Equatable {

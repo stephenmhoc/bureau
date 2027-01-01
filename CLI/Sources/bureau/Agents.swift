@@ -129,7 +129,7 @@ struct AddTodos: ParsableCommand, Runnable {
 
 struct Tidy: ParsableCommand, Runnable {
     static let configuration = CommandConfiguration(
-        abstract: "Date, tag and file one to-do of the owner's. For several at once: `bureau tool tidy '{\"changes\": […]}'`.")
+        abstract: "Date, prioritize, tag and file one to-do. For several at once: `bureau tool tidy '{\"changes\": […]}'`.")
     @OptionGroup var common: Common
 
     @Argument(help: "The to-do's id.")
@@ -147,6 +147,9 @@ struct Tidy: ParsableCommand, Runnable {
     @Option(name: .customLong("repeat"), help: "How it comes round, such as every 2 weeks on mon; \"\" stops it.")
     var repeats: String?
 
+    @Option(help: "high, medium, low or none.")
+    var priority: String?
+
     @Option(help: "Project or area to move it to, or inbox.")
     var list: String?
 
@@ -155,7 +158,7 @@ struct Tidy: ParsableCommand, Runnable {
 
     @MainActor func execute() async throws {
         var change: Fields = ["id": .string(id)]
-        for (key, value) in [("when", when), ("deadline", deadline), ("list", list), ("heading", heading), ("repeat", repeats)] { change[key] = value.map(Value.string) }
+        for (key, value) in [("when", when), ("deadline", deadline), ("list", list), ("heading", heading), ("repeat", repeats), ("priority", priority)] { change[key] = value.map(Value.string) }
         if !tags.isEmpty { change["tags"] = .array(tags.map(Value.string)) }
         printAnswer(try await openOnlyAgent(common).call("tidy", ["changes": .array([.object(change)])]), json: common.json)
     }

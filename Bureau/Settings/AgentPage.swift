@@ -139,9 +139,7 @@ struct AgentPage: View {
 
     @ViewBuilder private var accessSections: some View {
         Group {
-            YoursSection(access: access.access) { change in withAnimation(.snappy) { access.edit(change) } }
-            Section("To-Dos") { switches(AgentMay.todos) }
-            Section("Notes") { switches(AgentMay.notes) }
+            PermissionSections(access: access.access) { change in withAnimation(.snappy) { access.edit(change) } }
             Section {
                 NavigationLink { AgentListsPage(title: title, access: access) } label: {
                     LabeledContent("Lists") { Text(access.scope.everything ? "All" : DeviceAdmin.scopeText(access.scope.withoutJournal, in: app.library)).lineLimit(2) }
@@ -149,15 +147,6 @@ struct AgentPage: View {
             } footer: { Text("It only gets what’s in the lists you let it see.") }
         }
         .disabled(!admin.makesAgents || access.isMakingKey)
-    }
-
-    private func switches(_ all: [AgentMay]) -> some View {
-        ForEach(access.access.offered(all)) { what in
-            Toggle(isOn: Binding(get: { access.access.may(what) }, set: { on in withAnimation(.snappy) { access.set(what, on) } })) {
-                Text(what.title)
-                Text(what.explanation)
-            }
-        }
     }
 
     /// Its key goes into a command there.

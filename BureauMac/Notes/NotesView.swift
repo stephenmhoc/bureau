@@ -243,11 +243,10 @@ private struct NoteRow: View {
             .font(.system(size: 12))
             .foregroundStyle(quiet)
             let place = library.snapshot.place(of: note).flatMap { list.isPlain($0.list) ? nil : $0 }
-            if place != nil || note.agentName != nil || !note.tags.isEmpty || (note.kind == .handwritten && list != .handwritten) {
+            if place != nil || !note.tags.isEmpty || (note.kind == .handwritten && list != .handwritten) {
                 HStack(spacing: 8) {
                     if let place { Label(place.name, systemImage: place.symbol).labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }
                     if note.kind == .handwritten, list != .handwritten { Label("Handwritten", systemImage: "pencil").labelStyle(.tightIcon(lit ? .white : Palette.metaIcon)) }
-                    if let agent = note.agentName { if lit { Text(AgentStyle.name(agent)).fontWeight(.semibold) } else { AgentBadge(name: agent) } }
                     ForEach(note.tags, id: \.self) { TagChip(tag: $0) }
                 }
                 .font(.system(size: 11))

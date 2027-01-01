@@ -37,13 +37,13 @@ enum SampleData {
         // Inbox
         lib.addTodo("Look into standing desk options", at: .inbox)
         lib.addTodo("Book a dentist appointment", at: .inbox, fields: ["tags": .array(["health"])])
-        lib.addTodo("Reply to the landlord about the lease", at: .inbox, fields: ["notes": "Ask about renewing for another year."])
+        lib.addTodo("Reply to the landlord about the lease", at: .inbox, fields: ["notes": "Ask about renewing for another year.", "priority": "low"])
 
         // Today
         lib.addTodo("Roadmap review, bring the Q1 draft", at: .project(roadmap, heading: review),
-                    fields: ["when": .string(today.description), "reminder": iso(at(0, 10, 30))])
+                    fields: ["when": .string(today.description), "reminder": iso(at(0, 10, 30)), "priority": "medium"])
         lib.addTodo("Renew passport", at: .area(personal),
-                    fields: ["when": .string(today.description), "deadline": .string(today.description), "tags": .array(["errand"]), "focus": true])
+                    fields: ["when": .string(today.description), "deadline": .string(today.description), "tags": .array(["errand"]), "focus": true, "priority": "high"])
         lib.addTodo("Finish the post about switching tools", at: .project(blog),
                     fields: ["when": .string(today.description), "notes": "Lead with the week I ran both apps. Keep it under 900 words.",
                              "checklist": .array([
@@ -150,7 +150,7 @@ enum SampleData {
             ("claude-code", ["kind": "note", "title": "Page speed: what I tried", "unreviewed": 1, "conflicts": 1, "project": .ref(website),
                              "body": "The home page went from 2.8 s to 1.1 s.\n\n- Images are now sized for the screen\n- The font loads after the text\n\nThe footer script is still slow. It needs a decision from you.\n"]),
             ("Nightly", ["kind": "journal", "title": "Sunday night",
-                         "body": "A quiet weekend, a busy Monday ahead. Two threads.\n\n## Your Monday is front-loaded\n\nRoadmap at 10:30, offsite at 1. Muse suggested an agenda; it's waiting in From agents. Priya hasn't said whether IT allows your sync server.\n\n## Still following\n\nThe staging token, which expires this week.\n"]),
+                         "body": "A quiet weekend, a busy Monday ahead. Two threads.\n\n## Your Monday is front-loaded\n\nRoadmap at 10:30, offsite at 1. Muse suggested an agenda; it's waiting for your yes. Priya hasn't said whether IT allows your sync server.\n\n## Still following\n\nThe staging token, which expires this week.\n"]),
         ]
         let pulled = states + written.enumerated().map { i, w in
             RecordState(ref: RecordRef(.note, .v7()), fields: w.1, clocks: [:], deleted: false, createdBy: .agent(agent: w.0, session: "sample-n\(i)"),
@@ -214,13 +214,13 @@ enum SampleData {
         var list = DeviceListResponse(
             devices: [DeviceInfo(id: me, name: "macbook", platform: .mac, scope: .all, createdAt: now, lastSeen: now),
                       DeviceInfo(id: UUID(), name: "iphone", platform: .iphone, scope: .all, createdAt: now, lastSeen: now.addingTimeInterval(-3600))],
-            agents: [AgentInfo(name: "claude-code", scope: .all, permissions: Permission.allCases.filter { $0 != .publish && $0 != .suggestTodos }, paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-900), keys: 1, expiresAt: nil,
+            agents: [AgentInfo(name: "claude-code", scope: .all, permissions: Array(AgentAccess.standard.permissions), paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-900), keys: 1, expiresAt: nil,
                                limits: .standard, today: AgentUsage(day: day, suggestions: 7, blockedNeedsYou: 2, notes: 20, blockedNotes: 3)),
-                     AgentInfo(name: "muse", scope: .all, permissions: Array(AgentAccess.standard.permissions.union(AgentMay.yours.flatMap(\.permissions))), paused: false, createdAt: now, lastUsed: nil, keys: 1, expiresAt: nil,
+                     AgentInfo(name: "muse", scope: .all, permissions: Permission.allCases, paused: false, createdAt: now, lastUsed: nil, keys: 1, expiresAt: nil,
                                limits: .standard, today: AgentUsage(day: day), remote: true),
-                     AgentInfo(name: "nightly", scope: .all, permissions: [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
+                     AgentInfo(name: "nightly", scope: .all, permissions: Permission.Owner.allCases.flatMap { [.read(.todos, $0), .read(.notes, $0), .read(.journal, $0)] } + [.create(.journal), .update(.journal, .own), .ask], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
                                limits: AgentLimits(suggestions: 0, needsYou: 3), today: AgentUsage(day: day))],
-            pending: [], you: me, agentAddress: server == nil ? "https://bureau.example.com/mcp" : nil, agentWeb: server == nil ? true : server == "off" ? false : nil, agentFeatures: server == "old" ? nil : 2)
+            pending: [], you: me, agentAddress: server == nil ? "https://bureau.example.com/mcp" : nil, agentWeb: server == nil ? true : server == "off" ? false : nil, agentFeatures: server == "old" ? 2 : 3)
         list.agents[1].signIns = [AgentSignIn(id: UUID(), app: "Claude", host: "claude.ai", createdAt: now.addingTimeInterval(-86_400), lastUsed: nil)]
         return list
     }()

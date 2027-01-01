@@ -143,6 +143,7 @@ final class AgentTests: XCTestCase {
         settings("work")
         page("Nightly", "nightly")
         settings("work")
+        page("All Agents", "all")
         page("House Rules", "rules")
         settings("waiting")
         page("Claude Duet", "duet-waiting", scrolls: 2)

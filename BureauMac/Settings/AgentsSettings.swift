@@ -79,11 +79,11 @@ struct AgentsSettings: View {
         List(selection: Binding(get: { shown(entries) }, set: { if let new = $0 { page = new } })) {
             Section {
                 ForEach(entries) { e in
-                    row(e.title, Self.detail(e), e.info.flatMap { AgentAccess($0.permissions, $0.scope).reach }) { AgentTile(name: e.name, size: 28) }.tag(Page.agent(e.name))
+                    row(e.title, AgentStanding(e.info).brief) { AgentTile(name: e.name, size: 28) }.tag(Page.agent(e.name))
                 }
             }
             Section {
-                row("Every Agent", "House rules, cloud access") {
+                row("All Agents", "House rules, cloud access") {
                     RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.pill).frame(width: 28, height: 28)
                         .overlay(Image(systemName: "person.2").font(.system(size: 12)).foregroundStyle(Palette.muted))
                 }
@@ -111,29 +111,16 @@ struct AgentsSettings: View {
         .frame(width: 216)
     }
 
-    private func row(_ title: String, _ detail: String, _ reach: String? = nil, @ViewBuilder _ icon: () -> some View) -> some View {
+    private func row(_ title: String, _ detail: String, @ViewBuilder _ icon: () -> some View) -> some View {
         HStack(spacing: 9) {
             icon()
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
                 Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                if let reach { Text(reach).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
             }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
-    }
-
-    private static func detail(_ e: Entry) -> String { brief(AgentStanding(e.info)) }
-
-    static func brief(_ standing: AgentStanding) -> String {
-        switch standing {
-        case .notSetUp: "Not set up"
-        case .waiting: "Waiting for its first call"
-        case .connected(let last): DeviceAdmin.lastSeen(last, prefix: "Used")
-        case .paused: "Paused"
-        case .noKey: "Can’t connect"
-        }
     }
 
     @ViewBuilder private func detail(_ entries: [Entry], _ library: Library) -> some View {

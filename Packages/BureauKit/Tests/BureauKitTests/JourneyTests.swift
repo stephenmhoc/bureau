@@ -265,9 +265,9 @@ struct Journeys {
         a.link.offline = false
         b.link.offline = false
         let agent = "journey-\(a.tag)", owner = a.link.client
-        let key = try await owner.createAgentKey(CreateAgentKeyRequest(name: agent, permissions: [.readNotes, .editMyNotes, .suggestTodos], scope: .all)).key
+        let key = try await owner.createAgentKey(CreateAgentKeyRequest(name: agent, permissions: may("read.notes", "update.notes.yours", "update.notes.others", "create.todos"), scope: .all)).key
         let client = SealedClient(baseURL: owner.baseURL, keyConfig: owner.keyConfig, token: key, agentSession: "s-\(a.tag)")
-        #expect(try await client.agentSelf().permissions == [.readNotes, .editMyNotes, .suggestTodos])
+        #expect(try await client.agentSelf().permissions == may("read.notes", "update.notes.yours", "update.notes.others", "create.todos"))
         var clock = HybridClock(node: "agent")
         func act(_ kind: Op.Kind, on ref: RecordRef) async throws {
             let op = Op(actor: .agent(agent: agent, session: "s-\(a.tag)"), record: ref, kind: kind, clock: clock.now())

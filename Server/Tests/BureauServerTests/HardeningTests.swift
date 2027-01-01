@@ -94,7 +94,7 @@ import Testing
     /// Captured before a restart and sent again after it: pausing an agent mustn't happen twice.
     @Test func managingRequestsCantBeReplayedAfterARestart() async throws {
         let h = try Harness(), url = URL(string: "http://unused")!
-        _ = try h.parts.auth.createAgentKey(CreateAgentKeyRequest(name: "scout", permissions: [.readTodos], scope: .all))
+        _ = try h.parts.auth.createAgentKey(CreateAgentKeyRequest(name: "scout", permissions: may("read.todos"), scope: .all))
         let body = try JSONEncoder().encode(PauseAgentRequest(name: "scout", paused: true)), id = UUID().uuidString
         let bearer = [(Wire.Header.authorization, "Bearer \(Harness.tokens["mac"]!)")]
         #expect(try await send(h, url, path: Wire.Route.pauseAgent, body: body, id: id, headers: bearer) == 200)

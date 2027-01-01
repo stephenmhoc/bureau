@@ -109,22 +109,18 @@ import Testing
         #expect(library.agentRules == "Use British spelling.")
     }
 
-    @Test func eachThingAnAgentMayDoHasASwitchOfItsOwn() {
-        #expect(Set(AgentMay.allCases.flatMap(\.permissions)) == Set(Permission.allCases).subtracting([.publish]))
-        #expect(Set(AgentMay.todos + AgentMay.notes + AgentMay.yours) == Set(AgentMay.allCases))
+    @Test func whatNeedsAnotherPermissionBringsItAndGoesWithIt() {
         var a = AgentAccess.standard
-        #expect(a.may(.journal) && a.permissions.isSuperset(of: [.readJournal, .writeJournal]))
-        #expect(!a.may(.editMyNotes) && !a.may(.tidyLists) && !a.may(.editMyTodos), "what's mine is only read, until I say")
-        // What needs another brings it, and goes with it.
-        a.set(.readTodos, false)
-        #expect(!a.may(.finishTodos) && a.may(.addTodos))
-        a.set(.tidyLists, true)
-        #expect(a.may(.readTodos) && !a.may(.finishTodos))
-        #expect(!a.offered(AgentMay.todos).contains(.suggestTodos))
-        a.set(.readNotes, false)
-        #expect(!a.may(.writeNotes) && a.may(.journal))
-        a.set(.addTodos, false)
-        #expect(a.offered(AgentMay.todos) == AgentMay.todos)
+        #expect(a.permissions.isSuperset(of: may("read.todos", "read.notes", "read.journal", "create.todos", "create.notes", "create.journal", "ask")))
+        #expect(!AgentPolicy(name: "a", permissions: a.permissions, scope: .all).changesOthers, "what's mine is only read, until I say")
+        a.set(.read(.todos, .yours), false)
+        #expect(a.may(.update(.todos, .own)) && a.may(.read(.todos, .others)))
+        a.set(.delete(.todos, .yours), true)
+        #expect(a.may(.read(.todos, .yours)) && !a.may(.update(.todos, .yours)) && !a.may(.complete(.yours)))
+        a.set(.read(.todos, .yours), false)
+        #expect(!a.may(.delete(.todos, .yours)))
+        a.set(.read(.todos, .own), false)
+        #expect(a.permissions.isDisjoint(with: may("update.todos.own", "complete.todos.own", "delete.todos.own")) && a.may(.create(.todos)))
     }
 
     /// One that only deleted is listed too, or there'd be no undoing it.
@@ -156,36 +152,21 @@ import Testing
         #expect(library.snapshot.todo(id)?.focus == false)
     }
 
-    @Test func whatItMayChangeOfMineIsSaidAndTakenAwayInOne() {
-        var a = AgentAccess.standard
-        #expect(a.reach == nil && !a.managesYours)
-        a.managesYours = true
-        #expect(a.permissions.isSuperset(of: [.editMyTodos, .editMyNotes, .tidyLists, .completeDeleteMine]) && a.reach == "Can edit, complete and delete all your to-dos and notes")
-        a.managesYours = false
-        #expect(a == .standard, "what it does with its own stays")
-        for what in [AgentMay.editMyTodos, .editMyNotes, .tidyLists] { a.set(what, true) }
-        #expect(!a.managesYours && a.reach == "Can edit all your to-dos and notes", "as before there was deleting")
-        a.managesYours = false
-        a.set(.tidyLists, true)
-        a.choose(Scope(areas: [UUID()]))
-        #expect(a.reach == "Can organize your to-dos, in its lists")
-    }
-
     @Test func theJournalNeverComesOnByItself() {
         let work = UUID()
         var a = AgentAccess.standard
         a.choose(Scope(areas: [work]))
-        #expect(a.may(.journal) && a.scope == Scope(areas: [work], journal: true))
-        a.set(.journal, false)
-        #expect(!a.scope.journal && a.permissions.isDisjoint(with: AgentMay.journal.permissions))
+        #expect(a.may(.create(.journal)) && a.scope == Scope(areas: [work], journal: true))
+        for one in [Permission.create(.journal)] + Permission.Owner.allCases.map({ .read(.journal, $0) }) { a.set(one, false) }
+        #expect(!a.scope.journal && !a.may(.create(.journal)) && !a.may(.update(.journal, .own)))
         a.choose(.all)
-        #expect(!a.may(.journal))
+        #expect(!a.may(.read(.journal, .yours)))
         // Allowed on the server, and out of its reach.
-        for change in [{ $0.choose(.all) }, { $0.set(.tidyLists, true) }] as [(inout AgentAccess) -> Void] {
+        for change in [{ $0.choose(.all) }, { $0.set(.update(.todos, .yours), true) }] as [(inout AgentAccess) -> Void] {
             var b = AgentAccess(AgentAccess.standard.permissions, Scope(areas: [work]))
-            #expect(!b.may(.journal))
+            #expect(!b.may(.read(.journal, .yours)))
             change(&b)
-            #expect(!b.may(.journal))
+            #expect(!b.may(.read(.journal, .yours)))
         }
     }
 

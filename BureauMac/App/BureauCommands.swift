@@ -167,7 +167,10 @@ struct BureauCommands: Commands {
                     .disabled(!canAct)
                 let isFocus = model?.targetsAreFocus ?? false
                 Button(isFocus ? "Remove from Focus" : "Focus") { model?.setFocus(!isFocus) }
-                    .disabled(!canAct)
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .disabled(!canAct || !(model?.hasOpenTarget ?? false))
+                Menu("Priority") { PriorityItems(todos: model.map { m in m.targets.compactMap(m.library.snapshot.todo) } ?? []) { model?.setPriority($0) } }
+                    .disabled(!canAct || !(model?.hasOpenTarget ?? false))
                 Divider()
                 Button("Start a Day Later") { model?.shiftWhen(by: 1) }
                     .keyboardShortcut("]", modifiers: .control)

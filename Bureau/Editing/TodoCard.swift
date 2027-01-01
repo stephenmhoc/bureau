@@ -25,7 +25,7 @@ private struct OpenCard: View {
                         isFocused: card.focus == .title, movesOn: card.focus != nil, focusChanged: { card.fieldFocused(.title, $0) },
                         onReturn: { model.close() }, keys: [.escape, .tab, .commandEnter], onKey: key)
             }
-            if todo.showsMaker || todo.needsYou && !todo.isAsking { attribution }
+            if TodoMaker.isShown(todo) || todo.needsYou && !todo.isAsking { attribution }
             if todo.work != nil { AgentPanel(todo: todo, card: card, model: model).transition(EditMotion.arrival) }
             TextBox(text: $card.notes, placeholder: "Notes", label: "Notes", style: .notes,
                     isFocused: card.focus == .notes, movesOn: card.focus != nil, focusChanged: { card.fieldFocused(.notes, $0) },
@@ -56,7 +56,7 @@ private struct OpenCard: View {
     private var attribution: some View {
         FlowLayout(spacing: 12, lineSpacing: 3) {
             if todo.needsYou, !todo.isAsking { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
-            if todo.showsMaker, let agent = todo.agentName.map(AgentStyle.name) { AgentBadge(name: agent).accessibilityLabel("Added by \(agent)") }
+            TodoMaker(todo: todo)
         }
         .font(.footnote)
         .padding(.top, 2)
@@ -120,6 +120,20 @@ private struct CardChips: View {
 
         chip(.when, value: when.map { DayText.when($0, today: today, calendar: cal) }, name: "When", look.symbol, look.tint) {
             model.choose(when: nil, for: request)
+        }
+        if todo.isOpen {
+            Button { model.setFocus([todo.id], !todo.focus) } label: {
+                ChipLabel(text: "Focus", symbol: "target", tint: Palette.focus, isOn: todo.focus)
+            }
+            .buttonStyle(ChipStyle())
+            .landing(todo.focus ? "on" : nil)
+            .accessibilityRepresentation { Toggle("Focus", isOn: Binding { todo.focus } set: { model.setFocus([todo.id], $0) }) }
+            Menu { PriorityItems(todos: [todo]) { model.setPriority([todo.id], $0) } } label: {
+                ChipLabel(text: todo.priority?.title ?? "Priority", symbol: "exclamationmark", tint: todo.priority?.color ?? Palette.ink)
+            }
+            .landing(todo.priority?.rawValue)
+            .accessibilityLabel("Priority")
+            .accessibilityValue(todo.priority?.title ?? "None")
         }
         chip(.tags, value: todo.tags.isEmpty ? nil : todo.tags.joined(separator: ", "), name: "Tags", "tag") {
             model.setTags(todo.id, [])
@@ -192,20 +206,22 @@ struct ChipLabel: View {
     let text: String
     let symbol: String
     var tint: Color = Palette.ink
+    /// Filled with its colour: something that's on.
+    var isOn = false
     @ScaledMetric(relativeTo: .subheadline) private var line: CGFloat = 22
 
     var body: some View {
         HStack(spacing: 6) {
-            Glyph(symbol, size: 14).foregroundStyle(tint)
+            Glyph(symbol, size: 14).foregroundStyle(isOn ? Palette.pane : tint)
                 .id(symbol)
                 .transition(EditMotion.arrival)
-            Text(text).font(.subheadline).foregroundStyle(Palette.ink).lineLimit(1)
+            Text(text).font(.subheadline).foregroundStyle(isOn ? Palette.pane : Palette.ink).lineLimit(1)
                 .contentTransition(.numericText())
         }
         .frame(minHeight: line)
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.pill))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(isOn ? tint : Palette.pill))
     }
 }
 

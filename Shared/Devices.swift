@@ -96,10 +96,10 @@ final class DeviceAdmin {
     }
 
     /// Whether the server knows what Settings › Agents asks of it.
-    var canMakeAgents: Bool { list?.agentFeatures != nil }
+    var canMakeAgents: Bool { list?.agentFeatures ?? 0 >= 3 }
 
     /// Whether apps can sign in for agents in the cloud.
-    var canSignIn: Bool { list?.agentFeatures ?? 0 >= 2 && list?.agentAddress != nil }
+    var canSignIn: Bool { canMakeAgents && list?.agentAddress != nil }
 
     /// Makes an agent that's in the cloud, if it's new, and a code for signing an app in as it.
     func makeSignInCode(_ name: String, _ access: AgentAccess, _ app: AppModel) async throws -> InviteResponse {

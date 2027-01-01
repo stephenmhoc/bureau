@@ -117,7 +117,7 @@ struct AgentTests {
             AgentInfo(name: name, scope: .all, permissions: Array(p), paused: paused, createdAt: .now, lastUsed: nil, keys: keys, expiresAt: nil)
         }
         let work = Set(Permission.allCases), store = defaults()
-        let list = DeviceListResponse(devices: [], agents: [agent("muse", work), agent("claude-code", work), agent("looks", [.readTodos, .readNotes]),
+        let list = DeviceListResponse(devices: [], agents: [agent("muse", work), agent("claude-code", work), agent("looks", may("read.todos", "read.notes")),
                                                             agent("paused", work, paused: true), agent("expired", work, keys: 0)], pending: [], you: UUID())
         AgentRoster(store: store).learn(list)
         #expect(AgentRoster(store: store).names(in: library.snapshot) == ["claude-code", "muse"])
@@ -172,13 +172,13 @@ struct AgentTests {
         var sent: [AgentAccess] = []
         let editor = AgentAccessEditor()
         editor.send = { sent.append($0) }
-        // Publishing has no switch, and stays as the server has it.
-        editor.follow(info([.readTodos, .publish]))
-        editor.set(.journal, true)
-        editor.set(.editMyNotes, true)
+        editor.follow(info(may("read.todos")))
+        editor.edit { $0.setJournal(true) }
+        editor.edit { $0.set(.update(.notes, .yours), true) }
         editor.choose(Scope(areas: [area]))
         await editor.settle()
-        #expect(sent == [AgentAccess([.readTodos, .publish, .readJournal, .writeJournal, .readNotes, .editMyNotes], Scope(areas: [area], journal: true))])
+        let chosen: Set = may("read.todos", "read.notes.yours", "update.notes.yours")
+        #expect(sent == [AgentAccess(chosen.union(journal), Scope(areas: [area], journal: true))])
     }
 
     @Test func whatANewOneMayDoIsKeptUntilItsKey() throws {
@@ -186,11 +186,11 @@ struct AgentTests {
         drafts.use(server: "https://a")
         let editor = AgentAccessEditor()
         editor.kept = { drafts.keep("muse", .init(place: .cloud, access: $0)) }
-        #expect(editor.access == .standard && editor.access.may(.journal))
-        editor.set(.tidyLists, true)
+        #expect(editor.access == .standard && editor.access.usesJournal)
+        editor.edit { $0.set(.update(.todos, .yours), true) }
         let later = AgentAccessEditor(), kept = AgentDrafts(defaults: store)
         later.resume(try #require(kept["muse"]).access)
-        #expect(later.access.may(.tidyLists))
+        #expect(later.access.may(.update(.todos, .yours)))
         // Emptying the lists and leaving isn't choosing all of them.
         later.choose(Scope(unfiled: true))
         later.choose(Scope())
@@ -210,13 +210,13 @@ struct AgentTests {
         editor.follow(info(AgentAccess.standard.permissions))
         #expect(editor.isMissingLists)
         editor.leaveLists()
-        #expect(editor.scope == .all && editor.access.may(.journal))
+        #expect(editor.scope == .all && editor.access.usesJournal)
         // What else was chosen just before isn't dropped with them.
-        editor.set(.journal, false)
+        editor.edit { $0.setJournal(false) }
         editor.choose(Scope())
         editor.leaveLists()
         await editor.settle()
-        #expect(sent == [.all] && !editor.access.may(.journal))
+        #expect(sent == [.all] && !editor.access.usesJournal)
     }
 
     @Test func aRefusedChangeGoesBack() async {
@@ -224,7 +224,7 @@ struct AgentTests {
         let editor = AgentAccessEditor()
         editor.send = { _ in throw Refused() }
         editor.follow(info(AgentAccess.standard.permissions))
-        editor.set(.addTodos, false)
+        editor.edit { $0.set(.create(.todos), false) }
         await editor.settle()
         #expect(editor.access == .standard, "it can still do all it could")
         #expect(editor.error != nil)
@@ -233,9 +233,10 @@ struct AgentTests {
     /// As when a page is left and opened again on a slow server.
     @Test func whatIChoseShowsAtOnceAndArrivesInOrder() async throws {
         struct Refused: Error {}
-        let muse = info([.readTodos]), name = muse.name, admin = DeviceAdmin(list: DeviceListResponse(devices: [], agents: [muse], pending: [], you: UUID()))
+        let muse = info(may("read.todos")), name = muse.name, admin = DeviceAdmin(list: DeviceListResponse(devices: [], agents: [muse], pending: [], you: UUID()))
         func has() -> AgentAccess? { admin.list?.agents.first { $0.name == name }.map { AgentAccess($0.permissions, $0.scope) } }
-        let one = AgentAccess([.readTodos, .readNotes], .all), two = AgentAccess([.readTodos, .readNotes, .editMyNotes], .all)
+        let some: Set = may("read.todos", "read.notes"), more: Set = may("read.todos", "read.notes", "update.notes.yours", "update.notes.others")
+        let one = AgentAccess(some, .all), two = AgentAccess(more, .all)
         var arrived: [AgentAccess] = []
         let first = Task { try await admin.setAccess(one, of: muse) { p, s in try await Task.sleep(for: .milliseconds(80)); arrived.append(AgentAccess(p, s)) } }
         while has() != one { await Task.yield() }
@@ -250,11 +251,17 @@ struct AgentTests {
     }
 
     @Test func aChangeFromElsewhereWhileSendingIsntMissed() async {
-        let editor = AgentAccessEditor(), theirs = info([.readTodos, .completeTodos, .readNotes, .editMyNotes])
+        let editor = AgentAccessEditor(), theirs = info(may("read.todos", "update.todos.own", "complete.todos.own", "read.notes", "update.notes.yours", "update.notes.others"))
         editor.send = { _ in editor.follow(theirs) }
-        editor.follow(info([.readTodos]))
-        editor.set(.finishTodos, true)
+        editor.follow(info(may("read.todos")))
+        editor.edit { $0.set(.complete(.yours), true) }
         #expect(await editor.settle())
         #expect(editor.access == AgentAccess(theirs.permissions, theirs.scope))
     }
+}
+
+/// Everything it may do with the journal.
+private let journal: Set = may("create.journal", "read.journal", "update.journal", "delete.journal")
+private extension AgentAccess {
+    mutating func setJournal(_ on: Bool) { for permission in journal { set(permission, on) } }
 }

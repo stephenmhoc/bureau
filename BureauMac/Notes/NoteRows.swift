@@ -139,7 +139,6 @@ struct ListNoteRow: View {
                 Spacer(minLength: 8)
                 ForEach(note.tags.prefix(3), id: \.self) { TagChip(tag: $0) }.font(.system(size: 11)).foregroundStyle(Palette.muted)
                 if note.pinned { Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(Palette.metaIcon) }
-                if let agent = note.agentName { AgentBadge(name: agent).font(.system(size: 11)) }
                 Text(NoteDates.row(note.editedAt, today: library.today, calendar: library.calendar))
                     .font(.system(size: 11.5)).foregroundStyle(Palette.muted).fixedSize()
             }

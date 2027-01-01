@@ -120,9 +120,9 @@ import Testing
     @Test func agentsFileNotesInFoldersAndDontMakeThem() throws {
         let folder = try base.make(.folder, ["title": "F", "area": .ref(base.work)]), hidden = try base.make(.folder, ["title": "H", "area": .ref(base.home)])
         try base.sync()
-        let agent = base.agent([.writeNotes, .readNotes], Scope(areas: [base.work]))
+        let agent = base.agent(may("create.notes", "update.notes.own", "delete.notes.own", "read.notes"), Scope(areas: [base.work]))
         #expect(try base.seen(by: agent) == [RecordRef(.area, base.work), folder])
-        #expect(try base.seen(by: base.agent([.readTodos])).isDisjoint(with: [folder, hidden]))
+        #expect(try base.seen(by: base.agent(may("read.todos"))).isDisjoint(with: [folder, hidden]))
         func push(_ ref: RecordRef, _ kind: Op.Kind) throws -> OpResult? {
             let op = Op(actor: .agent(agent: "scout", session: "s"), record: ref, kind: kind, clock: HLC(millis: 1, counter: 0, node: "a"))
             return try base.server.push([op], as: agent)[op.id]

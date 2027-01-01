@@ -43,6 +43,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var evening: Bool
     /// One of the few that matter today: first in Today, while it's there.
     public var focus: Bool
+    public var priority: Priority?
     public var deadline: Day?
     public var reminder: Date?
     public var area: UUID?
@@ -93,6 +94,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
         when = f["when"]?.string.flatMap(Day.init)
         evening = f["evening"]?.bool ?? false
         focus = f["focus"]?.bool ?? false
+        priority = f["priority"]?.string.flatMap(Priority.init)
         deadline = f["deadline"]?.string.flatMap(Day.init)
         reminder = f["reminder"]?.string.flatMap(ISO.date)
         area = f["area"]?.string.flatMap(UUID.init(uuidString:))

@@ -28,7 +28,7 @@ final class AgentRoster {
 
     func learn(_ list: DeviceListResponse) {
         // One that's paused, has no key, or may only look couldn't do anything with it.
-        let names = list.agents.filter { !$0.paused && $0.hasWayIn && $0.permissions.contains(.completeTodos) && $0.permissions.contains(.readTodos) }
+        let names = list.agents.filter { !$0.paused && $0.hasWayIn && $0.permissions.contains(.complete(.own)) && $0.permissions.contains(.read(.todos, .own)) }
             .map(\.name).sorted()
         guard names != known else { return }
         known = names

@@ -20,7 +20,7 @@ A prompt can't make an agent safe from what it reads. What holds whatever a note
 1. **The key**, on the server. The name must be `nightly`: that's how the server knows whose entry to look for.
 
        BureauServer admin new-agent-key nightly --everything \
-         --permissions read_todos,read_notes,read_journal,write_journal,flag_needs_you \
+         --permissions read.todos,read.notes,read.journal,create.journal,update.journal.own,delete.journal.own,ask \
          --needs-you-a-day 3 --suggestions-a-day 0
 
    Instead of `--everything`, `--area <uuid>` and `--project <uuid>` (each as often as needed) with `--journal` keep it to some lists. It always needs the journal.

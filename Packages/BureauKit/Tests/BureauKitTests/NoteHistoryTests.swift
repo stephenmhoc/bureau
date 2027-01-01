@@ -49,7 +49,7 @@ struct LocalRevisions: RevisionSource {
     @Test func reviewsShowAtOnceAndSettleAfterSync() async throws {
         let server = try ServerStore(), mac = try SyncDevice("mac", server: server), library = Library(store: mac.store)
         let note = try #require(library.addNote("Plan", body: "one\ntwo\nthree\n")), ref = RecordRef(.note, note)
-        let policy = AgentPolicy(name: "scout", permissions: [.readNotes, .editMyNotes], scope: .all)
+        let policy = AgentPolicy(name: "scout", permissions: may("read.notes", "update.notes.yours", "update.notes.others"), scope: .all)
         let source = LocalRevisions(server: server, principal: .device(name: "mac", scope: .all))
         let model = NoteHistoryModel(note: note, library: library, source: source)
         await model.load()
@@ -99,7 +99,7 @@ struct LocalRevisions: RevisionSource {
         let server = try ServerStore(), mac = try SyncDevice("mac", server: server), library = Library(store: mac.store)
         let note = try #require(library.addNote("Plan", body: "0\n")), ref = RecordRef(.note, note)
         await mac.engine.syncNow()
-        let policy = AgentPolicy(name: "scout", permissions: [.readNotes, .editMyNotes], scope: .all)
+        let policy = AgentPolicy(name: "scout", permissions: may("read.notes", "update.notes.yours", "update.notes.others"), scope: .all)
         for i in 1...7 {
             let op = Op(actor: .agent(agent: "scout", session: "s\(i % 2)"), record: ref, kind: .noteEdit(baseRevision: Int64(i - 1), body: "\(i)\n"),
                         clock: HLC(millis: HybridClock.systemMillis(), counter: 0, node: "agent"))
@@ -143,7 +143,7 @@ struct LocalRevisions: RevisionSource {
         let server = try ServerStore(), mac = try SyncDevice("mac", server: server), library = Library(store: mac.store)
         let note = try #require(library.addNote("Plan", body: "0\n")), ref = RecordRef(.note, note)
         await mac.engine.syncNow()
-        let policy = AgentPolicy(name: "scout", permissions: [.readNotes, .editMyNotes], scope: .all)
+        let policy = AgentPolicy(name: "scout", permissions: may("read.notes", "update.notes.yours", "update.notes.others"), scope: .all)
         func edit(_ i: Int) throws {
             let op = Op(actor: .agent(agent: "scout", session: "s"), record: ref, kind: .noteEdit(baseRevision: Int64(i - 1), body: "\(i)\n"),
                         clock: HLC(millis: HybridClock.systemMillis(), counter: 0, node: "agent"))

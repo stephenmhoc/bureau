@@ -17,6 +17,7 @@ struct TodoRow: View {
                 .accessibilityHidden(true)   // the row says it and does it
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
+                    TodoMarks(todo: todo).font(.system(size: 12.5))
                     if showsTodayStar {
                         Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Palette.star)
                     }
@@ -55,7 +56,7 @@ struct TodoRow: View {
 
     /// Anytime and projects mark what's also in Today, as Things does.
     private var showsTodayStar: Bool {
-        guard !list.usesTodayOrder, list != .logbook, todo.isOpen else { return false }
+        guard !list.usesTodayOrder, list != .logbook, todo.isOpen, !todo.focus else { return false }
         return todo.when.map { $0 <= library.today } ?? false
     }
 
@@ -65,7 +66,7 @@ struct TodoRow: View {
     }
 }
 
-/// The meta line under a title: Needs you, the agent, reminder, list, tags, checklist, repeat, notes, deadline.
+/// The meta line under a title: Needs you, how it's going with the agent that has it, reminder, list, tags, checklist, repeat, notes, deadline.
 struct TodoMeta: View {
     let todo: Todo
     let list: ListID
@@ -101,24 +102,14 @@ struct TodoMeta: View {
         let today = library.today
         let cal = library.calendar
         var out: [Part] = []
-        let worker = todo.worker, work = todo.work
-        var isAsking = false
-        if case .asking = work { isAsking = true }
-        if todo.focus, todo.isOpen, list != .today {
-            out.append(Part("focus", Image(systemName: "target").foregroundStyle(Palette.focus).help("Focus").accessibilityLabel("Focus")))
-        }
-        // What it asks says as much.
-        if todo.needsYou, !isAsking {
+        if todo.needsYou {
             out.append(Part("needs", Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou)))
         }
-        if let agent = todo.agentName, agent != worker || work == nil {
-            out.append(Part("agent", AgentBadge(name: agent).fixedSize()))
-        }
-        if let worker, let work {
-            out.append(Part("work", AgentBadge(name: worker, label: AgentWords.label(todo, work, worker)).fixedSize()))
+        // Whose it is, is on the open to-do.
+        if todo.worker != nil, let work = todo.work {
             // The words give way first when there isn't room.
             if let line = AgentWords.line(work) {
-                out.append(Part("line", Text(verbatim: line).foregroundStyle(isAsking ? Palette.needsYou : Palette.muted).truncationMode(.tail).help(line).layoutPriority(-1)))
+                out.append(Part("line", Text(verbatim: line).truncationMode(.tail).help(line).layoutPriority(-1)))
             }
             if case .done = work, let note = todo.resultNote(in: s) {
                 let label = Label { Text(note.displayTitle).fontWeight(.medium).foregroundStyle(openResult == nil ? Palette.muted : Palette.textButton) } icon: { Image(systemName: "note.text") }.labelStyle(.tightIcon(Palette.note))
@@ -224,6 +215,7 @@ struct TodoContextMenu: View {
             if todos.contains(where: \.isOpen) {
                 let open = todos.filter(\.isOpen), isFocus = !open.isEmpty && open.allSatisfy(\.focus)
                 Button(isFocus ? "Remove from Focus" : "Focus") { act { model.setFocus(!isFocus) } }
+                Menu("Priority") { PriorityItems(todos: todos) { priority in act { model.setPriority(priority) } } }
             }
             Menu("When") {
                 Button("Today") { act { model.setWhen(.day(library.today)) } }

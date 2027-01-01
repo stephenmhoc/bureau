@@ -10,7 +10,7 @@ struct SuggestionsTray: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("\(todos.count) from agents").fontWeight(.semibold)
+                Text("\(todos.count) suggested").fontWeight(.semibold)
                 Spacer()
                 Button("Add All") { ScreenModel.animated { for t in todos { library.accept(t.id, undo: model.undo) } } }.fontWeight(.semibold)
             }

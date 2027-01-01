@@ -17,6 +17,7 @@ extension AgentTools {
         if project == nil, list?.listID != t.area.map(ListID.area) { f["area"] = s.area(t.area).map { .string($0.title) } }
         if !t.tags.isEmpty { f["tags"] = .array(t.tags.map(Value.string)) }
         if t.focus { f["focus"] = true }
+        f["priority"] = t.priority.map { .string($0.rawValue) }
         if t.needsYou { f["needs_owner"] = true }
         f["by"] = t.agentName.map(Value.string)
         f["given_to"] = t.assignee.map(Value.string)
@@ -68,6 +69,7 @@ extension AgentTools {
         f["when"] = t.when.map { .string($0.description) }
         if t.evening { f["evening"] = true }
         if t.focus { f["focus"] = true }
+        f["priority"] = t.priority.map { .string($0.rawValue) }
         f["deadline"] = t.deadline.map { .string($0.description) }
         f["reminder"] = t.reminder.map { .string(local($0)) }
         f["project"] = name(project, s.project(project)?.title)
@@ -147,11 +149,11 @@ extension AgentTools {
     func list(_ a: Arguments) throws -> Value {
         let name = try a.required("list"), limit = try a.limit(100)
         switch name.lowercased().trimmingCharacters(in: .whitespaces) {
-        case "journal", "agent notes": try needs(.readJournal, "the journal")
-        case "notes", "handwritten": try needs(.readNotes, "notes")
+        case "journal", "agent notes": try needs(.journal, "the journal")
+        case "notes", "handwritten": try needs(.notes, "notes")
         // It has both, and an agent sees what it may of them.
-        case "inbox" where link.me?.permissions.contains(.readNotes) == true: break
-        case let name where Resolve.builtins[name] != nil: try needs(.readTodos, "to-dos")
+        case "inbox" where link.me?.policy.mayAny(.read, .notes) == true: break
+        case let name where Resolve.builtins[name] != nil: try needs(.todos, "to-dos")
         default: break
         }
         if let id = ["notes": ListID.notes, "journal": .journal, "agent notes": .journal, "handwritten": .handwritten][name.lowercased().trimmingCharacters(in: .whitespaces)] {
@@ -229,9 +231,9 @@ extension AgentTools {
         let query = try a.required("query"), limit = try a.limit(20), type = try a.string("type"), words = SearchWords(query)
         guard type == nil || ["todos", "notes", "handwritten", "journal"].contains(type) else { throw ToolFailure("type must be todos, notes, handwritten or journal.") }
         switch type {
-        case "todos": try needs(.readTodos, "to-dos")
-        case "journal", "agent notes": try needs(.readJournal, "the journal")
-        case .some: try needs(.readNotes, "notes")
+        case "todos": try needs(.todos, "to-dos")
+        case "journal", "agent notes": try needs(.journal, "the journal")
+        case .some: try needs(.notes, "notes")
         case nil: break
         }
         let list = try a.string("list").map { try target($0, builtins: false, folders: true).listID }, s = library.snapshot
@@ -349,14 +351,14 @@ extension AgentTools {
 
     func catchUp(_ a: Arguments) throws -> Value {
         guard let me = link.me else { throw ToolFailure("Can't tell who this agent is right now. Try again.") }
-        let since = try since(a), p = me.permissions
+        let since = try since(a), p = me.policy
         let day = Date.FormatStyle(locale: Locale(identifier: "en_US_POSIX"), calendar: library.calendar, timeZone: library.calendar.timeZone).weekday(.wide)
         // Later in the day a model has seen Today, and pays for it again only where it changed.
         let isLater = a.has("since"), changes = try changes(since: since)
         var out: Fields = ["you": you(me, briefly: isLater), "now": .string(local(library.now())),
                            "next_since": .string("\(local(library.now()))#\(try link.store.cursor())"), "weekday": .string(library.now().formatted(day))]
         out["owner_rules"] = rules.map(Value.string)
-        if p.contains(.readTodos) {
+        if p.mayAny(.read, .todos) {
             let mine = library.snapshot.todos.filter { $0.isOpen && $0.worker == me.name }
             func order(_ t: Todo) -> Int { isAnswered(t) ? 0 : t.work == .given ? 1 : 2 }
             let waiting = mine.filter { t in if case .asking? = t.work { true } else { false } }, waitingIDs = Set(waiting.map(\.id))
@@ -384,7 +386,7 @@ extension AgentTools {
                                        : "To-dos for you: \(kinds.joined(separator: ", ")). Do these first.")
             if !today.suggested.isEmpty { out["suggestions_waiting"] = .int(Int64(today.suggested.count)) }
         }
-        if p.contains(.readTodos) || p.contains(.readNotes) || p.contains(.readJournal) { out["changed"] = changed(changes, since: since.date, me.name) }
+        if Permission.Kind.allCases.contains(where: { p.mayAny(.read, $0) }) { out["changed"] = changed(changes, since: since.date, me.name) }
         return .object(out)
     }
 
@@ -426,14 +428,9 @@ extension AgentTools {
     }
 
     private func you(_ me: AgentSelf, briefly: Bool) -> Value {
-        let p = me.permissions, s = library.snapshot
-        let words: [(Permission, String)] = [
-            (.readTodos, "read to-dos"), (.readNotes, "read notes"), (.readJournal, "read the journal"), (.addTodos, "add to-dos and projects"),
-            (p.contains(.addTodos) ? .publish : .suggestTodos, "suggest to-dos"), (.flagNeedsYou, "ask and flag things for the owner"), (.completeTodos, "do to-dos given to you"),
-            (.tidyLists, "date, tag and file the owner's to-dos"), (.editMyTodos, "edit the owner's to-dos"), (.writeNotes, "write notes"), (.editMyNotes, "edit the owner's notes"), (.completeDeleteMine, "complete the owner's to-dos, and delete their to-dos and notes"), (.writeJournal, "write the journal"),
-        ]
+        let p = me.policy, s = library.snapshot
         var f: Fields = ["name": .string(me.name)]
-        if !briefly { f["may"] = .string(words.filter { p.contains($0.0) && ($0.0 != .publish) }.map(\.1).joined(separator: ", ")) }
+        if !briefly { f["may"] = .object(may(p)) }
         if !me.scope.everything, !briefly {
             let lists = s.areas.filter { me.scope.areas.contains($0.id) }.map(\.title) + s.projects.filter { me.scope.projects.contains($0.id) }.map(\.title)
                 + (me.scope.unfiled ? ["what's in no list"] : [])
@@ -442,13 +439,42 @@ extension AgentTools {
         if let limits = me.limits, let today = me.today {
             func left(_ kind: AgentLimits.Kind) -> Value { .int(Int64(max(0, limits[kind] - today[kind]))) }
             var l: Fields = [:]
-            if !p.isDisjoint(with: [.addTodos, .suggestTodos]) { l["todos"] = left(.suggestions) }
-            if p.contains(.flagNeedsYou) { l["questions_and_flags"] = left(.needsYou) }
-            if !p.isDisjoint(with: [.writeNotes, .writeJournal]) { l["notes"] = left(.notes) }
-            if !p.isDisjoint(with: [.tidyLists, .editMyTodos, .completeDeleteMine]) { l["changes_to_owners_todos"] = left(.changes) }
+            if p.may(.create, .todos) { l["todos"] = left(.suggestions) }
+            if p.permissions.contains(.ask) { l["questions_and_flags"] = left(.needsYou) }
+            if p.may(.create, .notes) || p.may(.create, .journal) { l["notes"] = left(.notes) }
+            if p.changesOthers { l["changes_to_what_isnt_yours"] = left(.changes) }
             if !l.isEmpty { f["left_today"] = .object(l) }
         }
         return .object(f)
+    }
+
+    /// "update": "its own", said to the agent: yours, the owner's, other agents'.
+    private func may(_ p: AgentPolicy) -> Fields {
+        var out: Fields = [:]
+        for kind in Permission.Kind.allCases {
+            let words = Permission.Action.allCases.compactMap { action -> String? in
+                if action == .create { return p.may(.create, kind) ? "create" : nil }
+                return reach(action, kind, p).map { "\(action.rawValue) \($0)" }
+            }
+            out[kind.rawValue] = .string(words.isEmpty ? "nothing" : words.joined(separator: "; "))
+        }
+        out["ask_or_flag"] = .bool(p.permissions.contains(.ask))
+        return out
+    }
+
+    /// Whose it may do that to, in words. nil: nobody's.
+    func reach(_ action: Permission.Action, _ kind: Permission.Kind, _ p: AgentPolicy) -> String? {
+        let owners = Permission.Owner.allCases.filter { p.may(action, kind, $0) }
+        if owners.isEmpty { return nil }
+        return owners.count == Permission.Owner.allCases.count ? "any" : owners.map(Self.whose).joined(separator: " and ")
+    }
+
+    static func whose(_ owner: Permission.Owner) -> String {
+        switch owner {
+        case .own: "your own"
+        case .yours: "the owner's"
+        case .others: "other agents'"
+        }
     }
 
     /// By whom and what they did, so that neither is said again for each.

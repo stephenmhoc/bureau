@@ -25,140 +25,105 @@ public enum AgentName {
     }
 }
 
-/// One thing an agent may be let do, as Settings offers it: a switch each.
-public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
-    case readTodos, addTodos, suggestTodos, finishTodos, tidyLists, editMyTodos, ask, readNotes, writeNotes, editMyNotes, journal, completeDelete
-
-    public static let todos: [AgentMay] = [.readTodos, .addTodos, .suggestTodos, .finishTodos, .ask]
-    public static let notes: [AgentMay] = [.readNotes, .writeNotes, .journal]
-    /// What reaches past its own, and what it was given, to mine.
-    public static let yours: [AgentMay] = [.editMyTodos, .tidyLists, .editMyNotes, .completeDelete]
-
-    public var id: String { rawValue }
-
-    public var permissions: Set<Permission> {
+public extension Permission.Kind {
+    var title: String {
         switch self {
-        case .readTodos: [.readTodos]
-        case .addTodos: [.addTodos]
-        case .suggestTodos: [.suggestTodos]
-        case .finishTodos: [.completeTodos]
-        case .tidyLists: [.tidyLists]
-        case .editMyTodos: [.editMyTodos]
-        case .completeDelete: [.completeDeleteMine]
-        case .ask: [.flagNeedsYou]
-        case .readNotes: [.readNotes]
-        case .writeNotes: [.writeNotes]
-        case .editMyNotes: [.editMyNotes]
-        case .journal: [.readJournal, .writeJournal]
+        case .todos: "To-dos"
+        case .notes: "Notes"
+        case .journal: "Journal"
         }
     }
+}
 
-    /// What it can't do this without.
-    public var needs: AgentMay? {
+public extension Permission.Action {
+    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+public extension Permission.Owner {
+    var title: String {
         switch self {
-        case .finishTodos, .tidyLists, .editMyTodos, .completeDelete: .readTodos
-        // Its own, to edit or delete them, are among those it reads.
-        case .writeNotes, .editMyNotes: .readNotes
-        default: nil
+        case .own: "Its own"
+        case .yours: "Yours"
+        case .others: "Others’"
         }
     }
+}
 
-    public var title: String {
-        switch self {
-        case .readTodos: "Read to-dos"
-        case .addTodos: "Add to-dos and projects"
-        case .suggestTodos: "Suggest to-dos"
-        case .finishTodos: "Work on to-dos"
-        case .tidyLists: "Organize your to-dos"
-        case .editMyTodos: "Edit your to-dos"
-        case .completeDelete: "Complete and delete yours"
-        case .ask: "Ask you things"
-        case .readNotes: "Read notes"
-        case .writeNotes: "Write notes"
-        case .editMyNotes: "Edit your notes"
-        case .journal: "Use the journal"
+public extension Permission {
+    /// In full, for where no row and column say it: "Update your to-dos".
+    var title: String {
+        func say(_ action: Action, _ kind: Kind, _ owner: Owner?) -> String {
+            let whose = switch owner {
+            case nil: ""
+            case .own: "its own "
+            case .yours: "your "
+            case .others: "other agents’ "
+            }
+            return action.title + " " + whose + (kind == .journal ? "journal entries" : kind.title.lowercased())
         }
-    }
-
-    public var explanation: String {
-        switch self {
-        case .readTodos: "Your lists, projects and areas."
-        case .addTodos: "Straight into your lists, marked as its own."
-        case .suggestTodos: "They wait for you to add or dismiss them."
-        case .finishTodos: "Does those you give it, and marks them and its own done."
-        case .tidyLists: "Dates, tags and files any of them, and sets your Focus. It can’t delete them."
-        case .editMyTodos: "Words, dates, tags, checklists and Focus of any of them. It can’t complete or delete them."
-        case .completeDelete: "Any to-do or note. What it deletes goes to the Trash."
-        case .ask: "Asks a question or flags a to-do, and you’re notified."
-        case .readNotes: "Handwritten pages too."
-        case .writeNotes: "Adds notes, and edits or deletes its own."
-        case .editMyNotes: "You can undo each change. It can’t delete them."
-        case .journal: "Reads it, adds entries, and edits or deletes its own."
+        return switch self {
+        case .create(let kind): say(.create, kind, nil)
+        case .read(let kind, let owner): say(.read, kind, owner)
+        case .update(let kind, let owner): say(.update, kind, owner)
+        case .complete(let owner): say(.complete, .todos, owner)
+        case .delete(let kind, let owner): say(.delete, kind, owner)
+        case .ask: "Notify you"
         }
     }
 }
 
 /// What an agent may do, and with which lists.
 public struct AgentAccess: Sendable, Hashable, Codable {
-    public var permissions: Set<Permission>
+    public private(set) var permissions: Set<Permission>
     public private(set) var scope: Scope
 
     public init(_ permissions: some Sequence<Permission>, _ scope: Scope = .all) { (self.permissions, self.scope) = (Set(permissions), scope) }
 
-    /// What a new one starts with: everything but changing what's mine.
-    public static let standard = AgentAccess([AgentMay.readTodos, .addTodos, .finishTodos, .ask, .readNotes, .writeNotes, .journal].flatMap(\.permissions))
+    /// What a new one starts with: it reads everything, and changes only what's its own.
+    public static let standard = AgentAccess(Permission.allCases.filter { permission in
+        switch permission {
+        case .create, .read, .ask: true
+        case .update(_, let owner), .complete(let owner), .delete(_, let owner): owner == .own
+        }
+    })
     /// Enough for a project at once, and still an end to a run gone wrong.
     public static let limits = AgentLimits(suggestions: 100, needsYou: 10, notes: 200)
 
     /// The journal is a list of its own to a scope with only some, so it takes both.
-    public func may(_ what: AgentMay) -> Bool {
-        !permissions.isDisjoint(with: what.permissions) && (what != .journal || scope.everything || scope.journal)
-    }
+    public func may(_ what: Permission) -> Bool { permissions.contains(what) && (!what.isJournal || scope.everything || scope.journal) }
 
-    /// Those there's a switch for: suggesting says nothing more of one that may add.
-    public func offered(_ all: [AgentMay]) -> [AgentMay] { all.filter { $0 != .suggestTodos || !may(.addTodos) } }
+    public var usesJournal: Bool { permissions.contains { $0.isJournal && may($0) } }
 
     /// Turns on what it needs too, and off what needs it.
-    public mutating func set(_ what: AgentMay, _ on: Bool) {
-        let journal = what == .journal ? on : may(.journal)
+    public mutating func set(_ what: Permission, _ on: Bool) {
+        // Out of its reach, or what was given for it once would come on with this.
+        if !scope.everything, !scope.journal { permissions = permissions.filter { !$0.isJournal } }
         if on {
-            permissions.formUnion(what.permissions)
-            if let needs = what.needs { permissions.formUnion(needs.permissions) }
+            permissions.insert(what)
+            if let needs = what.needs { permissions.insert(needs) }
         } else {
-            permissions.subtract(what.permissions)
-            for other in AgentMay.allCases where other.needs == what { permissions.subtract(other.permissions) }
+            permissions = permissions.filter { $0 != what && $0.needs != what }
         }
-        fit(journal)
-    }
-
-    /// Whether it may edit, complete and delete any to-do and note of mine: one decision, so one switch. Turned off, it only
-    /// changes what it made or was given.
-    public var managesYours: Bool {
-        get { AgentMay.yours.allSatisfy(may) }
-        set { for what in AgentMay.yours { set(what, newValue) } }
-    }
-
-    /// What of mine it may change, said outright. nil: only what it made or was given.
-    public var reach: String? {
-        let all = managesYours ? ["edit, complete and delete all your to-dos and notes"] : [
-            may(.editMyTodos) ? (may(.editMyNotes) ? "edit all your to-dos and notes" : "edit all your to-dos") : may(.editMyNotes) ? "edit all your notes" : nil,
-            may(.tidyLists) && !may(.editMyTodos) ? "organize your to-dos" : nil,
-            may(.completeDelete) ? "complete and delete yours" : nil,
-        ].compactMap(\.self)
-        return all.isEmpty ? nil : "Can " + all.joined(separator: ", ") + (scope.everything ? "" : ", in its lists")
+        fit()
     }
 
     /// Other lists, with the journal as it was.
     public mutating func choose(_ new: Scope) {
-        let journal = may(.journal)
+        if !scope.everything, !scope.journal { permissions = permissions.filter { !$0.isJournal } }
         scope = new
-        fit(journal)
+        fit()
     }
 
-    /// Permission for a journal that's out of its reach goes, so that it doesn't come on by itself later.
-    private mutating func fit(_ journal: Bool) {
-        if !journal { permissions.subtract(AgentMay.journal.permissions) }
-        if !scope.everything { scope.journal = journal }
+    /// The journal is among its lists while it may do anything there.
+    private mutating func fit() { if !scope.everything { scope.journal = permissions.contains(where: \.isJournal) } }
+}
+
+private extension Permission {
+    var isJournal: Bool {
+        switch self {
+        case .create(let kind), .read(let kind, _), .update(let kind, _), .delete(let kind, _): kind == .journal
+        case .complete, .ask: false
+        }
     }
 }
 

@@ -96,4 +96,15 @@ enum AgentStanding: Equatable {
         case .noKey: "It has no key or sign-in that works."
         }
     }
+
+    /// In the list of them.
+    var brief: String {
+        switch self {
+        case .notSetUp: "Not set up"
+        case .waiting: "Waiting for its first call"
+        case .connected(let last): DeviceAdmin.lastSeen(last, prefix: "Used")
+        case .paused: "Paused"
+        case .noKey: "Can’t connect"
+        }
+    }
 }

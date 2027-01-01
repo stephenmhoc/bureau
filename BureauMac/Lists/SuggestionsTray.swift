@@ -12,9 +12,7 @@ struct SuggestionsTray: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                avatars
-                // Those from a handwritten page have no agent.
-                Text(todos.contains { $0.agentName == nil } ? "\(todos.count) suggested" : "\(todos.count) from agents").fontWeight(.semibold).foregroundStyle(Palette.ink)
+                Text("\(todos.count) suggested").fontWeight(.semibold).foregroundStyle(Palette.ink)
                 Text("won’t reorder your list").foregroundStyle(Palette.muted)
                 Spacer()
                 Button { model.acceptAllSuggestions() } label: {
@@ -33,21 +31,6 @@ struct SuggestionsTray: View {
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.tray))
     }
-
-    /// Overlapping 20pt avatars, ringed in the tray's colour.
-    private var avatars: some View {
-        var names: [String] = []
-        for n in todos.compactMap(\.agentName) where !names.contains(n) { names.append(n) }
-        names = Array(names.prefix(3))
-        return HStack(spacing: -6) {
-            ForEach(names, id: \.self) { name in
-                AgentAvatar(name: name, size: 20)
-                    .padding(2)
-                    .background(Circle().fill(Palette.tray))
-                    .padding(-2)
-            }
-        }
-    }
 }
 
 private struct SuggestionCard: View {
@@ -57,7 +40,7 @@ private struct SuggestionCard: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            TodoCheckbox(state: .suggested, tint: todo.agentName.map(AgentStyle.color) ?? Palette.muted) {
+            TodoCheckbox(state: .suggested, tint: Palette.muted) {
                 WindowModel.animated { library.accept(todo.id, undo: undoManager) }
             }
             VStack(alignment: .leading, spacing: 3) {

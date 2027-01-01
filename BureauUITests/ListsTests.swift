@@ -105,13 +105,37 @@ final class ListsTests: XCTestCase {
         app.swipeUp(velocity: .fast)
         pause()
         XCTAssertFalse(isShown)
-        // The last two rows clear the add button.
-        XCTAssertLessThanOrEqual(app.buttons["Settings"].firstMatch.frame.maxY, app.buttons["New To-Do"].firstMatch.frame.minY)
+        // The last row clears the buttons at the bottom: Settings at the left, and the add button.
+        let settings = app.buttons["Settings"].firstMatch, add = app.buttons["New To-Do"].firstMatch
+        XCTAssertLessThanOrEqual(row("Trash").frame.maxY, min(settings.frame.minY, add.frame.minY))
+        XCTAssertLessThan(settings.frame.maxX, add.frame.minX)
+        XCTAssertEqual(settings.frame.midY, add.frame.midY, accuracy: 1)
         shot("end")
         app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast)
         pause()
         search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 3) || app.textFields.firstMatch.exists)
+    }
+
+    func testFocusAndPriorityAreSetOnTheOpenToDo() {
+        row("Work To-Dos").tap()
+        let todo = row("Expense report for December")
+        XCTAssert(todo.waitForExistence(timeout: 5))
+        todo.tap()
+        let focus = app.switches["Focus"].firstMatch
+        XCTAssert(focus.waitForExistence(timeout: 3))
+        XCTAssertEqual(focus.value as? String, "0")
+        focus.tap()
+        pause()
+        XCTAssertEqual(focus.value as? String, "1")
+        app.buttons["Priority"].firstMatch.tap()
+        // The menu is still opening.
+        pause()
+        app.buttons["High"].firstMatch.tap()
+        pause()
+        // A tap away closes it, and the row has both.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.16)).tap()
+        XCTAssert(row("Focus, High priority, Today, Expense report").waitForExistence(timeout: 3) || row("Focus, High priority, Expense report").exists)
     }
 
     func testSwipingAProjectAwayAndPuttingItBack() {

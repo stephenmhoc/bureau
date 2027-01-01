@@ -5,7 +5,7 @@ import SwiftUI
 
 /// One agent in Settings › Agents: what it may do, how to connect it, whether it has got through, and what it did.
 struct AgentPage: View {
-    static let oldServer = "Your server is from before agents could be set up here. Update it, and this page will work."
+    static let oldServer = "Your server is from before this version of Bureau. Update it, and this page will work."
 
     let entry: AgentsSettings.Entry
     let admin: DeviceAdmin
@@ -21,10 +21,14 @@ struct AgentPage: View {
     @State private var asksToRevoke = false
     @State private var isLimiting = false
     @State private var showsWork = false
+    @State private var showsSetup = false
+    /// It had got through when the page opened: steps being followed mustn't fold away as it gets through.
+    @State private var settled: Bool
 
     init(entry: AgentsSettings.Entry, admin: DeviceAdmin, library: Library) {
         (self.entry, self.admin, self.library) = (entry, admin, library)
         _access = State(initialValue: Self.access(entry.name, entry.info))
+        _settled = State(initialValue: entry.info?.lastUsed != nil)
     }
 
     /// As the server has it, or as I'd left it before there was a key.
@@ -34,12 +38,15 @@ struct AgentPage: View {
 
     private var info: AgentInfo? { entry.info }
     private var standing: AgentStanding { AgentStanding(info) }
+    /// Not when a new key is what it needs.
+    private var foldsSetup: Bool { settled && standing != .noKey }
     private var isOff: Bool { entry.place == .cloud && admin.list?.agentAddress == nil }
     private var canChange: Bool { admin.canMakeAgents }
 
     private var steps: [AgentSetupStep] { entry.place.steps(address: admin.list?.agentAddress, signsIn: admin.canSignIn) }
 
-    private var isConnected: Bool { if case .connected = standing { true } else { false } }
+    private static func isConnected(_ info: AgentInfo?) -> Bool { if case .connected = AgentStanding(info) { true } else { false } }
+    private var isConnected: Bool { Self.isConnected(info) }
 
     /// From now on it could need me.
     private func connected(_ was: Bool, _ now: Bool) {
@@ -48,7 +55,11 @@ struct AgentPage: View {
 
     var body: some View {
         Form {
-            Section { header.onChange(of: isConnected, connected) }
+            Section {
+                header.onChange(of: isConnected, connected)
+                ForEach(Self.hints(info, isOff: isOff), id: \.self) { Text($0).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                actions
+            }
             if let error = error ?? admin.refused[entry.name] ?? admin.error { Section { Text(error).foregroundStyle(.red) } }
             if !canChange { Section { Label(Self.oldServer, systemImage: "arrow.down.circle") } }
             if info == nil {
@@ -60,16 +71,14 @@ struct AgentPage: View {
                 .disabled(isMakingKey)
             }
             accessSections.disabled(!canChange || isMakingKey)
-            if canChange {
-                if isOff {
-                    if let list = admin.list { CloudAgentsSection(list: list, admin: admin, about: AgentPlace.cloudIsOff) }
-                } else {
-                    ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in stepSection(i + 1, step) }
-                }
-            }
-            statusSection
             if let info { SignInsSection(agent: info, admin: admin) }
-            AgentSkillsSection(name: entry.name, place: entry.place)
+            if canChange, isOff, let list = admin.list { CloudAgentsSection(list: list, admin: admin, about: AgentPlace.cloudIsOff) }
+            // Once it has got through, all this is only for doing it again.
+            if foldsSetup { Section { DisclosureGroup("Setup", isExpanded: $showsSetup) {} } }
+            if !foldsSetup || showsSetup {
+                if canChange, !isOff { ForEach(Array(steps.enumerated()), id: \.element.id) { i, step in stepSection(i + 1, step) } }
+                AgentSkillsSection(name: entry.name, place: entry.place)
+            }
         }
         .formStyle(.grouped)
         #if DEBUG
@@ -101,12 +110,11 @@ struct AgentPage: View {
                 Text(entry.place.whereItRuns).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
-            // Up here too: Status is below the steps, and out of sight while following them.
             if info != nil {
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {
                     if standing == .waiting { ProgressView().controlSize(.mini) } else { Circle().fill(dot).frame(width: 8, height: 8) }
-                    Text(AgentsSettings.brief(standing)).font(.callout).foregroundStyle(.secondary)
+                    Text(standing.brief).font(.callout).foregroundStyle(.secondary)
                 }
                 .fixedSize()
             }
@@ -118,10 +126,8 @@ struct AgentPage: View {
     // MARK: What it may do
 
     @ViewBuilder private var accessSections: some View {
-        YoursSection(access: access.access) { access.edit($0); save() }
-        Section("To-Dos") { switches(AgentMay.todos) }
-        Section("Notes") { switches(AgentMay.notes) }
-        Section("Lists") {
+        PermissionSections(access: access.access) { access.edit($0); save() }
+        Section {
             Picker("Lists it sees", selection: Binding(get: { access.choice.everything }, set: { access.seesEverything($0, in: library.snapshot); save() })) {
                 Text("All of them").tag(true)
                 Text("Only some").tag(false)
@@ -129,15 +135,6 @@ struct AgentPage: View {
             if !access.choice.everything {
                 ScopeToggles(choice: Binding(get: { access.choice }, set: { access.choose($0); save() }), snapshot: library.snapshot)
                 if let why = nothingSeen { Text(why).foregroundStyle(.secondary).font(.callout) }
-            }
-        }
-    }
-
-    private func switches(_ all: [AgentMay]) -> some View {
-        ForEach(access.access.offered(all)) { what in
-            Toggle(isOn: Binding(get: { access.access.may(what) }, set: { access.set(what, $0); save() })) {
-                Text(what.title)
-                Text(what.explanation)
             }
         }
     }
@@ -284,34 +281,20 @@ struct AgentPage: View {
 
     // MARK: How it's going
 
-    private var statusSection: some View {
-        Section {
-            HStack(spacing: 8) {
-                switch standing {
-                case .waiting: ProgressView().controlSize(.small)
-                default: Circle().fill(dot).frame(width: 9, height: 9)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(standing.text).fontWeight(.medium)
-                    ForEach(Self.hints(info, isOff: isOff), id: \.self) { Text($0).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                }
-                Spacer(minLength: 8)
-            }
-            .accessibilityElement(children: .combine)
+    private var actions: some View {
+        HStack(spacing: 8) {
             if let info {
-                HStack(spacing: 8) {
-                    Button("What It Did…") { showsWork = true }
-                    // A server from before limits has none to set.
-                    if info.limits != nil { Button("Limits…") { isLimiting = true } }
-                    Button(info.paused ? "Resume" : "Pause") { admin.setPaused(!info.paused, info, app) }
-                        .help(info.paused ? "Let it read and change things again" : "Stop it for now, and keep its key and sign-ins")
-                    Spacer()
-                    Button("Revoke…", role: .destructive) { asksToRevoke = true }
-                }
+                Button("What It Did…") { showsWork = true }
+                // A server from before limits has none to set.
+                if info.limits != nil { Button("Limits…") { isLimiting = true } }
+                Button(info.paused ? "Resume" : "Pause") { admin.setPaused(!info.paused, info, app) }
+                    .help(info.paused ? "Let it read and change things again" : "Stop it for now, and keep its key and sign-ins")
+                Spacer()
+                Button("Revoke…", role: .destructive) { asksToRevoke = true }
             } else {
                 Button("Remove", role: .destructive) { AgentDrafts.shared.drop([entry.name]) }.disabled(isMakingKey)
             }
-        } header: { Text("Status") }
+        }
     }
 
     /// What's in its way, and what to do about it.
@@ -320,14 +303,14 @@ struct AgentPage: View {
         if isOff { return ["It can’t get through while the address for cloud agents is off."] }
         var out: [String] = []
         switch AgentStanding(info) {
-        case .noKey: out.append("Make a new \(info.place == .cloud ? "code or key" : "one") above, and give it that.")
+        case .noKey: out.append("Make a new \(info.place == .cloud ? "code or key" : "one") below, and give it that.")
         case .waiting:
             out.append(info.place == .cloud ? "This changes by itself. If it doesn’t, check that the address and the code or the whole key were put in, then ask it to list its Bureau tools. If you’ve lost the code or key, make a new one."
-                       : "This changes by itself. If it doesn’t, run its command above again: that repairs it. If you’ve lost the key, make a new one.")
+                       : "This changes by itself. If it doesn’t, run its command below again: that repairs it. If you’ve lost the key, make a new one.")
         default: break
         }
         if let expires = info.expiresAt, info.keys > 0 { out.append("Its key works until \(expires.formatted(date: .abbreviated, time: .omitted)).") }
-        if let today = info.today, today.blockedSuggestions + today.blockedNeedsYou + today.blockedNotes > 0 {
+        if let today = info.today, today.blockedSuggestions + today.blockedNeedsYou + today.blockedNotes + today.blockedChanges > 0 {
             out.append("It reached a daily limit today, so some of what it tried was refused.")
         }
         return out

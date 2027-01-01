@@ -222,6 +222,8 @@ struct CLITests {
         #expect(try plan(AddRequest(text: "Read tomorrow", when: "none")).fields["when"] == nil)
         let inbox = try plan(AddRequest(text: "Thing #Work", list: "inbox"))
         #expect(inbox.placement == .inbox)
+        #expect(try plan(AddRequest(text: "Thing", priority: "High")).fields["priority"] == "high" && plan(AddRequest(text: "Thing", priority: "none")).fields["priority"] == nil)
+        #expect(throws: CLIError.self) { try plan(AddRequest(text: "Thing", priority: "urgent")) }
         #expect(try plan(AddRequest(text: "Learn Welsh", when: "someday")).placement == .anytime, "there was a Someday once")
     }
 
@@ -341,7 +343,7 @@ struct CLITests {
         let json = JSONOutput.string(printer.json(try #require(library.snapshot.todo(id))))
         let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         // Every key is present, with null for missing values.
-        #expect(Set(object.keys) == ["id", "shortId", "title", "notes", "state", "when", "evening", "focus", "deadline", "reminder", "repeats", "project",
+        #expect(Set(object.keys) == ["id", "shortId", "title", "notes", "state", "when", "evening", "focus", "priority", "deadline", "reminder", "repeats", "project",
                                      "area", "heading", "tags", "needsYou", "createdBy", "completedAt"])
         #expect(object["id"] as? String == ShortID.full(id))
         #expect(object["when"] is NSNull)

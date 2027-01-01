@@ -38,7 +38,6 @@ struct ListsView: View {
                         Color.clear.frame(height: 12).accessibilityHidden(true)
                     }
                 }
-                if fillsWindow { settingsRow }
             }
             .animation(Motion.rows(reduce: reduceMotion), value: outline.rows)
             // However few lists there are, the field's place at the top can be scrolled away.
@@ -60,6 +59,7 @@ struct ListsView: View {
         .overlay(alignment: .bottomTrailing) {
             if fillsWindow { ListsAddButton(model: model).buttonStyle(.plain).padding(.trailing, 26).padding(.bottom, bottomGap) }
         }
+        .overlay(alignment: .bottomLeading) { if fillsWindow { settingsButton.padding(.leading, 26).padding(.bottom, bottomGap) } }
         .safeAreaBar(edge: .bottom, spacing: 0) { if !fillsWindow { footer } }
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         // Outside the bar, or something held over them would leave the lists: they'd neither scroll on nor take it.
@@ -92,19 +92,15 @@ struct ListsView: View {
         }
     }
 
-    /// Last of an iPhone's lists, after the Trash.
-    private var settingsRow: some View {
+    /// At the bottom left of an iPhone's lists, across from the add button and level with its middle.
+    private var settingsButton: some View {
         Button { showsSettings = true } label: {
-            HStack(spacing: 12) {
-                Glyph("gearshape", size: 21).foregroundStyle(Palette.metaIcon)
-                Text("Settings").font(.body).foregroundStyle(Palette.ink)
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 46)
-            .contentShape(Rectangle())
+            Glyph("gearshape", size: 21).foregroundStyle(Palette.ink).frame(width: 48, height: 48).contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .modifier(MockupGlass(shape: .circle))
+        .frame(height: AddButton.size)
+        .accessibilityLabel("Settings")
     }
 
     /// Under the iPad's lists: making a list, the Trash and Settings, quietly.

@@ -130,7 +130,7 @@ import Testing
         _ = try act(.set(["state": "completed"]), on: done, as: "muse", limits: room, at: now + 2)
         #expect(try add(["title": "Water plants"], as: "duet", at: 3) == nil)
         // Nor may an agent that can't read find out what others wrote.
-        let blind = AgentPolicy(name: "blind", permissions: [.suggestTodos], scope: .all, limits: room)
+        let blind = AgentPolicy(name: "blind", permissions: may("create.todos"), scope: .all, limits: room)
         let op = Op(actor: .agent(agent: "blind", session: "s"), record: RecordRef(.todo, .v7()), kind: .create(["title": "Buy oats", "state": "suggested"]),
                     clock: HLC(millis: UInt64(now.timeIntervalSince1970 * 1000), counter: 0, node: "agent"))
         #expect(try server.push([op], as: .agent(blind, session: "s"), now: now + 4)[op.id]?.seq != nil)

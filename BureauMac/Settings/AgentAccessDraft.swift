@@ -13,16 +13,18 @@ struct AgentAccessDraft {
 
     var access: AgentAccess { AgentAccess(permissions, choice.scope) }
 
-    mutating func set(_ what: AgentMay, _ on: Bool) { change { $0.set(what, on) } }
-
-    mutating func edit(_ body: (inout AgentAccess) -> Void) { change(body) }
+    mutating func edit(_ body: (inout AgentAccess) -> Void) {
+        var new = access
+        body(&new)
+        (permissions, choice.journal) = (new.permissions, new.usesJournal)
+    }
 
     mutating func choose(_ new: ScopeChoice) {
         let had = access
         choice = new
         var now = had
         now.choose(new.scope)
-        (permissions, choice.journal) = (now.permissions, now.may(.journal))
+        (permissions, choice.journal) = (now.permissions, now.usesJournal)
     }
 
     /// Choosing "only some lists" starts from all of them, to leave some out, rather than from none.
@@ -39,12 +41,6 @@ struct AgentAccessDraft {
     }
 
     func matches(_ agent: AgentInfo) -> Bool { access == AgentAccess(agent.permissions, agent.scope) }
-
-    private mutating func change(_ body: (inout AgentAccess) -> Void) {
-        var new = access
-        body(&new)
-        (permissions, choice.journal) = (new.permissions, new.may(.journal))
-    }
 }
 
 extension ScopeChoice {

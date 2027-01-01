@@ -194,7 +194,7 @@ private struct Words {
     private func redacted() -> [String] {
         let names = fields.compactMap { ["title": "title", "notes": "notes", "state": "status", "status": "status", "when": "date",
                                          "deadline": "deadline", "reminder": "reminder", "checklist": "checklist", "tags": "tags",
-                                         "repeat": "repeat rule", "area": "list", "project": "list", "folder": "list", "heading": "list",
+                                         "repeat": "repeat rule", "priority": "priority", "focus": "Focus", "area": "list", "project": "list", "folder": "list", "heading": "list",
                                          "sortKey": "order", "todayKey": "order", Schema.blog: "blog", Schema.post: "blog"][$0] }
         let list = Set(names).sorted()
         return list.isEmpty ? ["Changed"] : ["Changed its " + list.formatted(.list(type: .and).locale(text.locale))]
@@ -233,7 +233,7 @@ private struct Words {
         if has(Schema.discarded) { out.append(to(Schema.discarded).bool == true ? "Taken away" : "Brought back") }
         if out.isEmpty, has("sortKey", "todayKey") { out.append("Reordered") }
         let known: Set<String> = ["title", "state", "status", "completedAt", "completedBy", "area", "project", "folder", "heading", "when", "evening",
-                                  "deadline", "reminder", "repeat", "checklist", "tags", "notes", "focus", "needsYou", "assignee", "archived",
+                                  "deadline", "reminder", "repeat", "checklist", "tags", "notes", "focus", "priority", "needsYou", "assignee", "archived",
                                   "progress", "question", "reply", "result",
                                   Schema.discarded, Schema.post, Schema.blog, "holds", "sortKey", "todayKey"]
         for field in fields.subtracting(known).sorted() { out.append("Changed \(field)") }
@@ -271,6 +271,7 @@ private struct Words {
         if has("checklist") { out += checklist() }
         if has("tags") { out += tags() }
         if has("focus"), !(creating && to("focus").bool != true) { out.append(to("focus").bool == true ? "Added to Focus" : "Removed from Focus") }
+        if has("priority") { out.append(to("priority").string.map { "Set the priority to \($0)" } ?? "Removed the priority") }
         if has("needsYou"), !(creating && to("needsYou").bool != true) {
             out.append(to("needsYou").bool == true ? "Flagged as Needs you" : "No longer Needs you")
         }

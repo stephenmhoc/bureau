@@ -68,7 +68,7 @@ extension AgentTools {
         }
         let todos = try planned(a), documents = try a.objects("documents")
         guard documents.count <= Self.mostDocuments else { throw ToolFailure("At most \(Self.mostDocuments) documents go in one call. Nothing was added.") }
-        if !documents.isEmpty, link.me?.permissions.contains(.writeNotes) != true { throw ToolFailure("This agent may not write notes, so leave documents out. Nothing was added.") }
+        if !documents.isEmpty, link.me?.policy.may(.create, .notes) != true { throw ToolFailure("This agent may not write notes, so leave documents out. Nothing was added.") }
         let notes = try documents.map { ["title": .string(try $0.line("title")), Schema.body: .string(try linked(try $0.required("body"))), "kind": "note"] as Fields }
         return try await add(todos, in: [:], project: nil, new: f, documents: notes)
     }

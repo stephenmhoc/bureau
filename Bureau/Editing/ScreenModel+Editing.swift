@@ -175,6 +175,10 @@ extension ScreenModel {
         change(on ? "Focus" : "Remove from Focus", ids) { library.setFocus($0, on, undo: undo) }
     }
 
+    func setPriority(_ ids: [UUID], _ priority: Priority?) {
+        change("Change Priority", ids) { library.setPriority($0, priority, undo: undo) }
+    }
+
     // MARK: Saving a new to-do
 
     /// Makes the to-do `d` describes, as one undo step. nil if it couldn't be made.

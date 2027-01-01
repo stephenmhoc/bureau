@@ -12,10 +12,7 @@ struct AgentLimitsSheet: View {
     @State private var limits: AgentLimits
     @State private var isSaving = false
     @State private var error: String?
-    /// Straight to my lists, rather than as suggestions.
-    private var adds: Bool { agent.permissions.contains(.addTodos) }
-
-    private var tidies: Bool { agent.permissions.contains { [.tidyLists, .editMyTodos, .completeDeleteMine].contains($0) } }
+    private var changes: Bool { AgentPolicy(name: agent.name, permissions: Set(agent.permissions), scope: agent.scope).changesOthers }
 
     init(agent: AgentInfo, admin: DeviceAdmin) {
         (self.agent, self.admin) = (agent, admin)
@@ -26,13 +23,13 @@ struct AgentLimitsSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    row(adds ? "To-dos" : "Suggestions", $limits.suggestions, .suggestions)
+                    row("To-dos", $limits.suggestions, .suggestions)
                     row("Needs you", $limits.needsYou, .needsYou)
                     if agent.limitsNotes { row("Notes", $limits.notes, .notes) }
-                    if tidies { row("Changes", $limits.changes, .changes) }
+                    if changes { row("Changes", $limits.changes, .changes) }
                 } footer: {
-                    Text("How many to-dos \(AgentStyle.name(agent.name)) may \(adds ? "add" : "suggest"), and how many it may say need you, in a day. "
-                         + (adds ? "A new project or heading counts as one. " : "") + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + (tidies ? "Changes counts those to to-dos that aren’t its own, and your notes it deletes. " : "") + "With 0 it can’t at all.")
+                    Text("How many to-dos \(AgentStyle.name(agent.name)) may add, and how many it may say need you, in a day. "
+                         + "A new project or heading counts as one. " + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + (changes ? "Changes counts what it does to what isn’t its own, but for edits to the text of notes. " : "") + "With 0 it can’t at all.")
                 }
                 if let error { Text(error).foregroundStyle(Palette.due) }
             }
@@ -49,7 +46,7 @@ struct AgentLimitsSheet: View {
             }
         }
         #if os(macOS)
-        .frame(width: 440, height: (agent.limitsNotes ? 335 : 270) + (tidies ? 90 : 0))
+        .frame(width: 440, height: (agent.limitsNotes ? 335 : 270) + (changes ? 90 : 0))
         #else
         .presentationDetents([.medium, .large])
         #endif
@@ -204,30 +201,90 @@ struct SignInCodeButton: View {
     }
 }
 
-/// What of mine an agent may change, and the one switch that takes it all away. First on its page: it's what matters most to know.
-struct YoursSection: View {
+/// What an agent may do: for each kind of item, what with whose. Every permission there is has its own switch.
+struct PermissionSections: View {
     let access: AgentAccess
     let change: ((inout AgentAccess) -> Void) -> Void
 
     var body: some View {
-        Section {
-            Toggle(isOn: Binding { access.managesYours } set: { on in change { $0.managesYours = on } }) {
-                Text("Edit, complete and delete all your to-dos and notes").fontWeight(.semibold)
-                Text(access.managesYours ? "Any of them, not just its own. What it deletes goes to the Trash. Turn this off and it only changes what it made or was given."
-                     : access.reach == nil ? "Off: it only changes what it made or was given." : "Off: of yours, it can only do what’s on below.")
+        ForEach(Permission.Kind.allCases, id: \.self) { kind in
+            Section {
+                PermissionGrid(kind: kind, access: access, change: change)
+            } footer: {
+                if kind == .todos { Text("Its own are those it made and those you gave it. One it made is yours once you’ve changed it.") }
             }
-            // Less than all of it.
-            if !access.managesYours {
-                ForEach(AgentMay.yours.filter { $0 != .completeDelete || access.may($0) }) { what in
-                    Toggle(isOn: Binding { access.may(what) } set: { on in change { $0.set(what, on) } }) {
-                        Text(what.title)
-                        Text(what.explanation)
+        }
+        Section {
+            Toggle(isOn: Binding { access.may(.ask) } set: { on in change { $0.set(.ask, on) } }) {
+                Text("Notify you")
+                Text("With a question, or a to-do that needs you.")
+            }
+        }
+    }
+}
+
+/// Actions down, owners across.
+private struct PermissionGrid: View {
+    let kind: Permission.Kind
+    let access: AgentAccess
+    let change: ((inout AgentAccess) -> Void) -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var actions: [Permission.Action] { Permission.Action.allCases.filter { Permission($0, kind) != nil } }
+
+    var body: some View {
+        if textSize >= .xxLarge {
+            // Three columns of it don't fit.
+            ForEach(actions.flatMap { action in Permission.Owner.allCases.compactMap { Permission(action, kind, $0) } }, id: \.self) { Toggle($0.title, isOn: isOn($0)) }
+        } else {
+            Grid(horizontalSpacing: 0, verticalSpacing: Self.spacing) {
+                GridRow {
+                    Text(kind.title).fontWeight(.semibold).frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(Permission.Owner.allCases, id: \.self) { Text($0.title).font(PublishForm.detail).foregroundStyle(Palette.muted).frame(width: Self.column) }
+                }
+                .accessibilityHidden(true)
+                ForEach(actions, id: \.self) { action in
+                    GridRow {
+                        Text(action.title).frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
+                        ForEach(Permission.Owner.allCases, id: \.self) { owner in
+                            if let permission = Permission(action, kind, owner) { PermissionBox(title: permission.title, isOn: isOn(permission)).frame(width: Self.column) } else { Color.clear.frame(width: Self.column, height: 1) }
+                        }
                     }
                 }
             }
-        } header: { Text("Your To-Dos and Notes") } footer: {
-            Text("Changes take effect at once, for its keys and every app signed in as it.")
+            .padding(.vertical, 2)
         }
+    }
+
+    private func isOn(_ permission: Permission) -> Binding<Bool> {
+        Binding { access.may(permission) } set: { on in change { $0.set(permission, on) } }
+    }
+
+    #if os(macOS)
+    private static let spacing: CGFloat = 7, column: CGFloat = 76
+    #else
+    private static let spacing: CGFloat = 0, column: CGFloat = 68
+    #endif
+}
+
+private struct PermissionBox: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        #if os(macOS)
+        Toggle(title, isOn: $isOn).toggleStyle(.checkbox).labelsHidden().help(title)
+        #else
+        Button { isOn.toggle() } label: {
+            Image(systemName: isOn ? "checkmark.circle.fill" : "circle").font(.title3)
+                .foregroundStyle(isOn ? AnyShapeStyle(Palette.syncGreen) : AnyShapeStyle(Palette.checkBorder))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .sensoryFeedback(.selection, trigger: isOn)
+        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
+        #endif
     }
 }
 

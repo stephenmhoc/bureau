@@ -121,10 +121,10 @@ import FoundationNetworking
             func key(_ name: String, _ permissions: [Permission], _ scope: Scope) throws -> SealedClient {
                 Self.client(parts, url, try parts.auth.createAgentKey(CreateAgentKeyRequest(name: name, permissions: permissions, scope: scope)).key)
             }
-            let reader = try key("reader", [.readNotes], Scope(areas: [area]))
+            let reader = try key("reader", may("read.notes"), Scope(areas: [area]))
             #expect(try await reader.download(attachment: id) == blob.ciphertext)
             await #expect(throws: SealedClient.Failure.server(status: 403, error: "forbidden")) { try await reader.upload(blob.ciphertext, for: id) }
-            for nosy in [try key("elsewhere", [.readNotes], Scope(areas: [.v7()], journal: true, unfiled: true)), try key("todos", [.readTodos], .all)] {
+            for nosy in [try key("elsewhere", may("read.notes"), Scope(areas: [.v7()], journal: true, unfiled: true)), try key("todos", may("read.todos"), .all)] {
                 for id in [id, UUID.v7()] {   // the same answer as for one that isn't there
                     await #expect(throws: SealedClient.Failure.server(status: 404, error: HistoryRequest.noRecord)) { try await nosy.download(attachment: id) }
                 }

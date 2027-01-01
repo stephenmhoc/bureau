@@ -39,7 +39,7 @@ struct Device {
         name = agent
         wall = Wall()
         store = try! ReplicaStore(actor: .agent(agent: agent, session: "s"), node: agent)
-        principal = .agent(AgentPolicy(name: agent, permissions: [.readTodos, .suggestTodos], scope: .all), session: "s")
+        principal = .agent(AgentPolicy(name: agent, permissions: may("read.todos", "create.todos"), scope: .all), session: "s")
     }
 
     @discardableResult
@@ -373,15 +373,15 @@ func together<T: Sendable>(_ all: some Sequence<Int>, _ body: @escaping @Sendabl
 
     @Test func agentsSuggestAndAreChecked() throws {
         let server = try ServerStore()
-        let policy = AgentPolicy(name: "scout", permissions: [.suggestTodos], scope: .all)
+        let policy = AgentPolicy(name: "scout", permissions: may("create.todos"), scope: .all)
         let agent = Principal.agent(policy, session: "s1")
         let actor = Actor.agent(agent: "scout", session: "s1")
         let clock = HLC(millis: 1, counter: 0, node: "server")
         let suggest = Op(actor: actor, record: RecordRef(.todo, .v7()), kind: .create(["title": "Read this", "state": "suggested"]), clock: clock)
-        let open = Op(actor: actor, record: RecordRef(.todo, .v7()), kind: .create(["title": "Do this", "state": "open"]), clock: clock)
-        let results = try server.push([suggest, open], as: agent)
+        let done = Op(actor: actor, record: RecordRef(.todo, .v7()), kind: .create(["title": "Do this", "state": "completed"]), clock: clock)
+        let results = try server.push([suggest, done], as: agent)
         #expect(results[suggest.id] == .applied(seq: 1))
-        #expect(results[open.id] == .rejected(code: "forbidden", reason: "forbidden: agent to-dos start as suggestions, or as Needs you"))
+        #expect(results[done.id] == .rejected(code: "forbidden", reason: "forbidden: agent to-dos start open, or as suggestions"))
         #expect(try server.record(suggest.record)?.createdBy == actor)
     }
 
@@ -509,7 +509,7 @@ func together<T: Sendable>(_ all: some Sequence<Int>, _ body: @escaping @Sendabl
         try phone.store.perform(.create(["kind": "journal", "body": "dear diary\n"]), on: RecordRef(.note, .v7()))
         try phone.store.perform(.create(["name": "scout"]), on: RecordRef(.agent, .v7()))
         try phone.push(to: server)
-        let reader = AgentPolicy(name: "scout", permissions: [.readTodos], scope: .all)
+        let reader = AgentPolicy(name: "scout", permissions: may("read.todos"), scope: .all)
         let page = try server.pull(PullRequest(since: 0), as: .agent(reader, session: "s"))
         #expect(page.records.map(\.ref.type) == [.todo])
         var paused = reader

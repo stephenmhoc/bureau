@@ -113,7 +113,7 @@ private extension Data {
     }
 
     private func policy(_ scope: Scope = .all) -> Principal {
-        .agent(AgentPolicy(name: Self.agent, permissions: [.readTodos, .addTodos, .flagNeedsYou, .completeTodos], scope: scope), session: "s")
+        .agent(AgentPolicy(name: Self.agent, permissions: may("read.todos", "create.todos", "update.todos.own", "delete.todos.own", "ask", "complete.todos.own"), scope: scope), session: "s")
     }
 
     private func clock(_ now: Date) -> HLC { HLC(millis: UInt64(now.timeIntervalSince1970 * 1000), counter: 0, node: "test") }
@@ -359,7 +359,7 @@ private extension Data {
 
     @Test func theRoutesAreForDevicesAndTheirOwn() async throws {
         let id = try given()
-        let key = try h.parts.auth.createAgentKey(CreateAgentKeyRequest(name: Self.agent, permissions: [.readTodos], scope: .all)).key
+        let key = try h.parts.auth.createAgentKey(CreateAgentKeyRequest(name: Self.agent, permissions: may("read.todos"), scope: .all)).key
         try await h.run { url in
             let client = h.client(url, device: "phone")
             let answer = try await client.setNoticeToken(.init(token: Self.token, environment: .sandbox, alerts: true)), todo = try await client.noticeTodo(id)
@@ -428,7 +428,7 @@ private extension Data {
 
     /// The address for agents in the cloud is another way in, with the same server behind it.
     @Test func aQuestionFromTheWebIsSentToo() async throws {
-        let web = try WebAgentTests.Web(), key = try web.key("muse", [.readTodos, .addTodos, .flagNeedsYou, .completeTodos]), todo = try web.todo("Find a dentist")
+        let web = try WebAgentTests.Web(), key = try web.key("muse", may("read.todos", "create.todos", "update.todos.own", "delete.todos.own", "ask", "complete.todos.own")), todo = try web.todo("Find a dentist")
         try web.change(.set(["assignee": "muse"]), todo)
         let mac = try #require(try web.parts.auth.list(caller: UUID()).devices.first { $0.name == "mac" }?.id), apple = StandInAPNs()
         try await apple.run { sender in

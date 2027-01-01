@@ -6,7 +6,7 @@ import Testing
 @Suite struct AgentInfoTests {
     /// The app leaves a limit out that the server doesn't have yet.
     @Test func saysWhetherTheServerLimitsNotes() throws {
-        let new = AgentInfo(name: "scout", scope: .all, permissions: [.readNotes], paused: false, createdAt: Date(timeIntervalSince1970: 1), lastUsed: nil, keys: 1, expiresAt: nil,
+        let new = AgentInfo(name: "scout", scope: .all, permissions: may("read.notes"), paused: false, createdAt: Date(timeIntervalSince1970: 1), lastUsed: nil, keys: 1, expiresAt: nil,
                             limits: AgentLimits(suggestions: 7, needsYou: 3, notes: 2), today: AgentUsage(day: "2026-12-22", notes: 2, blockedNotes: 1))
         let sent = try JSONEncoder().encode(new)
         let back = try JSONDecoder().decode(AgentInfo.self, from: sent)

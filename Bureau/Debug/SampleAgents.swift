@@ -24,7 +24,7 @@ enum SampleAgents {
         case .off:
             (list.agentAddress, list.agentWeb) = (nil, false)
             list.agents.removeAll { $0.name == "muse" }
-        case .old: list.agentFeatures = nil
+        case .old: list.agentFeatures = 2
         case .none: list.agents = []
         case .limited: break
         }

@@ -99,6 +99,8 @@ struct TodoCard: View {
                     .padding(.top, 2)
             }
 
+            if TodoMaker.isShown(todo) { HStack(spacing: 8) { TodoMaker(todo: todo) }.font(.system(size: 11)).padding(.leading, 25) }
+
             LinkedNotes(todo: todo, model: model)
                 .padding(.leading, 25)
 
@@ -182,37 +184,75 @@ private struct CardFooter: View {
     @Environment(\.undoManager) private var undoManager
 
     var body: some View {
-        let today = library.today
-        let cal = library.calendar
+        HStack(alignment: .top, spacing: 6) {
+            FlowLayout(spacing: 6, lineSpacing: 5, minLineHeight: 20) { marks; chips }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            buttons.frame(height: 20)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .font(.system(size: 12))
+    }
+
+    /// Whether it's in Focus and how much it matters, always there to change.
+    @ViewBuilder private var marks: some View {
+        if todo.isOpen, model.list != .trash {
+            Button { model.setFocus(!todo.focus) } label: {
+                mark("Focus", "target", icon: todo.focus ? Palette.card : Palette.focus, text: todo.focus ? Palette.card : Palette.ink, fill: todo.focus ? AnyShapeStyle(Palette.focus) : AnyShapeStyle(.quinary))
+            }
+            .buttonStyle(.plain)
+            .help(todo.focus ? "Remove from Focus (⇧⌘F)" : "First in Today (⇧⌘F)")
+            .accessibilityRepresentation { Toggle("Focus", isOn: Binding { todo.focus } set: { model.setFocus($0) }) }
+            Menu { PriorityItems(todos: [todo]) { model.setPriority($0) } } label: {
+                mark(todo.priority?.title ?? "Priority", "exclamationmark", icon: todo.priority?.color ?? Palette.metaIcon, text: Palette.ink, fill: AnyShapeStyle(.quinary))
+            }
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+            .help("Priority")
+            .accessibilityLabel("Priority").accessibilityValue(todo.priority?.title ?? "None")
+        }
+    }
+
+    private func mark(_ text: String, _ symbol: String, icon: Color, text color: Color, fill: AnyShapeStyle) -> some View {
+        Label(text, systemImage: symbol).labelStyle(.tightIcon(icon)).foregroundStyle(color)
+            .font(.system(size: 11.5, weight: .medium)).fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(fill))
+            .contentShape(Capsule())
+    }
+
+    @ViewBuilder private var chips: some View {
+        let today = library.today, cal = library.calendar
+        if let w = todo.when {
+            chip(DayText.when(w, evening: todo.evening, reminder: todo.reminder, today: today, calendar: cal),
+                 symbol: w <= today ? (todo.evening ? "moon.fill" : "star.fill") : "calendar",
+                 tint: w <= today ? (todo.evening ? .indigo : .yellow) : .red, kind: .when) {
+                library.setWhen([todo.id], nil, undo: undoManager)
+            }
+        }
+        if let d = todo.deadline {
+            chip("Deadline: " + DayText.when(d, today: today, calendar: cal), symbol: "flag.fill",
+                 tint: d <= today ? .red : .secondary, kind: .deadline) {
+                library.setDeadline(todo.id, nil, undo: undoManager)
+            }
+        }
+        if let raw = todo.repeatRule, let rule = RepeatRule(raw) {
+            chip(rule.summary, symbol: "repeat", tint: .secondary, kind: .repeatRule) {
+                library.set(todo.ref, ["repeat": nil], undo: undoManager, action: "Don’t Repeat")
+            }
+        }
+        ForEach(todo.tags, id: \.self) { tag in
+            // Its popover is the tag button's, at the right.
+            chipLabel(clearHelp: "Remove “\(tag)”") {
+                library.setTags(todo.id, todo.tags.filter { $0 != tag }, undo: undoManager)
+            } content: {
+                Button(tag) { model.popover = EditorPopover(kind: .tags, anchor: todo.id) }
+                    .help("Tags (⇧⌘T)")
+            }
+        }
+    }
+
+    private var buttons: some View {
         HStack(spacing: 6) {
-            if let w = todo.when {
-                chip(DayText.when(w, evening: todo.evening, reminder: todo.reminder, today: today, calendar: cal),
-                     symbol: w <= today ? (todo.evening ? "moon.fill" : "star.fill") : "calendar",
-                     tint: w <= today ? (todo.evening ? .indigo : .yellow) : .red, kind: .when) {
-                    library.setWhen([todo.id], nil, undo: undoManager)
-                }
-            }
-            if let d = todo.deadline {
-                chip("Deadline: " + DayText.when(d, today: today, calendar: cal), symbol: "flag.fill",
-                     tint: d <= today ? .red : .secondary, kind: .deadline) {
-                    library.setDeadline(todo.id, nil, undo: undoManager)
-                }
-            }
-            if let raw = todo.repeatRule, let rule = RepeatRule(raw) {
-                chip(rule.summary, symbol: "repeat", tint: .secondary, kind: .repeatRule) {
-                    library.set(todo.ref, ["repeat": nil], undo: undoManager, action: "Don’t Repeat")
-                }
-            }
-            ForEach(todo.tags, id: \.self) { tag in
-                // Its popover is the tag button's, at the right.
-                chipLabel(clearHelp: "Remove “\(tag)”") {
-                    library.setTags(todo.id, todo.tags.filter { $0 != tag }, undo: undoManager)
-                } content: {
-                    Button(tag) { model.popover = EditorPopover(kind: .tags, anchor: todo.id) }
-                        .help("Tags (⇧⌘T)")
-                }
-            }
-            Spacer(minLength: 8)
             iconButton("tag", help: "Tags (⇧⌘T)", kind: .tags)
             Button { model.addChecklistItem() } label: { Image(systemName: "checklist") }
                 .help("Checklist (⇧⌘C)")
@@ -232,9 +272,6 @@ private struct CardFooter: View {
                     .accessibilityLabel("Give to an Agent")
             }
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
-        .font(.system(size: 12))
     }
 
     /// Read in `body`, so Observation redraws the footer when the popover changes.

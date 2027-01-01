@@ -216,6 +216,7 @@ private struct FoundTodoView: View {
                 Label(home.title(in: library.snapshot), systemImage: home.symbol).labelStyle(.tightIcon).font(.system(size: 11.5)).foregroundStyle(Palette.muted)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     TodoCheckbox(state: todo.state, size: 18) { library.toggleDone(todo.id, undo: model.undo) }.alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                    TodoMarks(todo: todo)
                     Text(todo.title.isEmpty ? "New To-Do" : todo.title).font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.ink).textSelection(.enabled)
                 }
                 VStack(alignment: .leading, spacing: 12) {
@@ -232,6 +233,8 @@ private struct FoundTodoView: View {
                         .font(.system(size: 13))
                     }
                     TodoMeta(todo: todo, list: .anytime, showsContext: false) { model.openResult(of: todo) }
+                    if let worker = todo.worker, let work = todo.work { AgentBadge(name: worker, label: AgentWords.label(todo, work, worker)) }
+                    TodoMaker(todo: todo)
                     Button("Show in List") { model.reveal(todo.id) }
                 }
                 .padding(.leading, 28)

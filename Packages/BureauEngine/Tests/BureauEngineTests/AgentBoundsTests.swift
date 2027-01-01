@@ -20,8 +20,11 @@ import Testing
 
     func sync(_ d: Device) throws { try d.push(to: server); try d.pull(from: server) }
 
+    /// Everything but changing, completing and deleting what's mine and other agents'.
+    static let itsOwn = Set(Permission.allCases.filter { AgentPolicy(name: "", permissions: [$0], scope: .all).changesOthers == false })
+
     @discardableResult
-    func act(_ kind: Op.Kind, on ref: RecordRef, scope: Scope = .all, permissions: Set<Permission> = Set(Permission.allCases).subtracting([.tidyLists, .editMyTodos, .completeDeleteMine]), session: String = "s1",
+    func act(_ kind: Op.Kind, on ref: RecordRef, scope: Scope = .all, permissions: Set<Permission> = AgentBounds.itsOwn.union(Permission.all(.update, .notes)), session: String = "s1",
              at now: Date = Date()) throws -> OpResult {
         ticks.ms += 1
         let op = Op(actor: .agent(agent: "scout", session: session), record: ref, kind: kind,
@@ -64,33 +67,33 @@ import Testing
 
     private func refused(_ r: OpResult) -> Bool { if case .rejected = r { true } else { false } }
 
-    @Test func tidyingIsForOpenToDosAndCounted() throws {
-        let all = Set(Permission.allCases).subtracting([.editMyTodos, .completeDeleteMine]), open = try todo([:]), done = try todo(["state": "completed"]), reminded = try todo(["when": "2026-12-24", "reminder": "2026-12-24T09:00:00Z"])
+    @Test func changingWhatsNotItsOwnIsCounted() throws {
+        let all = Set(Permission.allCases), open = try todo([:]), done = try todo(["state": "completed"]), reminded = try todo(["when": "2026-12-24", "reminder": "2026-12-24T09:00:00Z"])
         #expect(!refused(try act(.set(["tags": .array([])]), on: open, permissions: all)))
         #expect(try server.usage(of: "scout").changes == 1)
-        #expect(refused(try act(.set(["when": "2027-06-01"]), on: done, permissions: all)))
+        #expect(!refused(try act(.set(["when": "2027-06-01"]), on: done, permissions: all)))
         #expect(refused(try act(.set(["when": "2027-06-01"]), on: reminded, permissions: all)))
         #expect(!refused(try act(.set(["deadline": "2027-06-01"]), on: reminded, permissions: all)))
-        for i in 0..<(AgentLimits.standard.changes - 2) { #expect(!refused(try act(.set(["deadline": .string(i % 2 == 0 ? "2027-06-02" : "2027-06-03")]), on: open, permissions: all))) }
+        for i in 0..<(AgentLimits.standard.changes - 3) { #expect(!refused(try act(.set(["deadline": .string(i % 2 == 0 ? "2027-06-02" : "2027-06-03")]), on: open, permissions: all))) }
         #expect(refused(try act(.set(["deadline": "2027-07-01"]), on: open, permissions: all)))
         #expect(try server.usage(of: "scout").blockedChanges == 1)
     }
 
     /// Any of mine, done ones too, but it's still me who completes, files and deletes them. It's counted, and undone with its session.
     @Test func editingMyToDosIsCountedAndCanBeUndone() throws {
-        let edits: Set<Permission> = [.readTodos, .editMyTodos], mine = try todo(["notes": "Aisle 4"]), done = try todo(["state": "completed"])
+        let edits: Set<Permission> = may("read.todos", "update.todos.yours", "update.todos.others"), mine = try todo(["notes": "Aisle 4"]), done = try todo(["state": "completed"])
         #expect(refused(try act(.set(["title": "x"]), on: mine)))
         #expect(!refused(try act(.set(["title": "Theirs", "notes": .null, "when": "2027-01-04"]), on: mine, permissions: edits)))
         #expect(!refused(try act(.set(["title": "Theirs"]), on: done, permissions: edits)))
         #expect(try server.usage(of: "scout").changes == 2)
-        for f: Fields in [["state": "completed"], ["assignee": "scout"], ["area": .ref(home.id)], ["sortKey": "V"], ["title": "x", "progress": "x"]] {
+        for f: Fields in [["state": "completed"], ["assignee": "scout"], ["sortKey": "V"], ["title": "x", "progress": "x"]] {
             #expect(refused(try act(.set(f), on: mine, permissions: edits)))
         }
         #expect(refused(try act(.delete, on: mine, permissions: edits)))
         let reminded = try todo(["when": "2027-01-05", "reminder": "2027-01-05T09:00:00Z"]), given = try todo(["assignee": "scout"])
         #expect(!refused(try act(.set(["title": "x", "when": "2027-01-05"]), on: reminded, permissions: edits)), "the day it has")
         #expect(refused(try act(.set(["when": "2027-01-06"]), on: reminded, permissions: edits)))
-        #expect(!refused(try act(.set(["title": "x"]), on: given, permissions: edits)))
+        #expect(!refused(try act(.set(["title": "x"]), on: given, permissions: may("read.todos", "update.todos.own"))))
         #expect(refused(try act(.set(["state": "completed"]), on: given, permissions: edits)))
         #expect(refused(try act(.set(["repeat": .object(["mode": "schedule", "interval": 1, "unit": "week"])]), on: done, permissions: edits)), "no next one would come")
         try mac.store.perform(.set(["state": "canceled"]), on: done)
@@ -105,15 +108,16 @@ import Testing
 
     /// Completed and deleted, counted, and all back when I undo the session. Deleting for good and the journal stay mine.
     @Test func completingAndDeletingMineIsCountedAndCanBeUndone() throws {
-        let p: Set<Permission> = [.readTodos, .readNotes, .readJournal, .completeDeleteMine], all = p.union([.tidyLists, .editMyTodos, .editMyNotes, .writeNotes])
+        let p: Set<Permission> = may("read.todos", "read.notes", "read.journal", "complete.todos.yours", "complete.todos.others", "delete.todos.yours", "delete.todos.others", "delete.notes.yours", "delete.notes.others"), all: Set<Permission> = Set(Permission.allCases)
         let done = try todo([:]), gone = try todo([:]), again = try todo([:]), other = try todo(["assignee": "duet"]), page = try note("Keep me"), entry = try note("Dear diary", kind: "journal")
         for (kind, ref) in [(Op.Kind.set(["state": "completed"]), done), (.delete, gone), (.delete, page)] {
-            for without in [Set<Permission>([.readTodos, .readNotes, .addTodos, .completeTodos, .writeNotes]), all.subtracting([.completeDeleteMine])] {
+            let reads: Set<Permission> = may("read.todos", "read.notes", "read.journal")
+            for without in [Self.itsOwn, all.subtracting(p).union(reads)] {
                 #expect(refused(try act(kind, on: ref, permissions: without)), "editing isn't deleting")
             }
             #expect(!refused(try act(kind, on: ref, permissions: p)))
         }
-        #expect(!refused(try act(.set(["state": "completed"]), on: other, permissions: all)))
+        #expect(!refused(try act(.set(["state": "completed"]), on: other, permissions: p)))
         #expect(!refused(try act(.delete, on: again, permissions: p)))
         #expect(try server.usage(of: "scout").changes == 5)
         #expect(try server.record(done)?.fields["completedBy"] == "agent/scout/s1")
@@ -207,6 +211,45 @@ import Testing
         #expect(!refused(try add("duet", ["notes": "About the mortgage"])))
         #expect(refused(try add("muse", [:])))
         #expect(!refused(try add("muse", ["notes": "Cancel the stolen card", "deadline": "2026-12-26"])))
+    }
+
+    /// An agent that reads only its own gets a to-do of mine with what's attached to it, and loses both when I take it back.
+    @Test func whatIsAttachedComesAndGoesWithTheToDo() throws {
+        let t = try todo(["notes": "secret"]), image = try image(of: t), scout = Principal.agent(AgentPolicy(name: "scout", permissions: [.read(.todos, .own)], scope: .all), session: "s")
+        try mac.store.perform(.set(["notes": "plan"]), on: t)
+        try sync(mac)
+        let before = try server.pull(PullRequest(since: 0, limit: 1000), as: scout)
+        #expect(!before.records.contains { $0.ref == t || $0.ref == image })
+        try mac.store.perform(.set(["assignee": "scout"]), on: t)
+        try sync(mac)
+        let given = try server.pull(PullRequest(since: before.cursor, limit: 1000), as: scout)
+        #expect(Set(given.records.map(\.ref)).isSuperset(of: [t, image]))
+        let history = try server.history(HistoryRequest(record: t), as: scout)
+        #expect(history.entries.count == 1, "only from when it was given")
+        try mac.store.perform(.set(["assignee": .null]), on: t)
+        try sync(mac)
+        let taken = try server.pull(PullRequest(since: given.cursor, limit: 1000), as: scout)
+        #expect(Set(taken.hidden).isSuperset(of: [t, image]) && !taken.records.contains { $0.ref == image })
+    }
+
+    @Test func anotherAgentsChangeDoesntMakeAToDoMine() throws {
+        let t = RecordRef(.todo, .v7())
+        try act(.create(["title": "x", "state": "open"]), on: t)
+        let op = Op(actor: .agent(agent: "muse", session: "m"), record: t, kind: .set(["tags": .array(["x"])]),
+                    clock: HLC(millis: UInt64(Date().timeIntervalSince1970 * 1000), counter: 900, node: "muse"))
+        #expect(!refused(try #require(try server.push([op], as: .agent(AgentPolicy(name: "muse", permissions: Set(Permission.allCases), scope: .all), session: "m"))[op.id])))
+        #expect(!refused(try act(.set(["title": "y"]), on: t)))
+        try sync(mac)
+        try mac.store.perform(.set(["title": "z"]), on: t)
+        try sync(mac)
+        #expect(refused(try act(.set(["title": "w"]), on: t)))
+    }
+
+    /// As Nightly has it.
+    @Test func notifyingMeIsEnoughToAddOneThatNeedsMe() throws {
+        let permissions: Set<Permission> = Permission.all(.read, .todos).union([.ask])
+        #expect(!refused(try act(.create(["title": "x", "state": "open", "needsYou": true]), on: RecordRef(.todo, .v7()), permissions: permissions)))
+        #expect(refused(try act(.create(["title": "y", "state": "open"]), on: RecordRef(.todo, .v7()), permissions: permissions)))
     }
 
     // MARK: What an edit is based on
@@ -389,10 +432,10 @@ import Testing
         for kind in [Op.Kind.set(["title": "x"]), .set(["notes": .null]), .set(["when": "someday"]), .delete] {
             #expect(try act(kind, on: todo).seq == nil, "\(kind)")
         }
-        #expect(try act(.set(["needsYou": true]), on: todo, permissions: [.readTodos, .suggestTodos]).seq == nil)
-        #expect(try act(.set(["needsYou": true]), on: todo, permissions: [.readTodos, .flagNeedsYou]).seq != nil)
-        #expect(try act(.set(["state": "completed"]), on: todo, permissions: [.readTodos, .suggestTodos]).seq == nil)
-        #expect(try act(.set(["state": "completed"]), on: todo, permissions: [.readTodos, .completeTodos]).seq != nil)
+        #expect(try act(.set(["needsYou": true]), on: todo, permissions: may("read.todos", "create.todos")).seq == nil)
+        #expect(try act(.set(["needsYou": true]), on: todo, permissions: may("read.todos", "ask")).seq != nil)
+        #expect(try act(.set(["state": "completed"]), on: todo, permissions: may("read.todos", "create.todos")).seq == nil)
+        #expect(try act(.set(["state": "completed"]), on: todo, permissions: may("read.todos", "update.todos.own", "complete.todos.own")).seq != nil)
         // Assigned to it, it may work on it, but not throw it away.
         let given = try suggested()
         try mac.store.perform(.set(["state": "open", "assignee": "scout"]), on: given)
@@ -410,9 +453,9 @@ import Testing
         #expect(try act(.delete, on: flag).seq == nil && act(.set(["title": "x"]), on: flag).seq == nil)
     }
 
-    /// Once I've changed a note's title or text, the agent that wrote it may only edit the text, with "edit my notes".
+    /// Once I've changed a note's title or text, it takes what changing mine does.
     @Test func aNoteItWroteIsMineOnceIWriteInIt() throws {
-        let own: Set<Permission> = [.readNotes, .writeNotes, .readJournal, .writeJournal], both = own.union([.editMyNotes])
+        let own: Set<Permission> = may("read.notes", "create.notes", "update.notes.own", "delete.notes.own", "read.journal", "create.journal", "update.journal.own", "delete.journal.own"), both: Set<Permission> = own.union([.update(.notes, .yours)])
         func written(_ kind: String = "note") throws -> RecordRef {
             let ref = RecordRef(.note, .v7())
             #expect(try act(.create(["kind": .string(kind), "title": .string("Report \(ref.id)"), "body": "one\ntwo\nthree\n"]), on: ref).seq != nil)
@@ -434,11 +477,12 @@ import Testing
             try change(note)
             try sync(mac)
             for kind in [Op.Kind.set(["title": "x"]), .set(["area": .ref(work.id)]), .set(["project": .null]), .delete] {
-                guard case .rejected("forbidden", let reason) = try act(kind, on: note, permissions: both) else { Issue.record("\(i): \(kind)"); continue }
-                #expect(reason.contains("the owner has changed"))
+                guard case .rejected("forbidden", let reason) = try act(kind, on: note, permissions: own) else { Issue.record("\(i): \(kind)"); continue }
+                #expect(reason.contains("the owner's"))
             }
             guard case .rejected("forbidden", let reason) = try edit(note, own) else { Issue.record("\(i): edited"); continue }
-            #expect(reason.contains("the owner has changed"))
+            #expect(reason.contains("the owner's"))
+            #expect(try act(.delete, on: note, permissions: both).seq == nil, "changing isn't deleting")
             let waiting = try server.record(note)?.fields[Schema.unreviewed]?.int ?? 0
             #expect(try edit(note, both).seq != nil)
             #expect(try server.record(note)?.fields[Schema.unreviewed] == .int(waiting + 1))
