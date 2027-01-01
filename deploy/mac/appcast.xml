@@ -6,6 +6,21 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.11.0</title>
+      <pubDate>Fri, 01 Jan 2027 15:21:11 GMT</pubDate>
+      <sparkle:version>426</sparkle:version>
+      <sparkle:shortVersionString>0.11.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;&lt;b&gt;Agents:&lt;/b&gt; choose what each may create, read, update, complete and delete, for its own items, yours, and other agents'.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Priority:&lt;/b&gt; mark a to-do high, medium or low from the open to-do or the Items menu.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Focus:&lt;/b&gt; now on the open to-do and with ⇧⌘F, with a target on the to-dos that are in it.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Lists:&lt;/b&gt; who made something, or is working on it, is on the open to-do or note, not in the list.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Settings › Agents&lt;/b&gt; is simpler.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.11.0-mac/Bureau-0.11.0.dmg" length="23504436" type="application/octet-stream" sparkle:edSignature="ukCr2Dxn+h6yQsLjIG1ocVAyG8xKVZcR7LTtHbuJQMZE3hHh3t3Cot4zkyMej22rZZNQ68HZKN08wW8XQNtrDg==" />
+    </item>
+    <item>
       <title>Version 0.10.0</title>
       <pubDate>Fri, 01 Jan 2027 08:59:44 GMT</pubDate>
       <sparkle:version>424</sparkle:version>
@@ -115,22 +130,6 @@
 &lt;li&gt;Animations are a little quicker, and ⌘6 goes to All Notes.&lt;/li&gt;
 &lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.6.0-mac/Bureau-0.6.0.dmg" length="22948730" type="application/octet-stream" sparkle:edSignature="e+s6igrit/McV0zO49hq6UiUs1/hW6adYaB1ax4/5X27G23OBf2WZlJHoHmzyR9xRAArR9UizOk387/sDY++DQ==" />
-    </item>
-    <item>
-      <title>Version 0.5.3</title>
-      <pubDate>Tue, 29 Dec 2026 01:32:51 GMT</pubDate>
-      <sparkle:version>392</sparkle:version>
-      <sparkle:shortVersionString>0.5.3</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;ul&gt;
-&lt;li&gt;&lt;b&gt;A new icon.&lt;/b&gt; A drawer with your list in it, on the Mac, iPhone and iPad.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;One kind of agent, named by you.&lt;/b&gt; Settings › Agents has a single Add Agent… instead of a page for each product. Give it any name.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;A switch for everything an agent may do.&lt;/b&gt; Reading, adding, working on and organizing to-dos, asking you things, and reading, writing and editing notes are each on or off.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;One journal switch.&lt;/b&gt; It covers reading the journal, adding entries, and editing or deleting its own. It’s on for new agents. An agent that had only half of this now has all of it.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;Agents can delete notes they wrote.&lt;/b&gt; They go to the Trash. An agent can’t delete yours, or one of its own that you’ve changed.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;200 notes a day&lt;/b&gt; instead of 40, for the agents you have too.&lt;/li&gt;
-&lt;/ul&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.5.3-mac/Bureau-0.5.3.dmg" length="22774612" type="application/octet-stream" sparkle:edSignature="Eq+kYr1HIp05UxEK+/bTj1RKzQ8e5WvZOvSy3w/p60C7buU1WXXdqMtpCaOlfvcC04QvoT2P63rEujs0x5tkDw==" />
     </item>
   </channel>
 </rss>
