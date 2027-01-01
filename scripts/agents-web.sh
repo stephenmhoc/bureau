@@ -156,13 +156,7 @@ PATHS
 )
 
 # The same through the tunnel, where the sealed port answers everything else. A new route takes some seconds to get to Cloudflare.
-check_tunnel_undo() {
-  echo "$1, so it's undone. Is this version deployed? scripts/deploy.sh up" >&2
-  scripts/agents-web.sh tunnel off || echo "and undoing it failed too. Run: scripts/deploy.sh agents-web tunnel off" >&2
-  exit 1
-}
-
-tunnel() {
+check_tunnel() {
   local name=${OWN#https://} port=443 ip="" ready tries=${1:-1}
   ready=$(local_answer "$LOCAL" /mcp)
   [[ $ready =~ ^(405|off)$ ]] || { echo "tunnel: not checked, since the server itself doesn't answer"; return 1; }
@@ -193,6 +187,12 @@ if sys.argv[2] == "on":
 config["ingress"] = rules
 if json.dumps(config) != before: print(json.dumps({"config": config}))' "${OWN#https://}" "$1" <<< "$now") || fail "the tunnel has no rule for $OWN, so nothing was changed"
   [[ -z $new || ${2:-} == try ]] || cf tunnels config update "$TUNNEL_ID" --body "$new" >/dev/null || fail "Cloudflare didn't take the tunnel's new settings"
+}
+
+tunnel_undo() {
+  echo "$1, so it's undone. Is this version deployed? scripts/deploy.sh up" >&2
+  scripts/agents-web.sh tunnel off || echo "and undoing it failed too. Run: scripts/deploy.sh agents-web tunnel off" >&2
+  exit 1
 }
 
 tunnel() {
