@@ -6,6 +6,18 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.12.0</title>
+      <pubDate>Fri, 01 Jan 2027 16:55:36 GMT</pubDate>
+      <sparkle:version>430</sparkle:version>
+      <sparkle:shortVersionString>0.12.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;With to-dos in Focus, Today is just those and one line for the rest, such as “6 more today”. Click it, or press ⌃⌘R, to open the rest. It folds again when you leave Today.&lt;/li&gt;
+&lt;li&gt;The line says when something in there needs you, is late or is due. To-dos dropped on it leave Focus.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.12.0-mac/Bureau-0.12.0.dmg" length="23504670" type="application/octet-stream" sparkle:edSignature="Ho6SJF82e3Y7w42TgtZz9MHnqfxoxhsIgoh9UXeglVMqHjKVNFqu0hwlrB1AubCIX2uHc7FOcxazBDZ4ky2TDw==" />
+    </item>
+    <item>
       <title>Version 0.11.1</title>
       <pubDate>Fri, 01 Jan 2027 16:25:03 GMT</pubDate>
       <sparkle:version>428</sparkle:version>
@@ -114,18 +126,6 @@
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
       <description>&lt;ul&gt;&lt;li&gt;Keeps the Mac in step with the iPhone and iPad, where All Notes has a New Folder button. Nothing else changes on the Mac.&lt;/li&gt;&lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.6.2-mac/Bureau-0.6.2.dmg" length="22930861" type="application/octet-stream" sparkle:edSignature="Tm6WQx4gajjdHDRRrwrk7dapKg1anO2J0Kc3wAMILTjz/H70O7Uo4jDVzdesD32G/7S3KBY03hSTEvGneuiuAA==" />
-    </item>
-    <item>
-      <title>Version 0.6.1</title>
-      <pubDate>Tue, 29 Dec 2026 06:24:17 GMT</pubDate>
-      <sparkle:version>406</sparkle:version>
-      <sparkle:shortVersionString>0.6.1</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;ul&gt;
-&lt;li&gt;The sidebar's spaces are even, whatever order its lists are in.&lt;/li&gt;
-&lt;li&gt;Upcoming opens a little quicker.&lt;/li&gt;
-&lt;/ul&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.6.1-mac/Bureau-0.6.1.dmg" length="22930312" type="application/octet-stream" sparkle:edSignature="ghgGAait7F8jn3l0pZf084yB/irkOzMkCS1SRurIIlS89xaW+GRpJbGnESnFuTiuBnrAen1STaBPLNDZ7204Ag==" />
     </item>
   </channel>
 </rss>
