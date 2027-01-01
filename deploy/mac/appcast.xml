@@ -6,6 +6,15 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.10.0</title>
+      <pubDate>Fri, 01 Jan 2027 08:59:44 GMT</pubDate>
+      <sparkle:version>424</sparkle:version>
+      <sparkle:shortVersionString>0.10.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;&lt;li&gt;&lt;b&gt;Focus.&lt;/b&gt; Put the few to-dos that matter most first in Today: choose Focus in a to-do’s menu, or drag it there. An agent that organizes your to-dos can too.&lt;/li&gt;&lt;li&gt;&lt;b&gt;One switch for what an agent may do with what’s yours.&lt;/b&gt; Settings › Agents says which agents can edit, complete and delete all your to-dos and notes, and turns it off at once. What they delete goes to the Trash.&lt;/li&gt;&lt;li&gt;What It Did also lists what an agent deleted, so you can undo it.&lt;/li&gt;&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.10.0-mac/Bureau-0.10.0.dmg" length="23431715" type="application/octet-stream" sparkle:edSignature="pntZzX7l3ND49tJ7vNDGsgS24YrUoKE3bWgH478J8posjIm8ooAhDkORYB78yxxonkmwuH5VK9QvBso4MeVcBg==" />
+    </item>
+    <item>
       <title>Version 0.9.2</title>
       <pubDate>Fri, 01 Jan 2027 07:44:26 GMT</pubDate>
       <sparkle:version>421</sparkle:version>
@@ -122,19 +131,6 @@
 &lt;li&gt;&lt;b&gt;200 notes a day&lt;/b&gt; instead of 40, for the agents you have too.&lt;/li&gt;
 &lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.5.3-mac/Bureau-0.5.3.dmg" length="22774612" type="application/octet-stream" sparkle:edSignature="Eq+kYr1HIp05UxEK+/bTj1RKzQ8e5WvZOvSy3w/p60C7buU1WXXdqMtpCaOlfvcC04QvoT2P63rEujs0x5tkDw==" />
-    </item>
-    <item>
-      <title>Version 0.5.2</title>
-      <pubDate>Mon, 28 Dec 2026 20:51:38 GMT</pubDate>
-      <sparkle:version>389</sparkle:version>
-      <sparkle:shortVersionString>0.5.2</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;ul&gt;
-&lt;li&gt;&lt;b&gt;Agents can write in your journal.&lt;/b&gt; Open an agent in Settings › Agents and turn on Writes in the journal. It adds entries of its own, and can change only those.&lt;/li&gt;
-&lt;li&gt;&lt;b&gt;Agent settings stick.&lt;/b&gt; What you choose for a new agent is kept until you make its key, and changes no longer jump back.&lt;/li&gt;
-&lt;li&gt;House rules are saved as you type.&lt;/li&gt;
-&lt;/ul&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.5.2-mac/Bureau-0.5.2.dmg" length="22106147" type="application/octet-stream" sparkle:edSignature="yCkYHu2N2C2ESjXi+nTeZDO7JtKl4b4zE8ITCKlV1Z99ldCGJL6g9JF34uG47J2YLUYLWPmWXffDYFhOjUzfBA==" />
     </item>
   </channel>
 </rss>
