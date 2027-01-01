@@ -13,12 +13,14 @@ import ServiceLifecycle
 import Synchronization
 
 /// The address for agents on the web, which can call an MCP server over HTTPS and nothing else: `POST /mcp`, and signing in for it (`AgentOAuth`). It isn't
-/// sealed, so it has a port of its own that the Cloudflare tunnel never leads to, and only agents I've said may use it
+/// sealed, so it has a port of its own, and only agents I've said may use it
 /// (`remote`) are let in. Off unless there's a port, and until I turn it on in Settings (`AuthStore.webIsOn`). See "Plain `/mcp`" in docs/ARCHITECTURE.md.
 public struct WebAgentsConfig: Sendable {
     public var port: Int
     /// Where agents reach it, for Settings to show.
     public var url: URL?
+    /// Another that leads here too, for agents that were set up with it.
+    public var alsoAt: URL?
     /// How long an agent may take to send its request.
     public var bodyTimeout = Duration.seconds(20)
     /// Keys nobody has, looked up in the database: for everyone together, since they may all come through one proxy.
@@ -32,22 +34,24 @@ public struct WebAgentsConfig: Sendable {
     public var open = 12, heldBytes = 2 << 20
     public var limits = MCPHTTPAgents.Limits()
 
-    public init(port: Int, url: URL? = nil) { (self.port, self.url) = (port, url) }
+    public init(port: Int, url: URL? = nil, alsoAt: URL? = nil) { (self.port, self.url, self.alsoAt) = (port, url, alsoAt) }
 
     static func fromEnvironment(_ env: [String: String], sealedPort: Int) throws -> WebAgentsConfig? {
         guard let text = env["BUREAU_AGENTS_PORT"], !text.isEmpty else { return nil }
         guard let port = Int(text), (1...65535).contains(port), port != sealedPort else {
-            throw ConfigError("BUREAU_AGENTS_PORT must be 1–65535, and not PORT: Cloudflare can see what's on that one")
+            throw ConfigError("BUREAU_AGENTS_PORT must be 1–65535, and not PORT, where everything is sealed")
         }
-        guard let address = env["BUREAU_AGENTS_URL"], !address.isEmpty else { return WebAgentsConfig(port: port) }
-        guard var url = URL(string: address), url.scheme == "https", url.host?.isEmpty == false, url.user == nil, url.query == nil, url.fragment == nil else {
-            throw ConfigError("BUREAU_AGENTS_URL must be an address like https://example.com/mcp")
-        }
-        if url.path.isEmpty || url.path == "/" { url = url.appending(path: "mcp") }
-        guard url.path == "/mcp" else { throw ConfigError("BUREAU_AGENTS_URL must end in /mcp, which is all that answers there") }
-        // As browsers and apps write it, who compare it letter for letter.
-        guard let plain = URL(string: AgentOAuth.origin(url) + "/mcp") else { throw ConfigError("BUREAU_AGENTS_URL must be an address like https://example.com/mcp") }
-        return WebAgentsConfig(port: port, url: plain)
+        guard let url = try address("BUREAU_AGENTS_URL", env) else { return WebAgentsConfig(port: port) }
+        return try WebAgentsConfig(port: port, url: url, alsoAt: address("BUREAU_AGENTS_ALSO_URL", env))
+    }
+
+    private static func address(_ name: String, _ env: [String: String]) throws -> URL? {
+        guard let text = env[name], !text.isEmpty else { return nil }
+        guard let url = URL(string: text), url.scheme == "https", url.host?.isEmpty == false, url.user == nil, url.query == nil, url.fragment == nil,
+              ["", "/", "/mcp"].contains(url.path),
+              // As browsers and apps write it, who compare it letter for letter.
+              let plain = URL(string: AgentOAuth.origin(url) + "/mcp") else { throw ConfigError("\(name) must be an address like https://example.com/mcp") }
+        return plain
     }
 }
 
@@ -68,7 +72,7 @@ final class WebAgents: HTTPResponder {
     let agents: MCPHTTPAgents
     /// nil without an address to name.
     private let oauth: AgentOAuth?
-    private let origins: Set<String>, bodyTimeout: Duration, config: WebAgentsConfig, logger: Logger
+    private let proxies: TrustedProxies, origins: Set<String>, bodyTimeout: Duration, config: WebAgentsConfig, logger: Logger
     private let state = Known()
 
     /// Apart, so signing in can add to it.
@@ -90,13 +94,15 @@ final class WebAgents: HTTPResponder {
     init(_ parts: ServerParts, _ config: WebAgentsConfig, logger: Logger) throws {
         (auth, perCaller, bodyTimeout, self.config, self.logger) = (parts.auth, parts.limiters.perCaller, config.bodyTimeout, config, logger)
         unknown = RateLimiter(config.unknownKeys)
+        proxies = parts.config.trustedProxies
         agents = MCPHTTPAgents(limits: config.limits) { InProcessTransport(parts, policy: $0) }
         // Claude's own pages, should its servers name one. No answer lets a browser read it (CORS), and nothing works without the key.
         var origins: Set = ["https://claude.ai", "https://claude.com"]
-        if let url = config.url { origins.insert(AgentOAuth.origin(url)) }
-        oauth = config.url.map { [timeout = min(config.bodyTimeout, AgentOAuth.bodyTimeout), state] in
-            AgentOAuth(auth: parts.auth, url: $0, config: config, logger: logger, gave: { hash in state.withLock { _ = $0.known.insert(hash) } }) { try await Self.collect($0, upTo: $1, within: timeout) }
-        }
+        let addresses = [config.url, config.alsoAt].compactMap { $0.map(AgentOAuth.origin) }
+        origins.formUnion(addresses)
+        oauth = addresses.isEmpty ? nil : { [timeout = min(config.bodyTimeout, AgentOAuth.bodyTimeout), state] in
+            AgentOAuth(auth: parts.auth, issuers: addresses, config: config, logger: logger, gave: { hash in state.withLock { _ = $0.known.insert(hash) } }) { try await Self.collect($0, upTo: $1, within: timeout) }
+        }()
         self.origins = origins
         let known = try auth.remoteKeyHashes()
         state.withLock { $0.known = known }
@@ -111,7 +117,7 @@ final class WebAgents: HTTPResponder {
 
     func respond(to request: Request, context: Context) async throws -> Response {
         // First of all, so that while it's off nothing of anyone's request is looked at.
-        let (reply, agent, more) = auth.webIsOn ? await reply(to: request) : Self.off
+        let (reply, agent, more) = auth.webIsOn ? await reply(to: request, from: context.channel.remoteAddress?.ipAddress) : Self.off
         logger.debug("web agent request", metadata: ["route": "\(request.uri.path == "/mcp" ? "/mcp" : "other")", "status": "\(reply.status)", "agent": "\(agent ?? "none")"])
         // A connection to a request: the proxy is next door, and nobody gets to hold one.
         var headers: HTTPFields = [.cacheControl: "no-store", .connection: "close"]
@@ -124,16 +130,15 @@ final class WebAgents: HTTPResponder {
 
     private static let off: (MCPHTTP.Reply, agent: String?, HTTPFields) = (reply(503, "off", "This address is turned off."), nil, [:])
 
-    private func reply(to request: Request) async -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
-        // The tunnel has no way here, but if its settings ever gave it one, Cloudflare still wouldn't get to see anything.
-        guard request.headers[cfConnectingIP] == nil, request.headers[cfRay] == nil else { return (.init(status: 404), nil, [:]) }
-        guard request.uri.path == "/mcp" else { return await oauth?.answer(request) ?? (.init(status: 404), nil, [:]) }
+    private func reply(to request: Request, from peer: String?) async -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
+        let oauth = self.oauth?.at(request.head.authority)
+        guard request.uri.path == "/mcp" else { return await oauth?.answer(request, from: visitor(request, peer)) ?? (.init(status: 404), nil, [:]) }
         guard request.method == .post else { return (.init(status: 405), nil, [.allow: "POST"]) }
         let h = MCPHTTP.Headers(origin: request.headers[.origin], contentType: request.headers[.contentType], accept: request.headers[.accept],
                                 version: request.headers[mcpVersion], method: request.headers[mcpMethod], name: request.headers[mcpName])
         if let origin = h.origin, !origins.contains(origin.lowercased()) { return (.init(status: 403), nil, [:]) }
         let sentKey = request.headers[.authorization] != nil
-        guard let key = Self.key(request.headers[.authorization]) else { return unauthorized(sentKey: sentKey) }
+        guard let key = Self.key(request.headers[.authorization]) else { return unauthorized(at: oauth, sentKey: sentKey) }
 
         let hash = AuthStore.hash(key)
         let auth = self.auth
@@ -159,7 +164,7 @@ final class WebAgents: HTTPResponder {
             guard let policy = try await access() else {
                 guard auth.webIsOn else { return Self.off }
                 state.withLock { _ = $0.known.remove(hash) }
-                return unauthorized(try await blocking { try auth.trouble(withKey: key) })
+                return unauthorized(at: oauth, try await blocking { try auth.trouble(withKey: key) })
             }
             name = policy.name
             state.withLock { _ = $0.known.insert(hash) }
@@ -191,7 +196,7 @@ final class WebAgents: HTTPResponder {
         case .answer(let reply): return (reply, name, [:])
         case .request(let message):
             do {
-                guard let reply = try await agents.answer(message, for: name, key: key, access: access) else { return auth.webIsOn ? unauthorized() : Self.off }
+                guard let reply = try await agents.answer(message, for: name, key: key, access: access) else { return auth.webIsOn ? unauthorized(at: oauth) : Self.off }
                 guard auth.webIsOn else { return Self.off }
                 return (reply, name, [:])
             } catch is MCPHTTPAgents.Busy {
@@ -200,6 +205,16 @@ final class WebAgents: HTTPResponder {
                 return (.init(status: 503), name, [:])
             } catch { return unavailable(error, name) }
         }
+    }
+
+    /// Who's asking, only for counting. Through the tunnel, Cloudflare says; otherwise it's the last one in the header of the
+    /// proxy next door, which overwrites whatever it said before.
+    private func visitor(_ request: Request, _ peer: String?) async -> String {
+        if let cloudflare = request.headers[cfConnectingIP].flatMap(TrustedProxies.parseIP), let peer = peer.flatMap(TrustedProxies.parseIP), await proxies.isTrusted(peer) {
+            return TrustedProxies.bucket(cloudflare)
+        }
+        let last = request.headers[HTTPField.Name("X-Forwarded-For")!]?.split(separator: ",").last
+        return last.flatMap { TrustedProxies.parseIP($0.trimmingCharacters(in: .whitespaces)) }.map(TrustedProxies.bucket) ?? "unknown"
     }
 
     /// An agent's key, or the token of an app signed in as one, if it looks like either. A device's never does, so it isn't even looked up.
@@ -211,7 +226,7 @@ final class WebAgents: HTTPResponder {
     }
 
     /// It says where an app can sign in, for those that do that instead of having a key.
-    private func unauthorized(_ found: (agent: String, trouble: AuthStore.KeyTrouble)? = nil, sentKey: Bool = true) -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
+    private func unauthorized(at oauth: AgentOAuth?, _ found: (agent: String, trouble: AuthStore.KeyTrouble)? = nil, sentKey: Bool = true) -> (MCPHTTP.Reply, agent: String?, HTTPFields) {
         let count = state.withLock { s -> Int? in
             s.refused += 1
             let now = RateLimiter.now()
@@ -348,7 +363,6 @@ public func buildWebAgents(_ parts: ServerParts, _ config: WebAgentsConfig, logg
     return app
 }
 
-private let cfRay = HTTPField.Name("CF-Ray")!
 private let mcpVersion = HTTPField.Name("MCP-Protocol-Version")!
 private let mcpMethod = HTTPField.Name("Mcp-Method")!
 private let mcpName = HTTPField.Name("Mcp-Name")!

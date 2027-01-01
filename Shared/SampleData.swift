@@ -220,7 +220,7 @@ enum SampleData {
                                limits: .standard, today: AgentUsage(day: day), remote: true),
                      AgentInfo(name: "nightly", scope: .all, permissions: [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
                                limits: AgentLimits(suggestions: 0, needsYou: 3), today: AgentUsage(day: day))],
-            pending: [], you: me, agentAddress: server == nil ? "https://your-server.your-tailnet.ts.net/mcp" : nil, agentWeb: server == nil ? true : server == "off" ? false : nil, agentFeatures: server == "old" ? nil : 2)
+            pending: [], you: me, agentAddress: server == nil ? "https://bureau.example.com/mcp" : nil, agentWeb: server == nil ? true : server == "off" ? false : nil, agentFeatures: server == "old" ? nil : 2)
         list.agents[1].signIns = [AgentSignIn(id: UUID(), app: "Claude", host: "claude.ai", createdAt: now.addingTimeInterval(-86_400), lastUsed: nil)]
         return list
     }()

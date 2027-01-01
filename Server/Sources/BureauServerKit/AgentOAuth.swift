@@ -27,20 +27,29 @@ struct AgentOAuth: Sendable {
     private let reading = Reading()
     private final class Reading: Sendable { let count = Mutex(0) }
     private let auth: AuthStore, logger: Logger
-    /// `https://example.com/mcp`, what the tokens are for, and `https://example.com`, who gives them out.
-    private let resource: String, issuer: String
+    /// `https://example.com`, who gives the tokens out, and `https://example.com/mcp`, what they're for. There may be two
+    /// addresses, and each speaks only of itself, or an app would think it had been led astray.
+    private let issuers: [String]
+    private var issuer: String
+    private var resource: String { issuer + "/mcp" }
     /// By address: requests to each path, and codes tried.
     private let requests: RateLimiter, tries: RateLimiter
     private let collect: @Sendable (RequestBody, Int) async throws -> Data
     /// Told of each access token, by its hash, before the app has it.
     private let gave: @Sendable (String) -> Void
 
-    init(auth: AuthStore, url: URL, config: WebAgentsConfig, logger: Logger, gave: @escaping @Sendable (String) -> Void,
+    init(auth: AuthStore, issuers: [String], config: WebAgentsConfig, logger: Logger, gave: @escaping @Sendable (String) -> Void,
          collect: @escaping @Sendable (RequestBody, Int) async throws -> Data) {
         (self.auth, self.logger, self.gave, self.collect) = (auth, logger, gave, collect)
-        issuer = Self.origin(url)
-        resource = issuer + "/mcp"
+        (self.issuers, issuer) = (issuers, issuers[0])
         (requests, tries) = (RateLimiter(config.signInRequests), RateLimiter(config.signInTries))
+    }
+
+    /// As the address that was asked.
+    func at(_ host: String?) -> AgentOAuth {
+        var me = self
+        if let asked = host.flatMap({ URL(string: "https://\($0)") }).map(Self.origin), issuers.contains(asked) { me.issuer = asked }
+        return me
     }
 
     static func origin(_ url: URL) -> String { "https://\(url.host ?? "")\(url.port.map { $0 == 443 ? "" : ":\($0)" } ?? "")".lowercased() }
@@ -51,13 +60,13 @@ struct AgentOAuth: Sendable {
     }
 
     /// nil: that's no path of mine.
-    func answer(_ request: Request) async -> Answer? {
+    func answer(_ request: Request, from visitor: String) async -> Answer? {
         let routes: [String: (methods: [HTTPRequest.Method], answer: (Request) async throws -> Answer)] = [
             "/.well-known/oauth-protected-resource": ([.get], { _ in protectedResource }),
             "/.well-known/oauth-protected-resource/mcp": ([.get], { _ in protectedResource }),
             "/.well-known/oauth-authorization-server": ([.get], { _ in authorizationServer }),
             "/register": ([.post], register),
-            "/authorize": ([.get, .post], authorize),
+            "/authorize": ([.get, .post], { try await authorize($0, from: visitor) }),
             "/token": ([.post], token),
         ]
         guard let route = routes[request.uri.path] else { return nil }
@@ -65,7 +74,7 @@ struct AgentOAuth: Sendable {
             return (.init(status: 405), nil, [.allow: route.methods.map(\.rawValue).joined(separator: ", ")])
         }
         // Each path apart: Claude's servers ask for everyone who uses it, and someone else's setting up mustn't keep mine from its tokens.
-        if case .limited(let after) = requests.take("\(request.uri.path) \(Self.address(request))") { return Self.slowDown(after) }
+        if case .limited(let after) = requests.take("\(request.uri.path) \(visitor)") { return Self.slowDown(after) }
         do { return try await route.answer(request) } catch let refusal as Refusal {
             return Self.json(400, ["error": refusal.error, "error_description": refusal.help])
         } catch is WebAgents.TimedOut { return (.init(status: 408), nil, [:]) } catch is NIOTooManyBytesError {
@@ -74,12 +83,6 @@ struct AgentOAuth: Sendable {
             logger.error("web agent sign-in failed", metadata: ["error": "\(type(of: error))"])
             return (.init(status: 503), nil, [.retryAfter: "30"])
         }
-    }
-
-    /// As the proxy next door saw it, which overwrites whatever the header said before. Only for counting.
-    static func address(_ request: Request) -> String {
-        let last = request.headers[HTTPField.Name("X-Forwarded-For")!]?.split(separator: ",").last
-        return last.flatMap { TrustedProxies.parseIP($0.trimmingCharacters(in: .whitespaces)) }.map(TrustedProxies.bucket) ?? "unknown"
     }
 
     private struct Refusal: Error {
@@ -230,7 +233,7 @@ struct AgentOAuth: Sendable {
         if let asked = form["resource"], ![resource, issuer].map(plain).contains(plain(asked)) { throw Refusal("invalid_target", "This server only gives access to \(resource).") }
     }
 
-    private func authorize(_ request: Request) async throws -> Answer {
+    private func authorize(_ request: Request, from visitor: String) async throws -> Answer {
         let ask: Ask
         do { ask = try self.ask(request.uri.query) } catch let refusal as Refusal { return Self.page(400, SignInPage.problem(refusal.help)) }
         func form(_ status: Int, _ problem: String? = nil) -> Answer {
@@ -239,7 +242,7 @@ struct AgentOAuth: Sendable {
         guard request.method == .post else { return form(200) }
         // Another site's page can't send this one.
         if let origin = request.headers[.origin], origin.lowercased() != issuer { return (.init(status: 403), nil, [:]) }
-        if case .limited(let after) = tries.take(Self.address(request)) {
+        if case .limited(let after) = tries.take(visitor) {
             var answer = form(429, "Too many tries. Wait \(after) seconds, then try again.")
             answer.headers[.retryAfter] = String(after)
             return answer

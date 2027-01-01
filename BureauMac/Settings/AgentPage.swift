@@ -375,6 +375,31 @@ struct ScopeToggles: View {
     }
 }
 
+/// Copies something, and says so for a moment.
+struct CopyButton: View {
+    let title: String
+    let text: String
+    /// When it's no use any more, and leaves the clipboard.
+    var expires: Date
+    @State private var copies = 0
+    @State private var justCopied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.setSecret(text, for: .seconds(max(0, expires.timeIntervalSinceNow)))
+            (copies, justCopied) = (copies + 1, true)
+            AccessibilityNotification.Announcement("Copied").post()
+        } label: {
+            Label(justCopied ? "Copied" : title, systemImage: justCopied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+        }
+        .controlSize(.small)
+        .task(id: copies) {
+            guard copies > 0, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
+            justCopied = false
+        }
+    }
+}
+
 extension NSPasteboard {
     /// Clipboard managers leave what's marked this way out of their history (nspasteboard.org).
     /// - Parameters:

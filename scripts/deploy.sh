@@ -16,7 +16,8 @@
 #                                 the clipboard (--print leaves that alone). A name in use gets a number, so
 #                                 every device keeps working; --replace gives that device a new token instead
 #   scripts/deploy.sh setup-code  print a one-time bureau://connect setup link (first device, or recovery)
-#   scripts/deploy.sh agents-web setup|remove|status   the address for agents in someone's cloud, through Tailscale Funnel
+#   scripts/deploy.sh agents-web setup|tunnel|remove|status   the addresses for agents in someone's cloud, through Tailscale
+#                                 Funnel and the tunnel
 #                                 (scripts/agents-web.sh; docs/ARCHITECTURE.md, "Plain /mcp")
 #   scripts/deploy.sh key-config  the server's key config (base64) and fingerprint, read over SSH, for pinning
 #
@@ -231,7 +232,11 @@ See \"Going back to an older server\" in docs/RELEASING.md." >&2
       [[ $answer == [yY]* ]] || { echo "nothing changed" >&2; exit 1; }
     fi
     rollback
-    if wait_healthy; then status; else status; echo "the server isn't answering; see: $0 logs" >&2; exit 1; fi ;;
+    if wait_healthy; then
+      status
+      # The addresses for agents are in .env and at Cloudflare, which don't go back. One from before 0.9.1 knows only the Funnel's.
+      scripts/agents-web.sh status || echo "agents on the web don't get through as set up. If it's the tunnel: $0 agents-web tunnel off" >&2
+    else status; echo "the server isn't answering; see: $0 logs" >&2; exit 1; fi ;;
   backup-now)
     ssh "$HOST" "cd '$DIR' && docker compose exec -T backup backup.sh once" ;;
   status) status ;;

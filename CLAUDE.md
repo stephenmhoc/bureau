@@ -83,7 +83,8 @@ to `http://localhost:2380`. Test credentials go to `.dev/testenv.env` (gitignore
   write records directly, or the server and the devices drift.
 - **Publishing never posts twice.** The attempt is on disk before a request that makes a post, and every send first looks for
   what an earlier one left. Blog keys stay in the device's Keychain; tests and sample data never reach a real blog.
-- **Every request is sealed** (`POST /x`); Cloudflare must see nothing but ciphertext.
+- **Every request from the apps and the CLI is sealed** (`POST /x`); Cloudflare must see nothing but ciphertext. Only agents on
+  the web aren't (`/mcp`), which I chose.
 - **Never log note or to-do content**, titles, search queries, tokens or keys, on the server, in
   the apps or in Sentry.
 - **Secrets are never committed.** Device tokens and agent keys live in the Keychain, or in the

@@ -98,8 +98,6 @@ import FoundationNetworking
             #expect(how.status == 200 && how.json["issuer"] == "https://agents.example.com")
             #expect(how.json["registration_endpoint"] == "https://agents.example.com/register" && how.json["code_challenge_methods_supported"] == .array(["S256"]))
             #expect(try await app.send("GET", "/token").status == 405)
-            // Cloudflare could read what goes through it.
-            #expect(try await app.send("GET", "/.well-known/oauth-authorization-server", headers: ["CF-Ray": "x"]).status == 404)
             try web.parts.auth.setWeb(false)
             #expect(try await app.send("GET", "/.well-known/oauth-authorization-server").status == 503)
         }
@@ -266,6 +264,36 @@ import FoundationNetworking
             // One customer has a whole /64.
             for (from, expected) in [("2001:db8:1:2::1", 400), ("2001:db8:1:2::2", 400), ("2001:db8:1:2:ffff::3", 429)] { #expect(try await attempt("AAAA-AAAA-AAAA", from: from).status == expected) }
             #expect(try await attempt(code, from: "198.51.100.7").status == 303)
+        }
+    }
+
+    /// Two addresses lead here, and an app is told only of the one it asked.
+    @Test func eachAddressSpeaksOfItself() async throws {
+        let web = try Web { $0.alsoAt = URL(string: "https://old.example.net/mcp") }
+        try await web.run { c in
+            for (host, address) in [("agents.example.com", "agents.example.com"), ("OLD.example.net", "old.example.net"), ("old.example.net:443", "old.example.net"), ("evil.example", "agents.example.com")] {
+                func ask(_ line: String) async throws -> String { try await WebAgentTests().raw(port: c.port, "\(line) HTTP/1.1\r\nHost: \(host)\r\nContent-Length: 0\r\n\r\n") }
+                let resource = try await ask("GET /.well-known/oauth-protected-resource/mcp").replacingOccurrences(of: "\\/", with: "/")
+                #expect(resource.contains("\"https://\(address)/mcp\"") && resource.contains("[\"https://\(address)\"]"))
+                #expect(try await ask("GET /.well-known/oauth-authorization-server").replacingOccurrences(of: "\\/", with: "/").contains("\"https://\(address)/token\""))
+                #expect(try await ask("POST /mcp").contains("resource_metadata=\"https://\(address)/.well-known/"))
+            }
+        }
+    }
+
+    /// Through the tunnel it's Cloudflare that says who's asking, and nobody else is believed about that.
+    @Test func cloudflareSaysWhoIsAskingOnlyThroughTheTunnel() async throws {
+        for isTunnel in [true, false] {
+            let web = try Web(proxies: isTunnel ? ["127.0.0.1", "::1"] : []) { $0.signInTries = .init(capacity: 1, perSecond: 0.01) }
+            try await web.run { c in
+                let app = App(c), id = try #require(try await app.register().json["client_id"]?.string)
+                func attempt(_ cloudflare: String) async throws -> Int {
+                    try await app.send("POST", app.page(id), App.form(["code": "AAAA-AAAA-AAAA"]), headers: ["CF-Connecting-IP": cloudflare, "X-Forwarded-For": "203.0.113.9"]).status
+                }
+                #expect(try await attempt("198.51.100.1") == 400)
+                #expect(try await attempt("198.51.100.1") == 429)
+                #expect(try await attempt("198.51.100.2") == (isTunnel ? 400 : 429))
+            }
         }
     }
 

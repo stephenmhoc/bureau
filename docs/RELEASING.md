@@ -204,6 +204,9 @@ goes out.
 
 ### Going back to an older server
 
+One from before 0.9.1 doesn't answer agents through the tunnel. `rollback` checks, and says to run
+`scripts/deploy.sh agents-web tunnel off`, after which the Funnel's address works alone.
+
 `scripts/deploy.sh rollback` puts back the server before the last `up`. The database stays as it is, and an older
 server can use it. But once new apps are in use, going back has a cost: **the older server refuses what it doesn't
 know, such as new fields and image attachments.** The apps show those changes as refused, or keep them and say the

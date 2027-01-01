@@ -372,13 +372,16 @@ struct CopyButton: View {
     let title: String
     let text: String
     var isIcon = false
+    /// When it's no use any more, and leaves the clipboard.
+    var expires: Date?
     @State private var copies = 0
     @State private var justCopied = false
 
     var body: some View {
         Button {
-            UIPasteboard.general.string = text
+            if let expires { UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.expirationDate: expires]) } else { UIPasteboard.general.string = text }
             copies += 1
+            AccessibilityNotification.Announcement("Copied").post()
             withAnimation(EditMotion.chip) { justCopied = true }
         } label: {
             HStack(spacing: 7) {
@@ -391,8 +394,7 @@ struct CopyButton: View {
         .accessibilityLabel(justCopied ? "Copied" : title)
         .sensoryFeedback(.success, trigger: copies)
         .task(id: copies) {
-            guard copies > 0 else { return }
-            try? await Task.sleep(for: .seconds(2))
+            guard copies > 0, (try? await Task.sleep(for: .seconds(2))) != nil else { return }
             withAnimation(EditMotion.chip) { justCopied = false }
         }
     }

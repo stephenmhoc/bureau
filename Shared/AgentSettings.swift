@@ -160,7 +160,7 @@ struct CloudAgentsSection: View {
     }
 }
 
-/// Makes a code for signing an app in, and shows it while it works: it's typed into a page, maybe on another device.
+/// Makes a code for signing an app in, and shows it while it works: it goes into a page, maybe on another device.
 struct SignInCodeButton: View {
     /// Whether making one is possible just now.
     var isEnabled = true
@@ -175,10 +175,14 @@ struct SignInCodeButton: View {
             TimelineView(.explicit([.distantPast, code?.expiresAt ?? .distantPast])) { context in
                 if let code, context.date < code.expiresAt {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: SetupCode.display(code.code)).font(.title2.monospaced().weight(.semibold)).foregroundStyle(Palette.ink)
-                            .textSelection(.enabled).minimumScaleFactor(0.6).lineLimit(1)
-                            .accessibilityLabel(code.code.map(String.init).joined(separator: " "))
-                        Text("Works once, until \(code.expiresAt.formatted(date: .omitted, time: .shortened)). Type it only on the page your app opened.")
+                        HStack(spacing: 12) {
+                            Text(verbatim: SetupCode.display(code.code)).font(.title2.monospaced().weight(.semibold)).foregroundStyle(Palette.ink)
+                                .textSelection(.enabled).minimumScaleFactor(0.6).lineLimit(1)
+                                .accessibilityLabel(code.code.map(String.init).joined(separator: " "))
+                            CopyButton(title: "Copy", text: SetupCode.display(code.code), expires: code.expiresAt).id(code.code)
+                                .buttonStyle(.bordered).fixedSize().accessibilityIdentifier("Copy Code")
+                        }
+                        Text("Works once, until \(code.expiresAt.formatted(date: .omitted, time: .shortened)). Paste or type it only on the page your app opened.")
                             .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
                     }
                 }

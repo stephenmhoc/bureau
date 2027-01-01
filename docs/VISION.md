@@ -32,12 +32,12 @@ There's one space, with Work and Personal as Areas. The look is Things' layout w
 ## Sync and access
 
 - **My own sync server.** It runs at home and is reached through a Cloudflare Tunnel, so work Macs and cloud agents can get to it.
-- **Cloudflare can't read anything.** Every request is sealed inside the app before it leaves the device, so Cloudflare only carries ciphertext. Images and page scans are encrypted on the device too.
+- **Cloudflare can't read what my devices send.** Every request is sealed inside the app before it leaves the device, so Cloudflare only carries ciphertext. Images and page scans are encrypted on the device too.
 - **The server itself can read the data.** It isn't end-to-end encrypted, so cloud agents work without a device online. Backups are encrypted with a key that's kept off the server.
 - **Agents connect through:**
   - `bureau mcp`, a local MCP server in the CLI that does the sealing;
   - the CLI;
-  - an optional web address for agents in someone's cloud, such as Muse and Claude Duet. It's off by default, apart from the sealed one, and goes through Tailscale's Funnel, which can't read it.
+  - an optional web address for agents in someone's cloud, such as Muse and Claude Duet. It's off by default, apart from the sealed one. It isn't sealed, and Cloudflare can read it: I'd rather have an address I can read.
 - **Each agent has its own key**, limited to particular areas, projects and the journal. On Macs the key lives in the Keychain.
 - **Each device also has a scope.** Personal notes never get stored on a work Mac.
 - **New devices are approved** by scanning a QR code on a device that's already approved.

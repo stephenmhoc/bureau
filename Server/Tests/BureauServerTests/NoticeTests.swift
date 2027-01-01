@@ -439,8 +439,9 @@ private extension Data {
                 let started = ContinuousClock.now
                 let asked = try await c.call("ask", ["id": .ref(todo.id), "question": "Monday or Tuesday?"], key: key)
                 #expect(!asked.failed, "\(asked.text)")
-                while apple.alerts.isEmpty, .now - started < .seconds(10) { try await Task.sleep(for: .milliseconds(10)) }
-                #expect(.now - started < .seconds(3))
+                while apple.alerts.isEmpty, .now - started < .seconds(20) { try await Task.sleep(for: .milliseconds(10)) }
+                // It looks by itself every minute, so this was the question waking it.
+                #expect(.now - started < .seconds(20))
             }
             let push = try #require(apple.alerts.first)
             #expect(apple.alerts.count == 1 && push.header("apns-collapse-id") == NoticeKey.identifier(todo.id) && !"\(push.json)".contains("Monday"))

@@ -1,6 +1,7 @@
 # Production bureau-server on docker-server, reachable only through its own Cloudflare Tunnel.
 # The server publishes no port on the host: cloudflared reaches it over the private `bureau` network.
-# Everything it carries is sealed inside the app (Oblivious HTTP), so Cloudflare sees only ciphertext.
+# What the apps send is sealed inside them (Oblivious HTTP), so Cloudflare sees only ciphertext. What agents on the web
+# send isn't, if the tunnel leads to their port too (docs/ARCHITECTURE.md, "Plain /mcp").
 # Managed by scripts/deploy.sh. Secrets (server key, tunnel token, backup settings) are made on the host
 # and live in /opt/bureau/secrets; nothing secret is in this file or the repo.
 name: bureau

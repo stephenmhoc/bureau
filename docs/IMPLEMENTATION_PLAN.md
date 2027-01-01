@@ -126,7 +126,7 @@ The first slice that goes from the server all the way to the Mac.
 > there's no tray and nothing to approve; Undo Session, limits and permissions are what holds. I can give an agent a to-do: it
 > says how it's going, asks, and hands back a note. Settings › Agents, on every device, sets each one up. Claude Code uses the
 > command and `bureau mcp`, with skills that install themselves; agents in a cloud use an address through Tailscale's Funnel
-> (`scripts/deploy.sh agents-web`), never Cloudflare, with a switch in Settings that starts off. Notifications have a Reply. **Still to do:** connecting
+> (`scripts/deploy.sh agents-web`), and since 0.9.1 through Cloudflare too, with a switch in Settings that starts off. Notifications have a Reply. **Still to do:** connecting
 > the real Claude Duet and Muse, and a week of real use.
 
 **Server**

@@ -48,6 +48,15 @@ final class AgentJourneyTests: XCTestCase {
         // The address this server gives has nothing behind it, and the page says so. The agent below uses the real one.
         XCTAssert(text("isn’t answering").waitForExistence(timeout: 20), "the page didn't say what's wrong")
         shoot("0 what's wrong")
+        // A code to sign in with, copied in one tap.
+        for _ in 0..<8 where !app.buttons["Make a Sign-In Code"].isHittable { app.swipeUp(velocity: .slow) }
+        app.buttons["Make a Sign-In Code"].tap()
+        XCTAssert(text("Works once, until").waitForExistence(timeout: 10), "no code")
+        let copy = app.buttons.matching(identifier: "Copy Code").firstMatch
+        XCTAssert(copy.waitForExistence(timeout: 2), "nothing to copy it with")
+        copy.tap()
+        XCTAssert(copy.wait(for: \.label, toEqual: "Copied", timeout: 2), "it didn't say it was copied")
+        shoot("0 code copied")
         for _ in 0..<8 where !app.buttons["Copy Its Key"].isHittable { app.swipeUp(velocity: .slow) }
         app.buttons["Copy Its Key"].tap()
         let made = try await until { try await owner.devices().agents.first { $0.name == "claude-duet" } }

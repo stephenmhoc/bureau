@@ -64,7 +64,7 @@ extension AgentPlace {
             (signsIn ? [
              AgentSetupStep(title: "Add Bureau to it", text: "In its settings, add a custom connector (also called a remote MCP server) with this name and address, and leave the rest as it is.",
                             contents: [.fields([.init(name: "Name", value: "Bureau"), .init(name: "Server URL", value: address ?? "", copies: true)])]),
-             AgentSetupStep(title: "Sign it in", text: "It opens a page of your server that asks for a code. Make one here and type it there.", contents: [.signInCode]),
+             AgentSetupStep(title: "Sign it in", text: "It opens a page of your server that asks for a code. Make one here, copy it, and paste it there.", contents: [.signInCode]),
              AgentSetupStep(title: "Or give it a key", text: "Only if it can’t sign in, as with a script. Send the key like this.",
                             contents: [.fields([.init(name: "Sign-in method", value: "API key"), .init(name: "Send as", value: "Authorization: Bearer")]), .key(.bare)])
             ] : [
@@ -74,7 +74,7 @@ extension AgentPlace {
                                        .key(.bare)])
             ]) + [
              AgentSetupStep(title: "Tell it about Bureau", text: "Paste this into a chat with it. \(signsIn ? "No code or key is in it: give those" : "The key isn’t in it: give that") only where it asks for \(signsIn ? "them" : "a key or a secret"), never in the chat.",
-                            contents: [.copy("Use Bureau for my to-dos and notes. If you don’t have its tools yet, add it as a custom connector: a remote MCP server (streamable HTTP) at \(address ?? "")\(signsIn ? ". Sign in there with OAuth; I’ll type the code it asks for. If you can’t, use" : " with") an API key sent as “Authorization: Bearer”\(signsIn ? ", and ask" : ". Ask") me for the key in a secure prompt, not in chat. Start each check-in with its catch_up tool, work on what I’ve given you there, and put anything I need to do in it.")])]
+                            contents: [.copy("Use Bureau for my to-dos and notes. If you don’t have its tools yet, add it as a custom connector: a remote MCP server (streamable HTTP) at \(address ?? "")\(signsIn ? ". Sign in there with OAuth; I’ll enter the code it asks for. If you can’t, use" : " with") an API key sent as “Authorization: Bearer”\(signsIn ? ", and ask" : ". Ask") me for the key in a secure prompt, not in chat. Start each check-in with its catch_up tool, work on what I’ve given you there, and put anything I need to do in it.")])]
         }
     }
 }

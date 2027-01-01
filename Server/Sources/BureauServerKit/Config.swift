@@ -21,8 +21,8 @@ import Foundation
 ///   read. Unset or empty: off. `BUREAU_REMARKABLE_READER` is who's shown as having read the handwriting, and
 ///   `BUREAU_REMARKABLE_SKIP` the notebooks and folders on the tablet to leave out, such as `Work,Journal/Private`.
 /// - `BUREAU_AGENTS_PORT`: a port of its own for agents on the web, which can only call a plain MCP server (`POST /mcp`). Unset or
-///   empty: off. It isn't sealed, so never lead the Cloudflare tunnel to it. `BUREAU_AGENTS_URL` is the public address that
-///   leads there, such as `https://example.com/mcp`, for Settings to show.
+///   empty: off. It isn't sealed, so whatever ends TLS in front of it can read what agents do. `BUREAU_AGENTS_URL` is the public
+///   address that leads there, such as `https://example.com/mcp`, for Settings to show, and `BUREAU_AGENTS_ALSO_URL` another that does.
 /// - `PORT` (default 8080), `BUREAU_HOST` (default 0.0.0.0), `BUREAU_WAIT_SECONDS` (default 50).
 public struct ServerConfig: Sendable {
     public var keys: KeyRing

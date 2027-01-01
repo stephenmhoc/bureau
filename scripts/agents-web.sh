@@ -5,10 +5,13 @@
 #   setup [--public-port 443|8443|10000] [--local-port N]   once: checks that both ports are free, puts three lines in the
 #             host's .env, restarts the server, opens the Funnel for that port, and checks from outside that only /mcp
 #             and signing in for it answer. Again: puts right whatever isn't. It lets nobody in: that's the switch in Settings › Agents, off at first
+#   tunnel    after setup: leads the same paths of the server's own name ($BUREAU_URL) through its Cloudflare Tunnel too, and has
+#             Settings show that address. The Funnel's goes on working for agents that have it. Cloudflare can read what
+#             agents do there, which isn't sealed. `tunnel off` takes it back
 #   remove    closes the Funnel for that port, takes the lines out again and restarts the server
 #   status    what's set up, whether the switch is on, and the check from outside
 #
-# It never prints the address, which names the tailnet: Settings shows it. It changes no other Funnel or Serve port.
+# It never prints the Funnel's address, which names the tailnet: Settings shows it. It changes no other Funnel or Serve port.
 # Before the first time, in Tailscale's admin console: MagicDNS and HTTPS certificates on, and the `funnel` node
 # attribute for the machine. A certificate makes the machine's name public, in the certificate transparency logs.
 set -euo pipefail
@@ -16,6 +19,9 @@ set -euo pipefail
 HOST=${BUREAU_HOST:-docker-server}
 DIR=${BUREAU_DIR:-/opt/bureau}
 FILES=docker-compose.yml:docker-compose.agents.yml
+OWN=${BUREAU_URL:-https://bureau.merimerimeri.com}
+OWN=${OWN%/}
+TUNNEL_ID=${BUREAU_TUNNEL_ID:-8396498d-b7ab-4656-b9db-9019b4c7afc0}
 cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
@@ -86,7 +92,7 @@ write_env() {
   local line add=""
   for line in "$@"; do add+="echo '$line' >> .env.new; "; done
   remote "set -e; touch .env; cp -p .env .env.new
-    sed '/^BUREAU_AGENTS_PORT=/d; /^BUREAU_AGENTS_URL=/d; /^COMPOSE_FILE=$FILES\$/d' .env > .env.new
+    sed '/^BUREAU_AGENTS_PORT=/d; /^BUREAU_AGENTS_URL=/d; /^BUREAU_AGENTS_ALSO_URL=/d; /^COMPOSE_FILE=$FILES\$/d' .env > .env.new
     if [ -n \"\$(tail -c 1 .env.new)\" ]; then echo >> .env.new; fi
     ${add}mv .env.new .env" </dev/null
 }
@@ -94,7 +100,7 @@ write_env() {
 # From outside: this Mac is on the tailnet, where the name leads straight to the machine, so it asks public DNS for the
 # address the internet uses and goes in through that. Says what each path answered, never where.
 check_outside() {
-  local name=$1 port=$2 lport=$3 ip="" tries=${4:-1} bad=0 got want method path ready
+  local name=$1 port=$2 lport=$3 ip="" tries=${4:-1} ready
   command -v dig >/dev/null || fail "dig is needed for the check from outside"
   while :; do
     # Each time: it may be turned on or off meanwhile.
@@ -112,35 +118,117 @@ check_outside() {
     fi
     sleep "${BUREAU_CHECK_PAUSE:-10}"
   done
-  while read -r want method path; do
-    # Off, nothing is looked at, so everything is told the same.
-    [[ $ready == 405 ]] || want=off
-    got=$(ask "$method" "$path")
-    if [[ $got != "$want" ]]; then echo "outside: $method $path answered $got, not $want"; bad=1; fi
-  done <<'PATHS'
-405 GET /mcp
-401 POST /mcp
-404 GET /
+  paths <<'PATHS' || return 1
 404 GET /healthz
 404 GET /key-config
 404 POST /x
-404 POST /v1/sync/pull
-404 GET /mac/appcast.xml
-200 GET /.well-known/oauth-protected-resource
-200 GET /.well-known/oauth-authorization-server
-400 GET /authorize
 PATHS
-  (( bad == 0 )) || return 1
   if [[ $ready == 405 ]]; then echo "outside: only /mcp and signing in for it answer, and not without a key or a code"; else echo "outside: it reaches the server, which lets nobody in"; fi
 }
 ask() {
-  { curl -s -m 15 -w '\n%{http_code}' -X "$1" --resolve "$name:$port:$ip" -H 'Content-Type: application/json' "https://$name:$port$2" </dev/null || true; } | word
+  { curl -s -m 15 -w '\n%{http_code}' -X "$1" ${ip:+--resolve "$name:$port:$ip"} -H 'Content-Type: application/json' "https://$name:$port$2" </dev/null || true; } | word
 }
 
-# The public port in the address the server shows, and the local one. Nothing if it's off.
+# Asks for what every address has to answer, and then for what's on stdin. Says what each path answered, if it's wrong.
+paths() {
+  local want method path got bad=0
+  while read -r want method path; do
+    # Off, nothing is looked at, so everything that leads to that port is told the same.
+    [[ $ready == 405 || ( -z $ip && $want =~ ^(404|415)$ ) ]] || want=off
+    got=$(ask "$method" "$path")
+    if [[ $got != "$want" ]]; then echo "outside: $method $path answered $got, not $want"; bad=1; fi
+  done < <(echo "$SHARED"; cat)
+  return $bad
+}
+SHARED=$(cat <<'PATHS'
+405 GET /mcp
+401 POST /mcp
+404 GET /
+404 POST /v1/sync/pull
+404 GET /mac/nothing.xml
+200 GET /.well-known/oauth-protected-resource
+200 GET /.well-known/oauth-protected-resource/mcp
+200 GET /.well-known/oauth-authorization-server
+400 GET /authorize
+405 GET /token
+405 GET /register
+PATHS
+)
+
+# The same through the tunnel, where the sealed port answers everything else. A new route takes some seconds to get to Cloudflare.
+check_tunnel_undo() {
+  echo "$1, so it's undone. Is this version deployed? scripts/deploy.sh up" >&2
+  scripts/agents-web.sh tunnel off || echo "and undoing it failed too. Run: scripts/deploy.sh agents-web tunnel off" >&2
+  exit 1
+}
+
+tunnel() {
+  local name=${OWN#https://} port=443 ip="" ready tries=${1:-1}
+  ready=$(local_answer "$LOCAL" /mcp)
+  [[ $ready =~ ^(405|off)$ ]] || { echo "tunnel: not checked, since the server itself doesn't answer"; return 1; }
+  until [[ $(ask GET /mcp) == "$ready" ]]; do
+    tries=$((tries - 1))
+    (( tries > 0 )) || { echo "tunnel: /mcp doesn't answer as it should ($(ask GET /mcp), not $ready)"; return 1; }
+    sleep 3
+  done
+  paths <<< "415 POST /x" || return 1
+  echo "tunnel: $OWN/mcp answers, and signing in for it"
+}
+
+# Gives the tunnel's settings our rule (`on`) or takes it out (`off`), and leaves the others as they are. It has to come before
+# the one for the whole name. With `try` after it, it only sees whether that would work.
+route() {
+  local now new
+  command -v cf >/dev/null || fail "the cf CLI is needed to change the tunnel"
+  now=$(cf tunnels config get "$TUNNEL_ID") || fail "couldn't read the tunnel's settings, so they weren't changed"
+  new=$(python3 -c '
+import json, sys
+config, name = json.load(sys.stdin)["config"], sys.argv[1]
+before = json.dumps(config)
+rules = [r for r in config["ingress"] if r["service"] != "http://bureau-server:8081"]
+if sys.argv[2] == "on":
+    at = next(i for i, r in enumerate(rules) if r.get("hostname") == name)
+    rules.insert(at, {"hostname": name, "service": "http://bureau-server:8081", "originRequest": {"connectTimeout": 10},
+                      "path": "^/(mcp|authorize|token|register|\\.well-known/oauth-(protected-resource(/mcp)?|authorization-server))$"})
+config["ingress"] = rules
+if json.dumps(config) != before: print(json.dumps({"config": config}))' "${OWN#https://}" "$1" <<< "$now") || fail "the tunnel has no rule for $OWN, so nothing was changed"
+  [[ -z $new || ${2:-} == try ]] || cf tunnels config update "$TUNNEL_ID" --body "$new" >/dev/null || fail "Cloudflare didn't take the tunnel's new settings"
+}
+
+tunnel() {
+  local funnel left=0
+  current
+  [[ -n $PUBLIC && -n $LOCAL ]] || fail "set the port up first: scripts/deploy.sh agents-web setup"
+  funnel=$FUNNEL
+  case ${1:-on} in
+    on)
+      (route on try) || exit 1
+      scp -q deploy/docker-compose.agents.yml "$HOST:$DIR/docker-compose.agents.yml"
+      # The server first, so nobody is ever told of an address that isn't this one.
+      if [[ $(setting BUREAU_AGENTS_URL) != "$OWN/mcp" ]]; then
+        write_env "COMPOSE_FILE=$FILES" "BUREAU_AGENTS_PORT=$LOCAL" "BUREAU_AGENTS_URL=$OWN/mcp" "BUREAU_AGENTS_ALSO_URL=$funnel"
+        if ! restart || ! wait_local "$LOCAL"; then tunnel_undo "the server doesn't answer"; fi
+      fi
+      (route on) || tunnel_undo "the tunnel wasn't changed"
+      check_tunnel 20 || tunnel_undo "the check through the tunnel failed" ;;
+    off)
+      (route off) || left=1
+      if [[ $(setting BUREAU_AGENTS_URL) != "$funnel" ]]; then
+        write_env "COMPOSE_FILE=$FILES" "BUREAU_AGENTS_PORT=$LOCAL" "BUREAU_AGENTS_URL=$funnel"
+        restart
+      fi
+      (( ! left )) || fail "Settings shows the Funnel's address again, but the tunnel still leads there"
+      echo "the tunnel no longer leads there" ;;
+    *) fail "tunnel, or tunnel off" ;;
+  esac
+}
+
+# The Funnel's address and its public port, and the local one. Nothing if it's off. With the tunnel, Settings shows another.
 current() {
   local url
-  url=$(setting BUREAU_AGENTS_URL)
+  url=$(setting BUREAU_AGENTS_ALSO_URL)
+  [[ -n $url ]] || url=$(setting BUREAU_AGENTS_URL)
+  FUNNEL=$url
   LOCAL=$(setting BUREAU_AGENTS_PORT)
   PUBLIC=""
   if [[ $url =~ ^https://[^/]+:([0-9]+)(/|$) ]]; then PUBLIC=${BASH_REMATCH[1]}; elif [[ -n $url ]]; then PUBLIC=443; fi
@@ -178,7 +266,9 @@ setup() {
   scp -q deploy/docker-compose.agents.yml "$HOST:$DIR/docker-compose.agents.yml"
   url=https://$name/mcp
   [[ $public == 443 ]] || url=https://$name:$public/mcp
-  write_env "COMPOSE_FILE=$FILES" "BUREAU_AGENTS_PORT=$lport" "BUREAU_AGENTS_URL=$url"
+  # With the tunnel on, it stays the one that's shown.
+  if [[ -n $(setting BUREAU_AGENTS_ALSO_URL) ]]; then write_env "COMPOSE_FILE=$FILES" "BUREAU_AGENTS_PORT=$lport" "BUREAU_AGENTS_URL=$OWN/mcp" "BUREAU_AGENTS_ALSO_URL=$url"
+  else write_env "COMPOSE_FILE=$FILES" "BUREAU_AGENTS_PORT=$lport" "BUREAU_AGENTS_URL=$url"; fi
   # A server from before this knows nothing of the port.
   if ! restart || ! wait_local "$lport"; then
     undo
@@ -198,9 +288,10 @@ setup() {
 undo() { scripts/agents-web.sh remove || fail "and undoing it failed too, so it may still be open. Run: scripts/deploy.sh agents-web remove"; }
 
 remove() {
-  local files
+  local files left=0
   current
-  # Public first, so it's closed whatever happens next.
+  # Public first, so it's closed whatever happens next. Without the server's port the tunnel's rule leads nowhere.
+  if [[ -n $(setting BUREAU_AGENTS_ALSO_URL) ]]; then (route off) || left=1; fi
   if [[ -n $PUBLIC && -n $LOCAL ]]; then
     case $(funnel_state "$PUBLIC" "$LOCAL") in
       ours|private)
@@ -216,6 +307,7 @@ remove() {
   if [[ -z $PUBLIC$LOCAL && $files != "$FILES" ]]; then echo "not set up"; return; fi
   write_env
   restart
+  (( ! left )) || fail "removed, but the tunnel still has its rule, which leads nowhere now; take it out in Cloudflare's dashboard"
   echo "removed"
 }
 
@@ -238,12 +330,14 @@ status() {
   esac
   [[ $state == ours ]] || return 1
   name=$(machine) || return 1
-  check_outside "$name" "$PUBLIC" "$LOCAL"
+  check_outside "$name" "$PUBLIC" "$LOCAL" || return 1
+  [[ -z $(setting BUREAU_AGENTS_ALSO_URL) ]] || check_tunnel
 }
 
 case "${1:-}" in
   setup) shift; setup "$@" ;;
+  tunnel) shift; tunnel "$@" ;;
   remove) remove ;;
   status) status ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  *) sed -n '2,16p' "$0"; exit 1 ;;
 esac

@@ -20,13 +20,13 @@ import FoundationNetworking
     struct Web {
         let parts: ServerParts, config: WebAgentsConfig
 
-        init(rateLimits: RateLimits = RateLimits(), path: String? = nil, _ change: (inout WebAgentsConfig) -> Void = { _ in }) throws {
+        init(rateLimits: RateLimits = RateLimits(), proxies: [String] = [], path: String? = nil, _ change: (inout WebAgentsConfig) -> Void = { _ in }) throws {
             let keys = try KeyRing(current: (id: 7, privateKey: Curve25519.KeyAgreement.PrivateKey().rawRepresentation))
             var config = WebAgentsConfig(port: 0, url: URL(string: "https://agents.example.com/mcp"))
             change(&config)
             self.config = config
             parts = try ServerParts(config: ServerConfig(keys: keys, devices: DeviceRegistry([.init(name: "mac", tokenSHA256: DeviceRegistry.hash(token: "token-for-mac"))]),
-                                                         databasePath: path, host: "127.0.0.1", port: 0, waitTimeout: .seconds(2), rateLimits: rateLimits, webAgents: config))
+                                                         databasePath: path, host: "127.0.0.1", port: 0, waitTimeout: .seconds(2), trustedProxies: TrustedProxies(proxies), rateLimits: rateLimits, webAgents: config))
             try parts.auth.setWeb(true)
         }
 
@@ -202,7 +202,7 @@ import FoundationNetworking
             #expect(try await status(["Origin": "https://evil.example"]) == 403)
             #expect(try await status(["Origin": "null"]) == 403)
             #expect(try await status(["Origin": "https://agents.example.com"]) == 200)
-            #expect(try await status(["CF-Connecting-IP": "203.0.113.9"]) == 404)
+            #expect(try await status(["CF-Connecting-IP": "203.0.113.9", "CF-Ray": "x"]) == 200)
             #expect(try await status(["Content-Type": "text/plain"]) == 415)
             #expect(try await status(["Content-Type": "application/json; charset=utf-8"]) == 200)
             #expect(try await status(["Accept": "text/event-stream"]) == 406)
@@ -236,7 +236,7 @@ import FoundationNetworking
     }
 
     /// Sends bytes and returns what comes back until the server closes the connection.
-    private func raw(port: Int, _ text: String) async throws -> String {
+    func raw(port: Int, _ text: String) async throws -> String {
         let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).connect(host: "localhost", port: port) { channel in
             channel.eventLoop.makeCompletedFuture { try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel) }
         }
@@ -476,7 +476,8 @@ import FoundationNetworking
         #expect(try config(["BUREAU_AGENTS_PORT": "8081"])?.url == nil)
         #expect(try config(["BUREAU_AGENTS_PORT": "8081", "BUREAU_AGENTS_URL": "https://a.example:8443"])?.url?.absoluteString == "https://a.example:8443/mcp")
         for bad in [["BUREAU_AGENTS_PORT": "8080"], ["BUREAU_AGENTS_PORT": "x"], ["BUREAU_AGENTS_PORT": "8081", "BUREAU_AGENTS_URL": "http://a.example/mcp"],
-                    ["BUREAU_AGENTS_PORT": "8081", "BUREAU_AGENTS_URL": "https://a.example/mcp?key=1"]] {
+                    ["BUREAU_AGENTS_PORT": "8081", "BUREAU_AGENTS_URL": "https://a.example/mcp?key=1"],
+                    ["BUREAU_AGENTS_PORT": "8081", "BUREAU_AGENTS_URL": "https://a.example/mcp", "BUREAU_AGENTS_ALSO_URL": "https://b.example/other"]] {
             #expect(throws: ConfigError.self) { try config(bad) }
         }
     }
