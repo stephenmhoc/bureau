@@ -105,7 +105,8 @@ private struct ListView: View {
                 if isTall, let section = item.section {
                     HStack(spacing: 5) {
                         if item.startsEvening { Image(systemName: "moon.fill").foregroundStyle(Palette.evening).widgetAccentable() }
-                        Text(section).foregroundStyle(Palette.ink).lineLimit(1).privacySensitive(!item.startsEvening)
+                        if item.startsFocus { Image(systemName: "target").foregroundStyle(Palette.focus).widgetAccentable() }
+                        Text(section).foregroundStyle(Palette.ink).lineLimit(1).privacySensitive(!item.startsEvening && !item.startsFocus)
                     }
                     .font(.footnote.bold())
                     .padding(.top, item.id == items.first?.id ? 0 : 3)

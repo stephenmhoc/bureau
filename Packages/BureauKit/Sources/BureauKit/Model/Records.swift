@@ -41,6 +41,8 @@ public struct Todo: Hashable, Sendable, Identifiable {
     /// A day, or nil for no date. `anytime`, how older apps take one with no list out of the Inbox, is no date, and so is `someday`.
     public var when: Day?
     public var evening: Bool
+    /// One of the few that matter today: first in Today, while it's there.
+    public var focus: Bool
     public var deadline: Day?
     public var reminder: Date?
     public var area: UUID?
@@ -71,6 +73,8 @@ public struct Todo: Hashable, Sendable, Identifiable {
     public var ref: RecordRef { RecordRef(.todo, id) }
     public var isOpen: Bool { state == .open }
     public var isDone: Bool { state == .completed || state == .canceled }
+    /// Its date or its deadline has come.
+    public func isDue(by today: Day) -> Bool { [when, deadline].contains { $0.map { $0 <= today } ?? false } }
     public var isRepeating: Bool { repeatRule.map { !$0.isNull } ?? false }
     /// In the Inbox: no list, whatever its date. The one rule for to-dos and notes, so nothing can be in no list at all.
     public var inInbox: Bool { area == nil && project == nil && heading == nil }
@@ -88,6 +92,7 @@ public struct Todo: Hashable, Sendable, Identifiable {
         state = f["state"]?.string.flatMap(TodoState.init(rawValue:)) ?? .open
         when = f["when"]?.string.flatMap(Day.init)
         evening = f["evening"]?.bool ?? false
+        focus = f["focus"]?.bool ?? false
         deadline = f["deadline"]?.string.flatMap(Day.init)
         reminder = f["reminder"]?.string.flatMap(ISO.date)
         area = f["area"]?.string.flatMap(UUID.init(uuidString:))

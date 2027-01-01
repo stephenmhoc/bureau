@@ -22,6 +22,7 @@ enum Palette {
     static let needsYou = dynamic(0x3B37A8, 0xA9A6F5)
     static let due = dynamic(0xB3261E, 0xFF6B61)
     static let evening = dynamic(0x4B47C9, 0x8F8BF0)
+    static let focus = dynamic(0xC8500A, 0xFF9B57)
     static let tray = dynamic(0xF1EFEB, 0x2B2A28)
     static let trayRow = dynamic(0xFFFFFF, 0x363432)
     /// An open to-do's card.

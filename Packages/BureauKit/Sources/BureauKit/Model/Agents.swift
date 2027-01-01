@@ -27,10 +27,12 @@ public enum AgentName {
 
 /// One thing an agent may be let do, as Settings offers it: a switch each.
 public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
-    case readTodos, addTodos, suggestTodos, finishTodos, tidyLists, editMyTodos, ask, readNotes, writeNotes, editMyNotes, journal
+    case readTodos, addTodos, suggestTodos, finishTodos, tidyLists, editMyTodos, ask, readNotes, writeNotes, editMyNotes, journal, completeDelete
 
-    public static let todos: [AgentMay] = [.readTodos, .addTodos, .suggestTodos, .finishTodos, .tidyLists, .editMyTodos, .ask]
-    public static let notes: [AgentMay] = [.readNotes, .writeNotes, .editMyNotes, .journal]
+    public static let todos: [AgentMay] = [.readTodos, .addTodos, .suggestTodos, .finishTodos, .ask]
+    public static let notes: [AgentMay] = [.readNotes, .writeNotes, .journal]
+    /// What reaches past its own, and what it was given, to mine.
+    public static let yours: [AgentMay] = [.editMyTodos, .tidyLists, .editMyNotes, .completeDelete]
 
     public var id: String { rawValue }
 
@@ -42,6 +44,7 @@ public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
         case .finishTodos: [.completeTodos]
         case .tidyLists: [.tidyLists]
         case .editMyTodos: [.editMyTodos]
+        case .completeDelete: [.completeDeleteMine]
         case .ask: [.flagNeedsYou]
         case .readNotes: [.readNotes]
         case .writeNotes: [.writeNotes]
@@ -53,7 +56,7 @@ public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
     /// What it can't do this without.
     public var needs: AgentMay? {
         switch self {
-        case .finishTodos, .tidyLists, .editMyTodos: .readTodos
+        case .finishTodos, .tidyLists, .editMyTodos, .completeDelete: .readTodos
         // Its own, to edit or delete them, are among those it reads.
         case .writeNotes, .editMyNotes: .readNotes
         default: nil
@@ -68,6 +71,7 @@ public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
         case .finishTodos: "Work on to-dos"
         case .tidyLists: "Organize your to-dos"
         case .editMyTodos: "Edit your to-dos"
+        case .completeDelete: "Complete and delete yours"
         case .ask: "Ask you things"
         case .readNotes: "Read notes"
         case .writeNotes: "Write notes"
@@ -82,8 +86,9 @@ public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
         case .addTodos: "Straight into your lists, marked as its own."
         case .suggestTodos: "They wait for you to add or dismiss them."
         case .finishTodos: "Does those you give it, and marks them and its own done."
-        case .tidyLists: "Dates, tags and files any of them. It can’t delete them."
-        case .editMyTodos: "Words, dates, tags and checklists of any of them. It can’t complete or delete them."
+        case .tidyLists: "Dates, tags and files any of them, and sets your Focus. It can’t delete them."
+        case .editMyTodos: "Words, dates, tags, checklists and Focus of any of them. It can’t complete or delete them."
+        case .completeDelete: "Any to-do or note. What it deletes goes to the Trash."
         case .ask: "Asks a question or flags a to-do, and you’re notified."
         case .readNotes: "Handwritten pages too."
         case .writeNotes: "Adds notes, and edits or deletes its own."
@@ -124,6 +129,23 @@ public struct AgentAccess: Sendable, Hashable, Codable {
             for other in AgentMay.allCases where other.needs == what { permissions.subtract(other.permissions) }
         }
         fit(journal)
+    }
+
+    /// Whether it may edit, complete and delete any to-do and note of mine: one decision, so one switch. Turned off, it only
+    /// changes what it made or was given.
+    public var managesYours: Bool {
+        get { AgentMay.yours.allSatisfy(may) }
+        set { for what in AgentMay.yours { set(what, newValue) } }
+    }
+
+    /// What of mine it may change, said outright. nil: only what it made or was given.
+    public var reach: String? {
+        let all = managesYours ? ["edit, complete and delete all your to-dos and notes"] : [
+            may(.editMyTodos) ? (may(.editMyNotes) ? "edit all your to-dos and notes" : "edit all your to-dos") : may(.editMyNotes) ? "edit all your notes" : nil,
+            may(.tidyLists) && !may(.editMyTodos) ? "organize your to-dos" : nil,
+            may(.completeDelete) ? "complete and delete yours" : nil,
+        ].compactMap(\.self)
+        return all.isEmpty ? nil : "Can " + all.joined(separator: ", ") + (scope.everything ? "" : ", in its lists")
     }
 
     /// Other lists, with the journal as it was.
@@ -177,6 +199,15 @@ public struct AgentSessionWork: Sendable, Identifiable {
     public var made: [RecordRef]
     /// Those it was the last to change, of what it didn't make.
     public var changed: [RecordRef]
+    /// What it put in the Trash and is still there, but for what it had only just made.
+    public var deleted: [Deleted] = []
+
+    public struct Deleted: Sendable, Hashable {
+        public var ref: RecordRef
+        public var title: String
+    }
+
+    public var isEmpty: Bool { made.isEmpty && changed.isEmpty && deleted.isEmpty }
     public var id: UUID { session.id }
 }
 
@@ -222,13 +253,17 @@ public extension Library {
     func agentWork(of agent: String) -> [AgentSessionWork] {
         let sessions = agentSessions().filter { $0.agent == agent }
         guard !sessions.isEmpty else { return [] }
-        var made: [String: [RecordRef]] = [:], changed: [String: [RecordRef]] = [:]
+        var made: [String: [RecordRef]] = [:], changed: [String: [RecordRef]] = [:], deleted: [String: [AgentSessionWork.Deleted]] = [:]
         for type in [RecordType.todo, .note, .project] {
-            for s in ((try? store.records(type)) ?? []) where !s.deleted && !s.purged {
-                if s.createdBy.agentName == agent, let id = s.createdBy.sessionID { made[id, default: []].append(s.ref) }
+            for s in ((try? store.records(type)) ?? []) where !s.purged {
+                if s.deleted {
+                    guard s.updatedBy.agentName == agent, s.createdBy != s.updatedBy, let id = s.updatedBy.sessionID else { continue }
+                    let title = (type == .note ? Note(s)?.displayTitle : s.fields["title"]?.string) ?? ""
+                    deleted[id, default: []].append(.init(ref: s.ref, title: title.isEmpty ? "Untitled" : title))
+                } else if s.createdBy.agentName == agent, let id = s.createdBy.sessionID { made[id, default: []].append(s.ref) }
                 else if s.updatedBy.agentName == agent, let id = s.updatedBy.sessionID { changed[id, default: []].append(s.ref) }
             }
         }
-        return sessions.map { AgentSessionWork(session: $0, made: (made[$0.session] ?? []).reversed(), changed: changed[$0.session] ?? []) }
+        return sessions.map { AgentSessionWork(session: $0, made: (made[$0.session] ?? []).reversed(), changed: changed[$0.session] ?? [], deleted: deleted[$0.session] ?? []) }
     }
 }

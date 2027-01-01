@@ -118,6 +118,7 @@ struct AgentPage: View {
     // MARK: What it may do
 
     @ViewBuilder private var accessSections: some View {
+        YoursSection(access: access.access) { access.edit($0); save() }
         Section("To-Dos") { switches(AgentMay.todos) }
         Section("Notes") { switches(AgentMay.notes) }
         Section("Lists") {

@@ -139,6 +139,7 @@ struct AgentPage: View {
 
     @ViewBuilder private var accessSections: some View {
         Group {
+            YoursSection(access: access.access) { change in withAnimation(.snappy) { access.edit(change) } }
             Section("To-Dos") { switches(AgentMay.todos) }
             Section("Notes") { switches(AgentMay.notes) }
             Section {

@@ -82,7 +82,7 @@ final class WindowModel {
 
     /// Whether a row in `list` names its project or area: not under a header that does.
     func showsContext(of todo: Todo, in list: ListID) -> Bool {
-        if list == .today, groupsToday, !isSearching, !todo.evening { return false }
+        if list == .today, groupsToday, !isSearching, !todo.evening, !todo.focus { return false }
         return list.showsContext
     }
 
@@ -303,7 +303,13 @@ final class WindowModel {
         var c = wholeContent
         let tag = activeTag
         for i in c.sections.indices { c.sections[i].todos.removeAll { !isShown($0, tag: tag) } }
-        if tag != nil { c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty } }
+        if tag != nil {
+            c.sections.removeAll { $0.kind != .plain && $0.todos.isEmpty }
+            // With nothing in Focus above it, it's all of Today.
+            if list == .today, !c.sections.contains(where: { $0.kind == .focus }) {
+                for i in c.sections.indices where c.sections[i].kind == .plain { c.sections[i].title = nil }
+            }
+        }
         return c
     }
 
@@ -559,6 +565,19 @@ final class WindowModel {
         let ids = commandTargets()
         guard !ids.isEmpty else { return }
         Self.animated { session.perform { library.setWhen(ids, choice, at: time, undo: undo) } }
+    }
+
+    func setFocus(_ on: Bool) {
+        let ids = commandTargets()
+        guard !ids.isEmpty else { return }
+        Self.animated { session.perform { library.setFocus(ids, on, undo: undo) } }
+    }
+
+    /// Whether everything a command acts on is in Focus already.
+    var targetsAreFocus: Bool {
+        // Not `commandTargets`, which ends what's being typed: the menu bar asks at any time.
+        let todos = targets.compactMap(library.snapshot.todo).filter(\.isOpen)
+        return !todos.isEmpty && todos.allSatisfy(\.focus)
     }
 
     /// ⌃] / ⌃[: the start date one day later or earlier.

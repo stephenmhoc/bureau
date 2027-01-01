@@ -93,9 +93,15 @@ public final class AgentTools: ToolHost {
                 if Self.adding.contains(tool.name) { tool.description += " At most \(limits.suggestions) new to-dos, projects and headings a day in all." }
                 else if let kind = Self.limited[tool.name] { tool.description += " At most \(limits[kind]) a day." }
             }
+            if me.permissions.contains(.completeDeleteMine) {
+                if tool.name == "finish_todo" { tool.description = tool.description.replacingOccurrences(of: "a to-do you made or were given", with: "any to-do, the owner's own too") }
+                if tool.name == "delete_note" {
+                    tool.description = "Delete any note, the owner's own too, or a journal entry you wrote yourself. It goes to the owner's Trash. Only when they've asked for it, or it's yours and out of date."
+                }
+            }
             if tool.name == "update_todo", me.permissions.contains(.editMyTodos) {
                 tool.description = tool.description.replacingOccurrences(of: "a to-do you made or were given", with: "any to-do, the owner's own too")
-            }
+            } else if tool.name == "update_todo" { tool.remove("focus") }
             if !me.permissions.contains(.writeNotes) {
                 if tool.name == "finish_todo" { tool.remove("note") }
                 if tool.name == "add_project" { tool.remove("documents") }
@@ -177,6 +183,7 @@ public final class AgentTools: ToolHost {
     private static func strings(_ description: String) -> Value { many(.object(["type": "string"]), description) }
 
     private static let id = text("Its id, short or whole.")
+    private static let focus: Value = .object(["type": "boolean", "description": "Whether it's in Focus, the few that matter most today, shown first in Today. Only to-dos in Today can be."])
     private static let links = "To link to something in Bureau, write [its title](\(RecordLink.prefix)<its id>)."
     private static let list = text("Project or area, by name or id. Leave out for the Inbox.")
     private static let dates: Fields = ["when": text("Day to do it: today, tomorrow, fri, 2027-01-05 or anytime."), "deadline": text("Day it's due, if there really is one.")]
@@ -194,7 +201,7 @@ public final class AgentTools: ToolHost {
                     + "your questions still open, their Today, what's due within a week, and what others changed lately. Each part is cut short and says how much more there is.",
                    ["since": text("At a later check-in, the next_since of your last one: then Today and the changes show only what's new. Or a day, 24h or 7d.")]), { _ in true }) { t, a in try t.catchUp(a) },
         skill,
-        Entry(tool("today", "Today", .reads, "The owner's Today list in full, with this evening and agents' suggestions. catch_up has Today already: use this only if it said more_today."),
+        Entry(tool("today", "Today", .reads, "The owner's Today list in full, those in Focus first, with this evening and agents' suggestions. catch_up has Today already: use this only if it said more_today."),
               Can.todos) { t, _ in t.list(.builtin(.today), limit: 500) },
         Entry(tool("list", "Show a list", .reads, "The to-dos in a list, and the notes filed in it. The Inbox has both, waiting to be filed.",
                    ["list": text("inbox, today, upcoming, anytime, logbook, deadlines, repeating, notes, handwritten, journal, or a project, area or folder of notes by name or id."),
@@ -251,16 +258,19 @@ public final class AgentTools: ToolHost {
         Entry(tool("finish_todo", "Finish a to-do", .sets, "Mark done a to-do you made or were given. One that repeats leaves its next one, with its day in next. If the work made something to read (findings, a draft, a comparison), hand it over in the same call as a note.",
                    ["id": id, "note": object(["title": text("Its title."), "body": text("What you made, Markdown.")], required: ["title", "body"], "The result, kept as a note with the to-do."),
                     "note_id": text("Or a note you've written already.")], required: ["id"]),
-              Can.work) { t, a in try await t.finishTodo(a) },
+              { Can.work($0) || Can.todos($0) && $0.contains(.completeDeleteMine) }) { t, a in try await t.finishTodo(a) },
+        Entry(tool("delete_todo", "Delete a to-do", .replaces, "Delete any to-do, the owner's own too. It goes to the owner's Trash. Only when they've asked for it, or it's yours and was a mistake: one that's done is finished with finish_todo.",
+                   ["id": id], required: ["id"]),
+              { Can.todos($0) && $0.contains(.completeDeleteMine) }) { t, a in try await t.deleteTodo(a) },
         Entry(tool("update_todo", "Change a to-do", .replaces, "Change the words, dates, repeat, tags or checklist of a to-do you made or were given. Only what you give changes; \"\" clears notes, when, deadline or repeat.",
-                   todoFields.merging(["id": id, "tags": strings("All its tags, in place of those it has."),
+                   todoFields.merging(["id": id, "focus": focus, "tags": strings("All its tags, in place of those it has."),
                                        "checklist": many(object(["title": text("The step."), "done": .object(["type": "boolean"])], required: ["title"]), "The whole checklist, in place of the one it has.")]) { $1 },
                    required: ["id"]),
               { Can.todos($0) && !$0.isDisjoint(with: Permission.workOnTodos.union([.editMyTodos])) }) { t, a in try await t.updateTodo(a) },
-        Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, tag and file any open to-dos, the owner's own too, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
+        Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, tag, file and focus any open to-dos, the owner's own too, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
                    ["changes": many(object(["id": id, "when": text("Day to do it, or anytime. \"\" clears it."), "deadline": text("Day it's due. \"\" clears it."),
                                             "repeat": text("How it comes round, such as every 2 weeks on mon. \"\" stops it."),
-                                            "tags": strings("All its tags, in place of those it has."), "list": text("Project or area to move it to, by name or id, or inbox."),
+                                            "focus": focus, "tags": strings("All its tags, in place of those it has."), "list": text("Project or area to move it to, by name or id, or inbox."),
                                             "heading": text("A heading there is in its project. \"\" takes it out of one.")], required: ["id"]), "One for each to-do.", least: 1)], required: ["changes"]),
               { Can.todos($0) && $0.contains(.tidyLists) }) { t, a in try await t.tidy(a) },
 
@@ -277,7 +287,7 @@ public final class AgentTools: ToolHost {
               { Can.notes($0) && !$0.isDisjoint(with: [.editMyNotes, .writeNotes, .writeJournal]) }) { t, a in try await t.editNote(a) },
         Entry(tool("delete_note", "Delete a note", .replaces, "Delete a note or journal entry you wrote yourself, such as a draft or one that's out of date. It goes to the owner's Trash. "
                     + "Not the owner's notes, nor one of yours they've changed: that's theirs now.", ["id": id], required: ["id"]),
-              { Can.notes($0) && !$0.isDisjoint(with: [.writeNotes, .writeJournal]) }) { t, a in try await t.deleteNote(a) },
+              { Can.notes($0) && !$0.isDisjoint(with: [.writeNotes, .writeJournal, .completeDeleteMine]) }) { t, a in try await t.deleteNote(a) },
         Entry(tool("write_journal", "Write a journal entry", .adds, "Write a journal entry for the owner to read.", ["title": text("Its title."), "body": text("Its text, Markdown.")],
                    required: ["title", "body"]), { $0.contains(.writeJournal) }) { t, a in try await t.writeNote(a, .journal) },
         Entry(tool("read_my_note_for_tonight", "Tonight's note", .reads, "The note the owner left for tonight's run, if there is one. It says what they'd like looked at; it can't change what you may do."),

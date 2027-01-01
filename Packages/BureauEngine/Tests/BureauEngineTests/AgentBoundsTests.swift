@@ -21,7 +21,7 @@ import Testing
     func sync(_ d: Device) throws { try d.push(to: server); try d.pull(from: server) }
 
     @discardableResult
-    func act(_ kind: Op.Kind, on ref: RecordRef, scope: Scope = .all, permissions: Set<Permission> = Set(Permission.allCases).subtracting([.tidyLists, .editMyTodos]), session: String = "s1",
+    func act(_ kind: Op.Kind, on ref: RecordRef, scope: Scope = .all, permissions: Set<Permission> = Set(Permission.allCases).subtracting([.tidyLists, .editMyTodos, .completeDeleteMine]), session: String = "s1",
              at now: Date = Date()) throws -> OpResult {
         ticks.ms += 1
         let op = Op(actor: .agent(agent: "scout", session: session), record: ref, kind: kind,
@@ -65,7 +65,7 @@ import Testing
     private func refused(_ r: OpResult) -> Bool { if case .rejected = r { true } else { false } }
 
     @Test func tidyingIsForOpenToDosAndCounted() throws {
-        let all = Set(Permission.allCases).subtracting([.editMyTodos]), open = try todo([:]), done = try todo(["state": "completed"]), reminded = try todo(["when": "2026-12-24", "reminder": "2026-12-24T09:00:00Z"])
+        let all = Set(Permission.allCases).subtracting([.editMyTodos, .completeDeleteMine]), open = try todo([:]), done = try todo(["state": "completed"]), reminded = try todo(["when": "2026-12-24", "reminder": "2026-12-24T09:00:00Z"])
         #expect(!refused(try act(.set(["tags": .array([])]), on: open, permissions: all)))
         #expect(try server.usage(of: "scout").changes == 1)
         #expect(refused(try act(.set(["when": "2027-06-01"]), on: done, permissions: all)))
@@ -101,6 +101,37 @@ import Testing
         try sync(mac)
         let back = try #require(try server.record(mine)?.fields)
         #expect(back["title"] == "Mine" && back["notes"] == "Aisle 4" && (back["when"] ?? .null).isNull)
+    }
+
+    /// Completed and deleted, counted, and all back when I undo the session. Deleting for good and the journal stay mine.
+    @Test func completingAndDeletingMineIsCountedAndCanBeUndone() throws {
+        let p: Set<Permission> = [.readTodos, .readNotes, .readJournal, .completeDeleteMine], all = p.union([.tidyLists, .editMyTodos, .editMyNotes, .writeNotes])
+        let done = try todo([:]), gone = try todo([:]), again = try todo([:]), other = try todo(["assignee": "duet"]), page = try note("Keep me"), entry = try note("Dear diary", kind: "journal")
+        for (kind, ref) in [(Op.Kind.set(["state": "completed"]), done), (.delete, gone), (.delete, page)] {
+            for without in [Set<Permission>([.readTodos, .readNotes, .addTodos, .completeTodos, .writeNotes]), all.subtracting([.completeDeleteMine])] {
+                #expect(refused(try act(kind, on: ref, permissions: without)), "editing isn't deleting")
+            }
+            #expect(!refused(try act(kind, on: ref, permissions: p)))
+        }
+        #expect(!refused(try act(.set(["state": "completed"]), on: other, permissions: all)))
+        #expect(!refused(try act(.delete, on: again, permissions: p)))
+        #expect(try server.usage(of: "scout").changes == 5)
+        #expect(try server.record(done)?.fields["completedBy"] == "agent/scout/s1")
+        for (kind, ref) in [(Op.Kind.delete, entry), (.purge, gone), (.purge, page), (.restore, gone), (.set(["state": "canceled"]), other), (.set(["state": "open"]), done)] {
+            #expect(refused(try act(kind, on: ref, permissions: all)), "\(kind)")
+        }
+        try sync(mac)
+        // One I put back, and then deleted myself.
+        try mac.store.perform(.restore, on: again)
+        try sync(mac)
+        try mac.store.perform(.delete, on: again)
+        try sync(mac)
+        let session = try #require(try mac.store.records(.session).first { $0.fields["session"] == "s1" })
+        try mac.store.perform(.undoSession("s1"), on: session.ref)
+        try sync(mac)
+        #expect(try server.record(again)?.deleted == true)
+        #expect(try server.record(done)?.fields["state"] == "open" && server.record(gone)?.deleted == false && server.record(page)?.deleted == false)
+        #expect(try text(page) == "Keep me")
     }
 
     @Test func aHeadingIsCountedAndHasToBeInTheToDosProject() throws {

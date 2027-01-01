@@ -38,7 +38,7 @@ struct AgentWorkSheet: View {
             Button("Undo Session", role: .destructive) { library.undoSession(session.id); read() }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("What it made goes to the Trash, and what it changed goes back to how it was. What you’ve kept or changed since stays as it is.")
+            Text("What it made goes to the Trash, and what it changed or deleted goes back to how it was. What you’ve kept or changed since stays as it is.")
         }
     }
 
@@ -89,9 +89,9 @@ private struct SessionRow: View {
                 Text(AgentWorkWords.summary(work)).font(.system(size: 12)).foregroundStyle(Palette.muted)
                 Spacer(minLength: 8)
                 if isUndoing { Text("Undone once this syncs").font(.system(size: 12)).foregroundStyle(Palette.muted) }
-                else if session.undoneAt == nil || !work.made.isEmpty || !work.changed.isEmpty { Button("Undo Session…", action: undo).controlSize(.small) }
+                else if session.undoneAt == nil || !work.isEmpty { Button("Undo Session…", action: undo).controlSize(.small) }
             }
-            let rows = work.made.map { ($0, "Made") } + work.changed.map { ($0, "Changed") }
+            let rows = work.made.map { ($0, "Made") } + work.changed.map { ($0, "Changed") } + work.deleted.map { ($0.ref, "Deleted") }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(showsAll ? rows : Array(rows.prefix(Self.few)), id: \.0) { ref, did in RecordRow(ref: ref, did: did, library: library) { show(ref) } }
                 if rows.count > Self.few {
@@ -139,8 +139,9 @@ private struct RecordRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Show in Bureau")
+        .disabled(did == "Deleted")
+        .onHover { hovering = $0 && did != "Deleted" }
+        .help(did == "Deleted" ? "In the Trash" : "Show in Bureau")
     }
 
     private var symbol: String {
@@ -161,6 +162,7 @@ enum AgentWorkWords {
         }
         let made = [count(.project, "project", "projects"), count(.todo, "to-do", "to-dos"), count(.note, "note", "notes")].compactMap(\.self)
         let parts = (made.isEmpty ? [] : ["made " + made.formatted(.list(type: .and))]) + (work.changed.isEmpty ? [] : ["changed \(work.changed.count)"])
+            + (work.deleted.isEmpty ? [] : ["deleted \(work.deleted.count)"])
         if parts.isEmpty { return work.session.undoneAt == nil ? "Changed since, or gone" : "" }
         return parts.joined(separator: ", ").capitalizedFirst
     }

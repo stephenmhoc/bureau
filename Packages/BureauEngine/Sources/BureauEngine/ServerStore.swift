@@ -614,6 +614,7 @@ public final class ServerStore: Sendable {
             try checkPointers(op, after, by: policy.name, as: principal, db)
         }
 
+        op = try outOfFocus(op, existing, now: now, db)
         try refuseRepeat(op, now: now, db)
         try refuseSameFromAnother(op, as: principal, now: now, db)
         if op.actor.isAgent {
@@ -661,6 +662,16 @@ public final class ServerStore: Sendable {
             try purgeAttachment(committed.state, clock: op.clock, now: now, db)
         }
         return committed.result
+    }
+
+    /// Focus is for the day a to-do was put in it. An app from before it, and an agent that may not change it, moves one off Today
+    /// without saying so, and it would be first again when that day comes.
+    private func outOfFocus(_ op: Op, _ existing: RecordState?, now: Date, _ db: Database) throws -> Op {
+        guard op.record.type == .todo, existing?.fields["focus"] == true, case .set(var f) = op.kind, let day = f["when"], f["focus"] == nil else { return op }
+        // ISO dates are in order as text.
+        guard day.string.map({ $0 > LocalDay.of(now, in: (try? timeZone(db)) ?? .gmt) }) ?? true else { return op }
+        f["focus"] = false
+        return Op(id: op.id, actor: op.actor, record: op.record, kind: .set(f), clock: op.clock, protocolVersion: op.protocolVersion)
     }
 
     /// An app from before folders says only which area and project a note goes to. That takes it out of any folder too, or the

@@ -79,7 +79,7 @@ struct AgentsSettings: View {
         List(selection: Binding(get: { shown(entries) }, set: { if let new = $0 { page = new } })) {
             Section {
                 ForEach(entries) { e in
-                    row(e.title, Self.detail(e)) { AgentTile(name: e.name, size: 28) }.tag(Page.agent(e.name))
+                    row(e.title, Self.detail(e), e.info.flatMap { AgentAccess($0.permissions, $0.scope).reach }) { AgentTile(name: e.name, size: 28) }.tag(Page.agent(e.name))
                 }
             }
             Section {
@@ -111,12 +111,13 @@ struct AgentsSettings: View {
         .frame(width: 216)
     }
 
-    private func row(_ title: String, _ detail: String, @ViewBuilder _ icon: () -> some View) -> some View {
+    private func row(_ title: String, _ detail: String, _ reach: String? = nil, @ViewBuilder _ icon: () -> some View) -> some View {
         HStack(spacing: 9) {
             icon()
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
                 Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                if let reach { Text(reach).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
             }
         }
         .padding(.vertical, 4)

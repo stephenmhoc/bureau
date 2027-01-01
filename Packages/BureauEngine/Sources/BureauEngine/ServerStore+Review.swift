@@ -242,6 +242,8 @@ extension ServerStore {
                 if !still.isEmpty { try perform(.set(still), on: state) }
             case .delete:
                 guard seq > from, before[Schema.deleted] != nil, state.deleted else { continue }
+                // Put back since, and deleted again by someone else.
+                guard try wroteLast(Schema.deleted, of: done.record, after: seq, upTo: last, but: its, db) == nil else { skip(done.record, "changed since"); continue }
                 try perform(.restore, on: state)
             case .noteEdit:
                 guard textsDone.insert(done.record).inserted else { continue }

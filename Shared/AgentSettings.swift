@@ -15,7 +15,7 @@ struct AgentLimitsSheet: View {
     /// Straight to my lists, rather than as suggestions.
     private var adds: Bool { agent.permissions.contains(.addTodos) }
 
-    private var tidies: Bool { agent.permissions.contains { [.tidyLists, .editMyTodos].contains($0) } }
+    private var tidies: Bool { agent.permissions.contains { [.tidyLists, .editMyTodos, .completeDeleteMine].contains($0) } }
 
     init(agent: AgentInfo, admin: DeviceAdmin) {
         (self.agent, self.admin) = (agent, admin)
@@ -32,7 +32,7 @@ struct AgentLimitsSheet: View {
                     if tidies { row("Changes", $limits.changes, .changes) }
                 } footer: {
                     Text("How many to-dos \(AgentStyle.name(agent.name)) may \(adds ? "add" : "suggest"), and how many it may say need you, in a day. "
-                         + (adds ? "A new project or heading counts as one. " : "") + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + (tidies ? "Changes counts those to to-dos that aren’t its own. " : "") + "With 0 it can’t at all.")
+                         + (adds ? "A new project or heading counts as one. " : "") + (agent.limitsNotes ? "Notes counts new notes and journal entries together, not edits. " : "") + (tidies ? "Changes counts those to to-dos that aren’t its own, and your notes it deletes. " : "") + "With 0 it can’t at all.")
                 }
                 if let error { Text(error).foregroundStyle(Palette.due) }
             }
@@ -200,6 +200,33 @@ struct SignInCodeButton: View {
         Task {
             do { code = try await make() } catch { self.error = DeviceAdmin.describe(error) }
             isMaking = false
+        }
+    }
+}
+
+/// What of mine an agent may change, and the one switch that takes it all away. First on its page: it's what matters most to know.
+struct YoursSection: View {
+    let access: AgentAccess
+    let change: ((inout AgentAccess) -> Void) -> Void
+
+    var body: some View {
+        Section {
+            Toggle(isOn: Binding { access.managesYours } set: { on in change { $0.managesYours = on } }) {
+                Text("Edit, complete and delete all your to-dos and notes").fontWeight(.semibold)
+                Text(access.managesYours ? "Any of them, not just its own. What it deletes goes to the Trash. Turn this off and it only changes what it made or was given."
+                     : access.reach == nil ? "Off: it only changes what it made or was given." : "Off: of yours, it can only do what’s on below.")
+            }
+            // Less than all of it.
+            if !access.managesYours {
+                ForEach(AgentMay.yours.filter { $0 != .completeDelete || access.may($0) }) { what in
+                    Toggle(isOn: Binding { access.may(what) } set: { on in change { $0.set(what, on) } }) {
+                        Text(what.title)
+                        Text(what.explanation)
+                    }
+                }
+            }
+        } header: { Text("Your To-Dos and Notes") } footer: {
+            Text("Changes take effect at once, for its keys and every app signed in as it.")
         }
     }
 }

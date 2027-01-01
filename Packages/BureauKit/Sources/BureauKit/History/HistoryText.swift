@@ -233,7 +233,7 @@ private struct Words {
         if has(Schema.discarded) { out.append(to(Schema.discarded).bool == true ? "Taken away" : "Brought back") }
         if out.isEmpty, has("sortKey", "todayKey") { out.append("Reordered") }
         let known: Set<String> = ["title", "state", "status", "completedAt", "completedBy", "area", "project", "folder", "heading", "when", "evening",
-                                  "deadline", "reminder", "repeat", "checklist", "tags", "notes", "needsYou", "assignee", "archived",
+                                  "deadline", "reminder", "repeat", "checklist", "tags", "notes", "focus", "needsYou", "assignee", "archived",
                                   "progress", "question", "reply", "result",
                                   Schema.discarded, Schema.post, Schema.blog, "holds", "sortKey", "todayKey"]
         for field in fields.subtracting(known).sorted() { out.append("Changed \(field)") }
@@ -270,6 +270,7 @@ private struct Words {
         }
         if has("checklist") { out += checklist() }
         if has("tags") { out += tags() }
+        if has("focus"), !(creating && to("focus").bool != true) { out.append(to("focus").bool == true ? "Added to Focus" : "Removed from Focus") }
         if has("needsYou"), !(creating && to("needsYou").bool != true) {
             out.append(to("needsYou").bool == true ? "Flagged as Needs you" : "No longer Needs you")
         }

@@ -45,6 +45,61 @@ struct GroupedTodayTests {
     }
     var flat: [String] { library.list(.today).allTodos.map(\.title) }
 
+    /// First in Today whichever way it's arranged, and it's only for as long as it's in Today.
+    @Test func focusComesFirst() throws {
+        let g = try add("g", .project(garden)), s = try add("s", .project(site)), e = try add("e", .area(home), evening: true)
+        try add("w", .area(work))
+        library.setFocus([s, e], true)
+        #expect(groups == ["Focus: s e", "Work: w", "Garden: g"] && session.content.count == library.badge(.today))
+        #expect(session.placement(beside: try #require(library.snapshot.todo(s))).section == .focus)
+        session.groupsToday = false
+        #expect(groups == ["Focus: s e", "Also Today: g w"])
+
+        #expect(session.drop([g], into: .focus, at: 0))
+        #expect(groups == ["Focus: g s e", "Also Today: w"])
+        #expect(session.drop([s], into: .plain, at: 1))
+        #expect(groups == ["Focus: g e", "Also Today: w s"])
+        #expect(session.drop([e], into: .plain, at: 0) && library.snapshot.todo(e)?.evening == false)
+
+        // Put off, it isn't for that day too.
+        library.setWhen([g], .day(library.today.adding(days: 1, calendar: library.calendar)))
+        #expect(library.snapshot.todo(g)?.focus == false)
+        #expect(groups == ["-: e w s"])
+        library.setFocus([g], true)
+        #expect(library.snapshot.todo(g)?.when == library.today && groups.first == "Focus: g")
+        session.toggleDone(g)
+        #expect(groups.first == "Focus: g", "stays until it's logged")
+    }
+
+    @Test func focusEndsForTheEveningAndWithItsDeadline() throws {
+        let a = try add("a", .project(garden)), b = try #require(library.addTodo("b", at: .project(site)))
+        library.setFocus([a], true)
+        library.setWhen([a], .day(library.today, evening: true))
+        #expect(library.snapshot.todo(a)?.focus == false && groups == ["This Evening: a"])
+        library.setDeadline(b, library.today)
+        library.setFocus([b], true)
+        library.setDeadline(b, library.today.adding(days: 3, calendar: library.calendar))
+        #expect(library.snapshot.todo(b)?.focus == false)
+    }
+
+    @Test func copiesAndWhatsMovedHereGoWhereTheyLand() throws {
+        session.groupsToday = false
+        let a = try add("a", .project(garden)), b = try add("b", .project(site))
+        library.setFocus([a], true)
+        session.duplicate([a])
+        #expect(groups == ["Focus: a a", "Also Today: b"])
+        session.place([b], at: .today(evening: false), after: a)
+        #expect(groups == ["Focus: a b a"])
+    }
+
+    @Test func aNewOneBesideThoseInFocusIsToo() throws {
+        let g = try add("g", .project(garden))
+        library.setFocus([g], true)
+        let p = session.placement(beside: try #require(library.snapshot.todo(g)))
+        session.add(["new"], at: p.placement, after: g, section: p.section)
+        #expect(groups == ["Focus: g new"])
+    }
+
     @Test func groupsFollowTheSidebar() throws {
         try add("g", .project(garden))
         try add("h", .area(home))

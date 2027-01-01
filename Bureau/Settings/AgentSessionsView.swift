@@ -29,7 +29,7 @@ struct AgentSessionsView: View {
     }
 
     private func read() {
-        let new = library.agentWork(of: agent).filter { !$0.made.isEmpty || !$0.changed.isEmpty || $0.session.undoneAt != nil }
+        let new = library.agentWork(of: agent).filter { !$0.isEmpty || $0.session.undoneAt != nil }
         let waiting = Set(((try? library.store.pending(limit: .max)) ?? []).compactMap { op in if case .undoSession = op.kind { op.record.id } else { nil } })
         withAnimation(work == nil ? nil : Motion.rows(reduce: UIAccessibility.isReduceMotionEnabled)) { (work, undoing) = (new, waiting) }
     }
@@ -59,16 +59,17 @@ private struct SessionSection: View {
         let shown = showsAll || all.count <= Self.few + 1 ? all : Array(all.prefix(Self.few))
         Section {
             ForEach(shown, id: \.0) { ref, isChange in ItemRow(ref: ref, isChange: isChange, library: library) }
-            if all.isEmpty, session.undoneAt == nil { Text("What it did has been deleted since.").foregroundStyle(Palette.muted) }
-            if shown.count < all.count { Button("Show All \(all.count)") { withAnimation { showsAll = true } } }
+            ForEach(showsAll ? work.deleted : Array(work.deleted.prefix(Self.few)), id: \.self) { DeletedRow(item: $0) }
+            if all.isEmpty, work.deleted.isEmpty, session.undoneAt == nil { Text("What it did has been deleted since.").foregroundStyle(Palette.muted) }
+            if shown.count < all.count || !showsAll && work.deleted.count > Self.few { Button("Show All \(all.count + work.deleted.count)") { withAnimation { showsAll = true } } }
             if let undone = session.undoneAt, !isUndoing { undoneRow(undone) }
             if isUndoing {
                 HStack(spacing: 10) { ProgressView(); Text("Undone once this syncs").foregroundStyle(Palette.muted) }
-            } else if !all.isEmpty || session.skipped.contains(where: { $0.reason.hasPrefix("built on") }) {
+            } else if !all.isEmpty || !work.deleted.isEmpty || session.skipped.contains(where: { $0.reason.hasPrefix("built on") }) {
                 Button("Undo Session…") { isAsking = true }
                     .confirmationDialog("Undo this session?", isPresented: $isAsking, titleVisibility: .visible) {
                         Button("Undo Session", role: .destructive, action: undo)
-                    } message: { Text("What it made is deleted and what it changed goes back. Anything you’ve changed or kept since stays as it is.") }
+                    } message: { Text("What it made is deleted, and what it changed or deleted goes back. Anything you’ve changed or kept since stays as it is.") }
             }
         } header: {
             if let at = session.startedAt { Text(Self.when(at, library)) }
@@ -129,6 +130,23 @@ struct SessionItem {
             (title, symbol, tint) = (p.title.isEmpty ? "New Project" : p.title, "circle.circle", Palette.blue)
         default: return nil
         }
+    }
+}
+
+/// What it put in the Trash, which has nowhere to go to.
+private struct DeletedRow: View {
+    let item: AgentSessionWork.Deleted
+    @ScaledMetric private var icon: CGFloat = 24
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "trash").foregroundStyle(Palette.metaIcon).frame(width: icon).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title).foregroundStyle(Palette.ink).lineLimit(3)
+                Text("Deleted, in the Trash").font(.subheadline).foregroundStyle(Palette.muted)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

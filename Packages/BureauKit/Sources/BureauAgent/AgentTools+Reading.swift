@@ -16,6 +16,7 @@ extension AgentTools {
         if list?.listID != project.map(ListID.project) { f["project"] = s.project(project).map { .string($0.title) } }
         if project == nil, list?.listID != t.area.map(ListID.area) { f["area"] = s.area(t.area).map { .string($0.title) } }
         if !t.tags.isEmpty { f["tags"] = .array(t.tags.map(Value.string)) }
+        if t.focus { f["focus"] = true }
         if t.needsYou { f["needs_owner"] = true }
         f["by"] = t.agentName.map(Value.string)
         f["given_to"] = t.assignee.map(Value.string)
@@ -66,6 +67,7 @@ extension AgentTools {
         if !t.notes.isEmpty { f["notes"] = .string(t.notes) }
         f["when"] = t.when.map { .string($0.description) }
         if t.evening { f["evening"] = true }
+        if t.focus { f["focus"] = true }
         f["deadline"] = t.deadline.map { .string($0.description) }
         f["reminder"] = t.reminder.map { .string(local($0)) }
         f["project"] = name(project, s.project(project)?.title)
@@ -428,7 +430,7 @@ extension AgentTools {
         let words: [(Permission, String)] = [
             (.readTodos, "read to-dos"), (.readNotes, "read notes"), (.readJournal, "read the journal"), (.addTodos, "add to-dos and projects"),
             (p.contains(.addTodos) ? .publish : .suggestTodos, "suggest to-dos"), (.flagNeedsYou, "ask and flag things for the owner"), (.completeTodos, "do to-dos given to you"),
-            (.tidyLists, "date, tag and file the owner's to-dos"), (.editMyTodos, "edit the owner's to-dos"), (.writeNotes, "write notes"), (.editMyNotes, "edit the owner's notes"), (.writeJournal, "write the journal"),
+            (.tidyLists, "date, tag and file the owner's to-dos"), (.editMyTodos, "edit the owner's to-dos"), (.writeNotes, "write notes"), (.editMyNotes, "edit the owner's notes"), (.completeDeleteMine, "complete the owner's to-dos, and delete their to-dos and notes"), (.writeJournal, "write the journal"),
         ]
         var f: Fields = ["name": .string(me.name)]
         if !briefly { f["may"] = .string(words.filter { p.contains($0.0) && ($0.0 != .publish) }.map(\.1).joined(separator: ", ")) }
@@ -443,7 +445,7 @@ extension AgentTools {
             if !p.isDisjoint(with: [.addTodos, .suggestTodos]) { l["todos"] = left(.suggestions) }
             if p.contains(.flagNeedsYou) { l["questions_and_flags"] = left(.needsYou) }
             if !p.isDisjoint(with: [.writeNotes, .writeJournal]) { l["notes"] = left(.notes) }
-            if !p.isDisjoint(with: [.tidyLists, .editMyTodos]) { l["changes_to_owners_todos"] = left(.changes) }
+            if !p.isDisjoint(with: [.tidyLists, .editMyTodos, .completeDeleteMine]) { l["changes_to_owners_todos"] = left(.changes) }
             if !l.isEmpty { f["left_today"] = .object(l) }
         }
         return .object(f)

@@ -195,11 +195,43 @@ extension AgentTools {
         return t
     }
 
+    private func finishable(_ a: Arguments) throws -> Todo {
+        guard link.me?.permissions.contains(.completeDeleteMine) == true else { return try own(a, open: false) }
+        let t = try todo(a)
+        guard t.state != .suggested || isMine(t) else { throw ToolFailure("The owner hasn't accepted that suggestion yet, so there's nothing to finish.") }
+        return t
+    }
+
+    func deleteTodo(_ a: Arguments) async throws -> Value {
+        let t = try todo(a)
+        if case .rejected(let code, let reason) = try await link.send(.delete, on: t.ref) { throw await refused(code, reason) }
+        return try await deleted(t.ref, t.title, isMine: isMine(t))
+    }
+
+    private func deleted(_ ref: RecordRef, _ title: String, isMine: Bool) async throws -> Value {
+        let done: Value = .object(["id": short(ref.id), "title": .string(title), "done": true, "message": "Deleted. The owner can put it back from the Trash."])
+        if !isMine { link.count(.changes) }
+        try? await link.refresh()
+        return done
+    }
+
     private func isMine(_ t: Todo) -> Bool { link.me.map { t.agentName == $0.name || t.assignee == $0.name } ?? false }
 
     /// The day of a reminder is its own, and only the owner's devices move it along.
     private func checkReminder(_ t: Todo, _ f: Fields) throws {
         if f["when"] != nil, f["when"] != t.whenValue, t.reminder != nil { throw ToolFailure("It has a reminder, so only the owner can change its day.") }
+    }
+
+    /// Focus is the first part of Today, so what's in it has to be there, and what leaves Today leaves it.
+    private func focus(_ a: Arguments, _ t: Todo, _ f: inout Fields) throws {
+        func day(_ key: String, _ was: Day?) -> Day? { f[key].map { $0.string.flatMap(Day.init) } ?? was }
+        let isToday = t.needsMe || [day("when", t.when), day("deadline", t.deadline)].contains { $0.map { $0 <= library.today } ?? false }
+        if let given = a.fields["focus"], !given.isNull {
+            guard let on = given.bool else { throw ToolFailure("focus must be true or false.") }
+            guard !on || t.isOpen else { throw ToolFailure("Only an open to-do can be in Focus.") }
+            guard !on || isToday else { throw ToolFailure("Focus is the first part of Today, and that to-do isn't in Today. Give when: today with it.") }
+            f["focus"] = .bool(on)
+        } else if t.focus, !isToday, link.me?.permissions.isDisjoint(with: [.tidyLists, .editMyTodos]) == false { f["focus"] = false }
     }
 
     func updateTodo(_ a: Arguments) async throws -> Value {
@@ -213,10 +245,11 @@ extension AgentTools {
                 return .object(["id": .ref(old?.id ?? .v7()), "title": .string(title), "done": .bool(step.fields["done"]?.bool ?? old?.done ?? false)])
             })
         }
+        try focus(a, t, &f)
         guard !f.isEmpty else { throw ToolFailure("Give at least one field to change.") }
         try checkReminder(t, f)
         try await set(f, on: t.ref)
-        if !isMine(t) { link.count(.changes) }
+        if !isMine(t) || f["focus"] != nil { link.count(.changes) }
         return try await after(t.ref)
     }
 
@@ -258,7 +291,7 @@ extension AgentTools {
     }
 
     func finishTodo(_ a: Arguments) async throws -> Value {
-        let t = try own(a, open: false), written = try a.object("note")
+        let t = try finishable(a), written = try a.object("note")
         if a.has("note"), a.has("note_id") { throw ToolFailure("Give note or note_id, not both.") }
         guard t.isOpen || t.state == .completed || t.state == .suggested else { throw ToolFailure("That to-do was \(t.state.rawValue) by the owner. Leave it.") }
         if t.state == .completed, t.result != nil || written == nil && !a.has("note_id") { return .object(["id": short(t.id), "done": true, "message": "It was already done."]) }
@@ -286,6 +319,7 @@ extension AgentTools {
             guard written != nil, let result else { throw e }
             throw ToolFailure("The note was written (\(ShortID.of(result))), but the to-do wasn't finished: \(e.message)")
         }
+        if !isMine(t) { link.count(.changes) }
         let answer = try await after(t.ref)
         guard t.isRepeating, case .object(var out) = answer, let next = NextCopy.id(of: t).flatMap(library.snapshot.todo), next.isOpen else { return answer }
         out["next"] = .object(["id": short(next.id), "when": next.when.map { .string($0.description) } ?? .null])
@@ -306,12 +340,15 @@ extension AgentTools {
             } catch let e as ToolFailure { throw ToolFailure("Change \(i + 1): \(e.message) Nothing was changed.") }
         }
         let me = try await link.identity()
-        func isMine(_ ref: RecordRef) -> Bool { library.snapshot.todo(ref.id).map(self.isMine) ?? false }
-        try checkRoom(me, .changes, changes.count { !isMine($0.ref) })
+        func counts(_ change: (kind: Op.Kind, ref: RecordRef)) -> Bool {
+            if case .set(let f) = change.kind, f["focus"] != nil { return true }
+            return !(library.snapshot.todo(change.ref.id).map(isMine) ?? false)
+        }
+        try checkRoom(me, .changes, changes.count(where: counts))
         var failed: [Value] = []
         for (change, result) in zip(changes, try await link.send(changes)) {
             guard case .rejected(let code, let reason) = result else {
-                if !isMine(change.ref) { link.count(.changes) }
+                if counts(change) { link.count(.changes) }
                 continue
             }
             failed.append(.object(["id": short(change.ref.id), "why": .string(await refused(code, reason).message)]))
@@ -347,6 +384,7 @@ extension AgentTools {
             }
         }
         if let name = try a.string("heading") { f["heading"] = name.allSatisfy(\.isWhitespace) ? .null : .ref(try heading(name, in: project)) }
+        try focus(a, t, &f)
         guard !f.isEmpty else { throw ToolFailure("It says nothing to change.") }
         try checkReminder(t, f)
         return f
@@ -385,11 +423,10 @@ extension AgentTools {
 
     func deleteNote(_ a: Arguments) async throws -> Value {
         let n = try note(a)
-        guard n.agentName != nil, n.agentName == link.me?.name else { throw ToolFailure("The owner's to delete, not yours: you can only delete notes and journal entries you wrote yourself.") }
+        let isMine = n.agentName != nil && n.agentName == link.me?.name
+        guard isMine || ![.journal, .nightlyNote].contains(n.kind) && link.me?.permissions.contains(.completeDeleteMine) == true else { throw ToolFailure("The owner's to delete, not yours: you can only delete notes and journal entries you wrote yourself.") }
         if case .rejected(let code, let reason) = try await link.send(.delete, on: n.ref) { throw await refused(code, reason) }
-        let done: Value = .object(["id": short(n.id), "title": .string(n.displayTitle), "done": true, "message": "Deleted. The owner can put it back from the Trash."])
-        try? await link.refresh()
-        return done
+        return try await deleted(n.ref, n.displayTitle, isMine: isMine)
     }
 
     /// Sends a note's new text, which the server merges into the note as it is now.

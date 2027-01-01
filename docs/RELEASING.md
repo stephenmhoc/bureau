@@ -197,9 +197,10 @@ signing in and checks they're the ones built. It makes the tag, too.
 
 An older server refuses what it doesn't know, and doesn't take it later either. Folders for notes and agents' repeating to-dos
 (0.6.0) need the new server, and so do an area's blog, notes marked as posts and the areas chosen in Settings (0.7.0), folders (0.8.0),
-agents signing in with a code (0.9.0), and letting one edit my to-dos (0.9.2). Run `scripts/deploy.sh up` before any device gets the new app.
+agents signing in with a code (0.9.0), letting one edit my to-dos (0.9.2), letting one complete and delete what's mine, and Focus (0.10.0). Run `scripts/deploy.sh up` before any device gets the new app.
 
-An app from before 0.9.2 doesn't know that last one: changing anything of that agent's access there takes it away again. A
+An app from before 0.9.2 doesn't know it may edit my to-dos, nor one from before 0.10.0 that it may complete and delete them: changing anything of
+that agent's access there takes that away again. A
 `bureau` CLI from before refuses such an edit itself, so update it too.
 
 Once there's a folder, apps and `bureau` CLIs from before 0.8.0 get nothing new and say to update. What's changed on them still

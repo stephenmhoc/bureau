@@ -165,6 +165,9 @@ struct BureauCommands: Commands {
                 Button("Clear") { model?.setWhen(nil) }
                     .keyboardShortcut("r")
                     .disabled(!canAct)
+                let isFocus = model?.targetsAreFocus ?? false
+                Button(isFocus ? "Remove from Focus" : "Focus") { model?.setFocus(!isFocus) }
+                    .disabled(!canAct)
                 Divider()
                 Button("Start a Day Later") { model?.shiftWhen(by: 1) }
                     .keyboardShortcut("]", modifiers: .control)

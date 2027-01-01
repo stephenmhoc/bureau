@@ -290,6 +290,23 @@ struct CLITests {
         #expect(r.json.suggested.map(\.shortId) == [ShortID.of(s)])
     }
 
+    @Test func focusText() throws {
+        let a = try add("Stretch today"), b = try add("Write today")
+        library.setFocus([b], true)
+        let r = printer.render(.builtin(.today), library.list(.today))
+        #expect(r.text == """
+            Today · Monday, December 21
+
+            Focus
+              [ ] \(ShortID.of(b))  Write
+
+            Also Today
+              [ ] \(ShortID.of(a))  Stretch
+            """)
+        #expect(r.json.sections.map(\.kind) == ["focus", "plain"] && r.json.sections[0].todos[0].focus)
+        #expect(printer.line(try #require(library.snapshot.todo(b))).contains("focus"))
+    }
+
     @Test func emptyListAndProject() throws {
         #expect(printer.render(.builtin(.inbox), library.list(.inbox)).text == "Inbox\n  Nothing here.")
         let pid = try #require(library.addProject("Garden", area: nil))
@@ -324,7 +341,7 @@ struct CLITests {
         let json = JSONOutput.string(printer.json(try #require(library.snapshot.todo(id))))
         let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         // Every key is present, with null for missing values.
-        #expect(Set(object.keys) == ["id", "shortId", "title", "notes", "state", "when", "evening", "deadline", "reminder", "repeats", "project",
+        #expect(Set(object.keys) == ["id", "shortId", "title", "notes", "state", "when", "evening", "focus", "deadline", "reminder", "repeats", "project",
                                      "area", "heading", "tags", "needsYou", "createdBy", "completedAt"])
         #expect(object["id"] as? String == ShortID.full(id))
         #expect(object["when"] is NSNull)

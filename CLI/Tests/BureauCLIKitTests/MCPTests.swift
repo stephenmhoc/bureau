@@ -125,7 +125,7 @@ struct MCPTests {
         #expect(i?["protocolVersion"] == "2025-06-18" && i?["serverInfo"]?["name"] == "bureau" && i?["resultType"] == nil)
         #expect(try await rpc("ping", meta: nil)["result"] == .object([:]))
         guard case .array(let tools)? = try await rpc("tools/list", meta: nil)["result"]?["tools"] else { Issue.record("no tools"); return }
-        #expect(tools.count == 24 && tools.allSatisfy { $0["inputSchema"]?["type"] == "object" && $0["title"]?.string?.isEmpty == false })
+        #expect(tools.count == 25 && tools.allSatisfy { $0["inputSchema"]?["type"] == "object" && $0["title"]?.string?.isEmpty == false })
         #expect(try await rpc("initialize", ["protocolVersion": "2030-01-01"], meta: nil)["result"]?["protocolVersion"] == "2025-11-25")
     }
 
@@ -179,7 +179,7 @@ struct MCPTests {
 
     @Test func offersOnlyWhatTheKeyAllows() async throws {
         let all = try await tools()
-        #expect(all.count == 24 && all.first == "catch_up" && !all.contains("suggest_todo"), "it can add them outright")
+        #expect(all.count == 25 && all.first == "catch_up" && !all.contains("suggest_todo"), "it can add them outright")
         server.policy.permissions = [.readTodos, .suggestTodos]
         #expect(try await tools() == ["catch_up", "skill", "today", "list", "projects", "find", "read_todo", "view_images", "activity", "suggest_todo", "update_todo"])
         #expect(try await rpc("tools/call", ["name": "write_journal", "arguments": .object(["title": "a", "body": "b"])])["error"]?["code"] == -32602)
@@ -207,7 +207,7 @@ struct MCPTests {
         let id = try #require(a["id"])
         #expect(try await call("update_todo", ["id": id, "deadline": "", "notes": "Weekly"])["deadline"] == nil)
         #expect(try await call("finish_todo", ["id": id])["state"] == "completed")
-        server.policy.permissions.remove(.editMyTodos)
+        server.policy.permissions.subtract([.editMyTodos, .completeDeleteMine])
         try await link.identify()
         for name in ["finish_todo", "update_todo"] {
             let r = try await call(name, ["id": .ref(mine.id)].merging(name == "update_todo" ? ["title": "x"] : [:]) { $1 })
@@ -332,6 +332,7 @@ struct MCPTests {
     }
 
     @Test func deletesOnlyWhatItWrote() async throws {
+        server.policy.permissions.remove(.completeDeleteMine)
         let draft = try await call("write_note", ["title": "Draft", "body": "x"]), entry = try await call("write_journal", ["title": "Tonight", "body": "x"])
         for id in [draft["id"], entry["id"]] { #expect(try await call("delete_note", ["id": try #require(id)])["done"] == true) }
         #expect(try store.allRecords().filter { $0.ref.type == .note }.allSatisfy { $0.deleted && !$0.purged }, "in the Trash, where I can put them back")

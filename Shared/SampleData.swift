@@ -43,7 +43,7 @@ enum SampleData {
         lib.addTodo("Roadmap review, bring the Q1 draft", at: .project(roadmap, heading: review),
                     fields: ["when": .string(today.description), "reminder": iso(at(0, 10, 30))])
         lib.addTodo("Renew passport", at: .area(personal),
-                    fields: ["when": .string(today.description), "deadline": .string(today.description), "tags": .array(["errand"])])
+                    fields: ["when": .string(today.description), "deadline": .string(today.description), "tags": .array(["errand"]), "focus": true])
         lib.addTodo("Finish the post about switching tools", at: .project(blog),
                     fields: ["when": .string(today.description), "notes": "Lead with the week I ran both apps. Keep it under 900 words.",
                              "checklist": .array([
@@ -216,7 +216,7 @@ enum SampleData {
                       DeviceInfo(id: UUID(), name: "iphone", platform: .iphone, scope: .all, createdAt: now, lastSeen: now.addingTimeInterval(-3600))],
             agents: [AgentInfo(name: "claude-code", scope: .all, permissions: Permission.allCases.filter { $0 != .publish && $0 != .suggestTodos }, paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-900), keys: 1, expiresAt: nil,
                                limits: .standard, today: AgentUsage(day: day, suggestions: 7, blockedNeedsYou: 2, notes: 20, blockedNotes: 3)),
-                     AgentInfo(name: "muse", scope: .all, permissions: Array(AgentAccess.standard.permissions), paused: false, createdAt: now, lastUsed: nil, keys: 1, expiresAt: nil,
+                     AgentInfo(name: "muse", scope: .all, permissions: Array(AgentAccess.standard.permissions.union(AgentMay.yours.flatMap(\.permissions))), paused: false, createdAt: now, lastUsed: nil, keys: 1, expiresAt: nil,
                                limits: .standard, today: AgentUsage(day: day), remote: true),
                      AgentInfo(name: "nightly", scope: .all, permissions: [.readTodos, .readNotes, .readJournal, .writeJournal, .flagNeedsYou], paused: false, createdAt: now, lastUsed: now.addingTimeInterval(-50_000), keys: 1, expiresAt: nil,
                                limits: AgentLimits(suggestions: 0, needsYou: 3), today: AgentUsage(day: day))],

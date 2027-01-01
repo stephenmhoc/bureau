@@ -42,7 +42,7 @@ struct TodoRow: View {
                 if case .asking(let question) = todo.work {
                     Text(question).type(15).foregroundStyle(Palette.ink).lineLimit(textSize.isAccessibilitySize ? 5 : 2)
                 }
-                TodoMeta(todo: todo, list: list, isGrouped: list == .today && model.session.groupsToday && !todo.evening)
+                TodoMeta(todo: todo, list: list, isGrouped: list == .today && model.session.groupsToday && !todo.evening && !todo.focus)
                 if let note = result { ResultChip(note: note) { open(note) }.padding(.top, 4) }
             }
             Spacer(minLength: 0)
@@ -131,6 +131,7 @@ struct TodoMeta: View {
     var body: some View {
         let s = library.snapshot
         FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
+            if todo.focus, todo.isOpen, list != .today { Glyph("target", size: 14).foregroundStyle(Palette.focus).accessibilityHidden(false).accessibilityLabel("Focus") }
             if todo.needsYou, !todo.isAsking { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
             if let agent = todo.worker, let work = todo.work {
                 AgentBadge(name: AgentStyle.name(agent), label: work.label(AgentStyle.name(agent)))
@@ -234,12 +235,16 @@ struct TodoMenu: View {
                 for id in ids { library.restore(RecordRef(.todo, id), undo: model.undo) }
             }
         } else {
-            let done = ids.compactMap(library.snapshot.todo).allSatisfy(\.isDone)
+            let todos = ids.compactMap(library.snapshot.todo), done = todos.allSatisfy(\.isDone)
             Button(done ? "Mark as Open" : "Complete", systemImage: "checkmark") { model.complete(ids) }
             Button("Cancel To-Do", systemImage: "xmark") { model.complete(ids, canceled: true) }
             AgentMenuItems(ids: ids, model: model)
             Divider()
             Button("Today", systemImage: "star") { model.setWhen(ids, .day(library.today)) }
+            if todos.contains(where: \.isOpen) {
+                let open = todos.filter(\.isOpen), isFocus = !open.isEmpty && open.allSatisfy(\.focus)
+                Button(isFocus ? "Remove from Focus" : "Focus", systemImage: "target") { model.setFocus(ids, !isFocus) }
+            }
             Button("When…", systemImage: "calendar") { model.edit(.when, ids) }
             Button("Deadline…", systemImage: "flag") { model.edit(.deadline, ids) }
             Button("Tags…", systemImage: "tag") { model.edit(.tags, ids) }

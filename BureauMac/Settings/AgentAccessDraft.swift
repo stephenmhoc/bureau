@@ -15,6 +15,8 @@ struct AgentAccessDraft {
 
     mutating func set(_ what: AgentMay, _ on: Bool) { change { $0.set(what, on) } }
 
+    mutating func edit(_ body: (inout AgentAccess) -> Void) { change(body) }
+
     mutating func choose(_ new: ScopeChoice) {
         let had = access
         choice = new

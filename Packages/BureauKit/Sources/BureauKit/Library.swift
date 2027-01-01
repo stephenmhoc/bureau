@@ -321,10 +321,13 @@ public final class Library {
             guard let t = snapshot.todo(id) else { continue }
             var f: Fields = ["evening": false]
             switch when {
-            case nil, .anytime: f["when"] = .null
+            case nil, .anytime:
+                f["when"] = .null
+                if t.focus { f["focus"] = false }
             case .day(let d, let evening):
                 f["when"] = .string(d.description)
                 f["evening"] = .bool(evening && d == today)
+                if t.focus, d > today || evening && d == today { f["focus"] = false }
             }
             if case .day(let d, _)? = when { moveReminder(of: t, to: d, &f) } else { moveReminder(of: t, to: nil, &f) }
             if let time, case .day(let d, _)? = when,
@@ -337,6 +340,16 @@ public final class Library {
             }
             if when != nil { fileInDefaultArea(t, &f) }
             set(t.ref, f, undo: undo)
+        }
+    }
+
+    /// Puts to-dos first in Today, or back among the rest. One that isn't in Today comes into it.
+    public func setFocus(_ ids: [UUID], _ on: Bool, undo: UndoManager? = nil) {
+        undo?.beginUndoGrouping()
+        defer { undo?.endUndoGrouping(); undo?.setActionName(on ? "Focus" : "Remove from Focus") }
+        for t in ids.compactMap(snapshot.todo) where t.focus != on && (t.isOpen || !on) {
+            if on, !t.isDue(by: today), !t.needsMe { setWhen([t.id], .day(today), undo: undo) }
+            set(t.ref, ["focus": .bool(on)], undo: undo)
         }
     }
 
@@ -362,7 +375,10 @@ public final class Library {
 
     public func setDeadline(_ id: UUID, _ day: Day?, undo: UndoManager? = nil) {
         guard let t = snapshot.todo(id) else { return }
-        set(t.ref, ["deadline": day.map { .string($0.description) } ?? .null], undo: undo, action: "Change Deadline")
+        var f: Fields = ["deadline": day.map { .string($0.description) } ?? .null]
+        // It may have been all that kept it in Today.
+        if t.focus, ![t.when, day].contains(where: { $0.map { $0 <= today } ?? false }) { f["focus"] = false }
+        set(t.ref, f, undo: undo, action: "Change Deadline")
     }
 
     /// Moves to-dos to another list. Clears the old place so a to-do is only ever in one. Where it is and its date are
@@ -395,6 +411,12 @@ public final class Library {
             case .day(let d): moveReminder(of: t, to: d, &f)
             case .anytime: moveReminder(of: t, to: nil, &f)
             case .area, .project, .inbox: break
+            }
+            // It was for the day it was on.
+            switch placement {
+            case .day(let d): if t.focus, d > today { f["focus"] = false }
+            case .anytime, .today(evening: true): if t.focus { f["focus"] = false }
+            default: break
             }
             set(t.ref, f, undo: undo)
         }

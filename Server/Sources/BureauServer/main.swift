@@ -221,7 +221,7 @@ func admin(_ args: [String]) throws {
         guard rest.count == 2 else { usage() }
         let more = rest[1].split(separator: ",").map { p in Permission(rawValue: String(p)) ?? { fail("unknown permission \(p)") }() }
         guard let has = try auth.permissions(ofAgent: rest[0]) else { fail("there's no agent called that") }
-        for (one, needs) in [(Permission.tidyLists, Permission.readTodos), (.editMyTodos, .readTodos), (.completeTodos, .readTodos), (.editMyNotes, .readNotes), (.writeNotes, .readNotes)]
+        for (one, needs) in [(Permission.tidyLists, Permission.readTodos), (.editMyTodos, .readTodos), (.completeTodos, .readTodos), (.completeDeleteMine, .readTodos), (.editMyNotes, .readNotes), (.writeNotes, .readNotes)]
         where more.contains(one) && !has.union(more).contains(needs) { fail("\(one.rawValue) needs \(needs.rawValue) too") }
         print("\(rest[0]) may now: \(try auth.allow(more, agent: rest[0]).map(\.rawValue).joined(separator: ", "))")
     case "agents":

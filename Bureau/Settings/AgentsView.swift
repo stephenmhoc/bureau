@@ -90,7 +90,7 @@ struct AgentsView: View {
         return Section {
             ForEach(known) { a in
                 let standing = AgentStanding(a)
-                Button { shown = a.name } label: { AgentRow(title: a.title, detail: standing.text, isConnected: standing.isConnected) }.buttonStyle(.plain)
+                Button { shown = a.name } label: { AgentRow(title: a.title, detail: standing.text, isConnected: standing.isConnected, reach: AgentAccess(a.permissions, a.scope).reach) }.buttonStyle(.plain)
             }
             ForEach(new, id: \.self) { name in
                 Button { shown = name } label: { AgentRow(title: AgentStyle.name(name), detail: AgentStanding.notSetUp.text) }.buttonStyle(.plain)
@@ -140,6 +140,8 @@ private struct AgentRow: View {
     let title: String
     let detail: String
     var isConnected = false
+    /// What of mine it may change.
+    var reach: String?
     /// Not one yet: adds one.
     var isOther = false
     @ScaledMetric private var size: CGFloat = 34
@@ -157,6 +159,7 @@ private struct AgentRow: View {
                     if isConnected { Circle().fill(Palette.syncGreen).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 2 } }
                     Text(detail).font(.subheadline).foregroundStyle(Palette.muted)
                 }
+                if let reach { Text(reach).font(.subheadline).foregroundStyle(Palette.muted) }
             }
             .multilineTextAlignment(.leading)
             Spacer(minLength: 0)

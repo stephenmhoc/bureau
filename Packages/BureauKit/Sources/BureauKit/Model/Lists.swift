@@ -179,6 +179,8 @@ public enum ListID: Hashable, Sendable, Codable {
 public struct ListSection: Identifiable, Sendable, Equatable {
     public enum Kind: Hashable, Sendable {
         case plain
+        /// Today's first section: the to-dos that matter most.
+        case focus
         case evening
         case heading(UUID)
         case day(Day)
@@ -225,7 +227,7 @@ public extension LibrarySnapshot {
     ///   - completedSince: likewise keeps every to-do completed or canceled at or after this time. A window sets it,
     ///     so its own checks and those made elsewhere while it shows the list stay until it logs them (`ListSession`).
     ///   - groupsToday: Today's to-dos under their project or area rather than in one run, as Things' "Group to-dos in
-    ///     the Today list by project or area" does. This Evening stays one section.
+    ///     the Today list by project or area" does. Focus and This Evening each stay one section.
     func list(_ id: ListID, today: Day, calendar: Calendar = .current, keep: Set<UUID> = [],
               completedSince: Date? = nil, groupsToday: Bool = false) -> ListContent {
         let visible = { (t: Todo) in
@@ -245,9 +247,15 @@ public extension LibrarySnapshot {
                 visible(t) && (t.needsMe || !parentHidden(t, today: today)
                     && ((t.when.map { $0 <= today } ?? false) || (t.deadline.map { $0 <= today } ?? false)))
             }.sorted(by: todayOrder)
-            let day = items.filter { !$0.evening }
-            let evening = items.filter(\.evening)
+            let focus = items.filter(\.focus)
+            let day = items.filter { !$0.focus && !$0.evening }
+            let evening = items.filter { !$0.focus && $0.evening }
             var sections = groupsToday ? todayGroups(day) : [ListSection(kind: .plain, title: nil, todos: day)]
+            if !focus.isEmpty {
+                // Under a title of its own, so that it doesn't run on from them.
+                if !sections[0].todos.isEmpty { sections[0].title = "Also Today" }
+                sections.insert(ListSection(kind: .focus, title: "Focus", todos: focus), at: 0)
+            }
             if !evening.isEmpty { sections.append(ListSection(kind: .evening, title: "This Evening", todos: evening)) }
             return ListContent(sections: sections, suggested: suggested.filter { isForToday($0, today, calendar) }, projects: [])
 

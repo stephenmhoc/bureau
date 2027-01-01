@@ -567,18 +567,19 @@ struct ListHeader: View {
 // MARK: Sections
 
 struct SectionHeader {
-    enum Style { case evening, heading, day(number: Int, words: String), month, group(symbol: String), logbook }
+    enum Style { case plain, focus, evening, heading, day(number: Int, words: String), month, group(symbol: String), logbook }
     var title: String
     var style: Style
     var topPadding: CGFloat
-    /// Headings and days get a rule under them; This Evening doesn't.
-    var divided: Bool { if case .evening = style { false } else { true } }
+    /// Headings and days get a rule under them; Today's own sections don't.
+    var divided: Bool { switch style { case .plain, .focus, .evening: false; default: true } }
 
     static func make(_ section: ListSection, list: ListID) -> SectionHeader? {
         let cal = Calendar.current
         let today = Day.today()
         switch section.kind {
-        case .plain: return nil
+        case .plain: return section.todos.isEmpty ? nil : section.title.map { SectionHeader(title: $0, style: .plain, topPadding: 14) }
+        case .focus: return SectionHeader(title: "Focus", style: .focus, topPadding: 4)
         case .evening: return SectionHeader(title: "This Evening", style: .evening, topPadding: 10)
         case .heading: return SectionHeader(title: section.title ?? "", style: .heading, topPadding: 24)
         case .day(let d):
@@ -621,6 +622,13 @@ private struct SectionHeaderRow: View {
 
     @ViewBuilder private var label: some View {
         switch header.style {
+        case .plain:
+            Text(header.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+        case .focus:
+            HStack(spacing: 6) {
+                Image(systemName: "target").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.focus)
+                Text(header.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+            }
         case .evening:
             // This Evening, as in the mockups: a filled moon, primary text, no rule.
             HStack(spacing: 6) {

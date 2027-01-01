@@ -76,21 +76,41 @@ final class ListsTests: XCTestCase {
     }
 
     /// `TEST_RUNNER_SHOTS=<folder>` keeps pictures of it.
-    func testTheBarDrawsInAsTheListsScroll() {
+    func testSearchComesWhenTheListsGoUp() {
         func shot(_ name: String) {
             guard let folder = ProcessInfo.processInfo.environment["SHOTS"] else { return }
-            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(filePath: folder).appending(path: "bar-\(name).png"))
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(filePath: folder).appending(path: "search-\(name).png"))
         }
-        let search = app.buttons["Search"].firstMatch, wide = search.frame.width
-        shot("wide")
-        app.swipeUp(velocity: .slow)
-        pause()
-        shot("scrolled")
-        XCTAssertLessThan(search.frame.width, wide / 2)
+        let search = app.buttons["Search"].firstMatch
+        /// Scrolled away, it's behind the top of the screen, and can't be seen.
+        var isShown: Bool { search.exists && search.frame.minY > row("Inbox").frame.height }
+        XCTAssertFalse(isShown, "it's out of sight until it's looked for")
+        shot("rest")
+        // Pulled down at the top.
         app.swipeDown(velocity: .slow)
         pause()
-        XCTAssertEqual(search.frame.width, wide, accuracy: 1)
-        search.tap()
+        XCTAssert(isShown)
+        XCTAssertLessThanOrEqual(search.frame.maxY, row("Inbox").frame.minY)
+        shot("pulled")
+        app.swipeUp(velocity: .slow)
+        pause()
+        XCTAssertFalse(isShown)
+        shot("down")
+        // A little way back up, in the middle of the lists.
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        middle.press(forDuration: 0.02, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 60)), withVelocity: 200, thenHoldForDuration: 0.2)
+        pause()
+        shot("up")
+        XCTAssert(isShown)
+        app.swipeUp(velocity: .fast)
+        pause()
+        XCTAssertFalse(isShown)
+        // The last two rows clear the add button.
+        XCTAssertLessThanOrEqual(app.buttons["Settings"].firstMatch.frame.maxY, app.buttons["New To-Do"].firstMatch.frame.minY)
+        shot("end")
+        app.swipeDown(velocity: .fast); app.swipeDown(velocity: .fast)
+        pause()
+        search.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 3) || app.textFields.firstMatch.exists)
     }
 

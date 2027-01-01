@@ -215,6 +215,43 @@ import Testing
         #expect(throws: OpError.notFound) { try check(tidy, gone) }
     }
 
+    /// Not even of a to-do of its own, unless it may arrange mine.
+    @Test func whatsInFocusIsMineToSay() throws {
+        var p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .addTodos, .completeTodos], scope: .all)
+        let its = ExistingRecord(fields: ["title": "x", "state": "open"], createdBy: .agent(agent: "claude-code", session: "s"), deleted: false)
+        func check(_ kind: Op.Kind, _ existing: ExistingRecord?) throws(OpError) {
+            try AccessCheck.check(agentOp("claude-code", .todo, kind), agent: p, existing: existing, placement: .init())
+        }
+        #expect(throws: OpError.self) { try check(.create(["title": "x", "state": "open", "focus": true]), nil) }
+        #expect(throws: OpError.self) { try check(.set(["focus": true]), its) }
+        for one in [Permission.tidyLists, .editMyTodos] {
+            p.permissions = [.readTodos, .addTodos, one]
+            try check(.set(["focus": true, "when": "2027-01-04"]), its)
+        }
+        // Put off along with something that isn't tidying, it still leaves Focus.
+        p.permissions = [.readTodos, .addTodos, .tidyLists]
+        try check(.set(["title": "y", "when": "2027-01-04", "focus": false]), its)
+        #expect(throws: OpError.self) { try check(.set(["title": "y", "focus": true]), its) }
+        var done = its
+        done.fields["state"] = "completed"
+        p.permissions = [.readTodos, .editMyTodos]
+        #expect(throws: OpError.self) { try check(.set(["focus": true]), done) }
+    }
+
+    @Test func deletingMineGoesForItsOwnToo() throws {
+        let p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .readNotes, .completeDeleteMine], scope: .all)
+        for creator in [Actor.agent(agent: "claude-code", session: "s"), .agent(agent: "muse", session: "s"), .user(device: "mac")] {
+            for type in [RecordType.todo, .note] {
+                let r = ExistingRecord(fields: ["title": "x", "state": "open"], createdBy: creator, deleted: false)
+                try AccessCheck.check(agentOp("claude-code", type, .delete), agent: p, existing: r, placement: .init())
+            }
+        }
+        let done = ExistingRecord(fields: ["title": "x", "state": "completed", "result": .ref(.v7())], createdBy: .user(device: "mac"), deleted: false)
+        #expect(throws: OpError.self) {
+            try AccessCheck.check(agentOp("claude-code", .todo, .set(["state": "completed", "result": .ref(.v7())])), agent: p, existing: done, placement: .init())
+        }
+    }
+
     @Test func anAgentSaysHowOftenButNotWhenToRemindMe() throws {
         let p = AgentPolicy(name: "claude-code", permissions: [.readTodos, .tidyLists, .completeTodos], scope: .all)
         let weekly: Fields = ["mode": "schedule", "interval": 1, "unit": "week", "weekdays": .array([2, 5]), "occurrence": 1]

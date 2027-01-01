@@ -206,8 +206,14 @@ struct ListScreen: View {
 /// Scrolls a scroll view while something's held near its top or bottom: up for -1, down for 1.
 struct Autoscroll: ViewModifier {
     let direction: Int
-    @State private var position = ScrollPosition()
+    @State private var position: ScrollPosition
     @State private var scroll = Box()
+
+    /// - Parameter start: how far down it is at first.
+    init(direction: Int, start: CGFloat = 0) {
+        self.direction = direction
+        _position = State(initialValue: start > 0 ? ScrollPosition(y: start) : ScrollPosition())
+    }
 
     private struct Extent: Equatable { var offset: CGFloat = 0, start: CGFloat = 0, end: CGFloat = 0 }
 
@@ -394,7 +400,12 @@ struct SectionTitle: Equatable {
     init?(_ section: ListSection, list: ListID, library: Library) {
         let s = library.snapshot
         switch section.kind {
-        case .plain: return nil
+        case .plain:
+            guard let title = section.title, !section.todos.isEmpty else { return nil }
+            text = title
+        case .focus:
+            guard !section.todos.isEmpty else { return nil }
+            (text, symbol, tint) = ("Focus", "target", Palette.focus)
         case .evening:
             guard !section.todos.isEmpty else { return nil }
             (text, symbol, tint) = ("This Evening", "moon.fill", Palette.evening)

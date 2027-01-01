@@ -104,6 +104,9 @@ struct TodoMeta: View {
         let worker = todo.worker, work = todo.work
         var isAsking = false
         if case .asking = work { isAsking = true }
+        if todo.focus, todo.isOpen, list != .today {
+            out.append(Part("focus", Image(systemName: "target").foregroundStyle(Palette.focus).help("Focus").accessibilityLabel("Focus")))
+        }
         // What it asks says as much.
         if todo.needsYou, !isAsking {
             out.append(Part("needs", Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou)))
@@ -218,6 +221,10 @@ struct TodoContextMenu: View {
             Button(todos.allSatisfy(\.isDone) ? "Mark as Open" : "Complete") { act { model.complete() } }
             Button("Cancel To-Do") { act { model.complete(canceled: true) } }
             Divider()
+            if todos.contains(where: \.isOpen) {
+                let open = todos.filter(\.isOpen), isFocus = !open.isEmpty && open.allSatisfy(\.focus)
+                Button(isFocus ? "Remove from Focus" : "Focus") { act { model.setFocus(!isFocus) } }
+            }
             Menu("When") {
                 Button("Today") { act { model.setWhen(.day(library.today)) } }
                 Button("This Evening") { act { model.setWhen(.day(library.today, evening: true)) } }

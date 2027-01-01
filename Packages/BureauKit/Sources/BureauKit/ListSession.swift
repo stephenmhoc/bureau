@@ -200,6 +200,7 @@ public final class ListSession {
         let sectionKind = shown.sections.first { $0.todos.contains { $0.id == t.id } }?.kind
         switch list {
         case .today:
+            if t.focus { return (.today(evening: false), .focus) }
             if t.evening { return (.today(evening: true), .evening) }
             guard groupsToday else { return (.today(evening: false), .plain) }
             switch s.todayGroup(of: t) {
@@ -279,6 +280,7 @@ public final class ListSession {
                 case .project, .area: extra["when"] = .string(library.today.description)
                 default: break
                 }
+                if section == .focus { extra["focus"] = true }
             }
             for title in titles {
                 guard let id = library.addTodo(title, at: place, after: after, fields: extra, undo: undo) else { continue }
@@ -312,6 +314,7 @@ public final class ListSession {
                     })
                 }
                 if t.evening { f["evening"] = true }
+                if t.focus { f["focus"] = true }
                 if let r = t.reminder { f["reminder"] = .string(ISO.string(r)) }
                 if let d = t.deadline { f["deadline"] = .string(d.description) }
                 if let r = t.repeatRule { f["repeat"] = r }
@@ -343,6 +346,7 @@ public final class ListSession {
                 }
             }
             library.move(ids, to: placementForExisting(placement), undo: undo)
+            if list == .today, let kind { library.setFocus(ids, kind == .focus, undo: undo) }
             if let kind, above != nil || below != nil { reorder(ids, after: above, before: below, in: kind) }
         }
     }
@@ -452,10 +456,14 @@ public final class ListSession {
         let s = library.snapshot
         let today = library.today
         switch (list, kind) {
+        case (.today, .focus):
+            library.setFocus(todos.map(\.id), true, undo: undo)
         case (.today, .evening):
+            library.setFocus(todos.map(\.id), false, undo: undo)
             let ids = todos.filter { !$0.evening || ($0.when.map { $0 > today } ?? true) }.map(\.id)
             if !ids.isEmpty { library.setWhen(ids, .day(today, evening: true), undo: undo) }
         case (.today, _):
+            library.setFocus(todos.map(\.id), false, undo: undo)
             // Its groups by project or area only want to-dos to be in Today: see `drop`.
             // One that's there because it needs me keeps its date, or its having none.
             let ids = todos.filter { $0.evening || !$0.needsMe && ($0.when.map { $0 > today } ?? true) }.map(\.id)
@@ -578,9 +586,9 @@ public final class ListSession {
     }
 
     /// Whether a section is one of a grouped Today's groups by project or area.
-    private func groupsByList(_ kind: ListSection.Kind) -> Bool { list == .today && groupsToday && kind != .evening }
+    private func groupsByList(_ kind: ListSection.Kind) -> Bool { list == .today && groupsToday && kind != .evening && kind != .focus }
 
-    /// Today's to-dos above This Evening, in the order they show ungrouped.
+    /// Today's to-dos between Focus and This Evening, in the order they show ungrouped.
     private var dayRows: [UUID] {
         library.list(.today, completedSince: completedSince).sections.first { $0.kind == .plain }?.todos.map(\.id) ?? []
     }

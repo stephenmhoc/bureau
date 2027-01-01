@@ -104,6 +104,8 @@ public enum Schema {
             FieldSpec("state", .oneOf(TodoState.allCases.map(\.rawValue)), required: true),
             FieldSpec("when", .when),
             FieldSpec("evening", .bool),
+            // One of the few that matter today, first in Today.
+            FieldSpec("focus", .bool),
             FieldSpec("deadline", .day),
             FieldSpec("reminder", .timestamp),
             FieldSpec("area", .ref(.area)),

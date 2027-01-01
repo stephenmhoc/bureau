@@ -12,22 +12,24 @@ struct ListsView: View {
     @SceneStorage("collapsedAreas") private var folded = ""
     @State private var showsSettings = false
     @State private var bottomGap: CGFloat = 0
-    /// Scrolling down draws the search field in to its icon; scrolling up, or reaching the top, brings it back.
-    @State private var isCompactBar = false
+    @State private var search = SearchReveal()
     @State private var drop = ListDrop()
     /// A project's ring grows with the text, as the other icons do.
     @ScaledMetric private var pie: CGFloat = 17
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
     private var library: Library { model.library }
     private var order: SidebarOrder { .shared }
 
     var body: some View {
         let s = library.snapshot
-        let outline = SidebarOutline(s, arrangement: order.arrangement, collapsed: FoldedLists(folded).lists, inbox: library.hasInbox, trash: false)
+        let outline = SidebarOutline(s, arrangement: order.arrangement, collapsed: FoldedLists(folded).lists, inbox: library.hasInbox, trash: fillsWindow)
         // A stack rather than a `List`, whose rows turn down to-dos being moved onto them.
         ScrollView {
             VStack(spacing: 0) {
+                if fillsWindow { Color.clear.frame(height: SearchReveal.space).accessibilityHidden(true) }
                 ForEach(outline.rows, id: \.self) { r in
                     if case .list(let id, _) = r {
                         let row = row(id, in: s, folds: outline.hasFolded(id)).padding(.leading, CGFloat(outline.depth(of: id)) * 18)
@@ -36,23 +38,29 @@ struct ListsView: View {
                         Color.clear.frame(height: 12).accessibilityHidden(true)
                     }
                 }
+                if fillsWindow { settingsRow }
             }
             .animation(Motion.rows(reduce: reduceMotion), value: outline.rows)
+            // However few lists there are, the field's place at the top can be scrolled away.
+            .modifier(FillsAndScrolls(by: fillsWindow ? SearchReveal.space : 0))
         }
-        .modifier(Autoscroll(direction: drop.autoscroll))
+        .modifier(Autoscroll(direction: drop.autoscroll, start: fillsWindow && !search.isAlwaysShown ? SearchReveal.space : 0))
+        .scrollTargetBehavior(SearchSnap(space: fillsWindow ? SearchReveal.space : 0))
         .onScrollGeometryChange(for: ScrollPlace.self) { ScrollPlace($0) } action: { old, new in
-            guard fillsWindow else { return }
-            if new.y <= 8 { isCompactBar = false }
-            // Not for the bounce past the end.
-            else if new.y < new.end, abs(new.y - old.y) > 2 { isCompactBar = new.y > old.y }
+            if fillsWindow { search.scrolled(from: old, to: new, byDrag: drop.autoscroll != 0) }
         }
+        .onChange(of: voiceOver || switchControl, initial: true) { _, on in search.isAlwaysShown = on }
         .scrollIndicators(.hidden)
         .contentMargins(.horizontal, fillsWindow ? 14 : 12, for: .scrollContent)
         .contentMargins(.top, fillsWindow ? 28 : 22, for: .scrollContent)
-        .contentMargins(.bottom, fillsWindow ? 24 : 12, for: .scrollContent)
+        .contentMargins(.bottom, fillsWindow ? AddButton.size + 20 : 12, for: .scrollContent)
         .background { if fillsWindow { Palette.pane.ignoresSafeArea() } }
         .overlay(alignment: .topLeading) { dropLine }
-        .safeAreaBar(edge: .bottom, spacing: 0) { if fillsWindow { buttons } else { footer } }
+        .overlay(alignment: .top) { if fillsWindow { ListsSearchField(reveal: search) { model.isSearching = true } } }
+        .overlay(alignment: .bottomTrailing) {
+            if fillsWindow { ListsAddButton(model: model).buttonStyle(.plain).padding(.trailing, 26).padding(.bottom, bottomGap) }
+        }
+        .safeAreaBar(edge: .bottom, spacing: 0) { if !fillsWindow { footer } }
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         // Outside the bar, or something held over them would leave the lists: they'd neither scroll on nor take it.
         .onDrop(of: [.bureauTodos, .bureauListRow], delegate: ListDropDelegate(model: model, drop: drop, outline: outline, bottomEdge: fillsWindow ? 100 : 60))
@@ -84,46 +92,19 @@ struct ListsView: View {
         }
     }
 
-    /// Everything that isn't a list, along the bottom of an iPhone: one piece of glass with a search field in reach of a
-    /// thumb, the Trash and Settings, which draws in to its icons as the lists scroll, and the add button.
-    private var buttons: some View {
-        GlassEffectContainer(spacing: 8) {
+    /// Last of an iPhone's lists, after the Trash.
+    private var settingsRow: some View {
+        Button { showsSettings = true } label: {
             HStack(spacing: 12) {
-                HStack(spacing: 0) {
-                    Button { model.isSearching = true } label: {
-                        HStack(spacing: 9) {
-                            barIcon("magnifyingglass")
-                            if !isCompactBar { Text("Search").font(.body).foregroundStyle(.secondary).lineLimit(1).transition(.opacity) }
-                        }
-                        .padding(.leading, isCompactBar ? 13 : 18).padding(.trailing, isCompactBar ? 13 : 0)
-                        .frame(maxWidth: isCompactBar ? nil : .infinity, maxHeight: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Search")
-                    barButton("Trash", "trash") { model.go(to: .trash) }
-                    barButton("Settings", "gearshape") { showsSettings = true }
-                }
-                .padding(.trailing, 6).padding(.leading, isCompactBar ? 6 : 0)
-                .frame(height: AddButton.size)
-                .modifier(MockupGlass(shape: .capsule))
-                if isCompactBar { Spacer(minLength: 0) }
-                ListsAddButton(model: model)
+                Glyph("gearshape", size: 21).foregroundStyle(Palette.metaIcon)
+                Text("Settings").font(.body).foregroundStyle(Palette.ink)
+                Spacer(minLength: 4)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 46)
+            .contentShape(Rectangle())
         }
-        .animation(Motion.release(reduce: reduceMotion), value: isCompactBar)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .padding(.leading, 20).padding(.trailing, 26)
-        .padding(.top, 8).padding(.bottom, bottomGap)
-    }
-
-    private func barIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol).font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
-    }
-
-    private func barButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { barIcon(symbol).frame(width: 46).frame(maxHeight: .infinity).contentShape(Rectangle()) }
-            .accessibilityLabel(title)
+        .buttonStyle(.plain)
     }
 
     /// Under the iPad's lists: making a list, the Trash and Settings, quietly.
@@ -260,7 +241,95 @@ private struct ScrollPlace: Equatable {
 
     init(_ g: ScrollGeometry) {
         y = g.contentOffset.y + g.contentInsets.top
-        end = g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom - g.containerSize.height
+        // The container is what's left inside the insets.
+        end = g.contentSize.height - g.containerSize.height
+    }
+}
+
+/// Where the search field above an iPhone's lists is. At rest it's scrolled out of sight, as in Mail; pulling down at the top
+/// uncovers it, and so does scrolling up anywhere else, where it floats over the lists until they go down again.
+@MainActor @Observable
+private final class SearchReveal {
+    /// What the field takes up above the first list.
+    static let space: CGFloat = 44
+
+    /// Floating at the top, wherever the lists are.
+    private(set) var isShown = false
+    /// How much of its place has been scrolled away. Less than nothing while the lists are pulled past their top.
+    private(set) var hidden = space
+    /// For those who can't come upon it by scrolling.
+    var isAlwaysShown = false { didSet { if isAlwaysShown { isShown = true } } }
+    /// Where the lists last turned round.
+    @ObservationIgnored private var turn: CGFloat = 0
+    @ObservationIgnored private var goesDown = true
+
+    func scrolled(from old: ScrollPlace, to new: ScrollPlace, byDrag: Bool) {
+        let place = min(new.y, Self.space)
+        if place != hidden { hidden = place }
+        // Nor for the bounce back from past the end, or a change in what there is to scroll.
+        guard !isAlwaysShown, !byDrag, new.end == old.end, new.y != old.y, old.y < old.end else { return }
+        if new.y <= 0 { return show(true, turningAt: new.y) }
+        let down = new.y > old.y
+        if down != goesDown { (goesDown, turn) = (down, old.y) }
+        if down, new.y - turn > 6 { show(false) } else if !down, turn - new.y > 14 { show(true) }
+    }
+
+    private func show(_ on: Bool, turningAt y: CGFloat? = nil) {
+        if let y { (turn, goesDown) = (y, false) }
+        if on != isShown { isShown = on }
+    }
+}
+
+/// The field's place is never left half scrolled away.
+private struct SearchSnap: ScrollTargetBehavior {
+    let space: CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let y = target.rect.minY
+        guard y > 0, y < space else { return }
+        target.rect.origin.y = context.velocity.dy < 0 || context.velocity.dy == 0 && y < space / 2 ? 0 : space
+    }
+}
+
+/// Makes what's in a scroll view at least as tall as it is, and a little more.
+private struct FillsAndScrolls: ViewModifier {
+    let by: CGFloat
+
+    func body(content: Content) -> some View {
+        ZStack(alignment: .top) {
+            if by > 0 { Color.clear.containerRelativeFrame(.vertical) { height, _ in height + by }.accessibilityHidden(true) }
+            content
+        }
+    }
+}
+
+private struct ListsSearchField: View {
+    let reveal: SearchReveal
+    let search: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isShown = reveal.isShown, hidden = reveal.hidden, space = SearchReveal.space
+        let isSeen = isShown || hidden < space / 2
+        Button(action: search) {
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .medium)).foregroundStyle(.primary)
+                Text("Search").font(.body).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .modifier(MockupGlass(shape: .capsule))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.horizontal, 20).padding(.top, 8)
+        .opacity(isShown ? 1 : max(0, 1 - hidden / space))
+        .offset(y: isShown ? max(0, hidden) : 0)
+        .animation(Motion.release(reduce: reduceMotion), value: isShown)
+        .offset(y: -hidden)
+        .allowsHitTesting(isSeen)
+        .accessibilityHidden(!isSeen)
     }
 }
 

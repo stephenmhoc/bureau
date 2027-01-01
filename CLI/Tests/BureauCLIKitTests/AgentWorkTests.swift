@@ -280,11 +280,32 @@ struct AgentWorkTests {
         #expect(try await t.tools().contains("tidy") == false)
     }
 
+    @Test func setsAndClearsTheFocusOfTheDay() async throws {
+        let a = UUID.v7(), b = UUID.v7(), today = t.link.library.today
+        try t.mac.perform(.create(["title": "Yesterday's", "state": "open", "when": .string(today.description), "focus": true]), on: RecordRef(.todo, a))
+        try t.mac.perform(.create(["title": "Today's", "state": "open"]), on: RecordRef(.todo, b))
+        try t.syncMac()
+        func tidy(_ changes: Fields...) async throws -> Value { try await t.call("tidy", ["changes": .array(changes.map(Value.object))]) }
+        #expect(try await tidy(["id": .ref(b), "focus": true])["error"]?.string?.contains("when: today") == true, "it'd be nowhere to be seen")
+        #expect(try await tidy(["id": .ref(a), "focus": false], ["id": .ref(b), "focus": true, "when": "today"])["changed"] == 2)
+        let rows = try await t.call("today")
+        #expect(rows["sections"]?[0]?["title"] == "Focus" && rows["sections"]?[0]?["todos"]?[0]?["title"] == "Today's"
+            && rows["sections"]?[0]?["todos"]?[0]?["focus"] == true && rows["sections"]?[1]?["todos"]?[0]?["focus"] == nil, "\(rows)")
+        #expect(try await t.call("update_todo", ["id": .ref(a), "focus": true])["focus"] == true)
+        // Put off, it leaves.
+        #expect(try await tidy(["id": .ref(a), "when": "tomorrow"])["changed"] == 1)
+        try t.syncMac()
+        #expect(Library(store: t.mac).snapshot.todos.filter(\.focus).map(\.id) == [b])
+        t.server.policy.permissions.subtract([.editMyTodos, .tidyLists])
+        try await t.link.identify()
+        #expect(try await t.call("update_todo", ["id": .ref(b), "focus": false])["error"] != nil)
+    }
+
     @Test func changesAnyToDoOnlyWhenItMay() async throws {
         let id = UUID.v7()
         try t.mac.perform(.create(["title": "Wash the car", "state": "open"]), on: RecordRef(.todo, id))
         try t.syncMac()
-        t.server.policy.permissions.remove(.editMyTodos)
+        t.server.policy.permissions.subtract([.editMyTodos, .completeDeleteMine])
         try await t.link.identify()
         #expect(try await t.call("update_todo", ["id": .ref(id), "title": "Wash and wax the car"])["error"]?.string?.contains("Only to-dos you made or were given") == true)
         t.server.policy.permissions.insert(.editMyTodos)
@@ -294,6 +315,23 @@ struct AgentWorkTests {
         try t.syncMac()
         let now = Library(store: t.mac).snapshot.todo(id)
         #expect(now?.title == "Wash and wax the car" && now?.checklist.map(\.title) == ["Wax"] && now?.isOpen == true)
+    }
+
+    @Test func finishesAndDeletesAnyOnlyWhenItMay() async throws {
+        let done = UUID.v7(), gone = UUID.v7(), note = UUID.v7(), entry = UUID.v7()
+        for id in [done, gone] { try t.mac.perform(.create(["title": .string(id == done ? "Wash" : "Wax"), "state": "open"]), on: RecordRef(.todo, id)) }
+        for (id, kind) in [(note, "note"), (entry, "journal")] { try t.mac.perform(.create(["kind": .string(kind), "title": "Old", "body": "x"]), on: RecordRef(.note, id)) }
+        try t.syncMac()
+        #expect(try await t.call("finish_todo", ["id": .ref(done), "note": .object(["title": "How", "body": "With soap"])])["state"] == "completed")
+        #expect(try await t.call("delete_todo", ["id": .ref(gone)])["done"] == true)
+        #expect(try await t.call("delete_note", ["id": .ref(note)])["done"] == true)
+        #expect(try await t.call("delete_note", ["id": .ref(entry)])["error"] != nil, "the journal stays the owner's")
+        try t.syncMac()
+        let s = Library(store: t.mac).snapshot
+        #expect(s.todo(done)?.state == .completed && s.todo(gone) == nil && s.note(note) == nil && s.note(entry) != nil)
+        t.server.policy.permissions.remove(.completeDeleteMine)
+        try await t.link.identify()
+        #expect(try await t.tools().contains("delete_todo") == false)
     }
 
     // MARK: Reading

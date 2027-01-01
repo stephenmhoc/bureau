@@ -50,8 +50,14 @@ final class AgentAccessEditor {
     }
 
     func set(_ what: AgentMay, _ on: Bool) {
-        guard on != access.may(what) else { return }
-        access.set(what, on)
+        edit { $0.set(what, on) }
+    }
+
+    func edit(_ body: (inout AgentAccess) -> Void) {
+        var new = access
+        body(&new)
+        guard new != access else { return }
+        access = new
         changed()
     }
 

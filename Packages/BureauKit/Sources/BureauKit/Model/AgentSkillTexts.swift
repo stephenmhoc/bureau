@@ -80,7 +80,7 @@ public extension AgentSkill {
                - **Not today**: the rest, each with the day you'd give it, or no day if it has moved again and again.
             3. Show it in under fifteen lines, in the owner's words, with the first thing to start on. Guess times roughly and leave a third of the day free.
             4. Ask once: "Shall I move the rest?" Change nothing before they answer.
-            5. When they agree, one tidy call with every change. A to-do with a reminder is only theirs to move: name those.
+            5. When they agree, one tidy call with every change: focus true on the three that matter, and false on any others that have it. A to-do with a reminder is only theirs to move: name those.
 
             Without the tidy tool, give the list of moves for the owner to make. Don't add to-dos about planning, and don't flag anything: they're here.
 

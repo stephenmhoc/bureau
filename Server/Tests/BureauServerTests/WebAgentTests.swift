@@ -320,6 +320,10 @@ import FoundationNetworking
             let done = try await c.call("update_todo", edit, key: key)
             #expect(!done.failed, "\(done.text)")
             #expect(try web.parts.store.record(todo)?.fields["title"] == "Pick up the cake at noon")
+            // And taken away in Settings.
+            try auth.setAccess(agent: "muse", permissions: [.readTodos, .suggestTodos], scope: .all)
+            #expect(try await c.call("update_todo", ["id": .ref(todo.id), "title": "No"], key: key).failed)
+            #expect(try web.parts.store.record(todo)?.fields["title"] == "Pick up the cake at noon")
         }
         #expect(try auth.permissions(ofAgent: "nobody") == nil)
         #expect(throws: AuthError.self) { try auth.allow([.readTodos], agent: "nobody") }

@@ -171,6 +171,10 @@ extension ScreenModel {
         }
     }
 
+    func setFocus(_ ids: [UUID], _ on: Bool) {
+        change(on ? "Focus" : "Remove from Focus", ids) { library.setFocus($0, on, undo: undo) }
+    }
+
     // MARK: Saving a new to-do
 
     /// Makes the to-do `d` describes, as one undo step. nil if it couldn't be made.

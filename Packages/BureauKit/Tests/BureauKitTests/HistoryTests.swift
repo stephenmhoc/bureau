@@ -45,6 +45,7 @@ struct HistoryTextTests {
         #expect(set(["deadline": ("2026-12-24", "2027-01-09")]) == ["Deadline changed from Thu, Dec 24 to Jan 9, 2027"])
         #expect(set(["deadline": ("2026-12-24", nil)]) == ["Deadline removed"])
         #expect(set(["when": (nil, "2026-12-21")]) == ["Moved to Today"])
+        #expect(set(["focus": (nil, true)]) == ["Added to Focus"] && set(["focus": (true, false)]) == ["Removed from Focus"])
         #expect(set(["when": (nil, "2026-12-21"), "evening": (nil, true)]) == ["Moved to This Evening"])
         #expect(set(["when": ("2026-12-21", "2026-12-23")]) == ["Scheduled for Wed, Dec 23"])
         #expect(set(["when": ("2026-12-21", "someday")]) == ["Moved to Someday"])

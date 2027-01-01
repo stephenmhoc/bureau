@@ -19,6 +19,7 @@ nonisolated struct ListGlance: Equatable, Sendable {
         /// Set on the first to-do of a section with a title: This Evening, a heading, a project.
         var section: String?
         var startsEvening = false
+        var startsFocus = false
     }
 
     var list: ListID
@@ -53,9 +54,9 @@ nonisolated struct ListGlance: Equatable, Sendable {
             for (n, t) in section.todos.enumerated() where items.count < Self.most {
                 var i = item(t)
                 if n == 0 {
-                    i.startsEvening = section.kind == .evening
+                    (i.startsEvening, i.startsFocus) = (section.kind == .evening, section.kind == .focus)
                     i.section = switch section.kind {
-                    case .plain, .day, .later: nil
+                    case .day, .later: nil
                     default: section.title
                     }
                 }
