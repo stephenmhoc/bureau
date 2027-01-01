@@ -6,6 +6,18 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.11.1</title>
+      <pubDate>Fri, 01 Jan 2027 16:25:03 GMT</pubDate>
+      <sparkle:version>428</sparkle:version>
+      <sparkle:shortVersionString>0.11.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;&lt;b&gt;Focus&lt;/b&gt; switches at once, and a to-do moving in or out of it passes cleanly over the others.&lt;/li&gt;
+&lt;li&gt;&lt;b&gt;Priority&lt;/b&gt; is gone. Focus is how a to-do comes first.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.11.1-mac/Bureau-0.11.1.dmg" length="23480192" type="application/octet-stream" sparkle:edSignature="7D7VOpnJ92vZOFqQSOxDzezD/HRK29Bu9mDow5Pdhk2rZ4vfQ40u5bYyIEXFsIHuFLmxqsQH4LWDJe46dsKIAg==" />
+    </item>
+    <item>
       <title>Version 0.11.0</title>
       <pubDate>Fri, 01 Jan 2027 15:21:11 GMT</pubDate>
       <sparkle:version>426</sparkle:version>
@@ -114,22 +126,6 @@
 &lt;li&gt;Upcoming opens a little quicker.&lt;/li&gt;
 &lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.6.1-mac/Bureau-0.6.1.dmg" length="22930312" type="application/octet-stream" sparkle:edSignature="ghgGAait7F8jn3l0pZf084yB/irkOzMkCS1SRurIIlS89xaW+GRpJbGnESnFuTiuBnrAen1STaBPLNDZ7204Ag==" />
-    </item>
-    <item>
-      <title>Version 0.6.0</title>
-      <pubDate>Tue, 29 Dec 2026 05:16:22 GMT</pubDate>
-      <sparkle:version>404</sparkle:version>
-      <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;ul&gt;
-&lt;li&gt;Folders for notes. Agent Notes is one of them.&lt;/li&gt;
-&lt;li&gt;Click All Notes again to hide or show its folders.&lt;/li&gt;
-&lt;li&gt;Drag the sidebar's lists into any order. It's kept on this Mac.&lt;/li&gt;
-&lt;li&gt;Agents can make to-dos repeat, and finish ones that do.&lt;/li&gt;
-&lt;li&gt;Someday is gone. What was in it is in Anytime.&lt;/li&gt;
-&lt;li&gt;Animations are a little quicker, and ⌘6 goes to All Notes.&lt;/li&gt;
-&lt;/ul&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.6.0-mac/Bureau-0.6.0.dmg" length="22948730" type="application/octet-stream" sparkle:edSignature="e+s6igrit/McV0zO49hq6UiUs1/hW6adYaB1ax4/5X27G23OBf2WZlJHoHmzyR9xRAArR9UizOk387/sDY++DQ==" />
     </item>
   </channel>
 </rss>
