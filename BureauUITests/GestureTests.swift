@@ -50,7 +50,8 @@ final class GestureTests: XCTestCase {
         let circle = row("Renew passport").coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 20))
         circle.press(forDuration: 0.02, thenDragTo: circle.withOffset(CGVector(dx: 0, dy: 130)), withVelocity: 200, thenHoldForDuration: 0.1)
         pause()
-        XCTAssert(row("Expense report").isSelected || row("Clean up offsite").isSelected, "sliding didn't select")
+        // From the one in Focus, past the heading, to those below it.
+        XCTAssert(row("Renew passport").isSelected && row("Rotate the staging").isSelected, "sliding didn't select")
         app.buttons["Done"].tap()
         pause()
         XCTAssert(add.isHittable)
