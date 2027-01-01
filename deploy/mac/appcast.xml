@@ -6,6 +6,15 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.9.2</title>
+      <pubDate>Fri, 01 Jan 2027 07:44:26 GMT</pubDate>
+      <sparkle:version>421</sparkle:version>
+      <sparkle:shortVersionString>0.9.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;&lt;li&gt;You can let an agent edit any of your to-dos: turn on “Edit your to-dos” in Settings › Agents. It can change words, notes, dates, tags and checklists, but not complete or delete them.&lt;/li&gt;&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.9.2-mac/Bureau-0.9.2.dmg" length="23365852" type="application/octet-stream" sparkle:edSignature="wAviSpbw/JmSOn9XfNxUbQDf6Cv7NQgx6MirZOmrNBzjIuv6i075PULtzJq+w10Eb2gzoke9ewhv25g1wGKhCw==" />
+    </item>
+    <item>
       <title>Version 0.9.1</title>
       <pubDate>Fri, 01 Jan 2027 06:48:12 GMT</pubDate>
       <sparkle:version>419</sparkle:version>
@@ -126,17 +135,6 @@
 &lt;li&gt;House rules are saved as you type.&lt;/li&gt;
 &lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.5.2-mac/Bureau-0.5.2.dmg" length="22106147" type="application/octet-stream" sparkle:edSignature="yCkYHu2N2C2ESjXi+nTeZDO7JtKl4b4zE8ITCKlV1Z99ldCGJL6g9JF34uG47J2YLUYLWPmWXffDYFhOjUzfBA==" />
-    </item>
-    <item>
-      <title>Version 0.5.1</title>
-      <pubDate>Mon, 28 Dec 2026 18:36:33 GMT</pubDate>
-      <sparkle:version>387</sparkle:version>
-      <sparkle:shortVersionString>0.5.1</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;ul&gt;
-&lt;li&gt;&lt;b&gt;Allow Cloud Agents&lt;/b&gt;, in Settings › Agents › Every Agent, turns access on and off for agents that run in the cloud, such as Claude Duet and Muse. It’s off until you turn it on, and each agent still needs its own key.&lt;/li&gt;
-&lt;/ul&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.5.1-mac/Bureau-0.5.1.dmg" length="22069471" type="application/octet-stream" sparkle:edSignature="AZat7X+gFV6E/hax0DisWrBqlTWo071Nzw1oIZ4gUgJEKuLF0+kTIh1tRBYRydpHMwZkVjtGABgBi7B35rf8Ag==" />
     </item>
   </channel>
 </rss>
