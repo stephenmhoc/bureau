@@ -3,7 +3,7 @@ import AppKit
 import BureauKit
 
 /// Debug launch arguments for looking at a particular state, e.g. for screenshots:
-/// `-BureauSampleList upcoming|inbox|…|project:Q1 Roadmap`, `-BureauSampleOpen 2` (open the second row),
+/// `-BureauSampleList upcoming|inbox|…|project:Q1 Roadmap`, `-BureauSampleOpen 2` (open the second row), `-BureauSampleRest YES` (Today unfolded),
 /// `-BureauSampleSearch "review"`, `-BureauSamplePopover when` (on the first row), `-BureauSampleHistory YES` (the
 /// first row's History).
 @MainActor
@@ -100,6 +100,7 @@ enum SampleLaunchOptions {
                 }
             }
         }
+        if d.bool(forKey: "BureauSampleRest") { model.session.showsRest = true }
         let rows = model.content.allTodos
         if d.integer(forKey: "BureauSampleOpen") > 0, d.integer(forKey: "BureauSampleOpen") <= rows.count {
             model.open(rows[d.integer(forKey: "BureauSampleOpen") - 1].id)

@@ -2,7 +2,7 @@ import BureauCore
 import BureauKit
 import SwiftUI
 
-/// In front of a to-do's title in every list: that it's in Focus.
+/// In front of a to-do's title in every list but Today, whose Focus section says it: that it's in Focus.
 struct TodoMarks: View {
     let todo: Todo
 

@@ -33,6 +33,22 @@ struct EditingTests {
         return try #require(model.card)
     }
 
+    @Test func todayFoldsWhatIsNotInFocus() throws {
+        let f = add("f"), a = add("a")
+        library.setFocus([f], true)
+        model.go(to: .today)
+        #expect(model.content.allTodos.map(\.id) == [f] && model.content.rest?.count == 1)
+        model.toggleRest()
+        model.select(a)
+        model.toggleRest()
+        #expect(!model.isSelecting, "nothing stays selected out of sight")
+        // One opened by a link or a notification shows, and folds away when it closes.
+        _ = try openCard(a)
+        #expect(model.content.allTodos.map(\.id) == [f, a])
+        model.close()
+        #expect(model.content.allTodos.map(\.id) == [f])
+    }
+
     // MARK: The open card
 
     @Test(arguments: ["close", "leave", "scene", "complete", "duplicate", "when", "delete", "open another", "new", "select"])

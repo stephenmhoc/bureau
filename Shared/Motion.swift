@@ -56,10 +56,13 @@ struct ListLayoutKey: Equatable {
     var sections: [ListSection.Kind]
     var rows: [[UUID]]
     var projects: [UUID]
+    /// Today's line for what isn't in Focus.
+    var hasRest: Bool
 
     init(_ content: ListContent, projects: [UUID] = []) {
         sections = content.sections.map(\.kind)
         rows = content.sections.map { $0.todos.map(\.id) }
+        hasRest = content.rest != nil
         self.projects = content.projects.map(\.id) + projects
     }
 }

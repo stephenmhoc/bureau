@@ -17,7 +17,7 @@ struct TodoRow: View {
                 .accessibilityHidden(true)   // the row says it and does it
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    TodoMarks(todo: todo).font(.system(size: 12.5))
+                    if list != .today { TodoMarks(todo: todo).font(.system(size: 12.5)) }
                     if showsTodayStar {
                         Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Palette.star)
                     }

@@ -72,6 +72,7 @@ extension WindowModel {
         let tag = activeTag
         groupUndo("New To-Do") { id = library.addTodo("", at: d.placement, fields: tag.map { ["tags": .array([.string($0)])] } ?? [:], undo: undo) }
         guard let id else { return }
+        session.reveal([id])
         open(id)
         blankTodo = id
         popover = EditorPopover(kind: .repeatRule, anchor: id)

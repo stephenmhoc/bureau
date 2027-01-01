@@ -59,7 +59,7 @@ Rules:
 
 1. **Every item says who made it, once it's open.** Lists don't: there it's only in the way. A small badge gives the agent's name, plus marks like "Edited by", "Completed by" and "Transcribed by". Each change is linked to a session.
 2. **An agent's to-dos never reorder my list.** Those that are only suggestions wait in a tray at the bottom of Today, with a quiet **Add** button and a dismiss button.
-3. **Only "Needs you" goes straight onto Today and sends a notification.** This is a separate permission for each agent. A view filter never hides a "Needs you" item.
+3. **Only "Needs you" goes straight onto Today and sends a notification.** This is a separate permission for each agent. A view filter never hides a "Needs you" item. Where Focus folds the rest of Today away, its line says how many of them need me.
 4. **Each agent has its own permissions:** create, read, update, complete and delete, each by kind (to-dos, notes, journal) and by whose it is (its own, mine, other agents'). It also has daily limits.
 5. **Agents can edit my notes.** Their edits stay marked as unreviewed until I keep or undo them in the History inspector. "Undo remaining edits" leaves alone any edit I kept. Publishing checks that every agent edit was reviewed.
 6. **Everything an agent does in a session can be undone at once.** An agent can be paused.

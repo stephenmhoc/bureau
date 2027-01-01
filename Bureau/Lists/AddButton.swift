@@ -182,6 +182,7 @@ extension ScreenModel {
     /// The gap between rows nearest a point in the window, unless it's well away from every row.
     func insertion(at point: CGPoint, addsTodo: Bool = true) -> Insertion? {
         guard shown != nil, !addsTodo || session.defaultPlacement != nil else { return nil }
+        if !addsTodo, let restFrame, restFrame.contains(point) { return Insertion(section: .plain, spot: .start, y: restFrame.midY, isOnRest: true) }
         var best: (Insertion, CGFloat)?
         func consider(_ i: Insertion) {
             let d = abs(i.y - point.y)
@@ -213,7 +214,7 @@ struct InsertionLine: View {
 
     var body: some View {
         GeometryReader { geo in
-            if let i = model.insertion {
+            if let i = model.insertion, !i.isOnRest {
                 let width = min(geo.size.width - inset * 2, 640) - 16
                 Capsule().fill(Palette.blue)
                     .frame(width: width, height: 4)

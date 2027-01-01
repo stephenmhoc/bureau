@@ -85,6 +85,11 @@ struct TodoListView: View {
                             draftRow(inset: inset, trail: trail)
                         }
                     }
+                    if section.kind == .focus, let rest = content.rest {
+                        RestRow(rest: rest, model: model)
+                            .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
+                            .plainRow()
+                    }
                 }
 
                 if let draft = model.draft, !content.sections.contains(where: { $0.kind == draft.section }) {
@@ -169,6 +174,7 @@ struct TodoListView: View {
                 if let open = model.expanded, !new.contains(open) { model.expanded = nil }
                 if model.draft != nil { model.commitDraft() }
             }
+            .onChange(of: content.rest) { model.deselectHidden() }
             .onChange(of: model.listFocusRequest) { listFocused = true }
             .onAppear { listFocused = true }
             // Rows moving, arriving and leaving, sections coming and going, and new to-dos' cards, all animate; the
@@ -589,6 +595,49 @@ struct SectionHeader {
         case .project: return SectionHeader(title: section.title ?? "", style: .group(symbol: "circle"), topPadding: 22)
         case .area: return SectionHeader(title: section.title ?? "", style: .group(symbol: areaSymbol(section.title ?? "")), topPadding: 22)
         }
+    }
+}
+
+/// The line under Focus that stands for the rest of Today. Clicking it brings them out or folds them away, and to-dos dropped
+/// on it leave Focus.
+private struct RestRow: View {
+    let rest: RestOfToday
+    let model: WindowModel
+    @State private var targeted = false
+
+    var body: some View {
+        Button {
+            if NSApp.currentEvent?.type == .leftMouseUp, model.clickClosedCard { return }
+            model.toggleRest()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.metaIcon)
+                    .rotationEffect(.degrees(rest.isOpen ? 90 : 0)).frame(width: 16)
+                    .accessibilityHidden(true)
+                Text(rest.title).foregroundStyle(Palette.muted).contentTransition(.numericText())
+                Spacer(minLength: 0)
+                if !rest.isOpen {
+                    Group {
+                        if let text = rest.needMeText { Text(text).foregroundStyle(Palette.needsYou) }
+                        ForEach(rest.deadlineTexts, id: \.self) { Text($0).foregroundStyle(Palette.due) }
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .font(.system(size: 12))
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(RoundedRectangle(cornerRadius: 6).fill(targeted ? Color.accentColor.opacity(0.18) : .clear).padding(.horizontal, -4))
+        .overlay(alignment: .top) { Rectangle().fill(Palette.separator).frame(height: 1) }
+        .padding(.top, 6).padding(.bottom, 2)
+        .dropDestination(for: TodoDrag.self) { items, _ in
+            model.takeOutOfFocus(items.flatMap(\.ids))
+            return true
+        } isTargeted: { targeted = $0 }
+        .help(rest.isOpen ? "Show only Focus (⌃⌘R)" : "Show the rest of Today (⌃⌘R)")
+        .accessibilityValue(rest.isOpen ? "Expanded" : "Collapsed")
     }
 }
 

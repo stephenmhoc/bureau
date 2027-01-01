@@ -120,6 +120,11 @@ struct BureauCommands: Commands {
                 .keyboardShortcut("y", modifiers: [.command, .shift])
                 .disabled(screen == nil)
         }
+        CommandGroup(before: .sidebar) {
+            Button(screen?.session.showsRest == true ? "Hide the Rest of Today" : "Show the Rest of Today") { screen?.toggleRest() }
+                .keyboardShortcut("r", modifiers: [.command, .control])
+                .disabled(screen?.shown != .today || screen?.isSearching == true || screen?.note != nil || screen?.content.rest == nil)
+        }
         CommandMenu("Go") {
             ForEach(Array([ListID.inbox, .today, .upcoming, .anytime, .logbook, .notes].enumerated()), id: \.element) { i, list in
                 Button(list.title(in: LibrarySnapshot())) { screen?.go(to: list) }

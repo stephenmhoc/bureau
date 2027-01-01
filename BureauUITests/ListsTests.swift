@@ -133,6 +133,23 @@ final class ListsTests: XCTestCase {
         XCTAssert(row("Focus, Today, Expense report").waitForExistence(timeout: 3) || row("Focus, Expense report").exists)
     }
 
+    func testTheRestOfTodayFoldsUnderFocus() {
+        row("Today").tap()
+        XCTAssert(row("Renew passport").waitForExistence(timeout: 5))
+        let rest = app.buttons.matching(NSPredicate(format: "label CONTAINS 'more today'")).firstMatch
+        XCTAssert(rest.exists)
+        XCTAssert(rest.label.contains("need you") || rest.label.contains("needs you"), rest.label)
+        XCTAssertFalse(row("Expense report").exists)
+        rest.tap()
+        XCTAssert(row("Expense report").waitForExistence(timeout: 3))
+        // Leaving folds it again.
+        app.buttons["Lists"].firstMatch.tap()
+        pause()
+        row("Today").tap()
+        XCTAssert(rest.waitForExistence(timeout: 3))
+        XCTAssertFalse(row("Expense report").exists)
+    }
+
     func testSwipingAProjectAwayAndPuttingItBack() {
         let r = row("Q1 Roadmap"), from = r.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
         from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: 350, thenHoldForDuration: 0.1)

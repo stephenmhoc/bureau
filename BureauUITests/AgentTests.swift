@@ -9,7 +9,7 @@ final class AgentTests: XCTestCase {
 
     private func launch(_ list: String = "today", mode: String = "work", _ more: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleList", list, "-BureauSampleAgents", mode] + more
+        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleRest", "YES", "-BureauSampleList", list, "-BureauSampleAgents", mode] + more
         app.launch()
     }
 

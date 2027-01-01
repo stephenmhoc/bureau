@@ -202,6 +202,8 @@ extension ScreenModel {
                 if let rule = d.rule { setRepeat([id], rule) }
             }
         }
+        // Once it has its date: it may not be for today at all.
+        session.reveal([made].compactMap(\.self))
         return made
     }
 

@@ -44,7 +44,7 @@ enum PrintList {
             p.headIndent = 18
             out.append(NSAttributedString(string: string + "\n", attributes: [.font: font, .foregroundColor: colour, .paragraphStyle: p]))
         }
-        // What's on screen: the search results in their groups, All Projects' projects, or the list.
+        // What's on screen, and the rest of Today when it's folded: the search results in their groups, All Projects' projects, or the list.
         let title = model.isSearching ? "Results for “\(model.searchText)”" : model.list.title(in: s)
         add(title, .systemFont(ofSize: 20, weight: .bold), after: 12)
         if model.list == .allProjects, !model.isSearching {
@@ -56,7 +56,7 @@ enum PrintList {
         }
         let sections: [(kind: ListSection.Kind?, title: String?, todos: [Todo])] = model.isSearching
             ? SearchGroup.make(model.visibleTodos, library: model.library).map { (nil, $0.title, $0.todos) }
-            : model.content.sections.map { ($0.kind, $0.title, $0.todos) }
+            : model.unfolded.sections.map { ($0.kind, $0.title, $0.todos) }
         for section in sections where !section.todos.isEmpty {
             if let title = section.title {
                 add(title, .systemFont(ofSize: 13, weight: .semibold), .darkGray, after: 6)

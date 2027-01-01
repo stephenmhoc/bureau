@@ -25,7 +25,11 @@ public final class ListSession {
     @ObservationIgnored public weak var undo: UndoManager?
 
     public var list: ListID {
-        didSet { if list != oldValue, logMode == .immediately { logCompleted() } }
+        didSet {
+            guard list != oldValue else { return }
+            showsRest = false
+            if logMode == .immediately { logCompleted() }
+        }
     }
 
     /// Things' "Move completed items to Logbook" setting: when done rows leave the lists for the Logbook.
@@ -61,6 +65,8 @@ public final class ListSession {
     /// Things' "Group to-dos in the Today list by project or area" setting. It changes only how Today is shown: the
     /// order underneath is the same `todayKey` either way, so turning it off brings back the order from before.
     public var groupsToday = false
+    /// Whether Today shows what isn't in Focus. Folded again on leaving it, and every morning. See `folded`.
+    public var showsRest = false
     /// Which of the list's to-dos the window shows, when it filters them (Today by tag, a project's later ones hidden).
     /// Dropping and moving count only these.
     @ObservationIgnored public var shows: (Todo) -> Bool = { _ in true }
@@ -93,6 +99,18 @@ public final class ListSession {
     /// The list as shown, with done rows kept.
     public var content: ListContent {
         list == .trash ? library.trash() : library.list(list, completedSince: completedSince, groupsToday: groupsToday)
+    }
+
+    /// `content`, or what a window makes of it, as Today shows it: Focus, then the rest in one line until that's opened. Only for
+    /// showing: where things go depends on the whole list.
+    public func folded(_ content: ListContent, keeping shown: UUID? = nil) -> ListContent {
+        list == .today ? content.foldingRest(isOpen: showsRest, keeping: shown, today: library.today) : content
+    }
+
+    /// Brings out the rest of Today when one of these is folded away in it: what was just put there is never out of sight.
+    public func reveal(_ ids: [UUID]) {
+        let shown = Set(folded(content).allTodos.map(\.id))
+        if content.allTodos.contains(where: { ids.contains($0.id) && !shown.contains($0.id) }) { showsRest = true }
     }
 
     /// Logs the done rows now: they leave the list for the Logbook, in every window that keeps them.
@@ -133,6 +151,7 @@ public final class ListSession {
     private func libraryChanged() {
         if library.today != shownDay {
             shownDay = library.today
+            if showsRest { animating { showsRest = false } }
             if logMode != .manually {
                 logCompleted()
                 return
@@ -326,6 +345,7 @@ public final class ListSession {
                 made.append(id)
             }
         }
+        reveal(made)
         return made
     }
 
@@ -349,6 +369,7 @@ public final class ListSession {
             if list == .today, let kind { library.setFocus(ids, kind == .focus, undo: undo) }
             if let kind, above != nil || below != nil { reorder(ids, after: above, before: below, in: kind) }
         }
+        reveal(ids)
     }
 
     // MARK: Changing to-dos
@@ -440,6 +461,17 @@ public final class ListSession {
             if !moving.isEmpty { reorder(moving.map(\.id), after: after, before: before, in: kind) }
         }
         return true
+    }
+
+    /// To-dos dropped on the line for the rest of Today leave Focus, for This Evening if that's when they are. Others come into Today.
+    public func takeOutOfFocus(_ ids: [UUID]) {
+        let todos = ids.compactMap(library.snapshot.todo)
+        guard list == .today, !todos.isEmpty else { return }
+        group("Move") {
+            let tonight = todos.filter { $0.focus && $0.evening }
+            library.setFocus(tonight.map(\.id), false, undo: undo)
+            regroup(todos.filter { !($0.focus && $0.evening) }, into: .plain, after: nil, before: nil)
+        }
     }
 
     /// The section's rows on either side of a place among the shown ones: just below the shown row above it, or just

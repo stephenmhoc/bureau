@@ -7,7 +7,7 @@ final class LagTests: XCTestCase {
 
     private func launch(_ list: String) {
         app = XCUIApplication()
-        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleList", list, "-BureauHitches", ProcessInfo.processInfo.environment["LAG_FILE"] ?? "/dev/null"]
+        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleRest", "YES", "-BureauSampleList", list, "-BureauHitches", ProcessInfo.processInfo.environment["LAG_FILE"] ?? "/dev/null"]
         app.launch()
         mark("== \(name.components(separatedBy: " ").last ?? "")")
         Thread.sleep(forTimeInterval: 1.5)

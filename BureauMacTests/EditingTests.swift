@@ -189,6 +189,36 @@ struct EditingTests {
         #expect(!model.isEditing && model.selection.isEmpty)
     }
 
+    @Test func todayFoldsWhatIsNotInFocus() throws {
+        let f = try #require(library.addTodo("f", at: .today(evening: false))), a = try #require(library.addTodo("a", at: .today(evening: false)))
+        library.setFocus([f], true)
+        model.go(to: .today)
+        #expect(model.content.allTodos.map(\.id) == [f] && model.unfolded.allTodos.count == 2)
+        model.toggleRest()
+        #expect(model.content.allTodos.map(\.id) == [f, a])
+        model.selection = [f, a]
+        model.toggleRest()
+        #expect(model.selection == [f], "nothing stays selected out of sight")
+        // One opened from elsewhere shows, and folds away when it closes.
+        model.open(a)
+        #expect(model.expanded == a && model.content.allTodos.map(\.id) == [f, a])
+        model.collapse()
+        #expect(model.content.allTodos.map(\.id) == [f])
+        // Out of Focus and out of sight, so not selected either.
+        library.setFocus([a], true)
+        model.selection = [a]
+        model.takeOutOfFocus([a])
+        #expect(model.content.allTodos.map(\.id) == [f] && model.selection.isEmpty)
+        // A new one is never folded away.
+        model.newTodo()
+        model.draft?.title = "new"
+        model.collapse()
+        #expect(model.content.allTodos.map(\.title).contains("new"))
+        model.toggleRest()
+        model.newRepeatingTodo()
+        #expect(model.session.showsRest)
+    }
+
     @Test func theOnlyToDoOfASectionKeepsItsSection() throws {
         library.addTodo("a", at: .today(evening: false))
         let b = try #require(library.addTodo("b", at: .today(evening: true)))

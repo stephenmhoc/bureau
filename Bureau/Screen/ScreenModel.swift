@@ -31,7 +31,10 @@ final class ScreenModel {
             commitDraft()
             closeCard()
             stopSelecting()
-            if let shown { session.list = shown }
+            guard let shown else { return }
+            // On arriving, as it's still on its way out when it's left.
+            if oldValue == nil { session.showsRest = false }
+            session.list = shown
         }
     }
 
@@ -78,6 +81,8 @@ final class ScreenModel {
     @ObservationIgnored var cardFrames: [EditorRequest.Kind?: CGRect] = [:]
     /// Where what's being dragged (the add button or to-dos) would go if let go now.
     var insertion: Insertion?
+    /// Where the line for the rest of Today is, for what's dragged onto it.
+    @ObservationIgnored var restFrame: CGRect?
     /// The to-dos picked up in this window, shown faintly where they were.
     var lifted: Set<UUID> = []
     /// Rows on their way past others to another place in the list, which they go over.
@@ -100,6 +105,8 @@ final class ScreenModel {
         /// The rows either side, which make a little room.
         var above: UUID?
         var below: UUID?
+        /// On the line for the rest of Today, rather than between rows.
+        var isOnRest = false
     }
 
     var undo: UndoManager? {
@@ -130,8 +137,11 @@ final class ScreenModel {
         }
     }
 
-    /// The list as shown, with the open card where it was opened.
-    var content: ListContent {
+    /// The list as shown: Today with what isn't in Focus folded away, and the open card where it was opened.
+    var content: ListContent { session.folded(unfolded, keeping: openTodo) }
+
+    /// The whole list, with the open card where it was opened.
+    private var unfolded: ListContent {
         guard let openTodo, let cardSpot, let todo = library.snapshot.todo(openTodo) else { return session.content }
         return cardSpot.placing(todo, in: session.content)
     }
@@ -309,7 +319,7 @@ final class ScreenModel {
         // First, or the keyboard goes in one frame along with the field it was for, instead of sliding away.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         // It goes to where it now belongs, if what was changed on it gave it another place.
-        let goes = openTodo.map { ListLayoutKey(content) == ListLayoutKey(session.content) ? [] : [$0] } ?? []
+        let goes = openTodo.map { ListLayoutKey(content) == ListLayoutKey(session.folded(session.content)) ? [] : [$0] } ?? []
         move(goes, cardAnimation) {
             commitDraft(confirmed: confirmed)
             closeCard()
@@ -483,6 +493,26 @@ final class ScreenModel {
     func undoLast() {
         guard let undo, undo.canUndo else { return }
         Self.animated { undo.undo() }
+    }
+
+    /// Brings out the to-dos in Today that aren't in Focus, or folds them away.
+    func toggleRest() {
+        Self.animated { session.showsRest.toggle() }
+        deselectHidden()
+    }
+
+    /// Nothing stays selected once it's folded away.
+    func deselectHidden() {
+        guard isSelecting, content.rest?.isOpen == false else { return }
+        selection.formIntersection(content.allTodos.map(\.id))
+        if selection.isEmpty { stopSelecting() }
+    }
+
+    /// Dropped on the line for the rest of Today.
+    func takeOutOfFocus(_ ids: [UUID]) {
+        flushEdits()
+        Self.animated { session.takeOutOfFocus(ids) }
+        deselectHidden()
     }
 
     func selectAll() { selection = Set(content.allTodos.map(\.id)) }

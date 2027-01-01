@@ -9,7 +9,7 @@ final class GestureTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
-        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleList", "today"]
+        app.launchArguments = ["-BureauSampleData", "YES", "-BureauSampleRest", "YES", "-BureauSampleList", "today"]
         app.launch()
         XCTAssert(row("Roadmap review").waitForExistence(timeout: 10))
     }
@@ -112,6 +112,10 @@ final class GestureTests: XCTestCase {
         app.typeText("Typed all of it\n")
         XCTAssert(row("Typed all of it").waitForExistence(timeout: 3))
         app.typeKey("2", modifierFlags: .command)
+        // Folded again on coming back.
+        XCTAssert(row("Renew passport").waitForExistence(timeout: 3))
+        XCTAssertFalse(row("Roadmap review").exists)
+        app.typeKey("r", modifierFlags: [.command, .control])
         XCTAssert(row("Roadmap review").waitForExistence(timeout: 3))
     }
 

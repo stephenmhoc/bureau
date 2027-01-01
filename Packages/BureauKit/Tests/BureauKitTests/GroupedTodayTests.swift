@@ -45,6 +45,48 @@ struct GroupedTodayTests {
     }
     var flat: [String] { library.list(.today).allTodos.map(\.title) }
 
+    @Test func theRestFoldsIntoOneLineUnderFocus() throws {
+        let f = try add("f", .project(site)), w = try add("w", .project(site)), g = try add("g", .project(garden)), e = try add("e", .project(garden), evening: true)
+        func shown(_ open: UUID? = nil) -> [String] { session.folded(session.content, keeping: open).allTodos.map(\.title) }
+        func rest(_ open: UUID? = nil) -> RestOfToday? { session.folded(session.content, keeping: open).rest }
+        // With nothing in Focus it's all of Today.
+        #expect(Set(shown()) == ["f", "w", "g", "e"] && rest() == nil)
+
+        library.setFocus([f], true)
+        library.setDeadline(w, library.today.adding(days: -1, calendar: library.calendar))
+        library.setDeadline(g, library.today)
+        #expect(shown() == ["f"] && rest()?.title == "3 more today" && rest()?.deadlineTexts == ["1 late", "1 due"] && rest()?.needMeText == nil)
+        // The open card stays, and isn't counted.
+        #expect(shown(e) == ["f", "e"] && rest(e)?.count == 2)
+
+        session.showsRest = true
+        #expect(Set(shown()) == ["f", "w", "g", "e"] && rest()?.isOpen == true && rest()?.count == 3)
+        session.list = .inbox
+        session.list = .today
+        #expect(shown() == ["f"], "folded again on coming back")
+
+        session.reveal([f])
+        #expect(!session.showsRest, "it's in sight")
+        let copies = session.duplicate([w])
+        #expect(session.showsRest, "what was just made is in sight")
+        for id in copies { library.delete(RecordRef(.todo, id)) }
+        session.showsRest = false
+
+        // Dropped on the line: out of Focus, and still for this evening if it was.
+        library.setFocus([w], true)
+        library.set(RecordRef(.todo, e), ["focus": true])
+        session.takeOutOfFocus([w, e])
+        let (day, tonight) = (try #require(library.snapshot.todo(w)), try #require(library.snapshot.todo(e)))
+        #expect(!day.focus && !tonight.focus && tonight.evening && shown() == ["f"])
+
+        // Once Focus is done the rest comes back, while what was checked is still there.
+        library.complete(f)
+        #expect(Set(shown()) == ["f", "w", "g", "e"] && rest() == nil)
+        library.reopen(f)
+        for id in [w, g, e] { library.complete(id) }
+        #expect(rest() == nil, "no line for nothing")
+    }
+
     /// First in Today whichever way it's arranged, and it's only for as long as it's in Today.
     @Test func focusComesFirst() throws {
         let g = try add("g", .project(garden)), s = try add("s", .project(site)), e = try add("e", .area(home), evening: true)

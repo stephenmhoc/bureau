@@ -3,7 +3,7 @@ import BureauKit
 import UIKit
 
 /// Debug launch arguments for looking at a particular state with `-BureauSampleData YES`:
-/// `-BureauSampleList inbox|today|…|lists|project:Q1 Roadmap|area:Work|blog:Personal` (or todos, notes), `-BureauSampleOpen 2` (open the second row),
+/// `-BureauSampleList inbox|today|…|lists|project:Q1 Roadmap|area:Work|blog:Personal` (or todos, notes), `-BureauSampleOpen 2` (open the second row), `-BureauSampleRest YES` (Today unfolded),
 /// `-BureauSampleSelect 2,3`, `-BureauSampleNew YES`, `-BureauSampleType "Call Mom sat"` (into the new one), `-BureauSampleSearch YES`, `-BureauSampleEditor when`,
 /// `-BureauSampleLandscape YES` (iPad). Notes: `-BureauSampleNote Offsite` opens one, with `-BureauSampleTyping YES` for the
 /// keyboard and `-BureauSampleScroll 300`; `-BureauSampleBody One/nTwo_words` gives it that text, `-BureauSampleLong 100` makes it that many KB, `-BureauSampleNewNote YES`,
@@ -42,6 +42,7 @@ enum SampleLaunchOptions {
             }
         }
         notes(d, model)
+        if d.bool(forKey: "BureauSampleRest") { model.session.showsRest = true }
         let rows = model.content.allTodos
         let open = d.integer(forKey: "BureauSampleOpen")
         if rows.indices.contains(open - 1) { model.open(rows[open - 1].id) }

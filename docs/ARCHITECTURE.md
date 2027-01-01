@@ -158,7 +158,7 @@ Notes on the fields:
 - **`Todo.when`** is a day or null. `anytime`, and `someday` from before 0.6, are what older apps wrote for "sorted out of the
   Inbox without a date", and read as null: that's what having an area says now. Today's rules look only at days: one on or
   before today, or a deadline, brings a to-do into Today.
-  `focus` puts one in Today's first section, Focus, and nothing else: it doesn't bring one into Today, so setting it in an app
+  `focus` puts one in Today's first section, Focus (the apps fold the rest of Today into one line under it), and nothing else: it doesn't bring one into Today, so setting it in an app
   gives the to-do today's date too, and putting the to-do off clears it.
 - **`discarded`** marks a record taken away without reaching the Trash: a creation that was undone, or a repeating
   to-do's next copy, untouched, when the one before it is reopened. Deletion keeps a tombstone on the server, so the

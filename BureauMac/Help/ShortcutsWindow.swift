@@ -15,7 +15,7 @@ struct ShortcutsWindow: View {
         ("In a Note", [("Title / Heading / Subheading / Body", "⇧⌘T / ⇧⌘H / ⇧⌘J / ⇧⌘B"), ("Bold / Italic", "⌘B / ⌘I"), ("Strikethrough", "⇧⌘X"),
                        ("Add or Edit Link", "⌘K"), ("Link to a Note", ">>"), ("Open Link", "⌘-click"), ("Checklist", "⇧⌘L"), ("Bulleted / Numbered List", "⇧⌘7 / ⇧⌘9"), ("Quote", "⌘'"),
                        ("Indent / Outdent", "Tab / ⇧Tab"), ("Insert Table", "⌥⌘T"), ("Next / Previous Cell", "Tab / ⇧Tab"), ("Line Break in a Cell", "⌥Return"), ("Zoom", "⌘+ / ⌘- / ⌘0"), ("Find in Note", "⌘F"), ("Back to the List", "Esc")]),
-        ("Go", [("Inbox … Logbook", "⌘1 … ⌘5"), ("All Notes", "⌘6"), ("Show in Area", "⌘L"), ("Quick Find", "⌘F or start typing"), ("Search", "⌥⌘F"), ("Show Sidebar", "⌃⌘S")]),
+        ("Go", [("Inbox … Logbook", "⌘1 … ⌘5"), ("All Notes", "⌘6"), ("Show in Area", "⌘L"), ("Quick Find", "⌘F or start typing"), ("Search", "⌥⌘F"), ("Show the Rest of Today", "⌃⌘R"), ("Show Sidebar", "⌃⌘S")]),
     ]
 
     var body: some View {

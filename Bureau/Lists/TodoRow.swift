@@ -27,7 +27,7 @@ struct TodoRow: View {
             .frame(width: 23, height: 23)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .top, spacing: 6) {
-                    TodoMarks(todo: todo).imageScale(.small).lineHeight(.multiple(factor: 22 / 17))
+                    if list != .today { TodoMarks(todo: todo).imageScale(.small).lineHeight(.multiple(factor: 22 / 17)) }
                     if isForToday {
                         // As tall as a line, so it sits in the middle of the first one.
                         Text(" ").lineHeight(.multiple(factor: 22 / 17)).accessibilityHidden(true).frame(width: 16)

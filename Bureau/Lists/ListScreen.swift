@@ -52,6 +52,7 @@ struct ListScreen: View {
                             if isDraft(in: section, at: .after(todo.id)) { DraftItem(model: model) }
                         }
                         if isDraft(in: section, at: .end) { DraftItem(model: model) }
+                        if section.kind == .focus, let rest = content.rest { RestRow(rest: rest, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
                     }
                     if let d = model.draft, !content.sections.contains(where: { $0.kind == d.section }) { DraftItem(model: model) }
                     if model.session.list == .today, !content.suggested.isEmpty {
@@ -298,13 +299,13 @@ private struct TodoDropDelegate: DropDelegate {
         model.scrolledUnderDrag()
         let place = model.insertion
         model.dragEnded()
-        guard let place, let index = model.index(of: place) else { return false }
+        guard let place, let index = place.isOnRest ? 0 : model.index(of: place) else { return false }
         let providers = info.itemProviders(for: [.bureauTodos])
         Task {
             // What was dropped says what it is; what this window has lifted could be something else. All of them go
             // together, in the list's order, or the order they were picked up in when they're from elsewhere.
             let ids = await providers.todoIDs(), order = model.content.allTodos.map(\.id).filter(ids.contains)
-            if !ids.isEmpty { model.drop(order.count == ids.count ? order : ids, into: place.section, at: index) }
+            if place.isOnRest { model.takeOutOfFocus(ids) } else if !ids.isEmpty { model.drop(order.count == ids.count ? order : ids, into: place.section, at: index) }
         }
         return true
     }
@@ -424,6 +425,49 @@ struct SectionTitle: Equatable {
             (text, symbol, link) = (title, areaSymbol(title), .area(id))
         case .later: text = section.title ?? ""
         }
+    }
+}
+
+/// The line under Focus that stands for the rest of Today. Tapping it brings them out, or folds them away again.
+struct RestRow: View {
+    let rest: RestOfToday
+    let model: ScreenModel
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        Button { if model.isEditing { model.close() } else { model.toggleRest() } } label: {
+            let line = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 14))
+            line {
+                HStack(spacing: 14) {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Palette.metaIcon)
+                        .rotationEffect(.degrees(rest.isOpen ? 90 : 0)).frame(width: 23)
+                        .accessibilityHidden(true)
+                    Text(rest.title).foregroundStyle(Palette.muted).contentTransition(.numericText())
+                }
+                if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+                if !rest.isOpen {
+                    FlowLayout(spacing: 14, lineSpacing: 4) {
+                        if let text = rest.needMeText { Text(text).foregroundStyle(Palette.needsYou) }
+                        ForEach(rest.deadlineTexts, id: \.self) { Text($0).foregroundStyle(Palette.due) }
+                    }
+                    .fontWeight(.semibold)
+                    .transition(.opacity)
+                }
+            }
+            .font(.subheadline)
+            .padding(.vertical, textSize.isAccessibilitySize ? 10 : 0)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(model.insertion?.isOnRest == true ? Palette.blue.opacity(0.16) : .clear))
+        .overlay(alignment: .top) { Palette.separator.frame(height: 1).padding(.horizontal, 10) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.restFrame = $0 }
+        .onDisappear { model.restFrame = nil }
+        .onChange(of: rest, initial: true) { model.deselectHidden() }
+        .padding(.top, 8)
+        .accessibilityValue(rest.isOpen ? "Expanded" : "Collapsed")
     }
 }
 

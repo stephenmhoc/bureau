@@ -215,9 +215,53 @@ public struct ListContent: Sendable, Equatable {
     public var suggested: [Todo]
     /// Projects shown as rows in this list (an area).
     public var projects: [Project]
+    /// What a line under Focus stands for, in a Today that's been through `foldingRest`.
+    public var rest: RestOfToday?
 
     public var allTodos: [Todo] { sections.flatMap(\.todos) }
     public var count: Int { sections.reduce(0) { $0 + $1.todos.count } }
+}
+
+/// Today's open to-dos that aren't in Focus, as one line says them. What can't wait is counted apart, so that folding them away
+/// never hides it.
+public struct RestOfToday: Sendable, Equatable {
+    public var count = 0
+    public var needMe = 0
+    /// Past their deadline, and due today.
+    public var late = 0, due = 0
+    /// Whether they show under the line.
+    public var isOpen: Bool
+
+    /// "6 more today".
+    public var title: String { "\(count) more today" }
+    /// "2 need you": nil for none.
+    public var needMeText: String? { needMe == 0 ? nil : needMe == 1 ? "1 needs you" : "\(needMe) need you" }
+    /// "1 late", "2 due".
+    public var deadlineTexts: [String] { [(late, "late"), (due, "due")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" } }
+}
+
+public extension ListContent {
+    /// Today with everything below Focus folded into one line, or with that line above it when `isOpen`. As it was while nothing
+    /// open is in Focus: then it's all of Today.
+    /// - Parameter shown: the to-do open as a card, which stays.
+    func foldingRest(isOpen: Bool, keeping shown: UUID? = nil, today: Day) -> ListContent {
+        guard let focus = sections.first(where: { $0.kind == .focus }), focus.todos.contains(where: \.isOpen) else { return self }
+        var c = self, rest = RestOfToday(isOpen: isOpen)
+        for t in sections where t.kind != .focus { for t in t.todos where t.isOpen && (isOpen || t.id != shown) {
+            rest.count += 1
+            if t.needsMe { rest.needMe += 1 }
+            if let d = t.deadline, d <= today { if d < today { rest.late += 1 } else { rest.due += 1 } }
+        } }
+        guard rest.count > 0 else { return self }
+        c.rest = rest
+        // The line takes the place of Also Today.
+        for i in c.sections.indices where c.sections[i].kind == .plain { c.sections[i].title = nil }
+        if !isOpen {
+            for i in c.sections.indices where c.sections[i].kind != .focus { c.sections[i].todos.removeAll { $0.id != shown } }
+            c.sections.removeAll { $0.kind != .focus && $0.todos.isEmpty }
+        }
+        return c
+    }
 }
 
 public extension LibrarySnapshot {

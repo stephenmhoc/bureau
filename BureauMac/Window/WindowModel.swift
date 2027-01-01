@@ -125,7 +125,7 @@ final class WindowModel {
         set {
             guard newValue != openCard else { return }
             let shown = session.content
-            let visible = content.allTodos
+            let visible = unfolded.allTodos
             let newValue = isSearching ? nil : newValue.flatMap { id in visible.contains { $0.id == id } ? id : nil }
             closeCardText()
             cardSpot = newValue.flatMap { CardSpot(of: $0, in: shown) }
@@ -155,6 +155,8 @@ final class WindowModel {
     /// The window, and the open card's view, for `WindowEvents`.
     @ObservationIgnored weak var window: NSWindow?
     @ObservationIgnored var cardView: WeakView?
+    /// The click being handled closed a card or a new to-do, which is all it should do on the line for the rest of Today.
+    @ObservationIgnored var clickClosedCard = false
     var searchText = "" {
         // Results have no cards or new to-dos in them, nor a note over the list.
         didSet {
@@ -297,9 +299,25 @@ final class WindowModel {
     /// The tag filtering the list now. One no row has any more filters nothing.
     var activeTag: String? { tagFilter.flatMap { filterTags.contains($0) ? $0 : nil } }
 
-    /// The list as shown: filtered by tag, or without a project's later to-dos when they're hidden. The open card stays.
-    /// Everything that goes by what's on screen (the selection, the next row, printing) reads this.
-    var content: ListContent {
+    /// The list as shown: filtered, and Today with what isn't in Focus folded away. The open card stays.
+    /// Everything that goes by what's on screen (the selection, the next row) reads this.
+    var content: ListContent { session.folded(unfolded, keeping: openCard) }
+
+    /// Brings out the to-dos in Today that aren't in Focus, or folds them away.
+    func toggleRest() {
+        Self.animated { session.showsRest.toggle() }
+        deselectHidden()
+    }
+
+    /// Nothing stays selected once it's folded away.
+    func deselectHidden() {
+        guard !isSearching, content.rest?.isOpen == false else { return }
+        let shown = selection.intersection(content.allTodos.map(\.id))
+        if shown != selection { selection = shown }
+    }
+
+    /// The list filtered by tag, or without a project's later to-dos when they're hidden, with nothing folded: what's printed.
+    var unfolded: ListContent {
         var c = wholeContent
         let tag = activeTag
         for i in c.sections.indices { c.sections[i].todos.removeAll { !isShown($0, tag: tag) } }
@@ -416,7 +434,7 @@ final class WindowModel {
     /// Opens a to-do's card. One this list has no card for (a search result, or a project's logged to-do) opens in its
     /// own list.
     func open(_ id: UUID) {
-        if isSearching || !content.allTodos.contains(where: { $0.id == id }) { reveal(id) } else { openCard(id) }
+        if isSearching || !unfolded.allTodos.contains(where: { $0.id == id }) { reveal(id) } else { openCard(id) }
     }
 
     private func openCard(_ id: UUID) {
@@ -502,8 +520,12 @@ final class WindowModel {
 
     /// New to-dos in a list filtered by tag get the tag, or they'd vanish at once.
     func addTodos(_ titles: [String], at placement: TodoPlacement, after: UUID?, section: ListSection.Kind, notes: String = "") -> [UUID] {
-        guard let tag = activeTag else { return session.add(titles, at: placement, after: after, section: section, notes: notes) }
         var ids: [UUID] = []
+        defer { session.reveal(ids) }
+        guard let tag = activeTag else {
+            ids = session.add(titles, at: placement, after: after, section: section, notes: notes)
+            return ids
+        }
         groupUndo(titles.count == 1 ? "New To-Do" : "New To-Dos") {
             ids = session.add(titles, at: placement, after: after, section: section, notes: notes)
             for id in ids { library.setTags(id, [tag], undo: undo) }
@@ -571,6 +593,13 @@ final class WindowModel {
         let ids = commandTargets()
         guard !ids.isEmpty else { return }
         Self.animated { session.perform { library.setFocus(ids, on, undo: undo) } }
+    }
+
+    /// Dropped on the line for the rest of Today.
+    func takeOutOfFocus(_ ids: [UUID]) {
+        flushEdits()
+        Self.animated { session.takeOutOfFocus(ids) }
+        deselectHidden()
     }
 
     /// Whether everything a command acts on is in Focus already.

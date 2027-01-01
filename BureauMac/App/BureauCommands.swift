@@ -208,6 +208,9 @@ struct BureauCommands: Commands {
 
         // Things has no Go menu: its lists are under View › Go To.
         CommandGroup(before: .sidebar) {
+            Button(model?.session.showsRest == true ? "Hide the Rest of Today" : "Show the Rest of Today") { model?.toggleRest() }
+                .keyboardShortcut("r", modifiers: [.command, .control])
+                .disabled(model?.isSearching == true || model?.noteEditor != nil || model?.content.rest == nil)
             Menu("Go To") {
                 ForEach(Array(ListID.builtIn.enumerated()), id: \.offset) { i, id in
                     let button = Button(id.title(in: LibrarySnapshot())) { run { $0.go(to: id) } }.disabled(!canOpen || model.map { !id.exists(in: $0.library) } == true)

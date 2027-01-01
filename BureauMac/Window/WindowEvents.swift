@@ -39,11 +39,13 @@ extension WindowModel {
     func handle(_ event: NSEvent) -> Bool {
         guard let window, event.window === window, window.attachedSheet == nil else { return false }
         if event.type == .leftMouseDown {
+            clickClosedCard = false
             if isEditing, let card = cardView?.view, card.window === window {
                 let frame = card.convert(card.bounds, to: nil)
                 if !frame.contains(event.locationInWindow) {
                     let before = keyboardOwner
                     collapse(refocusingList: false)
+                    clickClosedCard = true
                     // The list has the keyboard again, unless the click gave it to something else, such as the search field.
                     Task {
                         if keyboardOwner === before || window.firstResponder === window { listFocusRequest += 1 }
