@@ -49,13 +49,6 @@ public enum NoteKind: String, Sendable, CaseIterable {
     public static func isJournal(_ kind: String?) -> Bool { [journal.rawValue, nightlyNote.rawValue].contains(kind) }
 }
 
-/// How much a to-do matters next to others, whenever it's to be done. Missing for none.
-public enum Priority: String, Sendable, CaseIterable, Comparable {
-    case low, medium, high
-    private var rank: Int { switch self { case .low: 1; case .medium: 2; case .high: 3 } }
-    public static func < (a: Self, b: Self) -> Bool { a.rank < b.rank }
-}
-
 public enum Schema {
     /// The pseudo-field that holds deletion. Deleting and restoring are writes to it, so they follow the same clock rules.
     public static let deleted = "_deleted"
@@ -118,7 +111,6 @@ public enum Schema {
             FieldSpec("evening", .bool),
             // One of the few that matter today, first in Today.
             FieldSpec("focus", .bool),
-            FieldSpec("priority", .oneOf(Priority.allCases.map(\.rawValue))),
             FieldSpec("deadline", .day),
             FieldSpec("reminder", .timestamp),
             FieldSpec("area", .ref(.area)),

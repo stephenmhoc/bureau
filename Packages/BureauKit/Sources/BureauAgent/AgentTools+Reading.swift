@@ -17,7 +17,6 @@ extension AgentTools {
         if project == nil, list?.listID != t.area.map(ListID.area) { f["area"] = s.area(t.area).map { .string($0.title) } }
         if !t.tags.isEmpty { f["tags"] = .array(t.tags.map(Value.string)) }
         if t.focus { f["focus"] = true }
-        f["priority"] = t.priority.map { .string($0.rawValue) }
         if t.needsYou { f["needs_owner"] = true }
         f["by"] = t.agentName.map(Value.string)
         f["given_to"] = t.assignee.map(Value.string)
@@ -69,7 +68,6 @@ extension AgentTools {
         f["when"] = t.when.map { .string($0.description) }
         if t.evening { f["evening"] = true }
         if t.focus { f["focus"] = true }
-        f["priority"] = t.priority.map { .string($0.rawValue) }
         f["deadline"] = t.deadline.map { .string($0.description) }
         f["reminder"] = t.reminder.map { .string(local($0)) }
         f["project"] = name(project, s.project(project)?.title)

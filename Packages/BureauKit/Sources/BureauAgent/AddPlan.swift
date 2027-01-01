@@ -11,9 +11,8 @@ public struct AddRequest: Sendable, Equatable {
     public var deadline: String?
     public var tags: [String]
     public var repeats: String?
-    public var priority: String?
 
-    public init(text: String, notes: String? = nil, list: String? = nil, when: String? = nil, deadline: String? = nil, tags: [String] = [], repeats: String? = nil, priority: String? = nil) {
+    public init(text: String, notes: String? = nil, list: String? = nil, when: String? = nil, deadline: String? = nil, tags: [String] = [], repeats: String? = nil) {
         self.text = text
         self.notes = notes
         self.list = list
@@ -21,7 +20,6 @@ public struct AddRequest: Sendable, Equatable {
         self.deadline = deadline
         self.tags = tags
         self.repeats = repeats
-        self.priority = priority
     }
 }
 
@@ -109,10 +107,6 @@ public enum AddPlanner {
                     fields["reminder"] = .string(ISO8601DateFormatter().string(from: at))
                 }
             }
-        }
-        if let p = r.priority?.trimmingCharacters(in: .whitespaces).lowercased(), p != "none" {
-            guard let priority = Priority(rawValue: p) else { throw CLIError.usage("--priority is high, medium, low or none.") }
-            fields["priority"] = .string(priority.rawValue)
         }
         let repeats = r.repeats?.trimmingCharacters(in: .whitespaces)
         if let repeats {

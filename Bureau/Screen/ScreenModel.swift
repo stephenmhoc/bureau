@@ -80,6 +80,9 @@ final class ScreenModel {
     var insertion: Insertion?
     /// The to-dos picked up in this window, shown faintly where they were.
     var lifted: Set<UUID> = []
+    /// Rows on their way past others to another place in the list, which they go over.
+    private(set) var moving: Set<UUID> = []
+    @ObservationIgnored private var moves = 0
     /// Which way the list should scroll under a drag held near its top or bottom.
     var autoscroll = 0
     /// The list's visible part, and the add button, in the window.
@@ -114,6 +117,17 @@ final class ScreenModel {
     /// Runs a change that moves, adds or removes rows, so they slide into place. Reduce Motion turns it off.
     static func animated<T>(_ body: () -> T) -> T {
         withAnimation(Motion.rows(reduce: UIAccessibility.isReduceMotionEnabled)) { body() }
+    }
+
+    /// Runs a change that takes `ids` past other rows. They stay solid and on top until they're there.
+    func move(_ ids: [UUID], _ animation: Animation? = Motion.rows(reduce: UIAccessibility.isReduceMotionEnabled), _ body: () -> Void) {
+        moving.formUnion(ids)
+        moves += 1
+        let this = moves
+        withAnimation(animation, completionCriteria: .logicallyComplete, body) { [self] in
+            // Unless others have set off since.
+            if moves == this, !moving.isEmpty { withAnimation(.easeOut(duration: 0.12)) { moving = [] } }
+        }
     }
 
     /// The list as shown, with the open card where it was opened.
@@ -294,7 +308,9 @@ final class ScreenModel {
     func close(confirmed: Bool = false) {
         // First, or the keyboard goes in one frame along with the field it was for, instead of sliding away.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        withAnimation(cardAnimation) {
+        // It goes to where it now belongs, if what was changed on it gave it another place.
+        let goes = openTodo.map { ListLayoutKey(content) == ListLayoutKey(session.content) ? [] : [$0] } ?? []
+        move(goes, cardAnimation) {
             commitDraft(confirmed: confirmed)
             closeCard()
         }

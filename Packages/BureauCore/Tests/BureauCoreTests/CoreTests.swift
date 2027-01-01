@@ -132,7 +132,7 @@ import Testing
 
     @Test func whatAnAgentAddsStartsOpenOrSuggested() throws {
         for state: Value in ["open", "suggested"] {
-            try AccessCheck.check(agentOp("scout", .todo, .create(["title": "Read", "state": state, "priority": "high"])), agent: scout, existing: nil, placement: .init(area: work))
+            try AccessCheck.check(agentOp("scout", .todo, .create(["title": "Read", "state": state])), agent: scout, existing: nil, placement: .init(area: work))
         }
         for f: Fields in [["state": "completed"], ["state": "open", "sortKey": "V"], ["state": "open", "focus": true]] {
             #expect(throws: OpError.self) {
@@ -207,7 +207,7 @@ import Testing
         #expect(throws: OpError.self) { try check(tidy, mine) }
         p.permissions.insert(.update(.todos, .yours))
         try check(tidy, mine)
-        try check(.set(["when": "2027-01-04", "title": "x", "notes": "x", "priority": "low"]), mine)
+        try check(.set(["when": "2027-01-04", "title": "x", "notes": "x"]), mine)
         for f: Fields in [["state": "completed"], ["sortKey": "V"], ["assignee": "claude-code"]] {
             #expect(throws: OpError.self) { try check(.set(f), mine) }
         }

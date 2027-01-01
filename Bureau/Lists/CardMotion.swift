@@ -5,6 +5,8 @@ import SwiftUI
 /// grows it rather than swapping it in.
 struct CardSurface: View {
     let isRaised: Bool
+    /// Passing over other rows, which mustn't show through it.
+    var isMoving = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: isRaised ? 18 : 12, style: .continuous)
@@ -12,7 +14,7 @@ struct CardSurface: View {
             .fill(Palette.trayRow)
             .overlay { shape.strokeBorder(Palette.rim, lineWidth: 0.5) }
             .shadow(color: .black.opacity(isRaised ? 0.16 : 0), radius: isRaised ? 15 : 2, y: isRaised ? 10 : 1)
-            .opacity(isRaised ? 1 : 0)
+            .opacity(isRaised || isMoving ? 1 : 0)
     }
 }
 
@@ -26,7 +28,7 @@ struct TodoItem: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isOpen = model.openTodo == todo.id
+        let isOpen = model.openTodo == todo.id, isMoving = model.moving.contains(todo.id)
         ZStack(alignment: .top) {
             // One takes over from the other in a single frame, at the same spot, and then moves: crossfading them showed
             // the title twice.
@@ -38,7 +40,7 @@ struct TodoItem: View {
         }
         .frame(maxWidth: .infinity, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: isOpen ? 18 : 12, style: .continuous))
-        .background { CardSurface(isRaised: isOpen) }
+        .background { CardSurface(isRaised: isOpen, isMoving: isMoving) }
         .modifier(SwipeRow(isEnabled: !model.isSelecting && !model.isEditing && model.session.list != .trash,
                            when: { model.edit(.when, [todo.id]) }, select: { model.select(todo.id) }))
         .padding(.horizontal, isOpen ? -6 : 0)
@@ -48,7 +50,7 @@ struct TodoItem: View {
         .animation(Motion.release(reduce: reduceMotion), value: parting)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.setFrame($0, of: todo.id, from: place) }
         .onDisappear { model.removeFrame(of: todo.id, from: place) }
-        .zIndex(isOpen ? 1 : 0)
+        .zIndex(isOpen || isMoving ? 1 : 0)
     }
 
     private func settling(from y: CGFloat) -> AnyTransition {

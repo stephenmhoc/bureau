@@ -270,10 +270,10 @@ struct AgentWorkTests {
         #expect(try await tidy(["id": .ref(a), "list": "home"], ["id": .ref(b), "list": "nowhere"])["error"]?.string?.hasPrefix("Change 2: ") == true)
         #expect(try await tidy(["id": .ref(reminded), "when": "2027-01-06"])["error"]?.string?.contains("reminder") == true)
         #expect(t.server.pushes == 0)
-        #expect(try await tidy(["id": .ref(a), "list": "home", "tags": .array(["errand"]), "priority": "high"], ["id": .ref(b), "list": "inbox", "deadline": "2027-02-01"])["changed"] == 2)
+        #expect(try await tidy(["id": .ref(a), "list": "home", "tags": .array(["errand"])], ["id": .ref(b), "list": "inbox", "deadline": "2027-02-01"])["changed"] == 2)
         try t.syncMac()
         let s = Library(store: t.mac).snapshot
-        #expect(s.todo(a)?.area == area && s.todo(a)?.inInbox == false && s.todo(a)?.tags == ["errand"] && s.todo(a)?.priority == .high)
+        #expect(s.todo(a)?.area == area && s.todo(a)?.inInbox == false && s.todo(a)?.tags == ["errand"])
         #expect(s.todo(b)?.inInbox == true && s.todo(b)?.deadline?.description == "2027-02-01")
         t.server.policy.permissions.subtract(may("update.todos.yours", "update.todos.others"))
         try await t.link.identify()
@@ -297,7 +297,7 @@ struct AgentWorkTests {
         try t.syncMac()
         #expect(Library(store: t.mac).snapshot.todos.filter(\.focus).map(\.id) == [b])
         // One that's as it should be already is no reason to refuse the rest.
-        #expect(try await tidy(["id": .ref(b), "focus": true], ["id": .ref(a), "priority": "low"])["done"] == true)
+        #expect(try await tidy(["id": .ref(b), "focus": true], ["id": .ref(a), "tags": .array(["x"])])["done"] == true)
         #expect(try await t.call("update_todo", ["id": .ref(b), "focus": true])["focus"] == true)
         func offers(_ tool: String) async throws -> Bool {
             let input = try #require(try await AgentTools(t.link).tools().first { $0.name == tool }).input

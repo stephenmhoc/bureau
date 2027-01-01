@@ -126,14 +126,8 @@ private struct CardChips: View {
                 ChipLabel(text: "Focus", symbol: "target", tint: Palette.focus, isOn: todo.focus)
             }
             .buttonStyle(ChipStyle())
-            .landing(todo.focus ? "on" : nil)
+            .modifier(Switched(isOn: todo.focus))
             .accessibilityRepresentation { Toggle("Focus", isOn: Binding { todo.focus } set: { model.setFocus([todo.id], $0) }) }
-            Menu { PriorityItems(todos: [todo]) { model.setPriority([todo.id], $0) } } label: {
-                ChipLabel(text: todo.priority?.title ?? "Priority", symbol: "exclamationmark", tint: todo.priority?.color ?? Palette.ink)
-            }
-            .landing(todo.priority?.rawValue)
-            .accessibilityLabel("Priority")
-            .accessibilityValue(todo.priority?.title ?? "None")
         }
         chip(.tags, value: todo.tags.isEmpty ? nil : todo.tags.joined(separator: ", "), name: "Tags", "tag") {
             model.setTags(todo.id, [])
@@ -222,6 +216,8 @@ struct ChipLabel: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(isOn ? tint : Palette.pill))
+        // On or off in the very next frame. Faded, its words went the colour of what's behind them halfway, and it looked slow.
+        .animation(nil, value: isOn)
     }
 }
 
@@ -232,6 +228,20 @@ struct ChipStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.94 : 1)
             .opacity(configuration.isPressed ? 0.75 : 1)
             .animation(EditMotion.chip, value: configuration.isPressed)
+    }
+}
+
+/// A chip that's on or off: it swells as it's switched, as a checkbox does, with a tap. Never smaller first, which reads as waiting.
+private struct Switched: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .keyframeAnimator(initialValue: 1.0, trigger: isOn) { view, scale in view.scaleEffect(scale) } keyframes: { _ in
+                CubicKeyframe(UIAccessibility.isReduceMotionEnabled ? 1 : 1.07, duration: Motion.Pop.swell)
+                CubicKeyframe(1, duration: Motion.Pop.settle)
+            }
+            .sensoryFeedback(.impact(flexibility: .soft), trigger: isOn)
     }
 }
 

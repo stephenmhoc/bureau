@@ -199,7 +199,6 @@ struct TodoMenu: View {
             if todos.contains(where: \.isOpen) {
                 let open = todos.filter(\.isOpen), isFocus = !open.isEmpty && open.allSatisfy(\.focus)
                 Button(isFocus ? "Remove from Focus" : "Focus", systemImage: "target") { model.setFocus(ids, !isFocus) }
-                Menu("Priority", systemImage: "exclamationmark") { PriorityItems(todos: todos) { model.setPriority(ids, $0) } }
             }
             Button("When…", systemImage: "calendar") { model.edit(.when, ids) }
             Button("Deadline…", systemImage: "flag") { model.edit(.deadline, ids) }

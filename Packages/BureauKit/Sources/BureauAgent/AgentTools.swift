@@ -192,12 +192,11 @@ public final class AgentTools: ToolHost {
 
     private static let id = text("Its id, short or whole.")
     private static let focus: Value = .object(["type": "boolean", "description": "Whether it's in Focus, the few that matter most today, shown first in Today. Only to-dos in Today can be."])
-    private static let priority: Value = .object(["type": "string", "enum": .array(["high", "medium", "low", "none"]), "description": "How much it matters next to the owner's other to-dos, whenever it's for. Say it only when you know."])
     private static let links = "To link to something in Bureau, write [its title](\(RecordLink.prefix)<its id>)."
     private static let list = text("Project or area, by name or id. Leave out for the Inbox.")
     private static let dates: Fields = ["when": text("Day to do it: today, tomorrow, fri, 2027-01-05 or anytime."), "deadline": text("Day it's due, if there really is one.")]
     private static let todoFields: Fields = dates.merging([
-        "title": text("What to do, short."), "priority": priority, "notes": text("Details, Markdown."), "tags": strings("Tags, without @."),
+        "title": text("What to do, short."), "notes": text("Details, Markdown."), "tags": strings("Tags, without @."),
         "checklist": strings("Small steps within it."), "repeat": text(repeats),
     ]) { $1 }
     private static let repeats = "How it comes round, if it does: every weekday, every 2 weeks on mon, monthly on the last day, 3 days after completion, weekly 5 times. when is its first day, or today."
@@ -268,15 +267,15 @@ public final class AgentTools: ToolHost {
         Entry(tool("delete_todo", "Delete a to-do", .replaces, "Delete a to-do. It goes to the owner's Trash. Only when they've asked for it, or it's yours and was a mistake: one that's done is finished with finish_todo.",
                    ["id": id], required: ["id"]),
               { $0.mayAny(.delete, .todos) }) { t, a in try await t.deleteTodo(a) },
-        Entry(tool("update_todo", "Change a to-do", .replaces, "Change the words, dates, priority, repeat, tags or checklist of a to-do. Only what you give changes; \"\" clears notes, when, deadline or repeat.",
+        Entry(tool("update_todo", "Change a to-do", .replaces, "Change the words, dates, repeat, tags or checklist of a to-do. Only what you give changes; \"\" clears notes, when, deadline or repeat.",
                    todoFields.merging(["id": id, "focus": focus, "tags": strings("All its tags, in place of those it has."),
                                        "checklist": many(object(["title": text("The step."), "done": .object(["type": "boolean"])], required: ["title"]), "The whole checklist, in place of the one it has.")]) { $1 },
                    required: ["id"]),
               { $0.mayAny(.update, .todos) }) { t, a in try await t.updateTodo(a) },
-        Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, prioritize, tag, file and focus open to-dos, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
+        Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, tag, file and focus open to-dos, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
                    ["changes": many(object(["id": id, "when": text("Day to do it, or anytime. \"\" clears it."), "deadline": text("Day it's due. \"\" clears it."),
                                             "repeat": text("How it comes round, such as every 2 weeks on mon. \"\" stops it."),
-                                            "focus": focus, "priority": priority, "tags": strings("All its tags, in place of those it has."), "list": text("Project or area to move it to, by name or id, or inbox."),
+                                            "focus": focus, "tags": strings("All its tags, in place of those it has."), "list": text("Project or area to move it to, by name or id, or inbox."),
                                             "heading": text("A heading there is in its project. \"\" takes it out of one.")], required: ["id"]), "One for each to-do.", least: 1)], required: ["changes"]),
               { $0.mayAny(.update, .todos) }) { t, a in try await t.tidy(a) },
 

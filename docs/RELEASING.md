@@ -197,7 +197,10 @@ signing in and checks they're the ones built. It makes the tag, too.
 
 An older server refuses what it doesn't know, and doesn't take it later either. Folders for notes and agents' repeating to-dos
 (0.6.0) need the new server, and so do an area's blog, notes marked as posts and the areas chosen in Settings (0.7.0), folders (0.8.0),
-agents signing in with a code (0.9.0), letting one edit my to-dos (0.9.2), letting one complete and delete what's mine, and Focus (0.10.0), priority and permissions by action and owner (0.11.0). Run `scripts/deploy.sh up` before any device gets the new app.
+agents signing in with a code (0.9.0), letting one edit my to-dos (0.9.2), letting one complete and delete what's mine, Focus (0.10.0), and permissions by action and owner (0.11.0). Run `scripts/deploy.sh up` before any device gets the new app.
+
+Taking a field away goes the other way round: the apps first. A new app keeps a field it doesn't know and shows nothing of it, but a
+new server refuses it from an old app. A to-do's priority (only in 0.11.0) went this way in 0.11.1.
 
 An app from before 0.9.2 doesn't know it may edit my to-dos, nor one from before 0.10.0 that it may complete and delete them: changing anything of
 that agent's access there takes that away again. A

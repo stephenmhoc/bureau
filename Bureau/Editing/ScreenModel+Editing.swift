@@ -172,11 +172,12 @@ extension ScreenModel {
     }
 
     func setFocus(_ ids: [UUID], _ on: Bool) {
-        change(on ? "Focus" : "Remove from Focus", ids) { library.setFocus($0, on, undo: undo) }
-    }
-
-    func setPriority(_ ids: [UUID], _ priority: Priority?) {
-        change("Change Priority", ids) { library.setPriority($0, priority, undo: undo) }
+        flushEdits()
+        // An open one stays where it is until its card closes.
+        move(ids.filter { $0 != openTodo }) {
+            session.perform { undo.step(on ? "Focus" : "Remove from Focus") { library.setFocus(ids, on, undo: undo) } }
+        }
+        finished(with: ids)
     }
 
     // MARK: Saving a new to-do

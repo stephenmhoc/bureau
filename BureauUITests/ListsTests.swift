@@ -117,7 +117,7 @@ final class ListsTests: XCTestCase {
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 3) || app.textFields.firstMatch.exists)
     }
 
-    func testFocusAndPriorityAreSetOnTheOpenToDo() {
+    func testFocusIsSetOnTheOpenToDo() {
         row("Work To-Dos").tap()
         let todo = row("Expense report for December")
         XCTAssert(todo.waitForExistence(timeout: 5))
@@ -128,14 +128,9 @@ final class ListsTests: XCTestCase {
         focus.tap()
         pause()
         XCTAssertEqual(focus.value as? String, "1")
-        app.buttons["Priority"].firstMatch.tap()
-        // The menu is still opening.
-        pause()
-        app.buttons["High"].firstMatch.tap()
-        pause()
-        // A tap away closes it, and the row has both.
+        // A tap away closes it, and the row has it.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.16)).tap()
-        XCTAssert(row("Focus, High priority, Today, Expense report").waitForExistence(timeout: 3) || row("Focus, High priority, Expense report").exists)
+        XCTAssert(row("Focus, Today, Expense report").waitForExistence(timeout: 3) || row("Focus, Expense report").exists)
     }
 
     func testSwipingAProjectAwayAndPuttingItBack() {

@@ -106,7 +106,7 @@ Every record has:
 | `Area` | title, sort key, `discarded` |
 | `Project` | area, title, notes, status, `when`, `deadline`, sort key, `discarded` |
 | `Heading` | project, title, sort key, `discarded` |
-| `Todo` | title, notes (Markdown), `state`, `when`, `deadline`, `evening`, `focus`, `priority`, `reminder`, area, project or heading, sort key, Today's own sort key, `needs_you`, `assignee`, `repeat`, `checklist` (items with id, title and done), `tags`, `completed_at`, `completed_by`, `source`, `discarded` |
+| `Todo` | title, notes (Markdown), `state`, `when`, `deadline`, `evening`, `focus`, `reminder`, area, project or heading, sort key, Today's own sort key, `needs_you`, `assignee`, `repeat`, `checklist` (items with id, title and done), `tags`, `completed_at`, `completed_by`, `source`, `discarded` |
 | `Note` | title, `body`, area or project, `pinned`, `kind`, `read_at` (journal), `source`, `published` (where it's been posted; see [Publishing](#publishing)) |
 | `Revision` | note, author, session, base revision, the full body (compressed), `review` |
 | `Attachment` | owner, blob id, encryption key, mime type, size, dimensions, `page_lines` (optional line boxes) |
@@ -160,8 +160,6 @@ Notes on the fields:
   before today, or a deadline, brings a to-do into Today.
   `focus` puts one in Today's first section, Focus, and nothing else: it doesn't bring one into Today, so setting it in an app
   gives the to-do today's date too, and putting the to-do off clears it.
-- **`Todo.priority`** is `low`, `medium`, `high` or null. It's shown in front of the title (`!`, `!!`, `!!!`) and moves nothing: the order
-  of a list stays as I put it.
 - **`discarded`** marks a record taken away without reaching the Trash: a creation that was undone, or a repeating
   to-do's next copy, untouched, when the one before it is reopened. Deletion keeps a tombstone on the server, so the
   record is marked and then deleted, and the Trash skips it. Restoring a record or writing in a note takes the mark
@@ -434,7 +432,7 @@ Each box is a permission of its own, by a name such as `create.todos`, `read.not
 
 - **Whose it is** goes by who made it. What I give an agent is its own to read, update and complete while it has it. What an agent made is mine to update and delete once I've changed it (a to-do by any change, a note by its title or text), and another agent's while I've given it to that one. What the server makes for me, such as handwritten pages, is mine.
 - **Changing takes reading.** Updating, completing or deleting needs reading the same owner's. Settings turns on what's needed, and turns off what needed it.
-- **Update** is everything about an open item but its state: words, dates, tags, checklist, priority and where it's filed. Completing and deleting are apart from it. Setting a to-do's focus takes updating *my* to-dos, whoever's the to-do is, since it says what comes first in my Today.
+- **Update** is everything about an open item but its state: words, dates, tags, checklist and where it's filed. Completing and deleting are apart from it. Setting a to-do's focus takes updating *my* to-dos, whoever's the to-do is, since it says what comes first in my Today.
 - **Create** without reading is allowed: an agent can add to-dos or notes it then can't see.
 - **Never**, whatever it may do: publish, or say that something was published; delete for good; change what's in the Trash; or change an entry in the journal that isn't its own.
 
@@ -532,7 +530,7 @@ A local stdio MCP server in the CLI.
 | `ask` | Asks the owner about a to-do, which notifies. One question at a time: another isn't sent while it waits. |
 | `finish_todo` | Completes a to-do the agent made or was given, with a note as its result, written in the same call. Of a repeating one the server makes the next copy: see [Data model](#data-model), `Todo.repeat`. |
 | `update_todo` | Changes a to-do the agent made or was given. With `update.todos` for mine or other agents', theirs too, and with mine its focus. It can't move the to-do in my list. |
-| `tidy` | Dates, repeats, tags, files, prioritizes and focuses the open to-dos it may update, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
+| `tidy` | Dates, repeats, tags, files and focuses the open to-dos it may update, several at once, checked together before any is changed. Not the day of one with a reminder, which only my devices can move along. |
 | `write_note` | Writes a new note |
 | `edit_note` | Sends `base_seq` and a list of `{old_text, new_text}` replacements. Each `old_text` must match exactly once, or the whole call fails and says why. There's no "replace the whole body" form. `base_seq` is the revision of the text that `read_note` gave; the replacements are matched in that text, and the server merges the result into the note as it is now. |
 | `delete_note` | Moves a note or journal entry the agent wrote to the Trash. One of mine, or of its own that I've changed, with `delete.notes.yours`. |

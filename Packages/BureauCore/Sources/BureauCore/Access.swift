@@ -327,7 +327,7 @@ public struct ExistingRecord: Sendable {
 
 public enum AccessCheck {
     /// What an agent may set on a to-do it may update. When it was completed and by whom is stamped by the server, never claimed.
-    static let todoFields: Set<String> = ["title", "notes", "when", "deadline", "checklist", "tags", "repeat", "priority", "area", "project", "heading", focus]
+    static let todoFields: Set<String> = ["title", "notes", "when", "deadline", "checklist", "tags", "repeat", "area", "project", "heading", focus]
     /// How an agent says how a to-do is going: one line, what it needs to know, and the note it made. `reply` is mine: it may
     /// only clear it, with the next question. Only on one it made or was given.
     static let workFields: Set<String> = ["progress", "question", "result", "reply", "needsYou"]
@@ -572,7 +572,7 @@ public enum SameTodo {
         func titles(_ v: Value?) -> [String] {
             if case .array(let items)? = v { items.compactMap { if case .object(let o) = $0 { o["title"]?.string } else { $0.string } } } else { [] }
         }
-        return ["notes", "when", "deadline", "checklist", "tags", "repeat", "priority"].filter { key in
+        return ["notes", "when", "deadline", "checklist", "tags", "repeat"].filter { key in
             guard let v = new[key], !v.isNull, v != "", !(key == "when" && v == "anytime") else { return false }
             if key == "checklist" || key == "tags" { return !Set(titles(v)).isSubset(of: titles(there[key])) }
             return v != there[key]

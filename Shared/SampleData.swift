@@ -37,13 +37,13 @@ enum SampleData {
         // Inbox
         lib.addTodo("Look into standing desk options", at: .inbox)
         lib.addTodo("Book a dentist appointment", at: .inbox, fields: ["tags": .array(["health"])])
-        lib.addTodo("Reply to the landlord about the lease", at: .inbox, fields: ["notes": "Ask about renewing for another year.", "priority": "low"])
+        lib.addTodo("Reply to the landlord about the lease", at: .inbox, fields: ["notes": "Ask about renewing for another year."])
 
         // Today
         lib.addTodo("Roadmap review, bring the Q1 draft", at: .project(roadmap, heading: review),
-                    fields: ["when": .string(today.description), "reminder": iso(at(0, 10, 30)), "priority": "medium"])
+                    fields: ["when": .string(today.description), "reminder": iso(at(0, 10, 30))])
         lib.addTodo("Renew passport", at: .area(personal),
-                    fields: ["when": .string(today.description), "deadline": .string(today.description), "tags": .array(["errand"]), "focus": true, "priority": "high"])
+                    fields: ["when": .string(today.description), "deadline": .string(today.description), "tags": .array(["errand"]), "focus": true])
         lib.addTodo("Finish the post about switching tools", at: .project(blog),
                     fields: ["when": .string(today.description), "notes": "Lead with the week I ran both apps. Keep it under 900 words.",
                              "checklist": .array([

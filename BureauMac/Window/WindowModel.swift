@@ -573,12 +573,6 @@ final class WindowModel {
         Self.animated { session.perform { library.setFocus(ids, on, undo: undo) } }
     }
 
-    func setPriority(_ priority: Priority?) {
-        let ids = commandTargets()
-        guard !ids.isEmpty else { return }
-        Self.animated { session.perform { library.setPriority(ids, priority, undo: undo) } }
-    }
-
     /// Whether everything a command acts on is in Focus already.
     var targetsAreFocus: Bool {
         // Not `commandTargets`, which ends what's being typed: the menu bar asks at any time.
@@ -586,7 +580,7 @@ final class WindowModel {
         return !todos.isEmpty && todos.allSatisfy(\.focus)
     }
 
-    /// What's done has no place in Focus, nor a priority to set.
+    /// What's done has no place in Focus.
     var hasOpenTarget: Bool { targets.compactMap(library.snapshot.todo).contains(where: \.isOpen) }
 
     /// ⌃] / ⌃[: the start date one day later or earlier.

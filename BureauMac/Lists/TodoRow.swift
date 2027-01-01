@@ -215,7 +215,6 @@ struct TodoContextMenu: View {
             if todos.contains(where: \.isOpen) {
                 let open = todos.filter(\.isOpen), isFocus = !open.isEmpty && open.allSatisfy(\.focus)
                 Button(isFocus ? "Remove from Focus" : "Focus") { act { model.setFocus(!isFocus) } }
-                Menu("Priority") { PriorityItems(todos: todos) { priority in act { model.setPriority(priority) } } }
             }
             Menu("When") {
                 Button("Today") { act { model.setWhen(.day(library.today)) } }

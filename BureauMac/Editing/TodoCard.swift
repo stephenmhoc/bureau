@@ -194,21 +194,17 @@ private struct CardFooter: View {
         .font(.system(size: 12))
     }
 
-    /// Whether it's in Focus and how much it matters, always there to change.
+    /// Whether it's in Focus, always there to change.
     @ViewBuilder private var marks: some View {
         if todo.isOpen, model.list != .trash {
             Button { model.setFocus(!todo.focus) } label: {
                 mark("Focus", "target", icon: todo.focus ? Palette.card : Palette.focus, text: todo.focus ? Palette.card : Palette.ink, fill: todo.focus ? AnyShapeStyle(Palette.focus) : AnyShapeStyle(.quinary))
             }
             .buttonStyle(.plain)
+            // At once: faded, its words went the colour of what's behind them halfway.
+            .animation(nil, value: todo.focus)
             .help(todo.focus ? "Remove from Focus (⇧⌘F)" : "First in Today (⇧⌘F)")
             .accessibilityRepresentation { Toggle("Focus", isOn: Binding { todo.focus } set: { model.setFocus($0) }) }
-            Menu { PriorityItems(todos: [todo]) { model.setPriority($0) } } label: {
-                mark(todo.priority?.title ?? "Priority", "exclamationmark", icon: todo.priority?.color ?? Palette.metaIcon, text: Palette.ink, fill: AnyShapeStyle(.quinary))
-            }
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-            .help("Priority")
-            .accessibilityLabel("Priority").accessibilityValue(todo.priority?.title ?? "None")
         }
     }
 

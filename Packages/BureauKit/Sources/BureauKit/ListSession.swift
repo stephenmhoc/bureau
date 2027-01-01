@@ -315,7 +315,6 @@ public final class ListSession {
                 }
                 if t.evening { f["evening"] = true }
                 if t.focus { f["focus"] = true }
-                if let priority = t.priority { f["priority"] = .string(priority.rawValue) }
                 if let r = t.reminder { f["reminder"] = .string(ISO.string(r)) }
                 if let d = t.deadline { f["deadline"] = .string(d.description) }
                 if let r = t.repeatRule { f["repeat"] = r }

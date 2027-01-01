@@ -21,13 +21,6 @@ extension AgentTools {
         return f
     }
 
-    private func priority(_ a: Arguments) throws -> Value? {
-        guard let text = try a.string("priority")?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
-        if text.isEmpty || text == "none" { return .null }
-        guard let priority = Priority(rawValue: text) else { throw ToolFailure("priority must be high, medium, low or none.") }
-        return .string(priority.rawValue)
-    }
-
     /// How it repeats, as the apps' own field reads it. Like there, one with no day starts today.
     private func repeats(_ a: Arguments, of t: Todo?, _ f: inout Fields) throws {
         guard let text = try a.string("repeat")?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
@@ -65,8 +58,6 @@ extension AgentTools {
         if new || a.has("title") { f["title"] = .string(try a.line("title")) }
         if let notes = try a.string("notes"), !(new && notes.isEmpty) { f["notes"] = notes.isEmpty ? .null : .string(try linked(notes)) }
         f["tags"] = try tags(a)
-        f["priority"] = try priority(a)
-        if new, f["priority"]?.isNull == true { f["priority"] = nil }
         // No ids, so that the same to-do sent again is seen to be the same.
         if new, let steps = try a.strings("checklist"), !steps.isEmpty { f["checklist"] = .array(steps.map { .object(["title": .string($0), "done": false]) }) }
         return f
@@ -381,7 +372,6 @@ extension AgentTools {
         guard t.isOpen else { throw ToolFailure("That to-do isn't open.") }
         var f = try dates(a, new: false), project = library.snapshot.projectID(of: t)
         f["tags"] = try tags(a)
-        f["priority"] = try priority(a)
         try repeats(a, of: t, &f)
         if let name = try a.string("list")?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
             if name.lowercased() == "inbox" {

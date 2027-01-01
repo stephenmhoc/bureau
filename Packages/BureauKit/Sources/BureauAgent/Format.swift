@@ -22,8 +22,6 @@ public struct TodoJSON: Codable, Equatable, Sendable {
     public var when: String?
     public var evening: Bool
     public var focus: Bool
-    /// high, medium or low; null for none.
-    public var priority: String?
     public var deadline: String?
     /// ISO 8601.
     public var reminder: String?
@@ -47,7 +45,6 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         when = t.when?.description
         evening = t.evening
         focus = t.focus
-        priority = t.priority?.rawValue
         deadline = t.deadline?.description
         reminder = t.reminder.map { ISO8601DateFormatter().string(from: $0) }
         repeats = t.isRepeating ? t.rule?.summary ?? "Repeats" : nil
@@ -62,7 +59,7 @@ public struct TodoJSON: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, shortId, title, notes, state, when, evening, focus, priority, deadline, reminder, repeats, project, area, heading, tags, needsYou, createdBy, completedAt
+        case id, shortId, title, notes, state, when, evening, focus, deadline, reminder, repeats, project, area, heading, tags, needsYou, createdBy, completedAt
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -75,7 +72,6 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         try c.encode(when, forKey: .when)
         try c.encode(evening, forKey: .evening)
         try c.encode(focus, forKey: .focus)
-        try c.encode(priority, forKey: .priority)
         try c.encode(deadline, forKey: .deadline)
         try c.encode(reminder, forKey: .reminder)
         try c.encode(repeats, forKey: .repeats)
@@ -229,7 +225,6 @@ public struct Printer {
         details += t.tags.map { "@" + $0 }
         if let agent = t.agentName { details.append("from " + agent) }
         if t.focus, !t.isDone, !context.hidesFocus { details.append("focus") }
-        if let priority = t.priority { details.append("\(priority) priority") }
         if t.needsYou { details.append("needs you") }
         if t.isDone, let c = t.completedAt {
             details.append((t.state == .canceled ? "canceled " : "done ") + WhenParser.label(ParsedWhen(Day(c, calendar: calendar)), today: today, calendar: calendar))
