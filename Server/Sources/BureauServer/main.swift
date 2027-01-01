@@ -36,6 +36,8 @@ func usage() -> Never {
                    --remote: from the web too, at the address in $BUREAU_AGENTS_URL, which isn't sealed
                    permissions: \(Permission.allCases.map(\.rawValue).joined(separator: ", "))
                BureauServer admin agent-limits <agent> --suggestions-a-day N --needs-you-a-day N --notes-a-day N
+               BureauServer admin allow <agent> <p,p,…>
+                   lets it do more, with the lists and keys it has. Taking away is in Settings › Agents.
                BureauServer admin agents
                    each agent's limits and what it has used of them today
                BureauServer admin revoke-agent <agent>
@@ -215,6 +217,13 @@ func admin(_ args: [String]) throws {
         guard let now = try auth.agentLimits()[name] else { fail("there's no agent called that") }
         try auth.setLimits(agent: name, limits(now))
         print("set")
+    case "allow":
+        guard rest.count == 2 else { usage() }
+        let more = rest[1].split(separator: ",").map { p in Permission(rawValue: String(p)) ?? { fail("unknown permission \(p)") }() }
+        guard let has = try auth.permissions(ofAgent: rest[0]) else { fail("there's no agent called that") }
+        for (one, needs) in [(Permission.tidyLists, Permission.readTodos), (.editMyTodos, .readTodos), (.completeTodos, .readTodos), (.editMyNotes, .readNotes), (.writeNotes, .readNotes)]
+        where more.contains(one) && !has.union(more).contains(needs) { fail("\(one.rawValue) needs \(needs.rawValue) too") }
+        print("\(rest[0]) may now: \(try auth.allow(more, agent: rest[0]).map(\.rawValue).joined(separator: ", "))")
     case "agents":
         only()
         for (name, l) in try auth.agentLimits().sorted(by: { $0.key < $1.key }) {

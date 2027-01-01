@@ -93,6 +93,9 @@ public final class AgentTools: ToolHost {
                 if Self.adding.contains(tool.name) { tool.description += " At most \(limits.suggestions) new to-dos, projects and headings a day in all." }
                 else if let kind = Self.limited[tool.name] { tool.description += " At most \(limits[kind]) a day." }
             }
+            if tool.name == "update_todo", me.permissions.contains(.editMyTodos) {
+                tool.description = tool.description.replacingOccurrences(of: "a to-do you made or were given", with: "any to-do, the owner's own too")
+            }
             if !me.permissions.contains(.writeNotes) {
                 if tool.name == "finish_todo" { tool.remove("note") }
                 if tool.name == "add_project" { tool.remove("documents") }
@@ -253,7 +256,7 @@ public final class AgentTools: ToolHost {
                    todoFields.merging(["id": id, "tags": strings("All its tags, in place of those it has."),
                                        "checklist": many(object(["title": text("The step."), "done": .object(["type": "boolean"])], required: ["title"]), "The whole checklist, in place of the one it has.")]) { $1 },
                    required: ["id"]),
-              { Can.todos($0) && !$0.isDisjoint(with: Permission.workOnTodos) }) { t, a in try await t.updateTodo(a) },
+              { Can.todos($0) && !$0.isDisjoint(with: Permission.workOnTodos.union([.editMyTodos])) }) { t, a in try await t.updateTodo(a) },
         Entry(tool("tidy", "Tidy to-dos", .replaces, "Date, tag and file any open to-dos, the owner's own too, several in one call. Only what you give changes. All are checked first: if one is wrong, nothing changes. If the server then refuses some, not_changed lists them.",
                    ["changes": many(object(["id": id, "when": text("Day to do it, or anytime. \"\" clears it."), "deadline": text("Day it's due. \"\" clears it."),
                                             "repeat": text("How it comes round, such as every 2 weeks on mon. \"\" stops it."),

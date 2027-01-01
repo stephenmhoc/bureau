@@ -21,7 +21,7 @@ import Testing
     func sync(_ d: Device) throws { try d.push(to: server); try d.pull(from: server) }
 
     @discardableResult
-    func act(_ kind: Op.Kind, on ref: RecordRef, scope: Scope = .all, permissions: Set<Permission> = Set(Permission.allCases).subtracting([.tidyLists]), session: String = "s1",
+    func act(_ kind: Op.Kind, on ref: RecordRef, scope: Scope = .all, permissions: Set<Permission> = Set(Permission.allCases).subtracting([.tidyLists, .editMyTodos]), session: String = "s1",
              at now: Date = Date()) throws -> OpResult {
         ticks.ms += 1
         let op = Op(actor: .agent(agent: "scout", session: session), record: ref, kind: kind,
@@ -65,7 +65,7 @@ import Testing
     private func refused(_ r: OpResult) -> Bool { if case .rejected = r { true } else { false } }
 
     @Test func tidyingIsForOpenToDosAndCounted() throws {
-        let all = Set(Permission.allCases), open = try todo([:]), done = try todo(["state": "completed"]), reminded = try todo(["when": "2026-12-24", "reminder": "2026-12-24T09:00:00Z"])
+        let all = Set(Permission.allCases).subtracting([.editMyTodos]), open = try todo([:]), done = try todo(["state": "completed"]), reminded = try todo(["when": "2026-12-24", "reminder": "2026-12-24T09:00:00Z"])
         #expect(!refused(try act(.set(["tags": .array([])]), on: open, permissions: all)))
         #expect(try server.usage(of: "scout").changes == 1)
         #expect(refused(try act(.set(["when": "2027-06-01"]), on: done, permissions: all)))
@@ -74,6 +74,33 @@ import Testing
         for i in 0..<(AgentLimits.standard.changes - 2) { #expect(!refused(try act(.set(["deadline": .string(i % 2 == 0 ? "2027-06-02" : "2027-06-03")]), on: open, permissions: all))) }
         #expect(refused(try act(.set(["deadline": "2027-07-01"]), on: open, permissions: all)))
         #expect(try server.usage(of: "scout").blockedChanges == 1)
+    }
+
+    /// Any of mine, done ones too, but it's still me who completes, files and deletes them. It's counted, and undone with its session.
+    @Test func editingMyToDosIsCountedAndCanBeUndone() throws {
+        let edits: Set<Permission> = [.readTodos, .editMyTodos], mine = try todo(["notes": "Aisle 4"]), done = try todo(["state": "completed"])
+        #expect(refused(try act(.set(["title": "x"]), on: mine)))
+        #expect(!refused(try act(.set(["title": "Theirs", "notes": .null, "when": "2027-01-04"]), on: mine, permissions: edits)))
+        #expect(!refused(try act(.set(["title": "Theirs"]), on: done, permissions: edits)))
+        #expect(try server.usage(of: "scout").changes == 2)
+        for f: Fields in [["state": "completed"], ["assignee": "scout"], ["area": .ref(home.id)], ["sortKey": "V"], ["title": "x", "progress": "x"]] {
+            #expect(refused(try act(.set(f), on: mine, permissions: edits)))
+        }
+        #expect(refused(try act(.delete, on: mine, permissions: edits)))
+        let reminded = try todo(["when": "2027-01-05", "reminder": "2027-01-05T09:00:00Z"]), given = try todo(["assignee": "scout"])
+        #expect(!refused(try act(.set(["title": "x", "when": "2027-01-05"]), on: reminded, permissions: edits)), "the day it has")
+        #expect(refused(try act(.set(["when": "2027-01-06"]), on: reminded, permissions: edits)))
+        #expect(!refused(try act(.set(["title": "x"]), on: given, permissions: edits)))
+        #expect(refused(try act(.set(["state": "completed"]), on: given, permissions: edits)))
+        #expect(refused(try act(.set(["repeat": .object(["mode": "schedule", "interval": 1, "unit": "week"])]), on: done, permissions: edits)), "no next one would come")
+        try mac.store.perform(.set(["state": "canceled"]), on: done)
+        try sync(mac)
+        #expect(refused(try act(.set(["title": "x"]), on: done, permissions: edits)), "I've dropped it")
+        let session = try #require(try mac.store.records(.session).first { $0.fields["session"] == "s1" })
+        try mac.store.perform(.undoSession("s1"), on: session.ref)
+        try sync(mac)
+        let back = try #require(try server.record(mine)?.fields)
+        #expect(back["title"] == "Mine" && back["notes"] == "Aisle 4" && (back["when"] ?? .null).isNull)
     }
 
     @Test func aHeadingIsCountedAndHasToBeInTheToDosProject() throws {

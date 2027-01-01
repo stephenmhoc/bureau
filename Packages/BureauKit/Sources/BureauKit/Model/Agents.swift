@@ -27,9 +27,9 @@ public enum AgentName {
 
 /// One thing an agent may be let do, as Settings offers it: a switch each.
 public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
-    case readTodos, addTodos, suggestTodos, finishTodos, tidyLists, ask, readNotes, writeNotes, editMyNotes, journal
+    case readTodos, addTodos, suggestTodos, finishTodos, tidyLists, editMyTodos, ask, readNotes, writeNotes, editMyNotes, journal
 
-    public static let todos: [AgentMay] = [.readTodos, .addTodos, .suggestTodos, .finishTodos, .tidyLists, .ask]
+    public static let todos: [AgentMay] = [.readTodos, .addTodos, .suggestTodos, .finishTodos, .tidyLists, .editMyTodos, .ask]
     public static let notes: [AgentMay] = [.readNotes, .writeNotes, .editMyNotes, .journal]
 
     public var id: String { rawValue }
@@ -41,6 +41,7 @@ public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
         case .suggestTodos: [.suggestTodos]
         case .finishTodos: [.completeTodos]
         case .tidyLists: [.tidyLists]
+        case .editMyTodos: [.editMyTodos]
         case .ask: [.flagNeedsYou]
         case .readNotes: [.readNotes]
         case .writeNotes: [.writeNotes]
@@ -52,7 +53,7 @@ public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
     /// What it can't do this without.
     public var needs: AgentMay? {
         switch self {
-        case .finishTodos, .tidyLists: .readTodos
+        case .finishTodos, .tidyLists, .editMyTodos: .readTodos
         // Its own, to edit or delete them, are among those it reads.
         case .writeNotes, .editMyNotes: .readNotes
         default: nil
@@ -66,6 +67,7 @@ public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
         case .suggestTodos: "Suggest to-dos"
         case .finishTodos: "Work on to-dos"
         case .tidyLists: "Organize your to-dos"
+        case .editMyTodos: "Edit your to-dos"
         case .ask: "Ask you things"
         case .readNotes: "Read notes"
         case .writeNotes: "Write notes"
@@ -81,6 +83,7 @@ public enum AgentMay: String, Sendable, CaseIterable, Identifiable {
         case .suggestTodos: "They wait for you to add or dismiss them."
         case .finishTodos: "Does those you give it, and marks them and its own done."
         case .tidyLists: "Dates, tags and files any of them. It can’t delete them."
+        case .editMyTodos: "Words, dates, tags and checklists of any of them. It can’t complete or delete them."
         case .ask: "Asks a question or flags a to-do, and you’re notified."
         case .readNotes: "Handwritten pages too."
         case .writeNotes: "Adds notes, and edits or deletes its own."

@@ -515,6 +515,26 @@ public final class AuthStore: Sendable {
         }
     }
 
+    /// What an agent may do. nil: there's none called that.
+    public func permissions(ofAgent name: String) throws -> Set<Permission>? {
+        try db.read { try Self.permissions(ofAgent: name, $0) }.map { Set($0.compactMap(Permission.init(rawValue:))) }
+    }
+
+    private static func permissions(ofAgent name: String, _ db: Database) throws -> [String]? {
+        try String.fetchOne(db, sql: "SELECT permissions FROM agent WHERE name = ? AND revoked_at IS NULL", arguments: [name])
+            .map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+    }
+
+    /// Adds to what an agent may do. Returns all of it.
+    public func allow(_ more: [Permission], agent name: String) throws -> [Permission] {
+        try db.write { db in
+            guard let has = try Self.permissions(ofAgent: name, db) else { throw AuthError.notFound }
+            let all = Set(has).union(more.map(\.rawValue)).sorted()
+            try db.execute(sql: "UPDATE agent SET permissions = ? WHERE name = ? AND revoked_at IS NULL", arguments: [try Self.encode(all), name])
+            return all.compactMap(Permission.init(rawValue:))
+        }
+    }
+
     /// Agents with a key that hasn't expired or an app signed in, that aren't paused, and when each was first made.
     public func workingAgents(now: Date = Date()) throws -> [String: Date] {
         let t = now.timeIntervalSince1970

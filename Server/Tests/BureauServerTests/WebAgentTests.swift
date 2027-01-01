@@ -309,6 +309,22 @@ import FoundationNetworking
         }
     }
 
+    /// Allowed on the server while it's connected, with the key it has.
+    @Test func lettingOneEditMyToDosShowsAtOnce() async throws {
+        let web = try Web(), key = try web.key(), todo = try web.todo("Pick up the cake"), auth = web.parts.auth
+        try await web.run { c in
+            let edit: Fields = ["id": .ref(todo.id), "title": "Pick up the cake at noon"]
+            #expect(try await c.call("update_todo", edit, key: key).failed)
+            let may = try auth.allow([.editMyTodos], agent: "muse")
+            #expect(Set(may) == [.readTodos, .suggestTodos, .editMyTodos])
+            let done = try await c.call("update_todo", edit, key: key)
+            #expect(!done.failed, "\(done.text)")
+            #expect(try web.parts.store.record(todo)?.fields["title"] == "Pick up the cake at noon")
+        }
+        #expect(try auth.permissions(ofAgent: "nobody") == nil)
+        #expect(throws: AuthError.self) { try auth.allow([.readTodos], agent: "nobody") }
+    }
+
     /// Changes go through the same checks as a sealed agent's, under a session that undoes together.
     @Test func changesAreTheAgentsAndCanBeUndone() async throws {
         let web = try Web(), key = try web.key(limits: AgentLimits(suggestions: 2, needsYou: 0, notes: 0))

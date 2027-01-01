@@ -280,6 +280,22 @@ struct AgentWorkTests {
         #expect(try await t.tools().contains("tidy") == false)
     }
 
+    @Test func changesAnyToDoOnlyWhenItMay() async throws {
+        let id = UUID.v7()
+        try t.mac.perform(.create(["title": "Wash the car", "state": "open"]), on: RecordRef(.todo, id))
+        try t.syncMac()
+        t.server.policy.permissions.remove(.editMyTodos)
+        try await t.link.identify()
+        #expect(try await t.call("update_todo", ["id": .ref(id), "title": "Wash and wax the car"])["error"]?.string?.contains("Only to-dos you made or were given") == true)
+        t.server.policy.permissions.insert(.editMyTodos)
+        try await t.link.identify()
+        #expect(try await t.call("update_todo", ["id": .ref(id), "title": "Wash and wax the car", "checklist": .array([.object(["title": "Wax"])])])["error"] == nil)
+        #expect(try await t.call("finish_todo", ["id": .ref(id)])["error"] != nil, "still mine to do")
+        try t.syncMac()
+        let now = Library(store: t.mac).snapshot.todo(id)
+        #expect(now?.title == "Wash and wax the car" && now?.checklist.map(\.title) == ["Wax"] && now?.isOpen == true)
+    }
+
     // MARK: Reading
 
     @Test func searchShowsTheLineThatMatched() async throws {

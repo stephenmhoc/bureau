@@ -16,6 +16,8 @@ public enum Permission: String, Codable, Sendable, CaseIterable {
     case addTodos = "add_todos"
     /// Date, tag and file any of my to-dos. Never complete, reword, reorder or delete them.
     case tidyLists = "tidy_lists"
+    /// Reword, date and tag any of my to-dos, and change their notes and checklists. Never complete, file, reorder or delete them.
+    case editMyTodos = "edit_my_todos"
 
     /// Those an app or CLI from before 0.5 knows. It can't read an answer that names another, so the rest go apart.
     static let original: Set<Permission> = [.readTodos, .readNotes, .readJournal, .suggestTodos, .flagNeedsYou, .completeTodos, .writeNotes, .editMyNotes, .writeJournal, .publish]
@@ -124,9 +126,9 @@ public struct AgentLimits: Codable, Sendable, Hashable {
 
     /// What an op by an agent counts as: a new to-do, project or heading, suggested or not, a to-do that starts to need me, or a
     /// change to one of mine.
-    /// - Parameter isTidying: see `AccessCheck.isTidying`.
-    public static func kind(of op: Op, existing: Fields?, isTidying: Bool = false) -> Kind? {
-        if isTidying { return .changes }
+    /// - Parameter changesMine: see `AccessCheck.changesMine`.
+    public static func kind(of op: Op, existing: Fields?, changesMine: Bool = false) -> Kind? {
+        if changesMine { return .changes }
         guard op.actor.isAgent else { return nil }
         if op.record.type == .note { return op.kind.isCreate ? .notes : nil }
         if [.project, .heading].contains(op.record.type) { return op.kind.isCreate ? .suggestions : nil }
@@ -221,6 +223,8 @@ public enum AccessCheck {
     static let agentWorkFields: Set<String> = ["progress", "question", "result", "reply"]
     /// What `tidyLists` allows on any of my to-dos.
     static let tidyFields: Set<String> = ["when", "deadline", "tags", "area", "project", "heading", "repeat"]
+    /// And what `editMyTodos` does.
+    static let editFields: Set<String> = ["title", "notes", "when", "deadline", "checklist", "tags", "repeat"]
     public static let maxProgressBytes = 300, maxQuestionBytes = 4000
     static let agentProjectFields: Set<String> = ["title", "notes", "when", "deadline"]
     /// Fields an agent may give a to-do or note it makes: those it may change later, and what makes it what it is.
@@ -263,9 +267,11 @@ public enum AccessCheck {
         if body.utf8.count > max(AgentLimits.maxTextBytes, was.utf8.count) { throw tooLong(Schema.body) }
     }
 
-    /// Whether an op dates, tags or files a to-do that's neither the agent's own nor given to it, which `tidyLists` is for.
-    public static func isTidying(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?) -> Bool {
-        guard op.record.type == .todo, case .set(let f) = op.kind, let existing, agent.permissions.contains(.tidyLists), f.keys.allSatisfy(tidyFields.contains) else { return false }
+    /// Whether an op changes a to-do that's neither the agent's own nor given to it, as `tidyLists` and `editMyTodos` allow.
+    public static func changesMine(_ op: Op, agent: AgentPolicy, existing: ExistingRecord?) -> Bool {
+        guard op.record.type == .todo, case .set(let f) = op.kind, let existing else { return false }
+        let allowed = (agent.permissions.contains(.tidyLists) ? tidyFields : []).union(agent.permissions.contains(.editMyTodos) ? editFields : [])
+        guard f.keys.allSatisfy(allowed.contains) else { return false }
         if existing.fields["assignee"]?.string == agent.name, f.keys.allSatisfy(agentTodoFields.contains) { return false }
         return existing.createdBy.agentName != agent.name || existing.changedByOthers || !f.keys.allSatisfy(agentTodoFields.contains)
     }
@@ -333,16 +339,22 @@ public enum AccessCheck {
         case (.todo, .set(let f)):
             guard let existing, !existing.deleted else { throw .notFound }
             let assigned = existing.fields["assignee"]?.string == agent.name
-            if isTidying(op, agent: agent, existing: existing) {
-                guard existing.fields["state"] == "open" else { throw .forbidden("only open to-dos can be tidied") }
+            if changesMine(op, agent: agent, existing: existing) {
+                if p.contains(.editMyTodos), f.keys.allSatisfy(editFields.contains) {
+                    guard !["canceled", "dismissed"].contains(existing.fields["state"]?.string) else { throw .forbidden("the owner has dropped that to-do") }
+                    // The next copy is made as it's completed.
+                    if existing.fields["state"] == "completed", f["repeat"].map({ !$0.isNull }) ?? false { throw .forbidden("it's done, so it can't repeat") }
+                } else {
+                    guard existing.fields["state"] == "open" else { throw .forbidden("only open to-dos can be tidied") }
+                }
                 // A reminder is at a time on that day, which an agent can't move along with it.
-                if f["when"] != nil, !(existing.fields["reminder"] ?? .null).isNull { throw .forbidden("it has a reminder, so only the owner can change its day") }
+                if let day = f["when"], day != existing.fields["when"] ?? .null, !(existing.fields["reminder"] ?? .null).isNull { throw .forbidden("it has a reminder, so only the owner can change its day") }
                 try checkRepeat(f, existing)
                 return
             }
             guard madeIt || assigned else { throw .forbidden("only to-dos it made or was assigned") }
             // Its key may have been replaced by one that only reads.
-            guard !p.isDisjoint(with: Permission.workOnTodos) else { throw .forbidden("can't change to-dos") }
+            guard !p.isDisjoint(with: Permission.workOnTodos) || p.contains(.editMyTodos) && f.keys.allSatisfy(editFields.contains) else { throw .forbidden("can't change to-dos") }
             for key in f.keys where !agentTodoFields.contains(key) { throw .forbidden("agents can't change \(key)") }
             try checkWork(f, p)
             try checkRepeat(f, existing)

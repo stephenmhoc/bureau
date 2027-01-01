@@ -60,7 +60,7 @@ Rules:
 1. **Every item shows who made it.** A small badge gives the agent's name, plus marks like "Edited by", "Completed by" and "Transcribed by". Each change is linked to a session.
 2. **Agent to-dos are suggestions.** They wait in a "From agents" tray at the bottom of Today. They have dashed checkboxes, a quiet **Add** button and a dismiss button. They never reorder my list.
 3. **Only "Needs you" goes straight onto Today and sends a notification.** This is a separate permission for each agent. A view filter never hides a "Needs you" item.
-4. **Each agent has its own permission switches:** read to-dos, suggest to-dos, flag Needs you, complete to-dos it made, write notes, edit my notes, and publish (off by default). Each also has a daily limit on suggestions.
+4. **Each agent has its own permission switches:** read to-dos, suggest to-dos, flag Needs you, complete to-dos it made, organize and edit my to-dos, write notes, edit my notes, and publish (off by default). Each also has a daily limit on suggestions.
 5. **Agents can edit my notes.** Their edits stay marked as unreviewed until I keep or undo them in the History inspector. "Undo remaining edits" leaves alone any edit I kept. Publishing checks that every agent edit was reviewed.
 6. **Everything an agent does in a session can be undone at once.** An agent can be paused.
 7. **The journal's "Needs you" items go onto Today.** I can leave Nightly a note at night, and it reads that note first.

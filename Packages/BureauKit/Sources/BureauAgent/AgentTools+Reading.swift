@@ -428,7 +428,7 @@ extension AgentTools {
         let words: [(Permission, String)] = [
             (.readTodos, "read to-dos"), (.readNotes, "read notes"), (.readJournal, "read the journal"), (.addTodos, "add to-dos and projects"),
             (p.contains(.addTodos) ? .publish : .suggestTodos, "suggest to-dos"), (.flagNeedsYou, "ask and flag things for the owner"), (.completeTodos, "do to-dos given to you"),
-            (.tidyLists, "date, tag and file the owner's to-dos"), (.writeNotes, "write notes"), (.editMyNotes, "edit the owner's notes"), (.writeJournal, "write the journal"),
+            (.tidyLists, "date, tag and file the owner's to-dos"), (.editMyTodos, "edit the owner's to-dos"), (.writeNotes, "write notes"), (.editMyNotes, "edit the owner's notes"), (.writeJournal, "write the journal"),
         ]
         var f: Fields = ["name": .string(me.name)]
         if !briefly { f["may"] = .string(words.filter { p.contains($0.0) && ($0.0 != .publish) }.map(\.1).joined(separator: ", ")) }
@@ -443,7 +443,7 @@ extension AgentTools {
             if !p.isDisjoint(with: [.addTodos, .suggestTodos]) { l["todos"] = left(.suggestions) }
             if p.contains(.flagNeedsYou) { l["questions_and_flags"] = left(.needsYou) }
             if !p.isDisjoint(with: [.writeNotes, .writeJournal]) { l["notes"] = left(.notes) }
-            if p.contains(.tidyLists) { l["tidying"] = left(.changes) }
+            if !p.isDisjoint(with: [.tidyLists, .editMyTodos]) { l["changes_to_owners_todos"] = left(.changes) }
             if !l.isEmpty { f["left_today"] = .object(l) }
         }
         return .object(f)

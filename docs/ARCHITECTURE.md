@@ -426,11 +426,13 @@ Each agent has these permissions, checked on every operation:
 - suggest to-dos;
 - flag Needs you;
 - complete to-dos it made or was assigned;
+- organize my to-dos: date, tag and file any open one (`tidy_lists`);
+- edit my to-dos: the words, notes, dates, repeat, tags and checklist of any I haven't dropped, whoever made it or has it (`edit_my_todos`). Completing it stays with me or whoever it was given to;
 - write notes;
 - edit my notes;
 - publish.
 
-**In Settings** each has a switch of its own (`AgentMay`), but for three. Reading the journal and writing in it are one, "Use the journal", which with only some lists also puts the journal in the agent's scope. Suggesting is only offered to an agent that may not add. Publishing isn't offered. Turning on what needs reading turns that on too, and turning reading off turns off what needs it. A new agent (`AgentAccess.standard`) may do everything but edit my notes and organize my to-dos.
+**In Settings** each has a switch of its own (`AgentMay`), but for three. Reading the journal and writing in it are one, "Use the journal", which with only some lists also puts the journal in the agent's scope. Suggesting is only offered to an agent that may not add. Publishing isn't offered. `BureauServer admin allow <agent> <permissions>` adds to them from the server, for the keys and sign-ins it has; it shows on the agent's next request. Turning on what needs reading turns that on too, and turning reading off turns off what needs it. A new agent (`AgentAccess.standard`) may do everything but edit my notes, and organize and edit my to-dos.
 
 **One kind of agent.** An agent is a name I give it, what it may do, and where it runs: on my Mac, through the sealed CLI, or in someone's cloud, through the plain `/mcp`. Only that last part changes how it's set up. Until its key is made it's only on the device I named it on (`AgentDrafts`). The name is what it signs with, so it can't be changed later.
 
@@ -445,8 +447,8 @@ Rules on top of the list:
 
 ### Limits
 
-- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for new to-dos (suggested or not), for Needs you flags, for new notes and journal entries together, and for tidying.
-- **What counts.** A new to-do, project or heading, suggested or not, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. So does each change to the dates, tags or list of a to-do that's neither the agent's nor given to it (`tidy_lists`, only on open ones, and never the day of one with a reminder). Other edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
+- Limits are counted per agent per local day, using the time zone in Settings. There are separate limits for new to-dos (suggested or not), for Needs you flags, for new notes and journal entries together, and for changes to my to-dos.
+- **What counts.** A new to-do, project or heading, suggested or not, a to-do that starts to need me (made that way, or changed to), and a new note or journal entry. So does each change to a to-do that's neither the agent's nor given to it (`tidy_lists`, `edit_my_todos`, and never the day of one with a reminder). Other edits don't count: each can be undone. Another session, another key or a new key under the same name is the same agent, and deleting what it made gives nothing back.
 - **Defaults.** 20 to-dos, 5 Needs you flags, 20 notes and 200 changes a day; an agent set up in Settings starts with 100, 10, 200 and 200. I set others with the key (`limits` in `create-key`, or `--suggestions-a-day`, `--needs-you-a-day` and `--notes-a-day`), and change them in the apps' Settings › Devices (`/v1/agents/limits`) or with `BureauServer admin agent-limits`. 0 allows none.
 - An operation over a limit is rejected with `limit_reached`, and isn't remembered against its id, so the same one can succeed the next day. The server keeps a count for each agent, day and kind (`agent_usage`), never what was refused, and its log says only which agent and how many. `/v1/devices/list` gives each agent's limits and today's counts, so the Activity popover can show, for example, "9 blocked".
 - **The agent is told.** `/v1/agents/me` has its limits, what it has used and my time zone. `bureau mcp` puts the limit in the tool's description, says how many are left after each one, and in plain words when there are none.

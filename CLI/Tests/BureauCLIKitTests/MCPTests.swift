@@ -207,6 +207,8 @@ struct MCPTests {
         let id = try #require(a["id"])
         #expect(try await call("update_todo", ["id": id, "deadline": "", "notes": "Weekly"])["deadline"] == nil)
         #expect(try await call("finish_todo", ["id": id])["state"] == "completed")
+        server.policy.permissions.remove(.editMyTodos)
+        try await link.identify()
         for name in ["finish_todo", "update_todo"] {
             let r = try await call(name, ["id": .ref(mine.id)].merging(name == "update_todo" ? ["title": "x"] : [:]) { $1 })
             #expect(r["error"]?.string?.contains("Only to-dos you made or were given") == true)

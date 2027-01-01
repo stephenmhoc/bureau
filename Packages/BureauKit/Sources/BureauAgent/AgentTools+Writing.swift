@@ -187,13 +187,23 @@ extension AgentTools {
         return t
     }
 
+    /// A to-do whose words this agent may change: one it may work on, or any that the owner hasn't dropped.
+    private func editable(_ a: Arguments) throws -> Todo {
+        guard link.me?.permissions.contains(.editMyTodos) == true else { return try own(a) }
+        let t = try todo(a)
+        guard ![.canceled, .dismissed].contains(t.state) else { throw ToolFailure("The owner has dropped that to-do.") }
+        return t
+    }
+
+    private func isMine(_ t: Todo) -> Bool { link.me.map { t.agentName == $0.name || t.assignee == $0.name } ?? false }
+
     /// The day of a reminder is its own, and only the owner's devices move it along.
     private func checkReminder(_ t: Todo, _ f: Fields) throws {
         if f["when"] != nil, f["when"] != t.whenValue, t.reminder != nil { throw ToolFailure("It has a reminder, so only the owner can change its day.") }
     }
 
     func updateTodo(_ a: Arguments) async throws -> Value {
-        let t = try own(a)
+        let t = try editable(a)
         var f = try todoFields(a, new: false, of: t)
         if a.has("checklist") {
             var had = t.checklist
@@ -206,6 +216,7 @@ extension AgentTools {
         guard !f.isEmpty else { throw ToolFailure("Give at least one field to change.") }
         try checkReminder(t, f)
         try await set(f, on: t.ref)
+        if !isMine(t) { link.count(.changes) }
         return try await after(t.ref)
     }
 
@@ -295,7 +306,7 @@ extension AgentTools {
             } catch let e as ToolFailure { throw ToolFailure("Change \(i + 1): \(e.message) Nothing was changed.") }
         }
         let me = try await link.identity()
-        func isMine(_ ref: RecordRef) -> Bool { library.snapshot.todo(ref.id).map { $0.agentName == me.name || $0.assignee == me.name } ?? false }
+        func isMine(_ ref: RecordRef) -> Bool { library.snapshot.todo(ref.id).map(self.isMine) ?? false }
         try checkRoom(me, .changes, changes.count { !isMine($0.ref) })
         var failed: [Value] = []
         for (change, result) in zip(changes, try await link.send(changes)) {

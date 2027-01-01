@@ -114,7 +114,7 @@ import Testing
         #expect(AgentMay.todos + AgentMay.notes == AgentMay.allCases)
         var a = AgentAccess.standard
         #expect(a.may(.journal) && a.permissions.isSuperset(of: [.readJournal, .writeJournal]))
-        #expect(!a.may(.editMyNotes) && !a.may(.tidyLists), "what's mine is only read, until I say")
+        #expect(!a.may(.editMyNotes) && !a.may(.tidyLists) && !a.may(.editMyTodos), "what's mine is only read, until I say")
         // What needs another brings it, and goes with it.
         a.set(.readTodos, false)
         #expect(!a.may(.finishTodos) && a.may(.addTodos))
