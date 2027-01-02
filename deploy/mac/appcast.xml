@@ -6,6 +6,19 @@
     <description>Updates for Bureau for Mac.</description>
     <language>en</language>
     <item>
+      <title>Version 0.13.0</title>
+      <pubDate>Sat, 02 Jan 2027 14:38:56 GMT</pubDate>
+      <sparkle:version>432</sparkle:version>
+      <sparkle:shortVersionString>0.13.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description>&lt;ul&gt;
+&lt;li&gt;What an agent finishes leaves Today and goes to Finished by Agents, a section of its own at the top of the Logbook.&lt;/li&gt;
+&lt;li&gt;The Trash says what each thing was, where it was, how it starts and when it was deleted, with one Put Back for each. What was deleted along with a project, area or folder is inside its row.&lt;/li&gt;
+&lt;li&gt;Delete Immediately says what else goes with it, and takes that too.&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.13.0-mac/Bureau-0.13.0.dmg" length="23690882" type="application/octet-stream" sparkle:edSignature="XXS0KZTK7ArYO/Mvp5/cQ+xkByag2JbGCxj/OkPMA28FhIiwBKtvDIBzOSZ1L9WJzuIrsIqaQUMZoQqALeGtAw==" />
+    </item>
+    <item>
       <title>Version 0.12.0</title>
       <pubDate>Fri, 01 Jan 2027 16:55:36 GMT</pubDate>
       <sparkle:version>430</sparkle:version>
@@ -117,15 +130,6 @@
 &lt;li&gt;Deleting an area can keep what's in it.&lt;/li&gt;
 &lt;/ul&gt;</description>
       <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.7.0-mac/Bureau-0.7.0.dmg" length="22978648" type="application/octet-stream" sparkle:edSignature="vrt6zOI0NRLkl40Eo3N+HKPTX4P6vgcw0wuoIblV1RQ3lYIXy8NGjv+FXSQmqkouk4PQt8TwMxps093fefCBBA==" />
-    </item>
-    <item>
-      <title>Version 0.6.2</title>
-      <pubDate>Tue, 29 Dec 2026 07:28:57 GMT</pubDate>
-      <sparkle:version>408</sparkle:version>
-      <sparkle:shortVersionString>0.6.2</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <description>&lt;ul&gt;&lt;li&gt;Keeps the Mac in step with the iPhone and iPad, where All Notes has a New Folder button. Nothing else changes on the Mac.&lt;/li&gt;&lt;/ul&gt;</description>
-      <enclosure url="https://github.com/stephenmhoc/bureau/releases/download/v0.6.2-mac/Bureau-0.6.2.dmg" length="22930861" type="application/octet-stream" sparkle:edSignature="Tm6WQx4gajjdHDRRrwrk7dapKg1anO2J0Kc3wAMILTjz/H70O7Uo4jDVzdesD32G/7S3KBY03hSTEvGneuiuAA==" />
     </item>
   </channel>
 </rss>
