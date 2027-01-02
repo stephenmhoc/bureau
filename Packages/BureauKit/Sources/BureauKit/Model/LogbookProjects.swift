@@ -71,10 +71,10 @@ public extension LibrarySnapshot {
             }
             rows[kind, default: []].append(p)
         }
-        // Newest day first, as the Logbook's to-dos are.
+        // Newest day first, as the Logbook's to-dos are, below what agents finished.
         out.sections.sort { a, b in
             if case .day(let x) = a.kind, case .day(let y) = b.kind { return x > y }
-            return false
+            return a.kind == .finishedByAgents && b.kind != .finishedByAgents
         }
         return DatedProjects(content: out, projects: rows)
     }

@@ -20,7 +20,7 @@ struct TodoListView: View {
         let dated = library.addingDatedProjects(to: model.content, of: model.list)
         let content = dated.content
         let tags = model.filterTags
-        let trashedLists = model.list == .trash ? library.trashedLists() : []
+        let isTrash = model.list == .trash, trash = isTrash ? library.trashItems() : []
         let noteSections = library.snapshot.notesUnderTodos(in: model.list), folders = library.snapshot.folders(in: model.list), notes = noteSections.flatMap(\.notes), pinned = model.list == .today ? library.snapshot.pinnedNotes : []
         let projectID: UUID? = { if case .project(let p) = model.list { p } else { nil } }()
         GeometryReader { geo in
@@ -54,14 +54,9 @@ struct TodoListView: View {
                     allProjects(inset: inset, trail: trail)
                 }
 
-                // Deleted projects, areas and headings, above the Trash's to-dos.
-                ForEach(trashedLists) { l in
-                    TrashedListRow(list: l, model: model)
-                        .listRowInsets(EdgeInsets(top: 0, leading: inset - 8, bottom: 0, trailing: trail))
-                        .listRowSeparator(.hidden)
-                }
+                TrashRows(items: trash, model: model, inset: inset, trail: trail)
 
-                ForEach(content.sections) { section in
+                ForEach(isTrash ? [] : content.sections) { section in
                     if let header = SectionHeader.make(section, list: model.list) {
                         SectionHeaderRow(header: header, section: section, model: model)
                             .padding(.top, header.topPadding).padding(.bottom, header.divided ? 4 : 2)
@@ -85,7 +80,7 @@ struct TodoListView: View {
                             draftRow(inset: inset, trail: trail)
                         }
                     }
-                    if section.kind == .focus, let rest = content.rest {
+                    if let rest = content.rest, rest.section == section.kind {
                         RestRow(rest: rest, model: model)
                             .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: trail))
                             .plainRow()
@@ -122,7 +117,7 @@ struct TodoListView: View {
                     projectEnd(projectID, inset: inset, trail: trail)
                 }
 
-                if isEmpty(content) && notes.isEmpty && folders.isEmpty && trashedLists.isEmpty && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
+                if isEmpty(content) && notes.isEmpty && folders.isEmpty && trash.isEmpty && dated.projects.isEmpty && (model.list != .allProjects || library.snapshot.projects.isEmpty) {
                     EmptyListView(list: model.list)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 70)
@@ -160,7 +155,8 @@ struct TodoListView: View {
             .contextMenu(forSelectionType: UUID.self) { ids in
                 TodoContextMenu(ids: Array(ids), model: model)
             } primaryAction: { ids in
-                if ids.count == 1, let id = ids.first, !trashedLists.contains(where: { $0.id == id }) { model.open(id) }
+                guard ids.count == 1, let id = ids.first else { return }
+                if isTrash { model.toggleTrash(id) } else { model.open(id) }
             }
             .onCopyCommand { model.copyTodos(); return [] }
             .onCutCommand { model.cutTodos(); return [] }
@@ -180,7 +176,7 @@ struct TodoListView: View {
             // Rows moving, arriving and leaving, sections coming and going, and new to-dos' cards, all animate; the
             // list itself appearing doesn't. A to-do's card animates from `WindowModel.expanded`.
             .animation(Motion.rows(reduce: reduceMotion),
-                       value: ListLayoutKey(content, projects: ((notes + pinned).map(\.id) + trashedLists.map(\.id) + dated.projects.values.flatMap { $0.map(\.id) }).sorted { $0.uuidString < $1.uuidString }))
+                       value: ListLayoutKey(content, projects: ((notes + pinned).map(\.id) + trash.flatMap { [$0.id] + (model.openedTrash.contains($0.id) ? $0.inside.map(\.id) : []) } + dated.projects.values.flatMap { $0.map(\.id) }).sorted { $0.uuidString < $1.uuidString }))
             .animation(Motion.card(reduce: reduceMotion), value: model.draft.map { DraftSpot(section: $0.section, after: $0.after) })
         }
         .modifier(RowPopoverHost(model: model))
@@ -592,16 +588,17 @@ struct SectionHeader {
             if list == .logbook { return SectionHeader(title: DayText.logbook(d, today: today, calendar: cal), style: .logbook, topPadding: 20) }
             return SectionHeader(title: "", style: .day(number: d.day, words: DayText.upcomingWeekday(d, today: today, calendar: cal)), topPadding: 18)
         case .later: return SectionHeader(title: section.title ?? "", style: .month, topPadding: 26)
+        case .finishedByAgents: return SectionHeader(title: section.title ?? "", style: .logbook, topPadding: 4)
         case .project: return SectionHeader(title: section.title ?? "", style: .group(symbol: "circle"), topPadding: 22)
         case .area: return SectionHeader(title: section.title ?? "", style: .group(symbol: areaSymbol(section.title ?? "")), topPadding: 22)
         }
     }
 }
 
-/// The line under Focus that stands for the rest of Today. Clicking it brings them out or folds them away, and to-dos dropped
-/// on it leave Focus.
+/// The line that stands for the rest of Today, or for the older ones that agents finished. Clicking it brings them out or folds
+/// them away, and to-dos dropped on Today's leave Focus.
 private struct RestRow: View {
-    let rest: RestOfToday
+    let rest: RestOfList
     let model: WindowModel
     @State private var targeted = false
 
@@ -633,10 +630,11 @@ private struct RestRow: View {
         .overlay(alignment: .top) { Rectangle().fill(Palette.separator).frame(height: 1) }
         .padding(.top, 6).padding(.bottom, 2)
         .dropDestination(for: TodoDrag.self) { items, _ in
+            guard rest.section == .focus else { return false }
             model.takeOutOfFocus(items.flatMap(\.ids))
             return true
-        } isTargeted: { targeted = $0 }
-        .help(rest.isOpen ? "Show only Focus (⌃⌘R)" : "Show the rest of Today (⌃⌘R)")
+        } isTargeted: { targeted = $0 && rest.section == .focus }
+        .help(rest.section != .focus ? "" : rest.isOpen ? "Show only Focus (⌃⌘R)" : "Show the rest of Today (⌃⌘R)")
         .accessibilityValue(rest.isOpen ? "Expanded" : "Collapsed")
     }
 }
@@ -830,54 +828,6 @@ private struct ProjectLinkRow: View {
         }
         .buttonStyle(.plain)
         .dropDestination(for: TodoDrag.self) { items, _ in model.drop(items.flatMap(\.ids), onSidebar: .project(project.id)) }
-    }
-}
-
-/// A deleted project, area, heading or note in the Trash: its icon, its name and which it is.
-private struct TrashedListRow: View {
-    let list: TrashedList
-    let model: WindowModel
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(Palette.metaIcon)
-                .frame(width: 18, height: 18)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(list.title.isEmpty ? "New \(kind)" : list.title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                    .frame(minHeight: 20)
-                Text(kind).font(.system(size: 11)).foregroundStyle(Palette.muted)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 7)
-        .padding(.horizontal, 8)
-        .modifier(RowHighlight(selected: model.selection.contains(list.id)))
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    private var kind: String {
-        switch list.ref.type {
-        case .area: "Area"
-        case .folder: "Folder"
-        case .heading: "Heading"
-        case .note: "Note"
-        default: "Project"
-        }
-    }
-
-    private var symbol: String {
-        switch list.ref.type {
-        case .area: areaSymbol(list.title)
-        case .folder: "folder"
-        case .heading: "text.line.first.and.arrowtriangle.forward"
-        case .note: "note.text"
-        default: "circle"
-        }
     }
 }
 

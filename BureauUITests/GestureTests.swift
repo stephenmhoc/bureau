@@ -57,6 +57,20 @@ final class GestureTests: XCTestCase {
         XCTAssert(add.isHittable)
     }
 
+    /// The bar's buttons are for the to-do just swiped, also right after the bar was used on another one.
+    func testTheBarWorksOnEachToDoSwiped() {
+        for title in ["Roadmap review", "Renew passport"] {
+            let r = row(title), from = r.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            from.press(forDuration: 0.02, thenDragTo: from.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: 350, thenHoldForDuration: 0.2)
+            XCTAssert(app.buttons["Select All"].waitForExistence(timeout: 3))
+            pause()
+            XCTAssert(r.isSelected, "\(title) doesn't show as selected")
+            app.buttons["Delete"].firstMatch.tap()
+            pause()
+            XCTAssertFalse(row(title).exists, "the bar did nothing for \(title)")
+        }
+    }
+
     func testDraggingTheAddButtonBetweenRows() {
         let target = row("Roadmap review")
         add.press(forDuration: 0.05, thenDragTo: target, withVelocity: 350, thenHoldForDuration: 0.6)

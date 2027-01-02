@@ -253,7 +253,7 @@ struct WindowModelTests {
         #expect(model.content.allTodos.map(\.title) == ["b", "a"], "newest deletion first")
 
         model.askToDeleteImmediately([a])
-        #expect(model.purging == .todos([a]))
+        #expect(model.purging == .items([a]))
         model.purging = nil   // Cancel
         #expect(model.content.allTodos.count == 2)
         model.askToDeleteImmediately([a])
@@ -269,6 +269,22 @@ struct WindowModelTests {
         #expect(model.purging == nil, "nothing to ask about")
     }
 
+    @Test func whatIsFoldedAwayInTheTrashIsntSelected() throws {
+        let p = try #require(library.addProject("P", area: nil)), a = try #require(library.addTodo("a", at: .project(p)))
+        library.deleteList(RecordRef(.project, p))
+        model.go(to: .trash)
+        model.toggleTrash(a)
+        #expect(model.openedTrash.isEmpty, "there's no more of it")
+        model.toggleTrash(p)
+        model.selection = [p, a]
+        model.toggleTrash(p)
+        #expect(model.openedTrash.isEmpty && model.selection == [p])
+        model.open(a)
+        #expect(!model.isEditing, "nothing can be written in the Trash")
+        model.putBack([p])
+        #expect(model.selection.isEmpty && library.snapshot.todo(a) != nil)
+    }
+
     @Test func aDeletedProjectCanBeDeletedForGoodFromTheTrash() throws {
         let p = try #require(library.addProject("P", area: nil))
         library.addTodo("a", at: .project(p))
@@ -276,8 +292,7 @@ struct WindowModelTests {
         model.go(to: .trash)
         model.askToDeleteImmediately([p])
         model.finishPurging()
-        #expect(library.trashedLists().isEmpty)
-        #expect(model.content.allTodos.map(\.title) == ["a"], "its to-dos stay, to put back")
+        #expect(library.trashItems().isEmpty && !model.canEmptyTrash, "its to-dos go with it")
     }
 
     @Test func newToDoInAnytimeGoesToTheDefaultArea() throws {

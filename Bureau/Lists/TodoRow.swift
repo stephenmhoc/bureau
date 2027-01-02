@@ -19,7 +19,7 @@ struct TodoRow: View {
                 if model.isSelecting {
                     SelectionCircle(isOn: selected).transition(.scale(scale: 0.4).combined(with: .opacity))
                 } else {
-                    TodoCheckbox(state: todo.state, size: 23) { if list != .trash { model.toggleDone(todo.id) } }
+                    TodoCheckbox(state: todo.state, size: 23) { model.toggleDone(todo.id) }
                         .transition(.scale(scale: 0.7).combined(with: .opacity))
                         .accessibilityHidden(true)   // the row says it and does it
                 }
@@ -61,7 +61,7 @@ struct TodoRow: View {
         .accessibilityAction { tap() }
         .accessibilityValue(todo.state == .completed ? "Completed" : todo.state == .canceled ? "Canceled" : "")
         .accessibilityActions {
-            if list != .trash { Button(todo.isDone ? "Mark as Open" : "Complete") { model.toggleDone(todo.id) } }
+            Button(todo.isDone ? "Mark as Open" : "Complete") { model.toggleDone(todo.id) }
             if let note = result { Button("Open \(note.displayTitle)") { open(note) } }
         }
     }
@@ -78,7 +78,7 @@ struct TodoRow: View {
 
     /// What the agent that finished it made.
     private var result: Note? {
-        guard model.session.list != .trash, case .done(let id?) = todo.work else { return nil }
+        guard case .done(let id?) = todo.work else { return nil }
         return library.snapshot.note(id)
     }
 
@@ -88,7 +88,7 @@ struct TodoRow: View {
         if model.isSelecting { model.select(todo.id) }
         // A tap away from an open to-do only closes it, as in Things.
         else if model.isEditing { model.close() }
-        else if model.session.list != .trash { model.open(todo.id) }
+        else { model.open(todo.id) }
     }
 }
 
@@ -132,6 +132,11 @@ struct TodoMeta: View {
     var body: some View {
         let s = library.snapshot
         FlowLayout(spacing: 12, lineSpacing: 2, minLineHeight: 19) {
+            // Its section has neither who nor when.
+            if list == .logbook, todo.isFinishedByAgent, let agent = todo.completedBy?.agentName, let at = todo.completedAt {
+                AgentBadge(name: agent).accessibilityLabel("Finished by \(AgentStyle.name(agent))")
+                Text(DayText.edited(at, today: library.today, calendar: library.calendar))
+            }
             if todo.needsYou { Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou) }
             if !todo.isDone, todo.worker != nil, let line = todo.work?.line { Text(line).lineLimit(textSize.isAccessibilitySize ? 3 : 1) }
             if let r = todo.reminder { MetaItem(text: DayText.time(r), symbol: "clock") }
@@ -178,37 +183,31 @@ struct DeadlineText: View {
     }
 }
 
-/// The long-press menu on one or more to-dos.
+/// What More offers for the to-dos selected.
 struct TodoMenu: View {
     let ids: [UUID]
     let model: ScreenModel
     @Environment(Library.self) private var library
 
     var body: some View {
-        if model.session.list == .trash {
-            Button("Put Back", systemImage: "arrow.uturn.backward") {
-                for id in ids { library.restore(RecordRef(.todo, id), undo: model.undo) }
-            }
-        } else {
-            let todos = ids.compactMap(library.snapshot.todo), done = todos.allSatisfy(\.isDone)
-            Button(done ? "Mark as Open" : "Complete", systemImage: "checkmark") { model.complete(ids) }
-            Button("Cancel To-Do", systemImage: "xmark") { model.complete(ids, canceled: true) }
-            AgentMenuItems(ids: ids, model: model)
-            Divider()
-            Button("Today", systemImage: "star") { model.setWhen(ids, .day(library.today)) }
-            if todos.contains(where: \.isOpen) {
-                let open = todos.filter(\.isOpen), isFocus = !open.isEmpty && open.allSatisfy(\.focus)
-                Button(isFocus ? "Remove from Focus" : "Focus", systemImage: "target") { model.setFocus(ids, !isFocus) }
-            }
-            Button("When…", systemImage: "calendar") { model.edit(.when, ids) }
-            Button("Deadline…", systemImage: "flag") { model.edit(.deadline, ids) }
-            Button("Tags…", systemImage: "tag") { model.edit(.tags, ids) }
-            Button("Move…", systemImage: "arrow.right") { model.edit(.move, ids) }
-            Divider()
-            Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicate(ids) }
-            if ids.count == 1 { Button("Copy Link", systemImage: "link") { NoteLinker.copy(ids[0], in: library.snapshot) } }
-            Button("Delete", systemImage: "trash", role: .destructive) { model.delete(ids) }
+        let todos = ids.compactMap(library.snapshot.todo), done = todos.allSatisfy(\.isDone)
+        Button(done ? "Mark as Open" : "Complete", systemImage: "checkmark") { model.complete(ids) }
+        Button("Cancel To-Do", systemImage: "xmark") { model.complete(ids, canceled: true) }
+        AgentMenuItems(ids: ids, model: model)
+        Divider()
+        Button("Today", systemImage: "star") { model.setWhen(ids, .day(library.today)) }
+        if todos.contains(where: \.isOpen) {
+            let open = todos.filter(\.isOpen), isFocus = !open.isEmpty && open.allSatisfy(\.focus)
+            Button(isFocus ? "Remove from Focus" : "Focus", systemImage: "target") { model.setFocus(ids, !isFocus) }
         }
+        Button("When…", systemImage: "calendar") { model.edit(.when, ids) }
+        Button("Deadline…", systemImage: "flag") { model.edit(.deadline, ids) }
+        Button("Tags…", systemImage: "tag") { model.edit(.tags, ids) }
+        Button("Move…", systemImage: "arrow.right") { model.edit(.move, ids) }
+        Divider()
+        Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicate(ids) }
+        if ids.count == 1 { Button("Copy Link", systemImage: "link") { NoteLinker.copy(ids[0], in: library.snapshot) } }
+        Button("Delete", systemImage: "trash", role: .destructive) { model.delete(ids) }
     }
 }
 
@@ -216,10 +215,11 @@ struct TodoMenu: View {
 /// keyboard, with the shortcuts beside the words.
 struct SelectionBar: View {
     let model: ScreenModel
+    /// The to-dos it acts on: those selected, or the open one.
+    let ids: [UUID]
     var showsShortcuts = false
 
     var body: some View {
-        let ids = model.targets
         HStack(spacing: 0) {
             button("When", "calendar", "⌘S") { model.edit(.when, ids) }
             button("Move", "arrow.right", "⇧⌘M") { model.edit(.move, ids) }
@@ -235,8 +235,7 @@ struct SelectionBar: View {
         .padding(.horizontal, 8)
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .foregroundStyle(Palette.ink)
-        .opacity(ids.isEmpty ? 0.4 : 1)
-        .allowsHitTesting(!ids.isEmpty)
+        .disabled(ids.isEmpty)
         .modifier(MockupGlass(shape: .capsule))
     }
 

@@ -29,11 +29,13 @@ final class AgentTests: XCTestCase {
         XCTAssert(app.staticTexts["One night"].exists)
     }
 
-    func testAResultOpensFromTodayAndGoesBack() {
-        launch()
+    func testAResultIsInTheLogbookAndGoesBack() {
+        launch("logbook")
+        XCTAssert(any("Finished by Agents").waitForExistence(timeout: 10))
         let row = any("Sum up last quarter")
-        for _ in 0..<5 where !row.exists || !row.isHittable { app.swipeUp(velocity: .slow) }
-        row.press(forDuration: 1)
+        // On its title: in the middle is the note it made.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.15)).tap()
+        pause()
         app.buttons["Send Back…"].firstMatch.tap()
         pause(1.2)
         app.typeText("Only ones with a garden\n")
@@ -86,10 +88,7 @@ final class AgentTests: XCTestCase {
         }
         func scroll(to text: String) { for _ in 0..<30 where !any(text).isHittable { app.swipeUp(velocity: .slow) } }
 
-        rows("today", "today") {
-            scroll(to: "Sum up last quarter")
-            shot("today-finished")
-        }
+        rows("today", "today")
         for (name, title, list) in [("asks", "Book the hotel", "today"), ("working", "Compare three venues", "today"), ("given", "Turn the launch notes", "project:Website Refresh"), ("answered", "Find a better photo", "project:Website Refresh")] {
             launch(list, mode: "work", more)
             _ = any(title).waitForExistence(timeout: 10)

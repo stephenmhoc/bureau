@@ -502,11 +502,6 @@ public final class Library {
         undo?.setActionName("Delete")
     }
 
-    /// Takes one record out of the Trash, and nothing deleted with it: see `putBack`.
-    public func restore(_ ref: RecordRef, undo: UndoManager? = nil) {
-        setDeleted(false, [ref], undo: undo)
-    }
-
     /// Deletes or restores records in the order given, as one change. Undo and redo keep that order, which is how
     /// `putBack` knows what was deleted together. Skips those already so, or deleted for good since.
     private func setDeleted(_ deleted: Bool, _ refs: [RecordRef], undo: UndoManager?) {
@@ -521,33 +516,23 @@ public final class Library {
     /// along with it, but not what had been deleted before it. A heading brings back its project, without which it
     /// would show nowhere. A to-do whose project is still in the Trash shows as in none until that's put back too.
     public func putBack(_ ids: [UUID], undo: UndoManager? = nil) {
-        let trash = [RecordType.area, .project, .folder, .heading, .todo, .note].flatMap(trashedStates)
+        let trash = TrashContents(self)
         var back: [RecordRef: HLC] = [:]
         func add(_ s: RecordState) {
-            guard let deletion = s.clocks[Schema.deleted], back[s.ref] == nil else { return }
-            let project = s.ref.type == .heading ? trash.first { s.refers(to: $0.ref) } : nil
+            guard back[s.ref] == nil else { return }
+            let project = s.ref.type == .heading ? trash.states.first { s.containers.contains($0.ref) } : nil
             // Its project was deleted for good on another device: it stays here rather than nowhere.
-            if s.ref.type == .heading, project == nil, !snapshot.projects.contains(where: { s.refers(to: $0.ref) }) { return }
-            back[s.ref] = deletion
+            if s.ref.type == .heading, project == nil, !snapshot.projects.contains(where: { s.containers.contains($0.ref) }) { return }
+            back[s.ref] = s.deletion
             if let project { add(project) }
-            guard [.project, .area, .folder].contains(s.ref.type) else { return }
-            // `deleteList` deletes the list, then what's in it, in one go: the same device's next deletions, up to a pause.
-            // After one, something put back on its own was deleted again on its own.
-            var last = deletion.millis
-            let together = trash.compactMap { t in t.clocks[Schema.deleted].map { (state: t, clock: $0) } }
-                .filter { $0.clock.node == deletion.node && $0.clock > deletion }.sorted { $0.clock < $1.clock }
-                .prefix { t in
-                    defer { last = t.clock.millis }
-                    return t.clock.millis - last <= 2000
-                }.map(\.state)
-            let headings = together.filter { $0.ref.type == .heading && $0.refers(to: s.ref) }
-            for inner in together where inner.refers(to: s.ref) || headings.contains(where: { inner.refers(to: $0.ref) }) { add(inner) }
+            trash.deleted(with: s).forEach(add)
         }
-        for s in trash where ids.contains(s.ref.id) { add(s) }
+        for s in trash.states where ids.contains(s.ref.id) { add(s) }
+        guard !back.isEmpty else { return }
         undo?.beginUndoGrouping()
         defer { undo?.endUndoGrouping(); undo?.setActionName("Put Back") }
         // One that was taken away, and written in elsewhere since, is like any other from now on.
-        let taken = trash.filter { back[$0.ref] != nil && $0.fields[Schema.discarded] == true }.map(\.ref)
+        let taken = trash.states.filter { back[$0.ref] != nil && $0.fields[Schema.discarded] == true }.map(\.ref)
         if !taken.isEmpty { _ = run { for ref in taken { try store.perform(.set([Schema.discarded: .null]), on: ref) } } }
         // In the order they were deleted, so undoing this deletes them in that order again.
         setDeleted(false, back.sorted { $0.value < $1.value }.map(\.key), undo: undo)
@@ -633,13 +618,14 @@ public final class Library {
         }) ?? 0
     }
 
-    /// Delete Immediately: deletes things in the Trash for good, given their ids. A project takes its headings along,
-    /// which could show nowhere without it; its to-dos stay in the Trash.
+    /// Delete Immediately: deletes things in the Trash for good, given their ids, and what was deleted along with them. A project
+    /// takes its other headings too, which could show nowhere without it.
     public func deleteImmediately(ids: [UUID]) {
-        let trash = [RecordType.todo, .note, .heading, .folder, .project, .area].flatMap(trashedStates)
-        let projects = trash.filter { $0.ref.type == .project && ids.contains($0.ref.id) }
-        deleteImmediately(trash.filter { s in
-            ids.contains(s.ref.id) || s.ref.type == .heading && projects.contains { s.refers(to: $0.ref) }
+        let trash = TrashContents(self), chosen = trash.states.filter { ids.contains($0.ref.id) }
+        let going = Set(chosen.map(\.ref) + chosen.flatMap(trash.deleted).map(\.ref))
+        // What's inside goes first.
+        deleteImmediately(trash.states.reversed().filter { s in
+            going.contains(s.ref) || s.ref.type == .heading && s.containers.contains(where: going.contains)
         }.map(\.ref))
     }
 
@@ -958,16 +944,6 @@ extension RecordState {
         if ref.type == .note, ["title", Schema.body].contains(where: { !(fields[$0]?.string ?? "").allSatisfy(\.isWhitespace) }) { return true }
         let node = clocks[Schema.discarded]?.node
         return writers.count > 1 && writers.contains { $0.node != node }
-    }
-}
-
-private extension RecordState {
-    /// Whether this names a project, heading, folder or area as the one it's in.
-    func refers(to list: RecordRef) -> Bool {
-        switch list.type {
-        case .project, .heading, .folder, .area: fields[list.type.rawValue]?.string.flatMap(UUID.init(uuidString:)) == list.id
-        default: false
-        }
     }
 }
 

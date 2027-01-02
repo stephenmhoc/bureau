@@ -87,6 +87,8 @@ final class WindowModel {
     }
 
     var selection: Set<UUID> = []
+    /// What's open in the Trash, with what was deleted along with it.
+    var openedTrash: Set<UUID> = []
 
     // Notes: see `WindowModel+Notes`.
 
@@ -121,7 +123,7 @@ final class WindowModel {
     /// elsewhere is closed. Closing saves what was typed. Opening and closing animate, inside `withAnimation`, since
     /// the table only animates rows changed inside one.
     var expanded: UUID? {
-        get { openCard.flatMap { openTodo($0) == nil ? nil : $0 } }
+        get { openCard.flatMap { library.snapshot.todo($0) == nil ? nil : $0 } }
         set {
             guard newValue != openCard else { return }
             let shown = session.content
@@ -129,7 +131,7 @@ final class WindowModel {
             let newValue = isSearching ? nil : newValue.flatMap { id in visible.contains { $0.id == id } ? id : nil }
             closeCardText()
             cardSpot = newValue.flatMap { CardSpot(of: $0, in: shown) }
-            cardText = newValue.flatMap(openTodo).map { RecordText($0, library: library) { [weak self] in self?.undo } }
+            cardText = newValue.flatMap(library.snapshot.todo).map { RecordText($0, library: library) { [weak self] in self?.undo } }
             let animation = Motion.card(reduce: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             cardOpened = newValue.flatMap { id in
                 animation == nil ? nil : CardOpening(id: id, at: Date(), rowHeight: rowViews[id]?.view?.bounds.height ?? 44)
@@ -266,11 +268,6 @@ final class WindowModel {
         }
     }
 
-    /// The open card's to-do, wherever it belongs now. In the Trash it's only in the list itself.
-    private func openTodo(_ id: UUID) -> Todo? {
-        library.snapshot.todo(id) ?? (list == .trash ? session.content.allTodos.first { $0.id == id } : nil)
-    }
-
     /// Runs a change that moves rows, adds them or takes them away inside an animation, so the list's table slides
     /// rows into place as Things does. An `.animation(_:value:)` on the List alone isn't enough on the Mac: the table
     /// only animates inserting and removing rows for changes made inside one. Reduce Motion turns it off.
@@ -342,7 +339,7 @@ final class WindowModel {
 
     /// The whole list, whatever is filtered, with the open card where it was opened.
     var wholeContent: ListContent {
-        guard let openCard, let cardSpot, let todo = openTodo(openCard) else { return session.content }
+        guard let openCard, let cardSpot, let todo = library.snapshot.todo(openCard) else { return session.content }
         return cardSpot.placing(todo, in: session.content)
     }
 
@@ -386,6 +383,7 @@ final class WindowModel {
         popover = nil
         tagFilter = nil
         hideLater = false
+        openedTrash = []
         headerText = makeHeaderText()
         closeNote()
         noteSelection = []
@@ -434,6 +432,8 @@ final class WindowModel {
     /// Opens a to-do's card. One this list has no card for (a search result, or a project's logged to-do) opens in its
     /// own list.
     func open(_ id: UUID) {
+        // What's in the Trash can't be written in: see `toggleTrash`.
+        if list == .trash, !isSearching { return }
         if isSearching || !unfolded.allTodos.contains(where: { $0.id == id }) { reveal(id) } else { openCard(id) }
     }
 

@@ -463,10 +463,14 @@ final class ScreenModel {
         if !isSelecting {
             commitDraft()
             guard draft == nil else { return }
+            // All of it in one change. With the to-do selected after the animation was begun, a row or the bar could be drawn
+            // as it was before that, and stay so.
             withAnimation(cardAnimation) {
                 guard closeCard() else { return }
+                selection = [id]
                 isSelecting = true
             }
+            return
         }
         selection.formSymmetricDifference([id])
         if selection.isEmpty { stopSelecting() }
@@ -501,10 +505,11 @@ final class ScreenModel {
         deselectHidden()
     }
 
-    /// Nothing stays selected once it's folded away.
+    /// Nothing stays selected once it's folded away, or has left the list as what an agent finishes does.
     func deselectHidden() {
-        guard isSelecting, content.rest?.isOpen == false else { return }
-        selection.formIntersection(content.allTodos.map(\.id))
+        guard isSelecting, !selection.isEmpty else { return }
+        let shown = selection.intersection(content.allTodos.map(\.id))
+        if shown != selection { selection = shown }
         if selection.isEmpty { stopSelecting() }
     }
 

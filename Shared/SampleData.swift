@@ -101,9 +101,14 @@ enum SampleData {
         }
 
         // The Trash, newest deletion first.
-        for title in ["Cancel the gym trial", "Old packing list", "Call the plumber back"] {
-            if let id = lib.addTodo(title, at: .inbox) { lib.delete(RecordRef(.todo, id)) }
+        if let id = lib.addTodo("Call the plumber back", at: .area(personal)) { lib.delete(RecordRef(.todo, id)) }
+        if let move = lib.addProject("Office Move", area: work) {
+            for title in ["Label the boxes", "Book the movers", "Return the old keys"] { lib.addTodo(title, at: .project(move)) }
+            lib.addNote("Floor plan", body: "Desks by the window, printer by the door.", in: NotePlace(project: move))
+            lib.deleteList(RecordRef(.project, move))
         }
+        if let id = lib.addNote("Old packing list", body: "- Rain jacket\n- Two books\n- The small umbrella", in: NotePlace(area: personal)) { lib.delete(RecordRef(.note, id)) }
+        if let id = lib.addTodo("Cancel the gym trial", at: .inbox, fields: ["notes": "It renews by itself on the last day. The form is under Account, then Membership."]) { lib.delete(RecordRef(.todo, id)) }
 
         // A finished project, for the Logbook, and scheduled ones, for Upcoming.
         if let cards = lib.addProject("Holiday Cards", area: personal) {

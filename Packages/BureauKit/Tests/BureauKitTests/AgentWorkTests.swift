@@ -71,6 +71,84 @@ import Testing
         #expect(try library.store.rejected().isEmpty)
     }
 
+    @Test func whatAnAgentFinishesGoesToItsOwnPartOfTheLogbook() throws {
+        let session = ListSession(library: library)
+        let day = TodoPlacement.today(evening: false)
+        let mine = try #require(library.addTodo("Mine", at: day)), theirs = try #require(library.addTodo("Theirs", at: day))
+        library.give(theirs, to: "claude-code")
+        try sync()
+        try act(.set(["state": "completed"]), on: RecordRef(.todo, theirs))
+        try sync()
+        library.complete(mine)
+        for mode in ListSession.LogMode.allCases {
+            session.logMode = mode
+            #expect(session.content.allTodos.map(\.title) == ["Mine"], "mine stays a while, theirs doesn't")
+        }
+        let log = library.addingDatedProjects(to: library.list(.logbook), of: .logbook).content
+        #expect(log.sections.map(\.kind) == [.finishedByAgents, .day(library.today)])
+        #expect(log.sections[0].todos.map(\.id) == [theirs] && log.sections[1].todos.map(\.id) == [mine])
+
+        // Opened again it's mine to finish, and back in Today.
+        library.reopen(theirs)
+        #expect(session.content.allTodos.contains { $0.id == theirs && $0.isOpen })
+        library.complete(theirs)
+        #expect(library.list(.logbook).sections.map(\.kind) == [.day(library.today)])
+    }
+
+    @Test func aFinishedProjectStaysBelowWhatAgentsFinished() throws {
+        let id = try #require(library.addTodo("Theirs", at: .inbox)), project = try #require(library.addProject("Move house", area: nil))
+        try sync()
+        try act(.set(["state": "completed"]), on: RecordRef(.todo, id))
+        try sync()
+        library.completeProject(project)
+        let log = library.addingDatedProjects(to: library.list(.logbook), of: .logbook)
+        #expect(log.content.sections.map(\.kind) == [.finishedByAgents, .day(library.today)])
+        #expect(log.projects[.day(library.today)]?.map(\.id) == [project])
+    }
+
+    @Test func aShortLogbookHasTheNewestOfBoth() throws {
+        let ids = try (1...4).map { try #require(library.addTodo("\($0)", at: .inbox)) }
+        for (i, id) in ids.enumerated() {
+            library.set(RecordRef(.todo, id), ["state": "completed", "completedAt": .string("2026-12-0\(i + 1)T10:00:00Z"),
+                                               "completedBy": .string(i == 0 || i == 3 ? agent.description : "user/mac")])
+        }
+        let short = library.list(.logbook).finishedLast(2)
+        #expect(short.allTodos.map(\.title) == ["4", "3"])
+        #expect(library.list(.logbook).finishedLast(9).count == 4)
+    }
+
+    @Test func theLogbookShowsTheLastFewThatAgentsFinished() throws {
+        let ids = try (1...8).map { try #require(library.addTodo("\($0)", at: .inbox)) }
+        for (i, id) in ids.enumerated() {
+            library.set(RecordRef(.todo, id), ["state": "completed", "completedAt": .string("2026-12-0\(i + 1)T10:00:00Z"),
+                                               "completedBy": .string(i == 0 ? "user/mac" : agent.description)])
+        }
+        let session = ListSession(library: library, list: .logbook)
+        func shown(_ open: UUID? = nil) -> ListContent { session.folded(session.content, keeping: open) }
+        #expect(shown().allTodos.map(\.title) == ["8", "7", "6", "5", "4", "1"] && shown().rest?.title == "2 more")
+        #expect(shown(ids[1]).sections[0].todos.map(\.title) == ["8", "7", "6", "5", "4", "2"] && shown(ids[1]).rest?.title == "1 more")
+        session.showsRest = true
+        #expect(shown().count == 8 && shown().rest?.title == "Show fewer" && shown(ids[1]).rest == shown().rest)
+        session.list = .today
+        session.list = .logbook
+        session.reveal([ids[2]])
+        #expect(shown().count == 8, "it's in sight")
+    }
+
+    @Test func whatIsFinishedIsTheWorkOfWhoeverFinishedIt() throws {
+        let id = try #require(library.addTodo("Mine, and given to nobody", at: .inbox)), ref = RecordRef(.todo, id)
+        library.give(id, to: "codex")
+        library.set(ref, ["state": "completed", "completedAt": "2026-12-01T10:00:00Z", "completedBy": .string(agent.description)])
+        #expect(library.snapshot.todo(id)?.worker == agent.agentName)
+        library.sendBack(id, "Again")
+        #expect(library.snapshot.todo(id)?.assignee == agent.agentName)
+        // Canceling what an agent finished is my doing.
+        library.set(ref, ["state": "completed", "completedAt": "2026-12-01T10:00:00Z", "completedBy": .string(agent.description)])
+        ListSession(library: library).complete([id], canceled: true)
+        #expect(library.snapshot.todo(id)?.state == .canceled && library.snapshot.todo(id)?.completedBy?.isAgent == false)
+        #expect(library.list(.logbook).sections.map(\.kind) != [.finishedByAgents])
+    }
+
     @Test func takenBackItNoLongerNeedsMe() throws {
         let id = try #require(library.addTodo("Find a dentist", at: .inbox))
         library.give(id, to: "claude-code")

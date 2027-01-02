@@ -175,7 +175,7 @@ public enum ListID: Hashable, Sendable, Codable {
     }
 }
 
-/// One section of a list: Today's This Evening, a heading in a project, a day in Upcoming, a project in Anytime.
+/// One section of a list: Today's This Evening, a heading in a project, a day in Upcoming, a project in Anytime, what agents finished in the Logbook.
 public struct ListSection: Identifiable, Sendable, Equatable {
     public enum Kind: Hashable, Sendable {
         case plain
@@ -189,6 +189,8 @@ public struct ListSection: Identifiable, Sendable, Equatable {
         /// A later grouping: Upcoming's months and years (`2027-02`), or the end of a project, where its to-dos
         /// scheduled for later (`ListSection.projectUpcoming`) wait apart from the active ones.
         case later(String)
+        /// The Logbook's first section: what agents finished, whatever the day.
+        case finishedByAgents
     }
     public static let projectUpcoming = Kind.later("upcoming")
     /// Deadlines' first section: to-dos due today or overdue.
@@ -215,16 +217,27 @@ public struct ListContent: Sendable, Equatable {
     public var suggested: [Todo]
     /// Projects shown as rows in this list (an area).
     public var projects: [Project]
-    /// What a line under Focus stands for, in a Today that's been through `foldingRest`.
-    public var rest: RestOfToday?
+    /// What a line under a section stands for, in a list that's been folded.
+    public var rest: RestOfList?
 
     public var allTodos: [Todo] { sections.flatMap(\.todos) }
     public var count: Int { sections.reduce(0) { $0 + $1.todos.count } }
+
+    /// Only the `limit` finished last, in their sections, so that a short Logbook has the newest of mine and of agents'.
+    public func finishedLast(_ limit: Int) -> ListContent {
+        guard count > limit else { return self }
+        let last = Set(allTodos.sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }.prefix(limit).map(\.id))
+        var c = self
+        for i in c.sections.indices { c.sections[i].todos.removeAll { !last.contains($0.id) } }
+        return c
+    }
 }
 
-/// Today's open to-dos that aren't in Focus, as one line says them. What can't wait is counted apart, so that folding them away
-/// never hides it.
-public struct RestOfToday: Sendable, Equatable {
+/// To-dos folded into one line: today's open ones that aren't in Focus, or the older ones that agents finished. What can't wait
+/// is counted apart, so that folding it away never hides it.
+public struct RestOfList: Sendable, Equatable {
+    /// The section the line is under.
+    public var section = ListSection.Kind.focus
     public var count = 0
     public var needMe = 0
     /// Past their deadline, and due today.
@@ -232,8 +245,8 @@ public struct RestOfToday: Sendable, Equatable {
     /// Whether they show under the line.
     public var isOpen: Bool
 
-    /// "6 more today".
-    public var title: String { "\(count) more today" }
+    /// "6 more today". In the Logbook the line comes after them, so it takes them away again.
+    public var title: String { section == .focus ? "\(count) more today" : isOpen ? "Show fewer" : "\(count) more" }
     /// "2 need you": nil for none.
     public var needMeText: String? { needMe == 0 ? nil : needMe == 1 ? "1 needs you" : "\(needMe) need you" }
     /// "1 late", "2 due".
@@ -246,7 +259,7 @@ public extension ListContent {
     /// - Parameter shown: the to-do open as a card, which stays.
     func foldingRest(isOpen: Bool, keeping shown: UUID? = nil, today: Day) -> ListContent {
         guard let focus = sections.first(where: { $0.kind == .focus }), focus.todos.contains(where: \.isOpen) else { return self }
-        var c = self, rest = RestOfToday(isOpen: isOpen)
+        var c = self, rest = RestOfList(isOpen: isOpen)
         for t in sections where t.kind != .focus { for t in t.todos where t.isOpen && (isOpen || t.id != shown) {
             rest.count += 1
             if t.needsMe { rest.needMe += 1 }
@@ -260,6 +273,19 @@ public extension ListContent {
             for i in c.sections.indices where c.sections[i].kind != .focus { c.sections[i].todos.removeAll { $0.id != shown } }
             c.sections.removeAll { $0.kind != .focus && $0.todos.isEmpty }
         }
+        return c
+    }
+
+    /// The Logbook with only the last few that agents finished and a line for the others, so that my own stay near. When `isOpen`,
+    /// all of them, with the line after them.
+    /// - Parameter shown: the to-do open as a card, which stays.
+    func foldingFinishedByAgents(isOpen: Bool, keeping shown: UUID? = nil, to most: Int = 5) -> ListContent {
+        guard let i = sections.firstIndex(where: { $0.kind == .finishedByAgents }) else { return self }
+        let todos = sections[i].todos, older = todos.dropFirst(most).filter { isOpen || $0.id != shown }
+        guard !older.isEmpty else { return self }
+        var c = self
+        c.rest = RestOfList(section: .finishedByAgents, count: older.count, isOpen: isOpen)
+        if !isOpen { c.sections[i].todos = todos.prefix(most) + todos.dropFirst(most).filter { $0.id == shown } }
         return c
     }
 }
@@ -287,8 +313,8 @@ public extension LibrarySnapshot {
         case .today:
             let items = todos.filter { t in
                 // A deadline brings a to-do into Today whatever its When, as in Things. One that needs me is there until it
-                // doesn't, whatever its date or its project's.
-                visible(t) && (t.needsMe || !parentHidden(t, today: today)
+                // doesn't, whatever its date or its project's. What an agent finished doesn't stay, as what I check does.
+                visible(t) && !t.isFinishedByAgent && (t.needsMe || !parentHidden(t, today: today)
                     && ((t.when.map { $0 <= today } ?? false) || (t.deadline.map { $0 <= today } ?? false)))
             }.sorted(by: todayOrder)
             let focus = items.filter(\.focus)
@@ -338,8 +364,10 @@ public extension LibrarySnapshot {
 
         case .logbook:
             let done = todos.filter(\.isDone).sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
-            let byDay = Dictionary(grouping: done) { Day($0.completedAt ?? .distantPast, calendar: calendar) }
-            let sections = byDay.keys.sorted(by: >).map { ListSection(kind: .day($0), title: nil, todos: byDay[$0]!) }
+            let agents = done.filter(\.isFinishedByAgent)
+            let byDay = Dictionary(grouping: done.filter { !$0.isFinishedByAgent }) { Day($0.completedAt ?? .distantPast, calendar: calendar) }
+            var sections = byDay.keys.sorted(by: >).map { ListSection(kind: .day($0), title: nil, todos: byDay[$0]!) }
+            if !agents.isEmpty { sections.insert(ListSection(kind: .finishedByAgents, title: "Finished by Agents", todos: agents), at: 0) }
             return ListContent(sections: sections, suggested: [], projects: [])
 
         case .trash, .notes, .handwritten, .journal, .areaNotes, .areaBlog, .folder:

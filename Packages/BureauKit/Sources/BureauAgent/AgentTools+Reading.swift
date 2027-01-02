@@ -83,6 +83,7 @@ extension AgentTools {
         f["owner_reply"] = t.reply.map(Value.string)
         f["result"] = t.result.map { name($0, s.note($0)?.displayTitle) ?? short($0) }
         f["completed"] = t.completedAt.map { .string(local($0)) }
+        f["finished_by"] = t.completedBy.map { .string(who($0)) }
         let images = AttachmentLink.ids(in: t.notes).count
         if images > 0 { f["images"] = .int(Int64(images)) }
         return .object(f)
@@ -182,11 +183,12 @@ extension AgentTools {
         if case .area(let a) = target { out["id"] = short(a.id) }
         if case .folder(let f) = target { out["id"] = short(f.id) }
         if ![.inbox, .today].contains(target.listID), !NotePlace(target.listID).isInbox { out["folders"] = folders(in: NotePlace(target.listID)) }
-        out["sections"] = .array(content.sections.compactMap { section in
+        let shown = target == .builtin(.logbook) ? content.finishedLast(limit) : content
+        out["sections"] = .array(shown.sections.compactMap { section in
             guard !section.todos.isEmpty, left > 0 else { return nil }
             let todos = section.todos.prefix(left)
             left -= todos.count
-            var f: Fields = ["todos": .array(todos.map { row($0, in: target) })]
+            var f: Fields = ["todos": .array(todos.map { section.kind == .finishedByAgents ? finishedRow($0, in: target) : row($0, in: target) })]
             f["title"] = section.title.map(Value.string)
             if case .day(let d) = section.kind { f["day"] = .string(d.description) }
             return .object(f)
@@ -195,6 +197,14 @@ extension AgentTools {
         if !content.projects.isEmpty { out["projects"] = .array(content.projects.map { .object(["id": short($0.id), "title": .string($0.title)]) }) }
         if !content.suggested.isEmpty { out["suggested"] = .array(content.suggested.prefix(limit).map { row($0) }) }
         return .object(out)
+    }
+
+    /// One in the Logbook's section for agents, which says neither who finished it nor when.
+    private func finishedRow(_ t: Todo, in list: ListTarget) -> Value {
+        guard case .object(var f) = row(t, in: list) else { return .null }
+        f["finished_by"] = t.completedBy?.agentName.map(Value.string)
+        f["completed"] = t.completedAt.map { .string(Day($0, calendar: library.calendar).description) }
+        return .object(f)
     }
 
     func projects() -> Value {

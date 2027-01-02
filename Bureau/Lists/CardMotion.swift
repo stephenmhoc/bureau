@@ -41,7 +41,7 @@ struct TodoItem: View {
         .frame(maxWidth: .infinity, alignment: .top)
         .clipShape(RoundedRectangle(cornerRadius: isOpen ? 18 : 12, style: .continuous))
         .background { CardSurface(isRaised: isOpen, isMoving: isMoving) }
-        .modifier(SwipeRow(isEnabled: !model.isSelecting && !model.isEditing && model.session.list != .trash,
+        .modifier(SwipeRow(isEnabled: !model.isSelecting && !model.isEditing,
                            when: { model.edit(.when, [todo.id]) }, select: { model.select(todo.id) }))
         .padding(.horizontal, isOpen ? -6 : 0)
         .padding(.vertical, isOpen ? 8 : 0)

@@ -263,10 +263,11 @@ Because operations carry ids, a retry is safe.
 
 ### Emptying the Trash
 
-Deleting keeps a tombstone with every field, which is what the Trash lists and Put Back restores. Deleting an area or
-project deletes it first and then what's in it, so putting it back restores what the same device deleted straight
-after it, and not what was deleted before or on its own later. **`purge`** deletes
-a record in the Trash for good (Empty Trash, Delete Immediately). It has to survive the per-field last-writer-wins
+Deleting keeps a tombstone with every field, which is what the Trash lists and Put Back restores. Deleting an area,
+project or folder deletes it first and then what's in it, so putting it back restores what the same device deleted straight
+after it, and not what was deleted before or on its own later. By the same rule the Trash has one item for each thing that was
+deleted, with what went with it folded inside (`TrashItem`), and so one Put Back. **`purge`** deletes
+a record in the Trash for good (Empty Trash, and Delete Immediately, which takes what's folded inside too, and a project's other headings, as they could show nowhere). It has to survive the per-field last-writer-wins
 merge: an offline device may still hold edits to the record, with clocks older or newer than the purge.
 
 - **What's left.** The reducer replaces the record with a minimal tombstone: no fields, `deleted`, the clock of the
@@ -486,6 +487,12 @@ Both are equally easy to reach, in the Activity popover and in Settings.
 
 The session's record then says when it was undone, how many changes that undid (`undone`), and which were left (`skipped`: the record, and `kept`, `changed since`, `conflicts with later changes` or `built on by a later session`). It names records, never their content.
 
+### Finished by agents
+
+- A to-do an agent finishes (`completedBy` says who did, whoever's the to-do is) leaves Today as soon as the change arrives. One I check myself stays a moment, or as long as the setting says.
+- In the Logbook it's in the first section, Finished by Agents, newest first, with the agent and when on each row, and not among mine by day. The apps show the last five and a line that brings out the others. A Logbook cut to a limit, in the CLI and for agents, keeps the newest of both.
+- Other lists keep it in place as they do mine, and so does a card that's open on it, until it's closed.
+
 ### Needs you
 
 - An agent with `ask` that may create to-dos creates the to-do as `open` with `needs_you`.
@@ -517,7 +524,7 @@ A local stdio MCP server in the CLI.
 | `catch_up` | The first call: what's waiting for the agent, who it is and may be, the owner's rules, to-dos given to it with the owner's replies, its open questions, Today, what's due within a week, and what others changed. With `since`, only what's new; its `next_since` counts by the server's sequence, so it finds what an offline device sent late. |
 | `skill` | One of Bureau's skills (`AgentSkill.all`), for agents with no files to install them in. Left out where they're installed. |
 | `today` | Today, with Focus first, This Evening and the tray, in full |
-| `list` | Any list: Inbox, Upcoming, Anytime, Logbook, Deadlines, Repeating, notes, a project or an area. The Inbox and an area have their notes with them. |
+| `list` | Any list: Inbox, Upcoming, Anytime, Logbook, Deadlines, Repeating, notes, a project or an area. The Inbox and an area have their notes with them, and the Logbook starts with what agents finished. |
 | `projects` | Areas, projects and headings, with their ids, and the tags in use |
 | `find` | Full-text search of to-dos and notes, with the line that matched, by type and list |
 | `read_todo`, `read_note` | One record in full; a note with its `seq` |

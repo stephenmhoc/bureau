@@ -65,7 +65,8 @@ public final class ListSession {
     /// Things' "Group to-dos in the Today list by project or area" setting. It changes only how Today is shown: the
     /// order underneath is the same `todayKey` either way, so turning it off brings back the order from before.
     public var groupsToday = false
-    /// Whether Today shows what isn't in Focus. Folded again on leaving it, and every morning. See `folded`.
+    /// Whether Today shows what isn't in Focus, or the Logbook all that agents finished. Folded again on leaving it, and every
+    /// morning. See `folded`.
     public var showsRest = false
     /// Which of the list's to-dos the window shows, when it filters them (Today by tag, a project's later ones hidden).
     /// Dropping and moving count only these.
@@ -101,13 +102,17 @@ public final class ListSession {
         list == .trash ? library.trash() : library.list(list, completedSince: completedSince, groupsToday: groupsToday)
     }
 
-    /// `content`, or what a window makes of it, as Today shows it: Focus, then the rest in one line until that's opened. Only for
-    /// showing: where things go depends on the whole list.
+    /// `content`, or what a window makes of it, as it's shown: in Today Focus, then the rest in one line until that's opened, and
+    /// likewise the last few that agents finished in the Logbook. Only for showing: where things go depends on the whole list.
     public func folded(_ content: ListContent, keeping shown: UUID? = nil) -> ListContent {
-        list == .today ? content.foldingRest(isOpen: showsRest, keeping: shown, today: library.today) : content
+        switch list {
+        case .today: content.foldingRest(isOpen: showsRest, keeping: shown, today: library.today)
+        case .logbook: content.foldingFinishedByAgents(isOpen: showsRest, keeping: shown)
+        default: content
+        }
     }
 
-    /// Brings out the rest of Today when one of these is folded away in it: what was just put there is never out of sight.
+    /// Brings out what's folded away when one of these is in it: what was just put there is never out of sight.
     public func reveal(_ ids: [UUID]) {
         let shown = Set(folded(content).allTodos.map(\.id))
         if content.allTodos.contains(where: { ids.contains($0.id) && !shown.contains($0.id) }) { showsRest = true }
@@ -161,7 +166,10 @@ public final class ListSession {
             completedSince = logged   // logged in another window
         }
         guard logMode == .immediately else { return }
-        let kept = Set(library.snapshot.todos.filter { t in t.isDone && (t.completedAt.map { $0 >= completedSince } ?? false) }.map(\.id))
+        // What an agent finishes doesn't stay in Today, so it mustn't make mine wait.
+        let kept = Set(library.snapshot.todos.filter { t in
+            t.isDone && !(list == .today && t.isFinishedByAgent) && (t.completedAt.map { $0 >= completedSince } ?? false)
+        }.map(\.id))
         guard !kept.isEmpty else {
             logTask?.cancel()
             logTask = nil
@@ -384,7 +392,9 @@ public final class ListSession {
             for t in todos {
                 if reopen { library.reopen(t.id, undo: undo) }
                 // Still done when it was, and a repeating one has made its next copy.
-                else if canceled, t.state == .completed { library.set(t.ref, ["state": "canceled"], undo: undo) }
+                else if canceled, t.state == .completed {
+                    library.set(t.ref, ["state": "canceled", "completedBy": .string(library.store.actor.description)], undo: undo)
+                }
                 else if !t.isDone { library.complete(t.id, canceled: canceled, undo: undo) }
             }
         }

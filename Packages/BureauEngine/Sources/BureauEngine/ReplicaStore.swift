@@ -792,6 +792,13 @@ public final class ReplicaStore: @unchecked Sendable {
         }
     }
 
+    /// Only those deleted, without decoding the rest.
+    public func deletedRecords(_ type: RecordType) throws -> [RecordState] {
+        try db.read { db in
+            try String.fetchAll(db, sql: "SELECT state FROM view WHERE deleted = 1 AND type = ?", arguments: [type.rawValue]).map { try JSON.decode(RecordState.self, $0) }
+        }
+    }
+
     /// Finds records whose text matches every word of `query`, each as a prefix ("ro rev" finds "Roadmap review"),
     /// ignoring case and diacritics. Best matches first (bm25, with titles weighted above bodies). Deleted records
     /// never match. The query is treated as plain words: FTS syntax in it has no effect.

@@ -48,7 +48,7 @@ struct GroupedTodayTests {
     @Test func theRestFoldsIntoOneLineUnderFocus() throws {
         let f = try add("f", .project(site)), w = try add("w", .project(site)), g = try add("g", .project(garden)), e = try add("e", .project(garden), evening: true)
         func shown(_ open: UUID? = nil) -> [String] { session.folded(session.content, keeping: open).allTodos.map(\.title) }
-        func rest(_ open: UUID? = nil) -> RestOfToday? { session.folded(session.content, keeping: open).rest }
+        func rest(_ open: UUID? = nil) -> RestOfList? { session.folded(session.content, keeping: open).rest }
         // With nothing in Focus it's all of Today.
         #expect(Set(shown()) == ["f", "w", "g", "e"] && rest() == nil)
 

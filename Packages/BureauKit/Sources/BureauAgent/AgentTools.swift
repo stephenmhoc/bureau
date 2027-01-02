@@ -211,7 +211,7 @@ public final class AgentTools: ToolHost {
         skill,
         Entry(tool("today", "Today", .reads, "The owner's Today list in full, those in Focus first, with this evening and agents' suggestions. catch_up has Today already: use this only if it said more_today."),
               Can.todos) { t, _ in t.list(.builtin(.today), limit: 500) },
-        Entry(tool("list", "Show a list", .reads, "The to-dos in a list, and the notes filed in it. The Inbox has both, waiting to be filed.",
+        Entry(tool("list", "Show a list", .reads, "The to-dos in a list, and the notes filed in it. The Inbox has both, waiting to be filed. The Logbook starts with what agents finished, then the owner's by day.",
                    ["list": text("inbox, today, upcoming, anytime, logbook, deadlines, repeating, notes, handwritten, journal, or a project, area or folder of notes by name or id."),
                     "limit": number("At most this many of each. Default 100.")], required: ["list"]), Can.read) { t, a in try t.list(a) },
         Entry(tool("projects", "Areas and projects", .reads, "Every area and open project with its headings and folders of notes, and the tags in use."), Can.read) { t, _ in t.projects() },

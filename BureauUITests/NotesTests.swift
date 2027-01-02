@@ -67,7 +67,7 @@ final class NotesTests: XCTestCase {
         pause()
         button("Trash").tap()
         XCTAssert(row("Camping").waitForExistence(timeout: 3), "it isn't in the Trash")
-        button("Put Back").tap()
+        button("Put Back Camping").tap()
         pause()
         if button("Lists").exists { button("Lists").tap() }
         pause()

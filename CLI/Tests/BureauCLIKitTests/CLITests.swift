@@ -335,6 +335,14 @@ struct CLITests {
         #expect(r.text.contains("\nToday\n"))
     }
 
+    @Test func theLogbookSaysWhichAgentFinished() throws {
+        let id = try add("Pick a hotel")
+        library.set(RecordRef(.todo, id), ["state": "completed", "completedAt": "2026-12-20T18:00:00Z", "completedBy": "agent/scout/s1"])
+        let r = printer.render(.builtin(.logbook), library.list(.logbook))
+        #expect(r.text.contains("Finished by Agents\n") && r.text.contains("by scout)"))
+        #expect(r.json.sections.map(\.kind) == ["agents"] && r.json.sections[0].todos[0].completedBy == "agent/scout/s1")
+    }
+
     @Test func todoJSONIsStable() throws {
         let pid = try #require(library.addProject("Garden", area: nil))
         let id = try add("Buy seeds #Garden @shop")
@@ -342,7 +350,7 @@ struct CLITests {
         let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         // Every key is present, with null for missing values.
         #expect(Set(object.keys) == ["id", "shortId", "title", "notes", "state", "when", "evening", "focus", "deadline", "reminder", "repeats", "project",
-                                     "area", "heading", "tags", "needsYou", "createdBy", "completedAt"])
+                                     "area", "heading", "tags", "needsYou", "createdBy", "completedAt", "completedBy"])
         #expect(object["id"] as? String == ShortID.full(id))
         #expect(object["when"] is NSNull)
         #expect((object["project"] as? [String: String])?["id"] == ShortID.full(pid))

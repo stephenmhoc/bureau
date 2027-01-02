@@ -32,7 +32,7 @@ struct TodoRow: View {
                     }
                 }
                 .frame(minHeight: 20)
-                TodoMeta(todo: todo, list: list, showsContext: model.showsContext(of: todo, in: list), openResult: list == .trash ? nil : { model.openResult(of: todo) })
+                TodoMeta(todo: todo, list: list, showsContext: model.showsContext(of: todo, in: list), openResult: { model.openResult(of: todo) })
             }
             Spacer(minLength: 0)
         }
@@ -44,7 +44,7 @@ struct TodoRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(todo.state == .completed ? "Completed" : todo.state == .canceled ? "Canceled" : "")
         .accessibilityAction(named: todo.isDone ? "Mark as Open" : "Complete") { toggle() }
-        .accessibilityActions { if list != .trash, let note = todo.resultNote(in: library.snapshot) { Button("Open \(note.displayTitle)") { model.openResult(of: todo) } } }
+        .accessibilityActions { if let note = todo.resultNote(in: library.snapshot) { Button("Open \(note.displayTitle)") { model.openResult(of: todo) } } }
     }
 
     /// Things greys a title as its box is checked, but the Logbook lists completed titles in full ink;
@@ -61,7 +61,6 @@ struct TodoRow: View {
     }
 
     private func toggle() {
-        if list == .trash { return }
         WindowModel.animated { library.toggleDone(todo.id, undo: undoManager) }
     }
 }
@@ -102,6 +101,11 @@ struct TodoMeta: View {
         let today = library.today
         let cal = library.calendar
         var out: [Part] = []
+        // Its section has neither who nor when.
+        if list == .logbook, todo.isFinishedByAgent, let agent = todo.completedBy?.agentName, let at = todo.completedAt {
+            out.append(Part("agent", AgentBadge(name: agent).fixedSize().accessibilityLabel("Finished by \(AgentStyle.name(agent))")))
+            out.append(Part("finished", Text(DayText.edited(at, today: today, calendar: cal)).fixedSize()))
+        }
         if todo.needsYou {
             out.append(Part("needs", Text("Needs you").fontWeight(.semibold).foregroundStyle(Palette.needsYou)))
         }
@@ -191,16 +195,12 @@ struct TodoContextMenu: View {
     let ids: [UUID]
     let model: WindowModel
     @Environment(Library.self) private var library
-    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         let todos = ids.compactMap(library.snapshot.todo)
         if model.list == .trash {
             // What's in the Trash isn't in the snapshot, so act on the ids: to-dos, projects, areas and headings.
-            Button("Put Back") {
-                WindowModel.animated { library.putBack(ids, undo: undoManager) }
-                model.selection = []
-            }
+            Button("Put Back") { model.putBack(ids) }
             historyButton
             Divider()
             Button("Delete Immediately…", role: .destructive) { model.askToDeleteImmediately(ids) }
@@ -245,7 +245,7 @@ struct TodoContextMenu: View {
 
     @ViewBuilder private var historyButton: some View {
         if ids.count == 1, let id = ids.first {
-            let ref = model.list == .trash ? library.trashedLists().first { $0.id == id }?.ref : nil
+            let ref = model.list == .trash ? library.trashedRef(id) : nil
             Button("History…") { model.showHistory(of: ref ?? RecordRef(.todo, id)) }
         }
     }

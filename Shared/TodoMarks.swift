@@ -14,15 +14,13 @@ struct TodoMarks: View {
     }
 }
 
-/// Who made a to-do and who finished it, when that wasn't me. Only on the open to-do: in a list it would be in the way.
+/// Which agent made a to-do. Who finished it is said with what came of it. Only on the open to-do: in a list it would be in the way.
 struct TodoMaker: View {
     let todo: Todo
 
     var body: some View {
         if let agent = todo.agentName.map(AgentStyle.name) { AgentBadge(name: agent, label: "Added by \(agent)") }
-        // One it was given says so with what came of it.
-        if todo.isDone, todo.worker == nil, let agent = todo.completedBy?.agentName.map(AgentStyle.name) { AgentBadge(name: agent, label: "Completed by \(agent)") }
     }
 
-    static func isShown(_ todo: Todo) -> Bool { todo.agentName != nil || todo.isDone && todo.worker == nil && todo.completedBy?.agentName != nil }
+    static func isShown(_ todo: Todo) -> Bool { todo.agentName != nil }
 }

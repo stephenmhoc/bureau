@@ -44,14 +44,4 @@ extension ScreenModel {
         Self.animated { failed = session.failed { undo.step(name, body) } }
         return !failed
     }
-
-    /// What agents finished today that this list no longer shows, latest first.
-    func finishedByAgents(besides content: ListContent) -> [Todo] {
-        guard session.list == .today else { return [] }
-        let shown = Set(content.allTodos.map(\.id)), start = library.calendar.startOfDay(for: library.now())
-        return library.snapshot.todos.filter { t in
-            guard let at = t.completedAt, at >= start, t.completedBy?.isAgent == true, case .done = t.work else { return false }
-            return !shown.contains(t.id)
-        }.sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
-    }
 }

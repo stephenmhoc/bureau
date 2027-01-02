@@ -21,7 +21,7 @@ I want one app for all three. Agents should reach it as easily as they reach Not
 A native Mac and iPhone app (SwiftUI) that combines:
 
 - **Areas on top:** Work, Personal or whatever else there is. Each has its to-dos, notes in folders, projects and blog, and links go across them. A to-do or a note can start in the Inbox, be given an area, and be put back.
-- **To-dos like Things 3:** Today, Upcoming and Logbook, with Projects inside areas. Today is home. To-dos are always visible.
+- **To-dos like Things 3:** Today, Upcoming and Logbook, with Projects inside areas. Today is home. To-dos are always visible. What agents finish leaves Today for a section of its own in the Logbook.
 - **Notes like Apple Notes:** Markdown, images and tables. Notes agents write sit alongside mine. Any note can be pinned to Today.
 - **Blogging like Quill:** any note can be published to Ghost or Micro.blog, reusing Quill's publishing code.
 - **reMarkable pages:** pages synced from the tablet become normal notes. Each note keeps the page image plus a transcript, and search finds handwriting.
@@ -57,7 +57,7 @@ Agents today:
 
 Rules:
 
-1. **Every item says who made it, once it's open.** Lists don't: there it's only in the way. A small badge gives the agent's name, plus marks like "Edited by", "Completed by" and "Transcribed by". Each change is linked to a session.
+1. **Every item says who made it, once it's open.** Lists don't: there it's only in the way. A small badge gives the agent's name, plus marks like "Edited by", "Transcribed by" and that it finished the to-do. Each change is linked to a session.
 2. **An agent's to-dos never reorder my list.** Those that are only suggestions wait in a tray at the bottom of Today, with a quiet **Add** button and a dismiss button.
 3. **Only "Needs you" goes straight onto Today and sends a notification.** This is a separate permission for each agent. A view filter never hides a "Needs you" item. Where Focus folds the rest of Today away, its line says how many of them need me.
 4. **Each agent has its own permissions:** create, read, update, complete and delete, each by kind (to-dos, notes, journal) and by whose it is (its own, mine, other agents'). It also has daily limits.

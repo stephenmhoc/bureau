@@ -340,7 +340,7 @@ struct NoteEditorTests {
             try await settle(150)
             #expect(model.noteEditor == nil && model.list == .today)
             // An untouched note is thrown away when it's left, so nothing lands in the Trash but the one deleted.
-            #expect(library.trashedLists().count == 1)
+            #expect(library.trashItems().count == 1)
         }
     }
 

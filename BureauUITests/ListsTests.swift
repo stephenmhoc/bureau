@@ -161,10 +161,10 @@ final class ListsTests: XCTestCase {
         pause()
         XCTAssertFalse(row("Q1 Roadmap").exists)
         app.buttons["Trash"].tap()
-        XCTAssert(app.buttons["Put Back"].firstMatch.waitForExistence(timeout: 3))
-        // What was in it is there on its own too.
-        let y = row("Q1 Roadmap").frame.midY
-        app.buttons.matching(identifier: "Put Back").allElementsBoundByIndex.min { abs($0.frame.midY - y) < abs($1.frame.midY - y) }?.tap()
+        XCTAssert(app.buttons["Put Back Q1 Roadmap"].waitForExistence(timeout: 3))
+        // It's the newest, and what was in it is in its row.
+        XCTAssertFalse(row("Book a room").exists, "what went with it has a row of its own")
+        app.buttons["Put Back Q1 Roadmap"].tap()
         pause()
         app.buttons["Lists"].firstMatch.tap()
         XCTAssert(row("Q1 Roadmap").waitForExistence(timeout: 3))

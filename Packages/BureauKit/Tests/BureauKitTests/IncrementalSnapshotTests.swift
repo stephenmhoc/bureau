@@ -82,8 +82,8 @@ struct IncrementalSnapshotTests {
         case 13:
             let gone = [RecordType.todo, .note, .project, .folder, .heading, .area].flatMap { l.trashedStates($0) }
             guard let r = gone.randomElement(using: &random)?.ref else { return "nothing" }
-            l.restore(r, undo: undo)
-            return "restore a \(r.type)"
+            l.putBack([r.id], undo: undo)
+            return "put back a \(r.type)"
         case 14:
             guard let a = s.notes.randomElement(using: &random), let b = s.todos.randomElement(using: &random) else { return "nothing" }
             l.link(a.ref, to: b.ref, undo: undo)

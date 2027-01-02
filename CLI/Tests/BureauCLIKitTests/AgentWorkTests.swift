@@ -63,6 +63,18 @@ struct AgentWorkTests {
         #expect(try t.store.usage(of: "scout").notes == 1)
     }
 
+    @Test func whatAgentsFinishedComesFirstInTheLogbook() async throws {
+        let id = try give("Pick a hotel"), mine = UUID.v7()
+        try t.mac.perform(.create(["title": "Pay the rent", "state": "completed", "completedAt": .string(Date.now.ISO8601Format()), "completedBy": "user/mac"]), on: RecordRef(.todo, mine))
+        try t.syncMac()
+        _ = try await t.call("finish_todo", ["id": .string(ShortID.full(id))])
+        let sections = try await t.call("list", ["list": "logbook"])["sections"]
+        #expect(sections?[0]?["title"] == "Finished by Agents" && sections?[0]?["day"] == nil)
+        let row = sections?[0]?["todos"]?[0]
+        #expect(row?["title"] == "Pick a hotel" && row?["finished_by"] == "scout" && row?["completed"] == .string(t.link.library.today.description))
+        #expect(sections?[1]?["todos"]?[0]?["title"] == "Pay the rent" && sections?[1]?["day"] != nil)
+    }
+
     @Test func aToDoItAddsCanComeRoundAgain() async throws {
         let id = try #require(try await t.call("add_todo", ["title": "Water plants", "repeat": "every 2 weeks on mon"])["id"])
         let made = try #require(t.link.library.snapshot.todos.first)

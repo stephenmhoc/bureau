@@ -35,6 +35,8 @@ public struct TodoJSON: Codable, Equatable, Sendable {
     /// `user/<device>`, `agent/<name>/<session>` or `system/<job>`.
     public var createdBy: String
     public var completedAt: String?
+    /// Who finished or canceled it, written as `createdBy` is.
+    public var completedBy: String?
 
     public init(_ t: Todo, in s: LibrarySnapshot) {
         id = ShortID.full(t.id)
@@ -56,10 +58,11 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         needsYou = t.needsYou
         createdBy = t.createdBy.description
         completedAt = t.completedAt.map { ISO8601DateFormatter().string(from: $0) }
+        completedBy = t.completedBy?.description
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, shortId, title, notes, state, when, evening, focus, deadline, reminder, repeats, project, area, heading, tags, needsYou, createdBy, completedAt
+        case id, shortId, title, notes, state, when, evening, focus, deadline, reminder, repeats, project, area, heading, tags, needsYou, createdBy, completedAt, completedBy
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -82,12 +85,13 @@ public struct TodoJSON: Codable, Equatable, Sendable {
         try c.encode(needsYou, forKey: .needsYou)
         try c.encode(createdBy, forKey: .createdBy)
         try c.encode(completedAt, forKey: .completedAt)
+        try c.encode(completedBy, forKey: .completedBy)
     }
 }
 
 /// One section of a list.
 public struct SectionJSON: Codable, Equatable, Sendable {
-    /// plain, focus, evening, heading, day, project, area or later.
+    /// plain, focus, evening, heading, day, project, area, later or agents (what they finished, in the Logbook).
     public var kind: String
     public var title: String?
     /// The heading, project or area's id.
@@ -227,7 +231,8 @@ public struct Printer {
         if t.focus, !t.isDone, !context.hidesFocus { details.append("focus") }
         if t.needsYou { details.append("needs you") }
         if t.isDone, let c = t.completedAt {
-            details.append((t.state == .canceled ? "canceled " : "done ") + WhenParser.label(ParsedWhen(Day(c, calendar: calendar)), today: today, calendar: calendar))
+            details.append((t.state == .canceled ? "canceled " : "done ") + WhenParser.label(ParsedWhen(Day(c, calendar: calendar)), today: today, calendar: calendar)
+                + (t.isFinishedByAgent ? t.completedBy?.agentName.map { " by " + $0 } ?? "" : ""))
         }
         var s = "\(box(t)) \(ShortID.of(t.id))  \(t.title.isEmpty ? "(untitled)" : t.title)"
         if !details.isEmpty { s += "  (" + details.joined(separator: " · ") + ")" }
@@ -304,7 +309,8 @@ public struct Printer {
     public func render(_ target: ListTarget, _ content: ListContent, limit: Int? = nil) -> RenderedList {
         var remaining = limit ?? Int.max
         var sections: [(ListSection, [Todo])] = []
-        for section in content.sections where !section.todos.isEmpty && remaining > 0 {
+        let shown = target == .builtin(.logbook) ? content.finishedLast(remaining) : content
+        for section in shown.sections where !section.todos.isEmpty && remaining > 0 {
             let todos = Array(section.todos.prefix(remaining))
             remaining -= todos.count
             sections.append((section, todos))
@@ -346,6 +352,7 @@ public struct Printer {
                 sj.title = sj.title ?? label
                 if isUpcoming || target == .builtin(.logbook) { ctx.hidesWhen = true }
             case .later(let key): sj.kind = "later"; sj.id = key
+            case .finishedByAgents: sj.kind = "agents"
             }
             result.sections.append(sj)
             if let heading {

@@ -137,7 +137,7 @@ private struct MainWindowContent: View {
             Button(model.purging == .everything ? "Empty Trash" : "Delete", role: .destructive) { model.finishPurging() }
             Button("Cancel", role: .cancel) { model.purging = nil }
         } message: {
-            Text("You can't undo this action.")
+            Text([purgeTakes, "You can't undo this action."].compactMap(\.self).joined(separator: " "))
         }
         .alert("Something went wrong", isPresented: Binding(get: { (model.lastError ?? sharedError) != nil },
                                                            set: { if !$0 { model.lastError = nil; library.lastError = nil } })) {
@@ -162,10 +162,18 @@ private struct MainWindowContent: View {
     /// Things' wording for emptying the Trash, and Finder's for deleting some of it.
     private var purgeTitle: String {
         switch model.purging {
-        case .todos(let ids) where ids.count == 1: "Are you sure you want to delete this item immediately?"
-        case .todos(let ids): "Are you sure you want to delete these \(ids.count) items immediately?"
+        case .items(let ids) where ids.count == 1: "Are you sure you want to delete this item immediately?"
+        case .items(let ids): "Are you sure you want to delete these \(ids.count) items immediately?"
         default: "Are you sure you want to remove all items in the Trash permanently?"
         }
+    }
+
+    /// What goes along with what's deleted for good, which one row may stand for.
+    private var purgeTakes: String? {
+        guard case .items(let ids) = model.purging else { return nil }
+        let items = library.trashItems().flatMap { [$0] + $0.inside }.filter { ids.contains($0.id) && !$0.inside.isEmpty }
+        if ids.count == 1 { return items.first?.insideText.map { "\($0) inside it will be deleted too." } }
+        return items.isEmpty ? nil : "Everything that was deleted with them will be deleted too."
     }
 
     /// Quick Find floats near the top of the window; a click anywhere else closes it.

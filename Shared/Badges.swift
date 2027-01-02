@@ -49,7 +49,7 @@ struct AgentBadge: View {
 
     var body: some View {
         HStack(spacing: Self.gap) {
-            AgentAvatar(name: name, size: Self.avatar)
+            AgentAvatar(name: name, size: Self.avatar).accessibilityHidden(true)
             Text(label ?? AgentStyle.name(name)).fontWeight(.semibold).foregroundStyle(AgentStyle.text(name))
         }
         .padding(.leading, 3)

@@ -119,10 +119,10 @@ extension WindowModel {
 
 // MARK: Trash
 
-/// Deleting for good, from the Trash: everything in it, or some of its to-dos. It can't be undone, so it's asked first.
+/// Deleting for good, from the Trash: everything in it, or some of what's there. It can't be undone, so it's asked first.
 enum PurgeRequest: Equatable {
     case everything
-    case todos([UUID])
+    case items([UUID])
 }
 
 extension WindowModel {
@@ -135,10 +135,25 @@ extension WindowModel {
         purging = .everything
     }
 
-    /// Delete Immediately, in the Trash: asks, then deletes these to-dos for good.
+    /// Delete Immediately, in the Trash: asks, then deletes these for good.
     func askToDeleteImmediately(_ ids: [UUID]) {
         guard list == .trash, !ids.isEmpty else { return }
-        purging = .todos(ids)
+        purging = .items(ids)
+    }
+
+    /// Shows more of something in the Trash, with what was deleted along with it, or folds it away again. Nothing folded away
+    /// stays selected, or Delete Immediately would take what can't be seen.
+    func toggleTrash(_ id: UUID) {
+        let items = library.trashItems()
+        guard let item = items.flatMap({ [$0] + $0.inside }).first(where: { $0.id == id }), item.canOpen else { return }
+        Self.animated { openedTrash.formSymmetricDifference([id]) }
+        selection.formIntersection(items.flatMap { [$0.id] + (openedTrash.contains($0.id) ? $0.inside.map(\.id) : []) })
+    }
+
+    /// Takes things out of the Trash, with what was deleted along with them.
+    func putBack(_ ids: [UUID]) {
+        Self.animated { library.putBack(ids, undo: undo) }
+        selection = []
     }
 
     /// Bureau › Empty Trash (⌥⇧⌘⌫): Things' second item, which empties the Trash without asking.
@@ -155,7 +170,7 @@ extension WindowModel {
         Self.animated {
             switch request {
             case .everything: library.reportingErrors(to: { self.lastError = $0 }) { library.emptyTrash() }
-            case .todos(let ids):
+            case .items(let ids):
                 library.reportingErrors(to: { self.lastError = $0 }) { library.deleteImmediately(ids: ids) }
             }
         }

@@ -77,6 +77,11 @@ extension WindowModel {
                 revealNote(id, finding: SearchWords(searchText))
                 return true
             }
+            if list == .trash, !isSearching {
+                guard selection.count == 1, let id = selection.first else { return false }
+                toggleTrash(id)
+                return true
+            }
             guard orderedSelection.count == 1, let id = orderedSelection.first else { return false }
             if isSearching { reveal(id) } else { open(id) }
             return true

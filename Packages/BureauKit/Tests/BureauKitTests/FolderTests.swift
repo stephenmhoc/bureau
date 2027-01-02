@@ -73,7 +73,8 @@ struct FolderTests {
         let question = try #require(library.questionBeforeDeleting(RecordRef(.folder, a)))
         #expect(question.title == "Delete “Recipes”?" && question.message.hasPrefix("1 folder and 2 notes go"))
         library.deleteList(RecordRef(.folder, a))
-        #expect(s.folders.isEmpty && s.notes.isEmpty && Set(library.trashedLists().map(\.id)) == [a, b, rye, soup] && library.trashCount == 4)
+        #expect(s.folders.isEmpty && s.notes.isEmpty && library.trashItems().map(\.id) == [a] && Set(library.trashItems()[0].inside.map(\.id)) == [b, rye, soup] && library.trashCount == 4)
+        #expect(library.trashItems()[0].insideText == "1 folder and 2 notes")
         library.putBack([a])
         #expect(s.path(of: s.note(rye)?.folder).map(\.id) == [a, b] && s.note(soup)?.folder == a && library.trashCount == 0)
 
@@ -109,7 +110,7 @@ struct FolderTests {
         #expect(s.folders(in: NotePlace()).map(\.id) == [b])
         library.delete(RecordRef(.folder, b))
         #expect(s.notes(in: .inbox).map(\.id) == [n])
-        for ref in [RecordRef(.area, work), RecordRef(.folder, a), RecordRef(.folder, b)] { library.restore(ref) }
+        for ref in [RecordRef(.area, work), RecordRef(.folder, a), RecordRef(.folder, b)] { library.putBack([ref.id]) }
         #expect(s.path(of: s.note(n)?.folder).map(\.id) == [a, b] && titles(.areaNotes(work)) == ["N"])
     }
 

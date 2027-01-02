@@ -102,7 +102,10 @@ enum SampleLaunchOptions {
         }
         if d.bool(forKey: "BureauSampleRest") { model.session.showsRest = true }
         let rows = model.content.allTodos
-        if d.integer(forKey: "BureauSampleOpen") > 0, d.integer(forKey: "BureauSampleOpen") <= rows.count {
+        if model.list == .trash {
+            let items = model.library.trashItems(), n = d.integer(forKey: "BureauSampleOpen")
+            if n > 0, n <= items.count { model.toggleTrash(items[n - 1].id) }
+        } else if d.integer(forKey: "BureauSampleOpen") > 0, d.integer(forKey: "BureauSampleOpen") <= rows.count {
             model.open(rows[d.integer(forKey: "BureauSampleOpen") - 1].id)
         }
         // `-BureauSampleSelect 3`: the third row selected, as after a click.

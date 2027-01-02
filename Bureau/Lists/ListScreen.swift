@@ -28,17 +28,16 @@ struct ListScreen: View {
         let isUnder = model.listTrail.contains(list)
         let dated = library.addingDatedProjects(to: isUnder ? library.list(list) : model.content, of: shownList)
         let content = dated.content
-        let trashed = model.session.list == .trash ? library.trashedLists() : []
+        let isTrash = shownList == .trash, trash = isTrash ? library.trashItems() : []
         let noteSections = library.snapshot.notesUnderTodos(in: shownList), folders = library.snapshot.folders(in: shownList)
         let notes = model.session.list == .today ? library.snapshot.pinnedNotes : noteSections.flatMap(\.notes)
-        let finished = model.finishedByAgents(besides: content)
         ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ListHeader(model: model, list: list).modifier(Dimmed(model: model, isOn: fillsWindow))
                     ForEach(content.projects) { ProjectRow(project: $0, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
-                    ForEach(trashed) { TrashedListRow(list: $0, model: model).transition(.opacity) }
-                    ForEach(content.sections) { section in
+                    ForEach(trash) { TrashRow(item: $0, model: model).transition(.opacity) }
+                    ForEach(isTrash ? [] : content.sections) { section in
                         if let title = SectionTitle(section, list: shownList, library: library) {
                             SectionHeader(title: title, model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
                         }
@@ -52,13 +51,12 @@ struct ListScreen: View {
                             if isDraft(in: section, at: .after(todo.id)) { DraftItem(model: model) }
                         }
                         if isDraft(in: section, at: .end) { DraftItem(model: model) }
-                        if section.kind == .focus, let rest = content.rest { RestRow(rest: rest, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
+                        if let rest = content.rest, rest.section == section.kind { RestRow(rest: rest, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
                     }
                     if let d = model.draft, !content.sections.contains(where: { $0.kind == d.section }) { DraftItem(model: model) }
                     if model.session.list == .today, !content.suggested.isEmpty {
                         SuggestionsTray(todos: content.suggested, model: model).modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
-                    if !finished.isEmpty { FinishedByAgents(todos: finished, model: model).modifier(Dimmed(model: model, isOn: fillsWindow)) }
                     if !notes.isEmpty || !folders.isEmpty {
                         Group {
                             if model.session.list == .today { PinnedNotes(notes: notes, model: model) } else if noteSections.isEmpty {
@@ -69,10 +67,10 @@ struct ListScreen: View {
                         }
                         .modifier(Dimmed(model: model, isOn: fillsWindow))
                     }
-                    if isEmpty(content), dated.projects.isEmpty, trashed.isEmpty, notes.isEmpty, folders.isEmpty, finished.isEmpty { EmptyList(list: shownList).transition(.opacity) }
+                    if isEmpty(content), dated.projects.isEmpty, trash.isEmpty, notes.isEmpty, folders.isEmpty { EmptyList(list: shownList).transition(.opacity) }
                 }
                 .animation(Motion.rows(reduce: reduceMotion), value: ListLayoutKey(content))
-                .animation(Motion.rows(reduce: reduceMotion), value: trashed.map(\.id) + folders.map(\.id) + notes.map(\.id) + finished.map(\.id))
+                .animation(Motion.rows(reduce: reduceMotion), value: trash.map(\.id) + folders.map(\.id) + notes.map(\.id))
                 .background { RowDrag(model: model) }
                 .gesture(CirclesPan(isEnabled: model.isSelecting, width: 46) { model.slideSelection(to: $0, began: $1) })
                 .frame(maxWidth: 640)
@@ -96,6 +94,7 @@ struct ListScreen: View {
                 }
             }
             // Only as far as it takes.
+            .onChange(of: content.allTodos.map(\.id)) { model.deselectHidden() }
             .onChange(of: model.draft == nil) { _, none in
                 if !none { withAnimation(Motion.card(reduce: reduceMotion)) { scroller.scrollTo(DraftCard.scrollID) } }
             }
@@ -164,7 +163,8 @@ struct ListScreen: View {
                     if !fillsWindow {
                         GlassButton(title: "Search", symbol: "magnifyingglass") { model.isSearching = true }.glassEffectID("search", in: glass)
                     }
-                    ListMenu(model: model).glassEffectID("trailing", in: glass)
+                    // Nothing can be done with the Trash as a whole, and each thing in it has its own way back.
+                    if model.session.list != .trash { ListMenu(model: model).glassEffectID("trailing", in: glass) }
                 }
             }
         }
@@ -185,7 +185,7 @@ struct ListScreen: View {
         let shows = model.isSelecting || (!fillsWindow && keyboard.isConnected && model.openTodo != nil)
         ZStack {
             if shows {
-                SelectionBar(model: model, showsShortcuts: !fillsWindow && keyboard.isConnected)
+                SelectionBar(model: model, ids: model.targets, showsShortcuts: !fillsWindow && keyboard.isConnected)
                     .transition(reduceMotion ? .opacity : .offset(y: 110).combined(with: .scale(scale: 0.9)))
             }
         }
@@ -423,14 +423,15 @@ struct SectionTitle: Equatable {
         case .area(let id):
             let title = s.area(id)?.title ?? ""
             (text, symbol, link) = (title, areaSymbol(title), .area(id))
-        case .later: text = section.title ?? ""
+        case .later, .finishedByAgents: text = section.title ?? ""
         }
     }
 }
 
-/// The line under Focus that stands for the rest of Today. Tapping it brings them out, or folds them away again.
+/// The line that stands for the rest of Today, or for the older ones that agents finished. Tapping it brings them out, or folds
+/// them away again.
 struct RestRow: View {
-    let rest: RestOfToday
+    let rest: RestOfList
     let model: ScreenModel
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -463,9 +464,8 @@ struct RestRow: View {
         .buttonStyle(.plain)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(model.insertion?.isOnRest == true ? Palette.blue.opacity(0.16) : .clear))
         .overlay(alignment: .top) { Palette.separator.frame(height: 1).padding(.horizontal, 10) }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.restFrame = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.restFrame = rest.section == .focus ? $0 : nil }
         .onDisappear { model.restFrame = nil }
-        .onChange(of: rest, initial: true) { model.deselectHidden() }
         .padding(.top, 8)
         .accessibilityValue(rest.isOpen ? "Expanded" : "Collapsed")
     }
@@ -515,35 +515,6 @@ struct ProjectRow: View {
     }
 }
 
-/// A deleted project, area, folder or heading in the Trash, and its way back.
-private struct TrashedListRow: View {
-    let list: TrashedList
-    let model: ScreenModel
-    @Environment(Library.self) private var library
-
-    var body: some View {
-        let (kind, symbol) = switch list.ref.type {
-        case .area: ("Area", areaSymbol(list.title))
-        case .folder: ("Folder", "folder")
-        case .heading: ("Heading", "list.bullet")
-        case .note: ("Note", "note.text")
-        default: ("Project", "circle")
-        }
-        HStack(spacing: 14) {
-            Glyph(symbol, size: 21).foregroundStyle(Palette.metaIcon).frame(width: 23)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(list.title.isEmpty ? "New \(kind)" : list.title).foregroundStyle(Palette.ink).lineLimit(1)
-                Text(kind).type(14).foregroundStyle(Palette.muted)
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 8)
-            Button("Put Back") { library.putBack([list.id], undo: model.undo) }
-                .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
-        }
-        .padding(10)
-    }
-}
-
 struct EmptyList: View {
     let list: ListID
 
@@ -564,7 +535,7 @@ private struct ListMenu: View {
     var body: some View {
         Menu {
             Button("Select", systemImage: "checkmark.circle") { model.startSelecting() }
-            if model.session.logMode != .immediately, model.session.list != .logbook, model.session.list != .trash {
+            if model.session.logMode != .immediately, model.session.list != .logbook {
                 Button("Log Completed", systemImage: "book.closed") { ScreenModel.animated { model.session.logCompleted() } }
             }
             if model.session.list == .inbox || !NotePlace(model.session.list).isInbox {

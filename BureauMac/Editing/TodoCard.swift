@@ -104,7 +104,7 @@ struct TodoCard: View {
             LinkedNotes(todo: todo, model: model)
                 .padding(.leading, 25)
 
-            if model.list != .trash { AgentWorkSection(todo: todo, model: model).padding(.leading, 25) }
+            AgentWorkSection(todo: todo, model: model).padding(.leading, 25)
 
             CardFooter(todo: todo, model: model)
                 .padding(.leading, 25)
@@ -196,7 +196,7 @@ private struct CardFooter: View {
 
     /// Whether it's in Focus, always there to change.
     @ViewBuilder private var marks: some View {
-        if todo.isOpen, model.list != .trash {
+        if todo.isOpen {
             Button { model.setFocus(!todo.focus) } label: {
                 mark("Focus", "target", icon: todo.focus ? Palette.card : Palette.focus, text: todo.focus ? Palette.card : Palette.ink, fill: todo.focus ? AnyShapeStyle(Palette.focus) : AnyShapeStyle(.quinary))
             }
@@ -258,7 +258,7 @@ private struct CardFooter: View {
             iconButton("repeat", help: "Repeat (⇧⌘R)", kind: .repeatRule, hidden: todo.isRepeating)
             iconButton("calendar", help: "When (⌘S)", kind: .when, hidden: todo.when != nil)
             iconButton("arrow.right", help: "Move (⇧⌘M)", kind: .move)
-            if todo.isOpen, model.list != .trash {
+            if todo.isOpen {
                 Menu {
                     Section("Give to") { GiveToItems(todos: [todo], library: library) { model.give(to: $0) } }
                     if todo.assignee != nil { Divider(); Button("Take Back") { model.give(to: nil) } }

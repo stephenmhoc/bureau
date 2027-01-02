@@ -140,12 +140,15 @@ public enum AgentWork: Sendable, Hashable {
 }
 
 public extension Todo {
-    /// Who works on it: whoever I gave it to, or the agent that made it, once it has said how it's going.
-    var worker: String? { assignee ?? (progress != nil || question != nil || result != nil ? agentName : nil) }
+    /// Who works on it: the agent that finished it, or whoever I gave it to, or the agent that made it, once it has said how it's going.
+    var worker: String? { (state == .completed ? completedBy?.agentName : nil) ?? assignee ?? (progress != nil || question != nil || result != nil ? agentName : nil) }
 
     /// An agent waits for me: it asked something I haven't answered, or says the to-do needs me. A done one keeps it, so
     /// it doesn't leave Today before its tick shows.
     var needsMe: Bool { needsYou || question != nil && reply == nil }
+
+    /// An agent closed it, whoever's it is: it goes straight to the Logbook, to a section of its own.
+    var isFinishedByAgent: Bool { state == .completed && completedBy?.isAgent == true }
 
     var work: AgentWork? {
         guard worker != nil else { return nil }

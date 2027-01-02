@@ -419,7 +419,7 @@ struct NotesTests {
     @Test func theTrashNamesAnUntitledNoteByItsFirstWords() throws {
         let id = try #require(library.addNote(body: "- [ ] Buy **flour**\n"))
         library.deleteNotes([id])
-        #expect(library.trashedLists().map(\.title) == ["Buy flour"])
+        #expect(library.trashItems().map(\.title) == ["Buy flour"])
     }
 
     @Test func typingIsSentAtAPauseRatherThanAtEveryKey() throws {

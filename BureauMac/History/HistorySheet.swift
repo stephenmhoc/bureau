@@ -14,7 +14,7 @@ extension WindowModel {
     var historyRecord: RecordRef? {
         if list == .trash, !isSearching {
             guard selection.count == 1, let id = selection.first else { return nil }
-            return library.trashedLists().first { $0.id == id }?.ref ?? RecordRef(.todo, id)
+            return library.trashedRef(id)
         }
         if targets.count == 1, let id = targets.first { return RecordRef(.todo, id) }
         guard targets.isEmpty, draft == nil, !isSearching, noteEditor == nil else { return nil }

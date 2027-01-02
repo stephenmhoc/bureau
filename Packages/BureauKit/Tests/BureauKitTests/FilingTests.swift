@@ -245,7 +245,7 @@ struct FilingTests {
         let area = try #require(library.addArea("Work")), note = try #require(library.addNote("Bread", in: NotePlace(area: area)))
         library.deleteList(RecordRef(.area, area))
         #expect(s.notes.isEmpty)
-        library.restore(RecordRef(.note, note))
+        library.putBack([note])
         #expect(s.notes(in: .inbox).map(\.id) == [note])
     }
 }

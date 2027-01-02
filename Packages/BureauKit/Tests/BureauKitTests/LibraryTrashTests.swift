@@ -17,7 +17,7 @@ extension LibraryTests {
         library.delete(RecordRef(.todo, a))
         #expect(library.trash().allTodos.map(\.title) == ["first deleted", "third deleted", "second deleted"])
         // Put back and deleted again, it's the newest.
-        library.restore(RecordRef(.todo, b))
+        library.putBack([b])
         library.delete(RecordRef(.todo, b))
         #expect(library.trash().allTodos.first?.title == "second deleted")
     }
